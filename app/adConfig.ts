@@ -1,0 +1,1 @@
+export const ADS_CONFIG = { enabled: true, androidAppId: "ca-app-pub-2515403925309471~4594995946", androidBannerUnitId: "ca-app-pub-2515403925309471/8009451170", iosAppId: "ca-app-pub-2515403925309471~1276521862", iosBannerUnitId: "ca-app-pub-2515403925309471/8037600241" };

@@ -1,0 +1,22 @@
+# Default ignored files
+/shelf/
+/workspace.xml
+node_modules
+
+credentials.json
+credentials/
+
+credentials.json
+credentials/
+
+credentials/
+credentials.json
+*.jks
+*.keystore
+android/local.properties
+google-services.json
+GoogleService-Info.plist
+android/app/build/
+android/build/
+.expo/
+

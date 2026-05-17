@@ -1,0 +1,644 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system';
+import * as XLSX from 'xlsx';
+import { httpsCallable } from 'firebase/functions';
+import {
+  collection,
+  doc,
+  endAt,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  startAt,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+
+import { cloudFunctions, db } from './firebaseConfig';
+import { colors, shadow } from './theme';
+import { FieldRow, PremiumCard, roleKey, ui } from './DutySyncUI';
+
+const REQUIRED_HEADERS = ['Employee ID', 'Employee Name', 'Line Manager Employee ID', 'Role', 'Email'];
+const VALID_ROLES = ['employee', 'owner', 'line_manager', 'operation'];
+const ROLE_LABELS: Record<string, string> = {
+  employee: 'Employee',
+  owner: 'Owner',
+  line_manager: 'Line Manager',
+  operation: 'Operation',
+};
+
+type ParsedEmployee = {
+  employeeId: string;
+  fullName: string;
+  lineManagerEmployeeId: string;
+  role: string;
+  email: string;
+  _error?: string;
+};
+
+type EmployeeRecord = {
+  _docId: string;
+  employeeId: string;
+  fullName: string;
+  employeeName?: string;
+  email: string;
+  role: string;
+  lineManagerEmployeeId?: string;
+  lineManagerId?: string;
+  lineManagerName?: string;
+  isActive?: boolean;
+};
+
+type Summary = {
+  total: number;
+  added: number;
+  updated: number;
+  skipped: number;
+  roleIgnored: number;
+  deleted: number;
+};
+
+type EditForm = {
+  employeeId: string;
+  fullName: string;
+  email: string;
+  lineManagerEmployeeId: string;
+  role: string;
+};
+
+export default function EmployeeManagementScreen({ navigation, route }: any) {
+  const user = route?.params?.user || {};
+  const currentRole = roleKey(user?.role);
+  const isOwner = currentRole === 'owner';
+  const canManage = isOwner || currentRole === 'operation';
+
+  const [busy, setBusy] = useState(false);
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [search, setSearch] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [results, setResults] = useState<EmployeeRecord[]>([]);
+  const [selected, setSelected] = useState<EmployeeRecord | null>(null);
+  const [edit, setEdit] = useState<EditForm | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const roleNote = useMemo(() => {
+    if (isOwner) return '';
+    if (currentRole === 'operation') return 'Operation can import and update employee details, but cannot change roles or delete employees.';
+    return 'This page is available only to Owner and Operation.';
+  }, [currentRole, isOwner]);
+
+  function openEmployee(record: EmployeeRecord) {
+    const normalizedRole = normalizeRole(record.role || 'employee');
+    setSelected(record);
+    setEdit({
+      employeeId: record.employeeId || record._docId,
+      fullName: record.fullName || record.employeeName || '',
+      email: String(record.email || '').toLowerCase(),
+      lineManagerEmployeeId: record.lineManagerEmployeeId || record.lineManagerId || '',
+      role: normalizedRole,
+    });
+  }
+
+  async function downloadTemplate() {
+    try {
+      setBusy(true);
+      const rows = [
+        {
+          'Employee ID': '007838',
+          'Employee Name': 'Yasmin Lagua',
+          'Line Manager Employee ID': '001234',
+          Role: 'employee',
+          Email: 'yasmin@email.com',
+        },
+      ];
+      const ws = XLSX.utils.json_to_sheet(rows, { header: REQUIRED_HEADERS });
+      ws['!cols'] = REQUIRED_HEADERS.map((header) => ({ wch: Math.max(20, header.length + 4) }));
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Employees');
+      const base64 = XLSX.write(wb, { type: 'base64', bookType: 'xlsx' });
+      const filename = 'DutySync_Employee_Template.xlsx';
+
+      if (Platform.OS === 'android' && FileSystem.StorageAccessFramework) {
+        const permissions = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
+        if (permissions.granted) {
+          const uri = await FileSystem.StorageAccessFramework.createFileAsync(
+            permissions.directoryUri,
+            filename,
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+          );
+          await FileSystem.writeAsStringAsync(uri, base64, { encoding: FileSystem.EncodingType.Base64 });
+          Alert.alert('Template saved', `Saved as ${filename} in the selected folder.`);
+          return;
+        }
+      }
+
+      const path = `${FileSystem.documentDirectory}${filename}`;
+      await FileSystem.writeAsStringAsync(path, base64, { encoding: FileSystem.EncodingType.Base64 });
+      Alert.alert('Template created', `Template saved inside app documents as ${filename}.`);
+    } catch (error) {
+      console.log('Download employee template error:', error);
+      Alert.alert('Template failed', 'Could not create the employee template.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function importOrUpdateEmployees() {
+    if (!canManage) {
+      Alert.alert('Not allowed', '');
+      return;
+    }
+
+    try {
+      setBusy(true);
+      setSummary(null);
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.ms-excel'],
+        copyToCacheDirectory: true,
+      });
+      if (result.canceled || !result.assets?.[0]) return;
+
+      const base64 = await FileSystem.readAsStringAsync(result.assets[0].uri, { encoding: FileSystem.EncodingType.Base64 });
+      const wb = XLSX.read(base64, { type: 'base64' });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const rawRows: any[] = XLSX.utils.sheet_to_json(ws, { defval: '' });
+      if (!rawRows.length) {
+        Alert.alert('Empty file', 'The selected file has no employee rows.');
+        return;
+      }
+      if (rawRows.length > 250) {
+        Alert.alert('Too many employees', 'Employee import/update is limited to 250 employees per file.');
+        return;
+      }
+
+      const headers = Object.keys(rawRows[0] || {});
+      const missing = REQUIRED_HEADERS.filter((header) => !headers.includes(header));
+      if (missing.length) {
+        Alert.alert('Template error', `Missing columns: ${missing.join(', ')}\n\nPlease use the official DutySync employee template.`);
+        return;
+      }
+
+      const rows = parseRows(rawRows);
+      const errors = rows.filter((row) => row._error);
+      if (errors.length) {
+        Alert.alert('File has errors', `${errors.length} row(s) have invalid data. Fix the file and upload again.\n\nFirst error: ${errors[0]._error}`);
+        return;
+      }
+
+      const employeeIds = rows.map((row) => row.employeeId);
+      const managerIds = rows.map((row) => row.lineManagerEmployeeId).filter(Boolean);
+      const existingByEmployeeId = await loadExistingEmployees([...employeeIds, ...managerIds]);
+      const incomingNameById = new Map(rows.map((row) => [row.employeeId, row.fullName]));
+      const resultSummary: Summary = { total: rows.length, added: 0, updated: 0, skipped: 0, roleIgnored: 0, deleted: 0 };
+      const writes: { ref: any; data: any; merge: boolean }[] = [];
+
+      rows.forEach((row) => {
+        const existing = existingByEmployeeId.get(row.employeeId);
+        const existingRole = normalizeRole(existing?.role || 'employee');
+        let nextRole = normalizeRole(row.role || 'employee');
+
+        if (!isOwner) {
+          if (existing && nextRole !== existingRole) resultSummary.roleIgnored += 1;
+          if (!existing && nextRole !== 'employee') resultSummary.roleIgnored += 1;
+          nextRole = existing ? existingRole : 'employee';
+        }
+
+        const managerName = getManagerName(row.lineManagerEmployeeId, incomingNameById, existingByEmployeeId);
+        const nextData: any = buildEmployeePayload({
+          employeeId: row.employeeId,
+          fullName: row.fullName,
+          email: row.email,
+          lineManagerEmployeeId: row.lineManagerEmployeeId,
+          lineManagerName: managerName,
+          role: nextRole,
+          updatedBy: user?.employeeId || user?.id || 'system',
+        });
+
+        if (!existing) {
+          writes.push({
+            ref: doc(db, 'employees', row.employeeId),
+            data: { ...nextData, accountStatus: 'not_activated', mustChangePassword: false, createdAt: serverTimestamp(), createdBy: user?.employeeId || user?.id || 'system' },
+            merge: true,
+          });
+          resultSummary.added += 1;
+          return;
+        }
+
+        const changed = hasEmployeeChanged(existing, nextData, isOwner);
+        if (!changed) {
+          resultSummary.skipped += 1;
+          return;
+        }
+
+        writes.push({ ref: doc(db, 'employees', existing._docId || row.employeeId), data: nextData, merge: true });
+        resultSummary.updated += 1;
+      });
+
+      for (let i = 0; i < writes.length; i += 450) {
+        const batch = writeBatch(db);
+        writes.slice(i, i + 450).forEach((write) => batch.set(write.ref, write.data, { merge: write.merge }));
+        await batch.commit();
+      }
+
+      setSummary(resultSummary);
+      Alert.alert('Import / Update complete', `Added: ${resultSummary.added}\nUpdated: ${resultSummary.updated}\nSkipped unchanged: ${resultSummary.skipped}\nRole changes ignored: ${resultSummary.roleIgnored}\nDeleted: 0`);
+    } catch (error) {
+      console.log('Import/update employee error:', error);
+      Alert.alert('Import failed', 'Could not import or update employee list.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function searchEmployees() {
+    if (!canManage) return;
+    const term = search.trim();
+    if (term.length < 2) {
+      Alert.alert('Search required', 'Enter at least 2 characters from employee ID, name, or email.');
+      return;
+    }
+
+    try {
+      setSearching(true);
+      setSelected(null);
+      setEdit(null);
+      const found = new Map<string, EmployeeRecord>();
+      const lower = term.toLowerCase();
+      const exactId = term;
+
+      const direct = await getDoc(doc(db, 'employees', exactId));
+      if (direct.exists()) addResult(found, direct.id, direct.data());
+
+      const idSnap = await getDocs(query(collection(db, 'employees'), where('employeeId', '==', exactId), limit(10)));
+      idSnap.docs.forEach((d) => addResult(found, d.id, d.data()));
+
+      const emailSnap = await getDocs(query(collection(db, 'employees'), where('email', '==', lower), limit(10)));
+      emailSnap.docs.forEach((d) => addResult(found, d.id, d.data()));
+
+      const nameSnap = await getDocs(query(collection(db, 'employees'), orderBy('fullNameKey'), startAt(lower), endAt(`${lower}\uf8ff`), limit(20)));
+      nameSnap.docs.forEach((d) => addResult(found, d.id, d.data()));
+
+      const rows = Array.from(found.values()).sort((a, b) => String(a.fullName || '').localeCompare(String(b.fullName || ''), 'en'));
+      setResults(rows);
+      if (!rows.length) Alert.alert('No employee found', 'No employee matched your search.');
+    } catch (error) {
+      console.log('Search employee error:', error);
+      Alert.alert('Search failed', 'Could not search employees.');
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  async function saveEmployeeEdits() {
+    if (!canManage || !selected || !edit) return;
+    const employeeId = edit.employeeId.trim();
+    const fullName = edit.fullName.trim();
+    const email = edit.email.trim().toLowerCase();
+    const lineManagerEmployeeId = edit.lineManagerEmployeeId.trim();
+    const role = isOwner ? normalizeRole(edit.role) : normalizeRole(selected.role || 'employee');
+
+    if (!employeeId || !fullName || !email.includes('@')) {
+      Alert.alert('Missing information', 'Employee name and valid email are required.');
+      return;
+    }
+    if (!VALID_ROLES.includes(role)) {
+      Alert.alert('Invalid role', 'Use employee, operation, line_manager, or owner.');
+      return;
+    }
+
+    try {
+      setSaving(true);
+      const managerName = await resolveManagerName(lineManagerEmployeeId);
+      const payload = buildEmployeePayload({
+        employeeId,
+        fullName,
+        email,
+        lineManagerEmployeeId,
+        lineManagerName: managerName,
+        role,
+        updatedBy: user?.employeeId || user?.id || 'system',
+      });
+      await setDoc(doc(db, 'employees', selected._docId || employeeId), payload, { merge: true });
+      const updated = { ...selected, ...payload, _docId: selected._docId || employeeId } as EmployeeRecord;
+      setSelected(updated);
+      setResults((prev) => prev.map((r) => (r._docId === updated._docId ? updated : r)));
+      Alert.alert('Saved', 'Employee data updated.');
+    } catch (error) {
+      console.log('Save employee error:', error);
+      Alert.alert('Save failed', 'Could not update employee.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function deleteSelectedEmployee() {
+    if (!isOwner || !selected) {
+      Alert.alert('Not allowed', 'Only Owner can delete employees.');
+      return;
+    }
+    const employeeId = selected.employeeId || selected._docId;
+    Alert.alert('Delete Employee', `Delete ${selected.fullName || employeeId}?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            setDeleting(true);
+            const fn = httpsCallable(cloudFunctions, 'deleteEmployeeAccount');
+            await fn({ employeeId });
+            setResults((prev) => prev.filter((r) => r._docId !== selected._docId));
+            setSelected(null);
+            setEdit(null);
+            Alert.alert('Employee deleted', 'Employee was deleted successfully.');
+          } catch (error: any) {
+            console.log('Delete employee error:', error);
+            Alert.alert('Delete failed', error?.message || 'Could not delete employee.');
+          } finally {
+            setDeleting(false);
+          }
+        },
+      },
+    ]);
+  }
+
+  return (
+    <SafeAreaView style={ui.screen} edges={["top"]}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 150 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <View style={s.header}>
+            <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()} activeOpacity={0.85}>
+              <Ionicons name="arrow-back" size={22} color={colors.text} />
+            </TouchableOpacity>
+            <View style={{ flex: 1 }}>
+              <Text style={s.title}>Employee Management</Text>
+              <Text style={s.sub}>Search, edit, import, update, and delete employees.</Text>
+            </View>
+          </View>
+
+          <PremiumCard>
+            <Text style={s.cardTitle}>Search Employee</Text>
+            <Text style={s.helper}>Search by employee ID.</Text>
+            <View style={s.searchRow}>
+              <TextInput value={search} onChangeText={setSearch} placeholder="Employee ID" placeholderTextColor={colors.mutedText} style={s.searchInput} autoCapitalize="none" returnKeyType="search" onSubmitEditing={searchEmployees} />
+              <TouchableOpacity style={s.searchBtn} onPress={searchEmployees} disabled={searching}>
+                {searching ? <ActivityIndicator color="#fff" /> : <Ionicons name="search" size={20} color="#fff" />}
+              </TouchableOpacity>
+            </View>
+            {results.map((item) => (
+              <TouchableOpacity key={item._docId} style={s.resultCard} onPress={() => openEmployee(item)} activeOpacity={0.86}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.resultName}>{item.fullName || item.employeeName || 'Employee'}</Text>
+                  <Text style={s.resultSub}>{item.employeeId} | {item.email || 'No email'}</Text>
+                  <Text style={s.resultSub}>Manager: {item.lineManagerName || item.lineManagerEmployeeId || item.lineManagerId || 'Not assigned'}</Text>
+                </View>
+                <Text style={s.roleBadge}>{ROLE_LABELS[normalizeRole(item.role)] || 'Employee'}</Text>
+              </TouchableOpacity>
+            ))}
+          </PremiumCard>
+
+          {edit && selected && (
+            <PremiumCard>
+              <Text style={s.cardTitle}>Edit Employee</Text>
+              <Text style={s.helper}>Employee ID is the primary key and cannot be changed.</Text>
+              <LabelInput label="Employee ID" value={edit.employeeId} onChangeText={() => {}} editable={false} />
+              <LabelInput label="Employee Name" value={edit.fullName} onChangeText={(v: string) => setEdit((p) => p ? { ...p, fullName: v } : p)} />
+              <LabelInput label="Email" value={edit.email} onChangeText={(v: string) => setEdit((p) => p ? { ...p, email: v } : p)} keyboardType="email-address" autoCapitalize="none" />
+              <LabelInput label="Line Manager Employee ID" value={edit.lineManagerEmployeeId} onChangeText={(v: string) => setEdit((p) => p ? { ...p, lineManagerEmployeeId: v } : p)} autoCapitalize="none" />
+
+              <Text style={s.fieldLabel}>Role</Text>
+              <View style={s.roleGrid}>
+                {VALID_ROLES.map((role) => {
+                  const disabled = !isOwner;
+                  const active = edit.role === role;
+                  return (
+                    <TouchableOpacity key={role} style={[s.roleChip, active && s.roleChipOn, disabled && { opacity: 0.55 }]} disabled={disabled} onPress={() => setEdit((p) => p ? { ...p, role } : p)}>
+                      <Text style={[s.roleChipText, active && s.roleChipTextOn]}>{ROLE_LABELS[role]}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              {!isOwner && <Text style={s.helper}></Text>}
+
+              <TouchableOpacity style={[s.button, saving && { opacity: 0.6 }]} onPress={saveEmployeeEdits} disabled={saving} activeOpacity={0.88}>
+                {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>Save Employee Changes</Text>}
+              </TouchableOpacity>
+
+              {isOwner && (
+                <TouchableOpacity style={[s.deleteButton, deleting && { opacity: 0.6 }]} onPress={deleteSelectedEmployee} disabled={deleting} activeOpacity={0.88}>
+                  {deleting ? <ActivityIndicator color="#fff" /> : <Text style={s.deleteText}>Delete This Employee</Text>}
+                </TouchableOpacity>
+              )}
+            </PremiumCard>
+          )}
+
+          <PremiumCard>
+            <Text style={s.cardTitle}>Official Excel Template</Text>
+            <Text style={s.helper}>Columns: Employee ID, Employee Name, Line Manager Employee ID, Role, Email.</Text>
+            <TouchableOpacity style={s.secondaryButton} onPress={downloadTemplate} disabled={busy}>
+              <Ionicons name="download-outline" size={18} color={colors.coral} />
+              <Text style={s.secondaryText}>Download Employee Template</Text>
+            </TouchableOpacity>
+          </PremiumCard>
+
+          <PremiumCard>
+            <Text style={s.cardTitle}>Import / Update Employee List</Text>
+            <Text style={s.helper}>Role text accepts close formats like Employee, employee, Line Manager, line_manager, Operation, operations.</Text>
+            <Text style={s.helper}>The app compares by Employee ID, updates only changed records, skips unchanged records, and never deletes employees from file upload.</Text>
+            <TouchableOpacity style={s.button} onPress={importOrUpdateEmployees} disabled={busy || !canManage} activeOpacity={0.88}>
+              {busy ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>Import / Update Employee List</Text>}
+            </TouchableOpacity>
+          </PremiumCard>
+
+          {summary && (
+            <PremiumCard>
+              <Text style={s.cardTitle}>Import / Update Summary</Text>
+              <FieldRow label="Total rows checked" value={summary.total} />
+              <FieldRow label="Added" value={summary.added} />
+              <FieldRow label="Updated" value={summary.updated} />
+              <FieldRow label="Skipped unchanged" value={summary.skipped} />
+              <FieldRow label="Role changes ignored" value={summary.roleIgnored} />
+              <FieldRow label="Deleted" value={summary.deleted} />
+            </PremiumCard>
+          )}
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+function LabelInput({ label, value, onChangeText, editable = true, keyboardType, autoCapitalize }: any) {
+  return (
+    <View style={{ marginBottom: 12 }}>
+      <Text style={s.fieldLabel}>{label}</Text>
+      <TextInput value={value} onChangeText={onChangeText} editable={editable} placeholder={label} placeholderTextColor={colors.mutedText} style={[s.input, !editable && s.inputDisabled]} keyboardType={keyboardType} autoCapitalize={autoCapitalize || 'words'} />
+    </View>
+  );
+}
+
+function parseRows(rawRows: any[]): ParsedEmployee[] {
+  const seen = new Set<string>();
+  return rawRows.map((raw, index) => {
+    const employeeId = String(raw['Employee ID'] || '').trim();
+    const fullName = String(raw['Employee Name'] || '').trim();
+    const lineManagerEmployeeId = String(raw['Line Manager Employee ID'] || '').trim();
+    const role = normalizeRole(raw.Role || 'employee');
+    const email = String(raw.Email || '').trim().toLowerCase();
+    let _error = '';
+    if (!employeeId) _error = `Row ${index + 2}: Employee ID is required`;
+    else if (!fullName) _error = `Row ${index + 2}: Employee Name is required`;
+    else if (!role || !VALID_ROLES.includes(role)) _error = `Row ${index + 2}: Invalid Role`;
+    else if (!email || !email.includes('@')) _error = `Row ${index + 2}: Valid Email is required`;
+    else if (seen.has(employeeId)) _error = `Row ${index + 2}: Duplicate Employee ID in file`;
+    seen.add(employeeId);
+    return { employeeId, fullName, lineManagerEmployeeId, role, email, _error: _error || undefined };
+  }).filter((row) => row.employeeId || row.fullName || row.email);
+}
+
+async function loadExistingEmployees(employeeIds: string[]) {
+  const map = new Map<string, any>();
+  const clean = Array.from(new Set(employeeIds.filter(Boolean)));
+  for (let i = 0; i < clean.length; i += 30) {
+    const chunk = clean.slice(i, i + 30);
+    if (!chunk.length) continue;
+    const snap = await getDocs(query(collection(db, 'employees'), where('employeeId', 'in', chunk), limit(30)));
+    snap.docs.forEach((d) => {
+      const data = d.data();
+      map.set(String(data.employeeId || d.id), { ...data, _docId: d.id });
+    });
+  }
+  return map;
+}
+
+function normalizeRole(value: any) {
+  const raw = String(value || 'employee').trim().toLowerCase().replace(/[^a-z]+/g, '_').replace(/^_+|_+$/g, '');
+  if (['line_manager', 'linemanager', 'line_manger', 'lm', 'manager'].includes(raw)) return 'line_manager';
+  if (['operation', 'operations', 'ops', 'operator'].includes(raw)) return 'operation';
+  if (['owner', 'own'].includes(raw)) return 'owner';
+  if (['employee', 'emp', 'staff', 'user'].includes(raw)) return 'employee';
+  return raw || 'employee';
+}
+
+function nameKey(value: any) {
+  return String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function getManagerName(managerId: string, incomingNameById: Map<string, string>, existingByEmployeeId: Map<string, any>) {
+  if (!managerId) return '';
+  return incomingNameById.get(managerId) || existingByEmployeeId.get(managerId)?.fullName || existingByEmployeeId.get(managerId)?.employeeName || '';
+}
+
+function buildEmployeePayload(input: { employeeId: string; fullName: string; email: string; lineManagerEmployeeId: string; lineManagerName: string; role: string; updatedBy: string }) {
+  const fullNameKey = nameKey(input.fullName);
+  return {
+    employeeId: input.employeeId,
+    fullName: input.fullName,
+    employeeName: input.fullName,
+    fullNameKey,
+    employeeNameKey: fullNameKey,
+    lineManagerEmployeeId: input.lineManagerEmployeeId || '',
+    lineManagerId: input.lineManagerEmployeeId || '',
+    lineManagerName: input.lineManagerName || '',
+    role: input.role,
+    email: input.email.toLowerCase(),
+    isActive: true,
+    updatedAt: serverTimestamp(),
+    updatedBy: input.updatedBy,
+  };
+}
+
+async function resolveManagerName(managerId: string) {
+  const id = managerId.trim();
+  if (!id) return '';
+  const direct = await getDoc(doc(db, 'employees', id));
+  if (direct.exists()) {
+    const d = direct.data();
+    return String(d.fullName || d.employeeName || '');
+  }
+  const q = await getDocs(query(collection(db, 'employees'), where('employeeId', '==', id), limit(1)));
+  if (q.empty) return '';
+  const d = q.docs[0].data();
+  return String(d.fullName || d.employeeName || '');
+}
+
+function addResult(map: Map<string, EmployeeRecord>, docId: string, data: any) {
+  const employeeId = String(data.employeeId || docId || '').trim();
+  if (!employeeId) return;
+  map.set(docId, {
+    _docId: docId,
+    employeeId,
+    fullName: String(data.fullName || data.employeeName || ''),
+    employeeName: String(data.employeeName || data.fullName || ''),
+    email: String(data.email || ''),
+    role: normalizeRole(data.role || 'employee'),
+    lineManagerEmployeeId: String(data.lineManagerEmployeeId || data.lineManagerId || ''),
+    lineManagerId: String(data.lineManagerId || data.lineManagerEmployeeId || ''),
+    lineManagerName: String(data.lineManagerName || ''),
+    isActive: data.isActive !== false,
+  });
+}
+
+function hasEmployeeChanged(existing: any, next: any, includeRole: boolean) {
+  const checks = [
+    ['fullName', next.fullName],
+    ['employeeName', next.employeeName],
+    ['fullNameKey', next.fullNameKey],
+    ['employeeNameKey', next.employeeNameKey],
+    ['email', next.email],
+    ['lineManagerEmployeeId', next.lineManagerEmployeeId],
+    ['lineManagerId', next.lineManagerId],
+    ['lineManagerName', next.lineManagerName],
+  ];
+  if (includeRole) checks.push(['role', next.role]);
+  return checks.some(([key, value]) => String(existing?.[key] || '') !== String(value || ''));
+}
+
+const s = StyleSheet.create({
+  header: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 18 },
+  backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
+  title: { color: colors.text, fontSize: 26, fontWeight: '900' },
+  sub: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 2, lineHeight: 18 },
+  cardTitle: { color: colors.text, fontSize: 20, fontWeight: '900' },
+  helper: { color: colors.mutedText, fontSize: 13, fontWeight: '700', lineHeight: 19, marginTop: 6, marginBottom: 14 },
+  searchRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  searchInput: { flex: 1, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, paddingHorizontal: 15, height: 54, color: colors.text, fontWeight: '800', fontSize: 15 },
+  searchBtn: { width: 54, height: 54, borderRadius: 18, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center', ...shadow.soft },
+  resultCard: { backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 },
+  resultName: { color: colors.text, fontSize: 15, fontWeight: '900' },
+  resultSub: { color: colors.mutedText, fontSize: 12, fontWeight: '700', marginTop: 3 },
+  roleBadge: { backgroundColor: colors.sageSoft, color: colors.sage, overflow: 'hidden', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, fontSize: 11, fontWeight: '900' },
+  fieldLabel: { color: colors.text, fontSize: 13, fontWeight: '900', marginBottom: 7 },
+  input: { backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, paddingHorizontal: 15, height: 54, color: colors.text, fontWeight: '800', fontSize: 15 },
+  inputDisabled: { opacity: 0.65 },
+  roleGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 },
+  roleChip: { paddingHorizontal: 13, paddingVertical: 10, borderRadius: 999, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder },
+  roleChipOn: { backgroundColor: colors.navy, borderColor: colors.navy },
+  roleChipText: { color: colors.text, fontSize: 12, fontWeight: '900' },
+  roleChipTextOn: { color: '#fff' },
+  button: { backgroundColor: colors.coral, borderRadius: 18, minHeight: 54, alignItems: 'center', justifyContent: 'center', marginTop: 4, ...shadow.soft },
+  buttonText: { color: '#FFFFFF', fontWeight: '900', fontSize: 15 },
+  secondaryButton: { minHeight: 52, borderRadius: 18, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, marginTop: 4 },
+  secondaryText: { color: colors.coral, fontWeight: '900', fontSize: 14 },
+  deleteButton: { backgroundColor: colors.red, borderRadius: 18, minHeight: 54, alignItems: 'center', justifyContent: 'center', marginTop: 12, ...shadow.soft },
+  deleteText: { color: '#FFFFFF', fontWeight: '900', fontSize: 15 },
+});

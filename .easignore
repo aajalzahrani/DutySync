@@ -1,0 +1,15 @@
+﻿node_modules/
+.git/
+.idea/
+.vscode/
+android/
+ios/
+.expo/
+eas-build-log.json
+serviceAccountKey.json
+release.keystore.jks
+*.jks
+*.keystore
+local.properties
+.env
+.env.*

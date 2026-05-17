@@ -1,0 +1,126 @@
+import React, { useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Ionicons } from '@expo/vector-icons';
+import { httpsCallable } from 'firebase/functions';
+import { collection, getDocs, limit, query, where } from 'firebase/firestore';
+import { signInWithEmailAndPassword } from 'firebase/auth';
+
+import { auth, cloudFunctions, db } from './firebaseConfig';
+import { colors, shadow } from './theme';
+import { PremiumCard, ui } from './DutySyncUI';
+import { registerForPushNotifications } from './usePushNotifications';
+
+export default function ActivateAccountScreen({ navigation }: any) {
+  const [employeeId, setEmployeeId] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  async function loadEmployeeByEmail(workEmail: string) {
+    const snap = await getDocs(query(collection(db, 'employees'), where('email', '==', workEmail.trim().toLowerCase()), limit(1)));
+    if (snap.empty) return null;
+    const d = snap.docs[0];
+    return { id: d.id, ...d.data() } as any;
+  }
+
+  async function activateAccount() {
+    const id = employeeId.trim();
+    const workEmail = email.trim().toLowerCase();
+    const newPassword = password.trim();
+
+    if (!id || !workEmail || !newPassword || !confirm.trim()) {
+      Alert.alert('Missing information', 'Please enter employee ID, email, and password.');
+      return;
+    }
+    if (newPassword.length < 6) {
+      Alert.alert('Weak password', 'Password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirm.trim()) {
+      Alert.alert('Password mismatch', 'Please confirm the same password.');
+      return;
+    }
+
+    try {
+      setLoading(true);
+      const activate = httpsCallable(cloudFunctions, 'activateEmployeeAccount');
+      await activate({ employeeId: id, email: workEmail, password: newPassword });
+
+      await signInWithEmailAndPassword(auth, workEmail, newPassword);
+      const employee = await loadEmployeeByEmail(workEmail);
+      if (!employee) throw new Error('Employee profile was not found after activation.');
+
+      await registerForPushNotifications(employee.employeeId || employee.id);
+      await AsyncStorage.setItem('currentUser', JSON.stringify(employee));
+      navigation.reset({ index: 0, routes: [{ name: 'MainTabs', params: { user: employee } }] });
+    } catch (error: any) {
+      console.log('Activate account error:', error);
+      const message = error?.message || 'Could not activate the account.';
+      Alert.alert('Activation failed', friendlyError(message));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <SafeAreaView style={ui.screen} edges={["top"]}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 80 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <View style={s.header}>
+            <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()} activeOpacity={0.85}>
+              <Ionicons name="arrow-back" size={22} color={colors.text} />
+            </TouchableOpacity>
+            <View style={{ flex: 1 }}>
+              <Text style={s.title}>Activate Account</Text>
+            </View>
+          </View>
+
+          <PremiumCard>
+            <Text style={s.cardTitle}>First Time Login</Text>
+            <Text style={s.helper}>If your employee ID and email match the imported list, you can create your own password here.</Text>
+            <TextInput value={employeeId} onChangeText={setEmployeeId} placeholder="Employee ID" placeholderTextColor={colors.mutedText} style={s.input} autoCapitalize="none" keyboardType="number-pad" />
+            <TextInput value={email} onChangeText={setEmail} placeholder="Work Email" placeholderTextColor={colors.mutedText} style={s.input} autoCapitalize="none" keyboardType="email-address" />
+            <TextInput value={password} onChangeText={setPassword} placeholder="New Password" placeholderTextColor={colors.mutedText} style={s.input} secureTextEntry />
+            <TextInput value={confirm} onChangeText={setConfirm} placeholder="Confirm New Password" placeholderTextColor={colors.mutedText} style={s.input} secureTextEntry />
+            <TouchableOpacity style={s.button} onPress={activateAccount} disabled={loading} activeOpacity={0.88}>
+              {loading ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>Activate Account</Text>}
+            </TouchableOpacity>
+          </PremiumCard>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+function friendlyError(message: string) {
+  if (message.includes('already')) return 'This account is already activated. Please sign in or contact RCA Operation.';
+  if (message.includes('not-found')) return 'Employee ID and email do not match our records. Please contact RCA Operation.';
+  if (message.includes('match')) return 'Employee ID and email do not match our records. Please contact RCA Operation.';
+  return message.replace('Firebase Functions: ', '');
+}
+
+const s = StyleSheet.create({
+  header: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 18 },
+  backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
+  title: { color: colors.text, fontSize: 26, fontWeight: '900' },
+  sub: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 2 },
+  cardTitle: { color: colors.text, fontSize: 20, fontWeight: '900' },
+  helper: { color: colors.mutedText, fontSize: 13, fontWeight: '700', lineHeight: 19, marginTop: 6, marginBottom: 14 },
+  input: { backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, paddingHorizontal: 15, height: 54, color: colors.text, fontWeight: '800', fontSize: 15, marginBottom: 12 },
+  button: { backgroundColor: colors.coral, borderRadius: 18, minHeight: 54, alignItems: 'center', justifyContent: 'center', marginTop: 4, ...shadow.soft },
+  buttonText: { color: '#FFFFFF', fontWeight: '900', fontSize: 15 },
+});
