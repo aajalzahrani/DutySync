@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@expo/vector-icons": "14.1.0",
-    "@react-native-async-storage/async-storage": "1.24.0",
+    "@react-native-async-storage/async-storage": "^3.0.2",
     "@react-native-community/datetimepicker": "8.4.1",
     "@react-navigation/bottom-tabs": "^6.6.1",
     "@react-navigation/native": "^6.1.18",
@@ -33,6 +33,7 @@
     "expo-notifications": "~0.31.5",
     "expo-status-bar": "~2.2.3",
     "firebase": "^12.13.0",
+    "idb": "^8.0.3",
     "react": "19.0.0",
     "react-native": "0.79.6",
     "react-native-gesture-handler": "~2.24.0",

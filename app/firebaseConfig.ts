@@ -2,7 +2,7 @@
 import { initializeApp } from 'firebase/app';
 import { initializeAuth, getAuth } from 'firebase/auth';
 import * as FirebaseAuth from 'firebase/auth';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { createAsyncStorage } from '@react-native-async-storage/async-storage';
 import { getFunctions } from 'firebase/functions';
 import { getFirestore } from 'firebase/firestore';
 
@@ -23,7 +23,7 @@ try {
   const getReactNativePersistence = (FirebaseAuth as any).getReactNativePersistence;
   if (typeof getReactNativePersistence === 'function') {
     authInstance = initializeAuth(app, {
-      persistence: getReactNativePersistence(AsyncStorage),
+      persistence: getReactNativePersistence(createAsyncStorage('dutysync')), 
     });
   } else {
     authInstance = initializeAuth(app);
