@@ -7,6 +7,7 @@
     "start": "expo start",
     "android": "expo run:android",
     "prebuild": "expo prebuild",
+    "postinstall": "node scripts/fix-rn-fmt.js",
     "typecheck": "tsc --noEmit",
     "build:android": "cd android && gradlew bundleRelease",
     "ios": "expo run:ios",
