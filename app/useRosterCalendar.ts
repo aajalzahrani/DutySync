@@ -1,0 +1,402 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { collection, doc, getDoc, getDocs, limit, onSnapshot, query, where } from 'firebase/firestore';
+
+import { db } from './firebaseConfig';
+import { getDemoRosterItems, isDemoUser } from './demoData';
+import {
+  EmployeeRosterDoc,
+  RosterItem,
+  RosterType,
+  getPeriodForDate,
+  getRosterSourceLabel,
+  normalizeEmployeeId,
+  toIsoDate,
+} from './useRoster';
+
+const ROSTER_TYPES: RosterType[] = ['admin', 'cc', 'gc', 'ambulatory'];
+const CACHE_PREFIX = 'dutysync:roster-calendar:v1';
+const ACTIVE_EVENT_IMPACT_STATUSES = [
+  'pending_operation_review',
+  'approved_schedule_pending_update',
+  'schedule_updated_pending_line_manager_followup',
+  'schedule_updated_pending_operation_closure',
+  'schedule_updated_pending_line_manager_closure',
+  'line_manager_followup_completed',
+  'operation_closed',
+  'line_manager_closed',
+];
+const UNAVAILABLE_EVENT_TYPES = new Set(['sick_leave', 'emergency_leave', 'annual_leave', 'death_leave', 'accompany_leave', 'absence']);
+const SUPPORT_EVENT_TYPES = new Set(['overtime', 'time_owing']);
+
+function addDays(date: Date, days: number) {
+  const next = new Date(date);
+  next.setHours(12, 0, 0, 0);
+  next.setDate(next.getDate() + days);
+  return next;
+}
+
+function monthStart(date: Date) {
+  return new Date(date.getFullYear(), date.getMonth(), 1, 12, 0, 0, 0);
+}
+
+function monthEnd(date: Date) {
+  return new Date(date.getFullYear(), date.getMonth() + 1, 0, 12, 0, 0, 0);
+}
+
+function calendarStart(date: Date) {
+  const first = monthStart(date);
+  return addDays(first, -first.getDay());
+}
+
+function calendarEnd(date: Date) {
+  const last = monthEnd(date);
+  return addDays(last, 6 - last.getDay());
+}
+
+function cacheKey(employeeId: string, visibleMonth: Date) {
+  return `${CACHE_PREFIX}:${employeeId}:${visibleMonth.getFullYear()}-${String(visibleMonth.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function periodsForRange(start: Date, end: Date) {
+  const map = new Map<string, { period: number; year: number }>();
+  let cursor = new Date(start);
+  cursor.setHours(12, 0, 0, 0);
+
+  while (cursor <= end) {
+    const info = getPeriodForDate(cursor);
+    map.set(`${info.year}_p${info.period}`, { period: info.period, year: info.year });
+    cursor = addDays(cursor, 7);
+  }
+
+  [start, end].forEach((date) => {
+    const info = getPeriodForDate(date);
+    map.set(`${info.year}_p${info.period}`, { period: info.period, year: info.year });
+  });
+
+  return Array.from(map.values());
+}
+
+function isRealWorkShift(item: RosterItem) {
+  return ['DAY_SHIFT', 'NIGHT_SHIFT', 'SHORT_DAY', 'ADMIN_DAY', 'SUPERVISOR_DAY', 'SUPERVISOR_NIGHT'].includes(item.shiftType);
+}
+
+function rosterPriority(type?: RosterType) {
+  if (type === 'admin') return 1;
+  if (type === 'cc') return 2;
+  if (type === 'gc') return 3;
+  if (type === 'ambulatory') return 4;
+  return 9;
+}
+
+function chooseDailyRow(rows: RosterItem[]): RosterItem | null {
+  if (!rows.length) return null;
+  const sorted = [...rows].sort((a, b) => rosterPriority(a.rosterType) - rosterPriority(b.rosterType));
+  const work = sorted.find(isRealWorkShift);
+  if (work) return work;
+  const leave = sorted.find((r) => r.shiftType === 'VACATION');
+  if (leave) return leave;
+  const off = sorted.find((r) => r.shiftType === 'OFF' || !r.shiftCode);
+  if (off) return off;
+  return sorted[0];
+}
+
+function flattenRosterDoc(docData: EmployeeRosterDoc): RosterItem[] {
+  return Object.entries(docData.shifts || {}).map(([date, shift]: any) => {
+    const rosterType = shift.rosterType || docData.rosterType;
+    const code = shift.code || '';
+    return {
+      id: `${docData.rosterType}_${docData.employeeIdNormalized}_${date}`,
+      rosterType,
+      rosterSource: getRosterSourceLabel(rosterType, code),
+      employeeId: docData.employeeId,
+      employeeIdNormalized: docData.employeeIdNormalized,
+      employeeName: docData.employeeName,
+      date,
+      shiftCode: code,
+      shiftType: shift.type,
+      shiftLabel: shift.label || code || 'Off Duty',
+      startTime: shift.startTime ?? null,
+      endTime: shift.endTime ?? null,
+      period: shift.period || docData.period,
+      year: shift.year || docData.year,
+      sourceFile: docData.sourceFile || '',
+      isSwapped: Boolean(shift.swapId || shift.originalShift || shift.scheduleUpdatedAt),
+    };
+  });
+}
+
+export function getMonthGridDays(visibleMonth: Date) {
+  const start = calendarStart(visibleMonth);
+  return Array.from({ length: 42 }, (_, index) => {
+    const date = addDays(start, index);
+    return {
+      date,
+      iso: toIsoDate(date),
+      inMonth: date.getMonth() === visibleMonth.getMonth(),
+    };
+  });
+}
+
+type CalendarEventImpact = {
+  id: string;
+  eventType: string;
+  eventTypeLabel: string;
+  startDate: string;
+  endDate: string;
+  affectedDates: string[];
+  shift: string;
+  area: string;
+  originalShiftCode?: string;
+  newShiftCode?: string;
+  code?: string;
+  hours?: number;
+};
+
+async function loadCalendarEventImpacts(employeeId: string, startIso: string, endIso: string) {
+  if (!employeeId) return [];
+  try {
+    const snap = await getDocs(query(
+      collection(db, 'shiftEvents'),
+      where('employeeIdNormalized', '==', employeeId),
+      where('status', 'in', ACTIVE_EVENT_IMPACT_STATUSES),
+      limit(80),
+    ));
+    return snap.docs
+      .map((docSnap) => normalizeCalendarEventImpact(docSnap.id, docSnap.data()))
+      .filter((event) => eventDateKeys(event).some((date) => date >= startIso && date <= endIso));
+  } catch (error) {
+    console.log('Calendar event impact load error:', error);
+    return [];
+  }
+}
+
+function normalizeCalendarEventImpact(id: string, raw: any): CalendarEventImpact {
+  const startDate = String(raw?.startDate || '').trim();
+  const endDate = String(raw?.endDate || startDate).trim();
+  return {
+    id,
+    eventType: String(raw?.eventType || '').trim(),
+    eventTypeLabel: String(raw?.eventTypeLabel || raw?.eventType || 'Event').trim(),
+    startDate,
+    endDate,
+    affectedDates: Array.isArray(raw?.affectedDates) ? raw.affectedDates.map((item: any) => String(item || '').trim()).filter(Boolean) : [],
+    shift: String(raw?.shift || '').trim().toLowerCase(),
+    area: String(raw?.area || '').trim().toLowerCase(),
+    originalShiftCode: String(raw?.originalShiftCode || '').trim(),
+    newShiftCode: String(raw?.newShiftCode || '').trim(),
+    code: String(raw?.code || '').trim(),
+    hours: Number(raw?.hours) || 0,
+  };
+}
+
+function eventDateKeys(event: CalendarEventImpact) {
+  if (event.affectedDates.length) return event.affectedDates;
+  if (!event.startDate) return [];
+  const dates: string[] = [];
+  const start = parseIsoDate(event.startDate);
+  const end = parseIsoDate(event.endDate || event.startDate);
+  for (let cursor = start; cursor <= end; cursor = addDays(cursor, 1)) dates.push(toIsoDate(cursor));
+  return dates;
+}
+
+function parseIsoDate(value: string) {
+  const [year, month, day] = String(value || '').split('-').map(Number);
+  return new Date(year || 1970, (month || 1) - 1, day || 1, 12, 0, 0, 0);
+}
+
+function applyCalendarEventImpacts(rows: RosterItem[], events: CalendarEventImpact[], employeeId: string) {
+  if (!events.length) return rows;
+  let nextRows = [...rows];
+  events.forEach((event) => {
+    const dates = eventDateKeys(event);
+    dates.forEach((date) => {
+      const eventShift = normalizeEventShift(event.shift);
+      if (UNAVAILABLE_EVENT_TYPES.has(event.eventType)) {
+        nextRows = nextRows.filter((row) => row.date !== date || !rowMatchesShift(row, eventShift));
+        nextRows.push(makeEventCalendarRow(event, date, employeeId, 'VACATION'));
+        return;
+      }
+      if (event.eventType === 'code_change') {
+        let changed = false;
+        nextRows = nextRows.map((row) => {
+          if (row.date !== date || !rowMatchesShift(row, eventShift)) return row;
+          changed = true;
+          const code = event.newShiftCode || event.code || row.shiftCode;
+          return {
+            ...row,
+            shiftCode: code,
+            shiftLabel: `${code} ${event.eventTypeLabel}`.trim(),
+            rosterSource: 'Event',
+          };
+        });
+        if (!changed) nextRows.push(makeEventCalendarRow(event, date, employeeId, 'DAY_SHIFT'));
+        return;
+      }
+      if (SUPPORT_EVENT_TYPES.has(event.eventType)) {
+        nextRows.push(makeEventCalendarRow(event, date, employeeId, eventShift === 'night' ? 'NIGHT_SHIFT' : 'DAY_SHIFT'));
+      }
+    });
+  });
+  return nextRows.sort((a, b) => a.date.localeCompare(b.date) || rosterPriority(a.rosterType) - rosterPriority(b.rosterType));
+}
+
+function makeEventCalendarRow(event: CalendarEventImpact, date: string, employeeId: string, shiftType: RosterItem['shiftType']): RosterItem {
+  const code = event.newShiftCode || event.code || event.eventTypeLabel;
+  return {
+    id: `event_${event.id}_${date}`,
+    employeeId,
+    employeeIdNormalized: employeeId,
+    employeeName: '',
+    date,
+    shiftCode: code,
+    shiftLabel: event.eventTypeLabel,
+    shiftType,
+    startTime: event.shift === 'night' ? '19:00' : '07:00',
+    endTime: event.shift === 'night' ? '07:00' : '19:00',
+    rosterType: event.area === 'gc' ? 'gc' : event.area === 'ambulatory' ? 'ambulatory' : event.area === 'cc' || event.area === 'er' ? 'cc' : 'admin',
+    rosterSource: 'Event',
+  };
+}
+
+function normalizeEventShift(value: string) {
+  const shift = String(value || '').trim().toLowerCase();
+  if (shift === 'night' || shift === 'n') return 'night';
+  if (shift === 'day' || shift === 'd') return 'day';
+  return '';
+}
+
+function rowMatchesShift(row: RosterItem, shift: string) {
+  if (!shift) return true;
+  const type = String(row.shiftType || '').toUpperCase();
+  if (shift === 'night') return type.includes('NIGHT') || String(row.shiftCode || '').toUpperCase().startsWith('N');
+  return type.includes('DAY') || String(row.shiftCode || '').toUpperCase().startsWith('D') || String(row.shiftCode || '').startsWith('9');
+}
+
+export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
+  const normalizedId = useMemo(() => normalizeEmployeeId(employeeId), [employeeId]);
+  const [items, setItems] = useState<RosterItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [fromCache, setFromCache] = useState(false);
+  const unsubscribersRef = useRef<Array<() => void>>([]);
+
+  const range = useMemo(() => {
+    const start = calendarStart(visibleMonth);
+    const end = calendarEnd(visibleMonth);
+    return { start, end, startIso: toIsoDate(start), endIso: toIsoDate(end) };
+  }, [visibleMonth]);
+
+  const loadCalendar = useCallback(async () => {
+    unsubscribersRef.current.forEach((unsub) => unsub?.());
+    unsubscribersRef.current = [];
+
+    if (!normalizedId) {
+      setItems([]);
+      setLoading(false);
+      return;
+    }
+
+    if (isDemoUser(normalizedId)) {
+      setItems(getDemoRosterItems().filter((item) => item.date >= range.startIso && item.date <= range.endIso));
+      setFromCache(false);
+      setLoading(false);
+      return;
+    }
+
+    const key = cacheKey(normalizedId, visibleMonth);
+    let mountedItems: RosterItem[] = [];
+    let unsubscribers: Array<() => void> = [];
+
+    try {
+      setLoading(true);
+      const cached = await AsyncStorage.getItem(key);
+      if (cached) {
+        mountedItems = JSON.parse(cached);
+        setItems(mountedItems);
+        setFromCache(true);
+        setLoading(false);
+      }
+
+      const periods = periodsForRange(range.start, range.end);
+      const ids = periods.flatMap((period) =>
+        ROSTER_TYPES.map((type) => `${type}_${normalizedId}_${period.year}_p${period.period}`),
+      );
+
+      const refs = ids.map((id) => doc(db, 'employeeRosters', id));
+      const latestDocs = new Map<string, EmployeeRosterDoc>();
+
+      const recompute = async () => {
+        const fresh: Array<EmployeeRosterDoc & { id: string }> = [];
+        latestDocs.forEach((data, id) => {
+          if (data) fresh.push({ id, ...data });
+        });
+
+        const rows = fresh
+          .flatMap((snap) => flattenRosterDoc(snap))
+          .filter((item) => item.date >= range.startIso && item.date <= range.endIso)
+          .sort((a, b) => {
+            const dateCompare = a.date.localeCompare(b.date);
+            if (dateCompare !== 0) return dateCompare;
+            return rosterPriority(a.rosterType) - rosterPriority(b.rosterType);
+          });
+
+        const eventImpacts = await loadCalendarEventImpacts(normalizedId, range.startIso, range.endIso);
+        const effectiveRows = applyCalendarEventImpacts(rows, eventImpacts, normalizedId);
+        await AsyncStorage.setItem(key, JSON.stringify(effectiveRows));
+        setItems(effectiveRows);
+        setFromCache(false);
+        setLoading(false);
+      };
+
+      const initialSnaps = await Promise.all(refs.map((ref) => getDoc(ref)));
+      initialSnaps.forEach((snap, index) => {
+        if (snap.exists()) latestDocs.set(refs[index].id, snap.data() as EmployeeRosterDoc);
+      });
+      await recompute();
+
+      unsubscribersRef.current = refs.map((ref) =>
+        onSnapshot(ref, (snap) => {
+          if (snap.exists()) latestDocs.set(ref.id, snap.data() as EmployeeRosterDoc);
+          else latestDocs.delete(ref.id);
+          recompute().catch((error) => console.log('useRosterCalendar recompute error:', error));
+        }),
+      );
+    } catch (error) {
+      console.log('useRosterCalendar error:', error);
+      if (!mountedItems.length) setItems([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [normalizedId, range.end, range.endIso, range.start, range.startIso, visibleMonth]);
+
+  useEffect(() => {
+    let active = true;
+    loadCalendar().catch((error) => {
+      if (active) console.log('Calendar load error:', error);
+    });
+    return () => {
+      active = false;
+      unsubscribersRef.current.forEach((unsub) => unsub?.());
+      unsubscribersRef.current = [];
+    };
+  }, [loadCalendar]);
+
+  const byDate = useMemo(() => {
+    const grouped: Record<string, RosterItem[]> = {};
+    items.forEach((item) => {
+      if (!grouped[item.date]) grouped[item.date] = [];
+      grouped[item.date].push(item);
+    });
+    return grouped;
+  }, [items]);
+
+  const daily = useMemo(() => {
+    const result: Record<string, RosterItem | null> = {};
+    Object.keys(byDate).forEach((date) => {
+      result[date] = chooseDailyRow(byDate[date]);
+    });
+    return result;
+  }, [byDate]);
+
+  return { items, byDate, daily, loading, fromCache, refresh: loadCalendar };
+}

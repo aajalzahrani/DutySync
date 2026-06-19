@@ -1,68 +1,120 @@
 // App.tsx
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Platform, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Linking, Platform, Text, TouchableOpacity, View } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { httpsCallable } from 'firebase/functions';
+import { doc, getDoc } from 'firebase/firestore';
+import * as Application from 'expo-application';
 
 import { useNotifications } from './app/useNotifications';
 import { colors, getRoleConfig } from './app/theme';
-import { isManagementRole } from './app/DutySyncUI';
+import { canUseDashboard, isManagementRole, roleKey } from './app/DutySyncUI';
 import { useNotificationListener } from './app/usePushNotifications';
+import { AppAlertProvider } from './app/AppAlert';
+import { hasAcceptedCurrentPolicy } from './app/policy';
+import { ONBOARDING_KEY, hasCompletedOnboarding, markOnboardingComplete } from './app/onboarding';
+import { DEMO_USER, isDemoUser } from './app/demoData';
+import { cloudFunctions, db } from './app/firebaseConfig';
+import { preparePlatformAds } from './app/prepareAds';
 
 import LoginScreen              from './app/LoginScreen';
 import ActivateAccountScreen    from './app/ActivateAccountScreen';
 import PrivacyPolicyScreen      from './app/PrivacyPolicyScreen';
 import ResetPasswordScreen      from './app/ResetPasswordScreen';
 import ForceChangePasswordScreen from './app/ForceChangePasswordScreen';
+import RequestAccessScreen      from './app/RequestAccessScreen';
 import HomeScreen               from './app/HomeScreen';
 import RequestsScreen           from './app/RequestsScreen';
 import AlertsScreen             from './app/AlertsScreen';
 import NewRequestScreen         from './app/NewRequestScreen';
 import ProfileScreen            from './app/ProfileScreen';
 import ReportsScreen            from './app/ReportsScreen';
+import CalendarScreen           from './app/CalendarScreen';
+import ResourceTableScreen      from './app/ResourceTableScreen';
+import HelpfulToolsScreen       from './app/HelpfulToolsScreen';
 import RequestDetailsScreen     from './app/RequestDetailsScreen';
 import EmployeeManagementScreen from './app/EmployeeManagementScreen';
 import SwapRequestScreen        from './app/SwapRequestScreen';
 import SwapInboxScreen          from './app/SwapInboxScreen';
 import SwapApprovalsScreen      from './app/SwapApprovalsScreen';
 import RequestSettingsScreen    from './app/RequestSettingsScreen';
+import IdealSettingsScreen      from './app/IdealSettingsScreen';
+import LoadStatsScreen          from './app/LoadStatsScreen';
 import OperationsDashboardScreen from './app/OperationsDashboardScreen';
 import BookingsScreen           from './app/BookingsScreen';
 import OwnerPasswordResetScreen from './app/OwnerPasswordResetScreen';
+import AccessRequestsScreen     from './app/AccessRequestsScreen';
+import OperationsPortalScreen   from './app/OperationsPortalScreen';
+import EventsScreen             from './app/EventsScreen';
 
 const Stack = createStackNavigator();
 const Tab   = createBottomTabNavigator();
-
 function PolicyScreenWrapper({ navigation, route }: any) {
   const user = route?.params?.user;
-  return <PrivacyPolicyScreen onAccept={() => navigation.replace('MainTabs', { user })} />;
+  const requireAccept = route?.params?.requireAccept ?? true;
+  return <PrivacyPolicyScreen user={user} requireAccept={requireAccept} onAccept={async (acceptedUser: any) => {
+    const nextUser = acceptedUser || user;
+    if (Platform.OS === 'web' && isManagementRole(nextUser?.role)) {
+      navigation.replace('OperationsPortal', { user: nextUser });
+      return;
+    }
+    navigation.replace('MainTabs', { user: nextUser, screen: 'HomeTab' });
+  }} />;
 }
 
 function MainTabs({ route, navigation }: any) {
   const user = route?.params?.user || {};
   const role = user?.role || 'employee';
+  const normalizedRole = roleKey(role);
+  const demo = isDemoUser(user);
   const roleCfg = getRoleConfig(role);
-  const management = isManagementRole(role);
-  const { unreadCount } = useNotifications(user?.employeeId || '');
+  const orientee = normalizedRole === 'orientee';
+  const management = !orientee && (demo || isManagementRole(role));
+  const dashboardAccess = !orientee && (demo || canUseDashboard(role));
+  const bookingsAccess = !orientee && (demo || ['owner', 'operation', 'line_manager', 'supervisor'].includes(normalizedRole));
+  const eventsAccess = !orientee && (demo || ['owner', 'operation', 'line_manager', 'supervisor'].includes(normalizedRole));
+  const { unreadCount } = useNotifications(orientee ? '' : (user?.employeeId || ''));
 
-  useNotificationListener(navigation);
+  useNotificationListener(navigation, orientee ? { ...user, role: 'orientee', notificationsDisabled: true } : user);
 
-  const tabs = management
-    ? [
-        { name: 'HomeTab', label: 'Home', component: HomeScreen, icon: ['home-outline', 'home'] },
-        { name: 'RequestsTab', label: 'Requests', component: RequestsScreen, icon: ['document-text-outline', 'document-text'] },
-        { name: 'BookingsTab', label: 'Bookings', component: BookingsScreen, icon: ['ticket-outline', 'ticket'] },
-        { name: 'DashboardTab', label: 'Dashboard', component: OperationsDashboardScreen, icon: ['grid-outline', 'grid'] },
-        { name: 'Profile', label: 'Profile', component: ProfileScreen, icon: ['person-outline', 'person'] },
-      ]
-    : [
-        { name: 'HomeTab', label: 'Home', component: HomeScreen, icon: ['home-outline', 'home'] },
-        { name: 'RequestsTab', label: 'Requests', component: RequestsScreen, icon: ['document-text-outline', 'document-text'] },
-        { name: 'Profile', label: 'Profile', component: ProfileScreen, icon: ['person-outline', 'person'] },
-      ];
+  useEffect(() => {
+    let mounted = true;
+
+    async function cleanLegacySyncAlerts() {
+      if (!user?.employeeId || isDemoUser(user) || normalizedRole !== 'owner') return;
+
+      const cleanupKey = `dutysync:legacy-sync-alerts-cleaned:v1:${user.employeeId}`;
+      const alreadyCleaned = await AsyncStorage.getItem(cleanupKey).catch(() => null);
+      if (!mounted || alreadyCleaned === 'done') return;
+
+      try {
+        const callable = httpsCallable(cloudFunctions, 'clearScheduleSyncFailureAlerts');
+        await callable({ limit: 500 });
+        await AsyncStorage.setItem(cleanupKey, 'done');
+      } catch (error) {
+        console.log('Legacy sync alert cleanup error:', error);
+      }
+    }
+
+    void cleanLegacySyncAlerts();
+
+    return () => {
+      mounted = false;
+    };
+  }, [normalizedRole, user?.employeeId]);
+
+  const tabs = [
+    { name: 'HomeTab', label: 'Home', component: HomeScreen, icon: ['home-outline', 'home'] },
+    ...(!orientee ? [{ name: 'RequestsTab', label: 'Requests', component: RequestsScreen, icon: ['document-text-outline', 'document-text'] }] : []),
+    ...(bookingsAccess ? [{ name: 'BookingsTab', label: 'Bookings', component: BookingsScreen, icon: ['ticket-outline', 'ticket'] }] : []),
+    ...(eventsAccess ? [{ name: 'EventsTab', label: 'Events', component: EventsScreen, icon: ['calendar-number-outline', 'calendar-number'] }] : []),
+    ...(dashboardAccess ? [{ name: 'DashboardTab', label: 'Dashboard', component: OperationsDashboardScreen, icon: ['grid-outline', 'grid'] }] : []),
+    { name: 'Profile', label: 'Profile', component: ProfileScreen, icon: ['person-outline', 'person'] },
+  ];
 
   return (
     <Tab.Navigator
@@ -117,27 +169,249 @@ function MainTabs({ route, navigation }: any) {
   );
 }
 
+function getPostLoginRoute(user: any) {
+  if (Platform.OS === 'web' && isManagementRole(user?.role)) {
+    return { name: 'OperationsPortal', params: { user } };
+  }
+  return { name: 'MainTabs', params: { user, screen: 'HomeTab' } };
+}
+
+function OnboardingScreen({ navigation, route }: any) {
+  const user = route?.params?.user;
+  const [page, setPage] = useState(0);
+  const slides = [
+    { icon: 'calendar-outline', title: 'Your schedule, instantly', text: 'Open DutySync and see today, next duty, off days, and the monthly calendar from saved schedule data.' },
+    { icon: 'sparkles-outline', title: 'Smart shift swaps', text: 'Find safer matches, reduce repeated alerts, and track every step from one swap center.' },
+    { icon: 'notifications-outline', title: 'Alerts with actions', text: 'Important updates stay readable, with the right action available based on your role.' },
+    { icon: 'cloud-offline-outline', title: 'Fast and light', text: 'The app shows cached data first, then refreshes only the limited records it needs.' },
+  ];
+  const current = slides[page];
+
+  async function finish() {
+    await markOnboardingComplete();
+    if (user) {
+      const next = getPostLoginRoute(user);
+      navigation.replace(next.name, next.params);
+      return;
+    }
+    navigation.replace('Login');
+  }
+
+  async function exploreDemo() {
+    await AsyncStorage.setItem('currentUser', JSON.stringify(DEMO_USER));
+    await markOnboardingComplete();
+    navigation.replace('MainTabs', { user: DEMO_USER, screen: 'HomeTab' });
+  }
+
+  function next() {
+    if (page >= slides.length - 1) finish();
+    else setPage((prev) => prev + 1);
+  }
+
+  return (
+    <View style={onboarding.screen}>
+      <View style={onboarding.topBar}>
+        <Image source={require('./assets/icon.png')} style={onboarding.logoSmall} />
+        <TouchableOpacity onPress={finish} style={onboarding.skipBtn}>
+          <Text style={onboarding.skipText}>Skip</Text>
+        </TouchableOpacity>
+      </View>
+
+      <View style={onboarding.stage}>
+        <View style={onboarding.heroIcon}>
+          <Ionicons name={current.icon as any} size={54} color={colors.coral} />
+        </View>
+        <Text style={onboarding.kicker}>DutySync</Text>
+        <Text style={onboarding.title}>{current.title}</Text>
+        <Text style={onboarding.body}>{current.text}</Text>
+        <View style={onboarding.dots}>
+          {slides.map((_, index) => <View key={index} style={[onboarding.dot, page === index && onboarding.dotActive]} />)}
+        </View>
+      </View>
+
+      <View style={onboarding.bottomActions}>
+        {!isDemoUser(user) && (
+          <TouchableOpacity style={onboarding.demoButton} onPress={exploreDemo} activeOpacity={0.86}>
+            <Ionicons name="sparkles-outline" size={18} color={colors.navy} />
+            <Text style={onboarding.demoButtonText}>Explore Demo</Text>
+          </TouchableOpacity>
+        )}
+        <TouchableOpacity style={onboarding.button} onPress={next} activeOpacity={0.86}>
+          <Text style={onboarding.buttonText}>{page >= slides.length - 1 ? 'Get Started' : 'Next'}</Text>
+          <Ionicons name="arrow-forward" size={18} color="#fff" />
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
+function OnboardingRow({ icon, title, text }: any) {
+  return (
+    <View style={onboarding.row}>
+      <View style={onboarding.rowIcon}><Ionicons name={icon} size={20} color={colors.coral} /></View>
+      <View style={{ flex: 1 }}>
+        <Text style={onboarding.rowTitle}>{title}</Text>
+        <Text style={onboarding.rowText}>{text}</Text>
+      </View>
+    </View>
+  );
+}
+
+
+type ForceUpdateState = {
+  required: boolean;
+  message: string;
+  storeUrl: string;
+  latestVersionName: string;
+  minimumBuild: number;
+  currentBuild: number;
+};
+
+function getCurrentBuildNumber() {
+  const raw = Platform.OS === 'ios'
+    ? (Application.nativeBuildVersion || Application.nativeApplicationVersion || '0')
+    : (Application.nativeBuildVersion || '0');
+  const parsed = Number(String(raw).replace(/[^0-9.]/g, '').split('.')[0] || 0);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function normalizeStoreUrl(value: any) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+async function loadForceUpdateState() {
+  const snap = await getDoc(doc(db, 'settings', 'appVersionControl'));
+  if (!snap.exists()) return null;
+
+  const data: any = snap.data() || {};
+  if (data.forceUpdate !== true) return null;
+
+  const currentBuild = getCurrentBuildNumber();
+  const minimumBuild = Platform.OS === 'ios'
+    ? Number(data.minimumIosBuildNumber || 0)
+    : Number(data.minimumAndroidVersionCode || 0);
+
+  if (!Number.isFinite(minimumBuild) || minimumBuild <= 0 || currentBuild >= minimumBuild) {
+    return null;
+  }
+
+  const storeUrl = Platform.OS === 'ios'
+    ? normalizeStoreUrl(data.iosStoreUrl)
+    : normalizeStoreUrl(data.androidStoreUrl);
+
+  return {
+    required: true,
+    message: typeof data.message === 'string' && data.message.trim()
+      ? data.message.trim()
+      : 'A new version of DutySync is required to continue.',
+    storeUrl,
+    latestVersionName: typeof data.latestVersionName === 'string' ? data.latestVersionName : '',
+    minimumBuild,
+    currentBuild,
+  } as ForceUpdateState;
+}
+
+function ForceUpdateScreen({ state, onRetry }: { state: ForceUpdateState; onRetry: () => void }) {
+  async function openStore() {
+    if (!state.storeUrl) return;
+    try {
+      await Linking.openURL(state.storeUrl);
+    } catch (error) {
+      console.log('Open store update link error:', error);
+    }
+  }
+
+  return (
+    <View style={forceUpdate.screen}>
+      <View style={forceUpdate.card}>
+        <View style={forceUpdate.iconWrap}>
+          <Ionicons name="cloud-download-outline" size={42} color={colors.coral} />
+        </View>
+        <Text style={forceUpdate.kicker}>DutySync</Text>
+        <Text style={forceUpdate.title}>Update Required</Text>
+        <Text style={forceUpdate.message}>{state.message}</Text>
+        {!!state.latestVersionName && (
+          <Text style={forceUpdate.meta}>Latest version: {state.latestVersionName}</Text>
+        )}
+        <TouchableOpacity style={forceUpdate.primaryButton} onPress={openStore} activeOpacity={0.86}>
+          <Text style={forceUpdate.primaryButtonText}>Update Now</Text>
+          <Ionicons name="open-outline" size={18} color="#fff" />
+        </TouchableOpacity>
+        <TouchableOpacity style={forceUpdate.secondaryButton} onPress={onRetry} activeOpacity={0.86}>
+          <Text style={forceUpdate.secondaryButtonText}>Retry</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
 export default function App() {
   const [initialUser, setInitialUser] = useState<any>(null);
+  const [hasSeenOnboarding, setHasSeenOnboarding] = useState(false);
   const [booting, setBooting] = useState(true);
+  const [forceUpdateState, setForceUpdateState] = useState<ForceUpdateState | null>(null);
 
   useEffect(() => {
     let mounted = true;
 
-    AsyncStorage.getItem('currentUser')
-      .then((stored) => {
+    async function boot() {
+      try {
+        const [stored, onboarded] = await Promise.all([
+          AsyncStorage.getItem('currentUser'),
+          AsyncStorage.getItem(ONBOARDING_KEY),
+        ]);
+
         if (!mounted) return;
+        setHasSeenOnboarding(onboarded === 'done');
+
+        let parsedUser: any = null;
         if (stored) {
           try {
-            setInitialUser(JSON.parse(stored));
+            parsedUser = JSON.parse(stored);
+            setInitialUser(parsedUser);
           } catch {
+            parsedUser = null;
             setInitialUser(null);
           }
         }
-      })
-      .finally(() => {
+
+        if (parsedUser && !isDemoUser(parsedUser)) {
+          try {
+            const updateState = await loadForceUpdateState();
+            if (mounted && updateState?.required) {
+              setForceUpdateState(updateState);
+            }
+          } catch (error) {
+            console.log('Force update check error:', error);
+          }
+        }
+      } finally {
         if (mounted) setBooting(false);
-      });
+      }
+    }
+
+    void boot();
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+
+    async function prepareAds() {
+      if (!mounted) return;
+
+      try {
+        if (!mounted) return;
+        await preparePlatformAds();
+      } catch (error) {
+        console.log('preparePlatformAds error:', error);
+      }
+    }
+
+    void prepareAds();
 
     return () => {
       mounted = false;
@@ -151,25 +425,59 @@ export default function App() {
       </View>
     );
   }
+  async function retryForceUpdateCheck() {
+    setBooting(true);
+    try {
+      const updateState = await loadForceUpdateState();
+      setForceUpdateState(updateState?.required ? updateState : null);
+    } catch (error) {
+      console.log('Force update retry error:', error);
+    } finally {
+      setBooting(false);
+    }
+  }
+
+  if (forceUpdateState?.required) {
+    return <ForceUpdateScreen state={forceUpdateState} onRetry={retryForceUpdateCheck} />;
+  }
+
+  const initialNeedsPassword = initialUser?.mustChangePassword === true;
+  const initialNeedsPolicy = initialUser && !initialNeedsPassword && !isDemoUser(initialUser) && !hasAcceptedCurrentPolicy(initialUser);
+  const initialNeedsOnboarding = !initialUser && !hasSeenOnboarding;
+  const initialDestination = initialUser && !initialNeedsPassword && !initialNeedsPolicy ? getPostLoginRoute(initialUser) : null;
+  const initialRouteName = initialUser
+    ? (initialNeedsPassword ? "ForceChangePassword" : initialNeedsPolicy ? "PolicyScreen" : initialDestination?.name || "MainTabs")
+    : (initialNeedsOnboarding ? "Onboarding" : "Login");
 
   return (
+    <AppAlertProvider>
     <NavigationContainer>
-      <Stack.Navigator initialRouteName={initialUser ? "MainTabs" : "Login"} screenOptions={{ headerShown: false, cardStyle: { backgroundColor: colors.cream } }}>
+      <Stack.Navigator initialRouteName={initialRouteName} screenOptions={{ headerShown: false, cardStyle: { backgroundColor: colors.cream } }}>
         <Stack.Screen name="Login" component={LoginScreen} />
         <Stack.Screen name="ActivateAccount" component={ActivateAccountScreen} />
-        <Stack.Screen name="PolicyScreen" component={PolicyScreenWrapper} />
+        <Stack.Screen name="PolicyScreen" component={PolicyScreenWrapper} initialParams={initialNeedsPolicy ? { user: initialUser, requireAccept: true } : undefined} />
+        <Stack.Screen name="Onboarding" component={OnboardingScreen} initialParams={initialNeedsOnboarding ? {} : undefined} />
         <Stack.Screen name="ResetPassword" component={ResetPasswordScreen} />
+        <Stack.Screen name="RequestAccess" component={RequestAccessScreen} />
         <Stack.Screen name="OwnerPasswordReset" component={OwnerPasswordResetScreen} />
-        <Stack.Screen name="ForceChangePassword" component={ForceChangePasswordScreen} />
+        <Stack.Screen name="ForceChangePassword" component={ForceChangePasswordScreen} initialParams={initialNeedsPassword ? { user: initialUser } : undefined} />
 
-        <Stack.Screen name="MainTabs" component={MainTabs} initialParams={initialUser ? { user: initialUser } : undefined} />
+        <Stack.Screen name="MainTabs" component={MainTabs} initialParams={initialUser && !initialNeedsPolicy && initialRouteName === 'MainTabs' ? { user: initialUser, screen: 'HomeTab' } : undefined} />
         <Stack.Screen name="Alerts" component={AlertsScreen} />
         <Stack.Screen name="NewRequest" component={NewRequestScreen} />
         <Stack.Screen name="RequestDetails" component={RequestDetailsScreen} />
         <Stack.Screen name="EmployeeManagement" component={EmployeeManagementScreen} />
         <Stack.Screen name="RequestSettings" component={RequestSettingsScreen} />
+        <Stack.Screen name="IdealSettings" component={IdealSettingsScreen} />
+        <Stack.Screen name="LoadStats" component={LoadStatsScreen} />
+        <Stack.Screen name="AccessRequests" component={AccessRequestsScreen} />
+        <Stack.Screen name="OperationsPortal" component={OperationsPortalScreen} initialParams={initialDestination?.name === 'OperationsPortal' ? initialDestination.params : undefined} />
         <Stack.Screen name="Reports" component={ReportsScreen} />
+        <Stack.Screen name="Calendar" component={CalendarScreen} />
+        <Stack.Screen name="ResourceTable" component={ResourceTableScreen} />
+        <Stack.Screen name="HelpfulTools" component={HelpfulToolsScreen} />
         <Stack.Screen name="Bookings" component={BookingsScreen} />
+        <Stack.Screen name="Events" component={EventsScreen} />
         <Stack.Screen name="Dashboard" component={OperationsDashboardScreen} />
 
         <Stack.Screen name="SwapRequest" component={SwapRequestScreen} />
@@ -177,8 +485,72 @@ export default function App() {
         <Stack.Screen name="SwapApprovals" component={SwapApprovalsScreen} />
       </Stack.Navigator>
     </NavigationContainer>
+    </AppAlertProvider>
   );
 }
+
+const forceUpdate = {
+  screen: {
+    flex: 1,
+    backgroundColor: colors.cream,
+    paddingHorizontal: 24,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  card: {
+    width: '100%' as const,
+    borderRadius: 30,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: colors.lightBorder,
+    padding: 24,
+    alignItems: 'center' as const,
+    shadowColor: '#061B35',
+    shadowOffset: { width: 0, height: 16 },
+    shadowOpacity: 0.12,
+    shadowRadius: 24,
+    elevation: 9,
+  },
+  iconWrap: {
+    width: 86,
+    height: 86,
+    borderRadius: 30,
+    backgroundColor: colors.coralSoft,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    borderWidth: 1,
+    borderColor: colors.lightBorder,
+    marginBottom: 16,
+  },
+  kicker: { color: colors.coral, fontSize: 14, fontWeight: '900' as const },
+  title: { color: colors.text, fontSize: 28, fontWeight: '900' as const, marginTop: 8, textAlign: 'center' as const },
+  message: { color: colors.mutedText, fontSize: 15, lineHeight: 22, fontWeight: '800' as const, marginTop: 10, textAlign: 'center' as const },
+  meta: { color: colors.mutedText, fontSize: 12, fontWeight: '900' as const, marginTop: 12 },
+  primaryButton: {
+    width: '100%' as const,
+    minHeight: 54,
+    borderRadius: 18,
+    backgroundColor: colors.navy,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    flexDirection: 'row' as const,
+    gap: 8,
+    marginTop: 20,
+  },
+  primaryButtonText: { color: '#FFFFFF', fontSize: 15, fontWeight: '900' as const },
+  secondaryButton: {
+    width: '100%' as const,
+    minHeight: 50,
+    borderRadius: 17,
+    backgroundColor: colors.cream2,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    marginTop: 10,
+    borderWidth: 1,
+    borderColor: colors.lightBorder,
+  },
+  secondaryButtonText: { color: colors.text, fontSize: 14, fontWeight: '900' as const },
+};
 
 const badge = {
   wrap: {
@@ -196,4 +568,35 @@ const badge = {
     borderColor: '#FFFFFF',
   },
   text: { color: '#FFFFFF', fontSize: 9, fontWeight: '900' as const },
+};
+
+const onboarding = {
+  screen: {
+    flex: 1,
+    backgroundColor: colors.cream,
+    paddingHorizontal: 24,
+    paddingTop: 58,
+    paddingBottom: 34,
+  },
+  topBar: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const },
+  logoSmall: { width: 54, height: 54, borderRadius: 16 },
+  skipBtn: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 999, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder },
+  skipText: { color: colors.mutedText, fontSize: 12, fontWeight: '900' as const },
+  stage: { flex: 1, justifyContent: 'center' as const, alignItems: 'flex-start' as const },
+  heroIcon: { width: 132, height: 132, borderRadius: 38, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: colors.coralSoft, borderWidth: 1, borderColor: colors.lightBorder, marginBottom: 24 },
+  kicker: { color: colors.coral, fontSize: 16, fontWeight: '900' as const },
+  title: { color: colors.text, fontSize: 34, lineHeight: 40, fontWeight: '900' as const, marginTop: 8 },
+  body: { color: colors.mutedText, fontSize: 15, lineHeight: 23, fontWeight: '800' as const, marginTop: 12 },
+  dots: { flexDirection: 'row' as const, gap: 8, marginTop: 26 },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.lightBorder },
+  dotActive: { width: 28, backgroundColor: colors.coral },
+  bottomActions: { gap: 10 },
+  row: { flexDirection: 'row' as const, gap: 12, backgroundColor: '#fff', borderRadius: 22, padding: 14, borderWidth: 1, borderColor: colors.lightBorder },
+  rowIcon: { width: 42, height: 42, borderRadius: 16, backgroundColor: colors.coralSoft, alignItems: 'center' as const, justifyContent: 'center' as const },
+  rowTitle: { color: colors.text, fontSize: 15, fontWeight: '900' as const },
+  rowText: { color: colors.mutedText, fontSize: 12, lineHeight: 17, fontWeight: '800' as const, marginTop: 3 },
+  demoButton: { minHeight: 54, borderRadius: 19, backgroundColor: colors.blueSoft, alignItems: 'center' as const, justifyContent: 'center' as const, flexDirection: 'row' as const, gap: 8 },
+  demoButtonText: { color: colors.navy, fontSize: 14, fontWeight: '900' as const },
+  button: { minHeight: 56, borderRadius: 20, backgroundColor: colors.navy, alignItems: 'center' as const, justifyContent: 'center' as const, flexDirection: 'row' as const, gap: 8 },
+  buttonText: { color: '#fff', fontSize: 15, fontWeight: '900' as const },
 };
