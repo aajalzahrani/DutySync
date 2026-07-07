@@ -40,6 +40,10 @@ export function applyCoverageTargetEntrySessionAction(
 ): CoverageTargetEntrySession {
   const nextDraft = reduceCoverageTargetDraft(session.draft, action);
 
+  if (nextDraft === session.draft) {
+    return session;
+  }
+
   return {
     ...session,
     draft: nextDraft,
@@ -114,3 +118,4 @@ export function summarizeCoverageTargetEntrySession(session: CoverageTargetEntry
     validForManualPlanning: false,
   };
 }
+

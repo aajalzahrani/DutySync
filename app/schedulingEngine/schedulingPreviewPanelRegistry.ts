@@ -10,7 +10,7 @@ export interface SchedulingPreviewPanelRegistration {
   title: string;
   group: SchedulingPreviewPanelGroup;
   localOnly: true;
-  interactive: false;
+  hasLocalInputs: boolean;
   safeWhenFeatureLocked: true;
   notes: string[];
 }
@@ -22,7 +22,7 @@ export function getSchedulingPreviewPanelRegistry(): readonly SchedulingPreviewP
       title: "Profile Review",
       group: "foundation",
       localOnly: true,
-      interactive: false,
+      hasLocalInputs: false,
       safeWhenFeatureLocked: true,
       notes: ["Read-only preview."],
     },
@@ -31,25 +31,30 @@ export function getSchedulingPreviewPanelRegistry(): readonly SchedulingPreviewP
       title: "Manual Sandbox",
       group: "planning",
       localOnly: true,
-      interactive: false,
+      hasLocalInputs: false,
       safeWhenFeatureLocked: true,
       notes: ["Preview shell only."],
     },
     {
       id: "coverage-target-entry",
-      title: "Owner Coverage Target Entry Foundation",
+      title: "Owner Coverage Target Entry",
       group: "planning",
       localOnly: true,
-      interactive: false,
+      hasLocalInputs: true,
       safeWhenFeatureLocked: true,
-      notes: ["Local draft model only.", "No TextInput UI yet.", "No Firebase writes."],
+      notes: [
+        "Local TextInput shell only.",
+        "No Firebase reads or writes.",
+        "No approval action.",
+        "No assignment draft or assignment.",
+      ],
     },
     {
       id: "candidate-matrix",
       title: "Candidate Matrix",
       group: "planning",
       localOnly: true,
-      interactive: false,
+      hasLocalInputs: false,
       safeWhenFeatureLocked: true,
       notes: ["Informational scoring only."],
     },
@@ -58,7 +63,7 @@ export function getSchedulingPreviewPanelRegistry(): readonly SchedulingPreviewP
       title: "Decision Guardrails",
       group: "safety",
       localOnly: true,
-      interactive: false,
+      hasLocalInputs: false,
       safeWhenFeatureLocked: true,
       notes: ["Blocks assignments and persistence."],
     },
@@ -67,7 +72,7 @@ export function getSchedulingPreviewPanelRegistry(): readonly SchedulingPreviewP
       title: "Governance",
       group: "governance",
       localOnly: true,
-      interactive: false,
+      hasLocalInputs: false,
       safeWhenFeatureLocked: true,
       notes: ["NO_GO by design."],
     },
@@ -76,7 +81,7 @@ export function getSchedulingPreviewPanelRegistry(): readonly SchedulingPreviewP
       title: "Foundation Closeout",
       group: "closeout",
       localOnly: true,
-      interactive: false,
+      hasLocalInputs: false,
       safeWhenFeatureLocked: true,
       notes: ["Review checkpoint."],
     },
@@ -85,14 +90,14 @@ export function getSchedulingPreviewPanelRegistry(): readonly SchedulingPreviewP
 
 export function summarizeSchedulingPreviewPanelRegistry(): {
   total: number;
-  interactive: 0;
+  localInputPanels: number;
   localOnly: number;
 } {
   const panels = getSchedulingPreviewPanelRegistry();
 
   return {
     total: panels.length,
-    interactive: 0,
+    localInputPanels: panels.filter((panel) => panel.hasLocalInputs).length,
     localOnly: panels.filter((panel) => panel.localOnly).length,
   };
 }

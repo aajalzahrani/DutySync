@@ -34,6 +34,19 @@ function deriveCellStatus(cell: CoverageTargetDraftCell): CoverageTargetDraftCel
   return "editing";
 }
 
+function cellsAreEqual(a: CoverageTargetDraftCell, b: CoverageTargetDraftCell): boolean {
+  return (
+    a.dateIso === b.dateIso &&
+    a.shiftName === b.shiftName &&
+    a.requiredStaffDraft === b.requiredStaffDraft &&
+    a.optionalStaffDraft === b.optionalStaffDraft &&
+    a.ownerReviewed === b.ownerReviewed &&
+    a.status === b.status &&
+    a.notes.length === b.notes.length &&
+    a.notes.every((note, index) => note === b.notes[index])
+  );
+}
+
 function updateMatchingCell(
   draft: CoverageTargetDraft,
   action: Extract<CoverageTargetDraftAction, { type: "set_required_staff" | "set_optional_staff" }>,
@@ -54,16 +67,27 @@ function updateMatchingCell(
     };
 
     nextCell.status = deriveCellStatus(nextCell);
-    nextCell.notes = ["Edited in local draft only. Owner review is required before real planning."];
-    changed = true;
+    nextCell.notes =
+      nextCell.requiredStaffDraft > 0 || nextCell.optionalStaffDraft > 0
+        ? ["Edited in local draft only. Owner review is required before real planning."]
+        : ["Local draft only. No Firebase write and no assignment creation."];
 
-    return nextCell;
+    if (!cellsAreEqual(cell, nextCell)) {
+      changed = true;
+      return nextCell;
+    }
+
+    return cell;
   });
+
+  if (!changed) {
+    return draft;
+  }
 
   return {
     ...draft,
     cells,
-    changeCount: changed ? draft.changeCount + 1 : draft.changeCount,
+    changeCount: draft.changeCount + 1,
   };
 }
 
@@ -76,34 +100,65 @@ export function reduceCoverageTargetDraft(
   }
 
   if (action.type === "mark_all_needs_owner_review") {
+    let changed = false;
+
+    const cells = draft.cells.map((cell) => {
+      const shouldNeedReview = cell.requiredStaffDraft > 0 || cell.optionalStaffDraft > 0;
+      const nextCell: CoverageTargetDraftCell = {
+        ...cell,
+        status: shouldNeedReview ? "needs_owner_review" : "empty",
+        notes: shouldNeedReview
+          ? ["Local targets require owner review before planning."]
+          : cell.notes,
+      };
+
+      if (!cellsAreEqual(cell, nextCell)) {
+        changed = true;
+        return nextCell;
+      }
+
+      return cell;
+    });
+
+    if (!changed) {
+      return draft;
+    }
+
     return {
       ...draft,
-      cells: draft.cells.map((cell) => ({
-        ...cell,
-        status:
-          cell.requiredStaffDraft > 0 || cell.optionalStaffDraft > 0
-            ? "needs_owner_review"
-            : "empty",
-        notes:
-          cell.requiredStaffDraft > 0 || cell.optionalStaffDraft > 0
-            ? ["Local targets require owner review before planning."]
-            : cell.notes,
-      })),
+      cells,
       changeCount: draft.changeCount + 1,
     };
   }
 
   if (action.type === "reset_to_empty") {
-    return {
-      ...draft,
-      cells: draft.cells.map((cell) => ({
+    let changed = false;
+
+    const cells = draft.cells.map((cell) => {
+      const nextCell: CoverageTargetDraftCell = {
         ...cell,
         requiredStaffDraft: 0,
         optionalStaffDraft: 0,
         ownerReviewed: false,
         status: "empty",
         notes: ["Reset in local draft only."],
-      })),
+      };
+
+      if (!cellsAreEqual(cell, nextCell)) {
+        changed = true;
+        return nextCell;
+      }
+
+      return cell;
+    });
+
+    if (!changed) {
+      return draft;
+    }
+
+    return {
+      ...draft,
+      cells,
       changeCount: draft.changeCount + 1,
     };
   }

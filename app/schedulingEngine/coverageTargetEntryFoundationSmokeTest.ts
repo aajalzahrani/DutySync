@@ -45,6 +45,15 @@ export function runCoverageTargetEntryFoundationSmokeTest(): void {
   });
   const negativeSummary = summarizeCoverageTargetDraft(invalidNegativeDraft);
   assert(negativeSummary.optionalStaffTotal === 0, "Reducer should clamp negative values to zero.");
+  const beforeNoOpSummary = summarizeCoverageTargetDraft(invalidNegativeDraft);
+  const noOpDraft = reduceCoverageTargetDraft(invalidNegativeDraft, {
+    type: "set_optional_staff",
+    dateIso: draft.cells[0].dateIso,
+    shiftName: draft.cells[0].shiftName,
+    value: 0,
+  });
+  const afterNoOpSummary = summarizeCoverageTargetDraft(noOpDraft);
+  assert(afterNoOpSummary.changeCount === beforeNoOpSummary.changeCount, "No-op edit should not increment change count.");
 
   const validation = validateCoverageTargetEntryDraft(editedDraft);
   assert(validation.validForLocalPreview, "Edited draft should be valid for local preview.");
@@ -67,5 +76,6 @@ export function runCoverageTargetEntryFoundationSmokeTest(): void {
   const panels = getSchedulingPreviewPanelRegistry();
   const panelSummary = summarizeSchedulingPreviewPanelRegistry();
   assert(panels.some((panel) => panel.id === "coverage-target-entry"), "Panel registry should include coverage target entry.");
-  assert(panelSummary.interactive === 0, "Panel registry should remain non-interactive.");
+  assert(panelSummary.localInputPanels === 1, "Panel registry should identify the local coverage input panel.");
 }
+

@@ -169,7 +169,7 @@ export default function CoverageTargetEntryLocalPanel() {
 
       <View style={styles.actions}>
         <MiniButton
-          label="Mark review"
+          label="Mark local review needed"
           onPress={() => dispatch({ type: "mark_review" })}
         />
         <MiniButton
@@ -352,3 +352,4 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
 });
+
