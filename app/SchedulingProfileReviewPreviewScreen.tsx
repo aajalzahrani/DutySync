@@ -1,4 +1,5 @@
 ﻿import React from "react";
+import { LocalConflictResolutionSection, DraftPersistenceBoundarySection } from "./schedulingPreviewSections";
 import { LocalCandidatePoolSuggestionsSection, LocalDraftReviewPackageSection } from "./schedulingPreviewSections";
 import { InteractiveLocalBoardEditorSection } from "./schedulingPreviewSections";
 import { LocalScheduleValidationSection, DraftSaveDryRunGateSection } from "./schedulingPreviewSections";
@@ -425,6 +426,10 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
         <LocalCandidatePoolSuggestionsSection />
 
         <LocalDraftReviewPackageSection />
+
+        <LocalConflictResolutionSection />
+
+        <DraftPersistenceBoundarySection />
 
         <LatePhaseSchedulingPreviewSections />
 

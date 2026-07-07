@@ -11,4 +11,6 @@ export { default as DraftSaveDryRunGateSection } from "./DraftSaveDryRunGateSect
 export { default as InteractiveLocalBoardEditorSection } from "./InteractiveLocalBoardEditorSection";
 export { default as LocalCandidatePoolSuggestionsSection } from "./LocalCandidatePoolSuggestionsSection";
 export { default as LocalDraftReviewPackageSection } from "./LocalDraftReviewPackageSection";
+export { default as LocalConflictResolutionSection } from "./LocalConflictResolutionSection";
+export { default as DraftPersistenceBoundarySection } from "./DraftPersistenceBoundarySection";
 
