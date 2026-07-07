@@ -21,4 +21,5 @@ export { default as LocalScheduleFinalReviewSection } from "./LocalScheduleFinal
 export { default as ControlledDraftSaveReadinessSection } from "./ControlledDraftSaveReadinessSection";
 export { default as HardGatedDraftWriteAndOwnerReviewSection } from "./HardGatedDraftWriteAndOwnerReviewSection";
 export { default as PublishReadinessAndControlledExecutionSection } from "./PublishReadinessAndControlledExecutionSection";
+export { default as IsolatedEmulatorDraftAdapterSection } from "./IsolatedEmulatorDraftAdapterSection";
 

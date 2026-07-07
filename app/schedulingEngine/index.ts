@@ -155,4 +155,5 @@ export * from "./hardGatedDraftWrite";
 export * from "./draftOwnerReviewReadiness";
 export * from "./publishPreparationReadiness";
 export * from "./controlledPublishReadiness";
+export * from "./isolatedEmulatorDraftAdapter";
 
