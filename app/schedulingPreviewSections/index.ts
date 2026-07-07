@@ -23,4 +23,5 @@ export { default as HardGatedDraftWriteAndOwnerReviewSection } from "./HardGated
 export { default as PublishReadinessAndControlledExecutionSection } from "./PublishReadinessAndControlledExecutionSection";
 export { default as IsolatedEmulatorDraftAdapterSection } from "./IsolatedEmulatorDraftAdapterSection";
 export { default as EmulatorDraftIoAndProductionDesignSection } from "./EmulatorDraftIoAndProductionDesignSection";
+export { default as RealisticOwnerTrialModeSection } from "./RealisticOwnerTrialModeSection";
 

@@ -1,4 +1,5 @@
 ﻿import React from "react";
+import { RealisticOwnerTrialModeSection } from "./schedulingPreviewSections";
 import { EmulatorDraftIoAndProductionDesignSection } from "./schedulingPreviewSections";
 import { IsolatedEmulatorDraftAdapterSection } from "./schedulingPreviewSections";
 import { PublishReadinessAndControlledExecutionSection } from "./schedulingPreviewSections";
@@ -457,6 +458,8 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
         <IsolatedEmulatorDraftAdapterSection />
 
         <EmulatorDraftIoAndProductionDesignSection />
+
+        <RealisticOwnerTrialModeSection />
 
         <LatePhaseSchedulingPreviewSections />
 

@@ -159,4 +159,5 @@ export * from "./isolatedEmulatorDraftAdapter";
 export * from "./emulatorDraftIoExecution";
 export * from "./productionDraftSaveDesign";
 export * from "./ownerDraftReadDesign";
+export * from "./realisticOwnerTrialMode";
 

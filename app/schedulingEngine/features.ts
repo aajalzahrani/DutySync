@@ -1,6 +1,7 @@
 ﻿export const SCHEDULING_FEATURES = {
   schedulingEngineV1: false,
   schedulingEngineOwnerPreview: true,
+  schedulingEngineOwnerTrialMode: true,
   employeeSchedulingProfile: false,
   scheduleAnalyzer: false,
   autoScheduler: false,
@@ -17,5 +18,13 @@ export function canOwnerPreviewSchedulingEngine(isOwner: boolean): boolean {
 
 export function isSchedulingEngineExecutionEnabled(): false {
   return false;
+}
+export function isSchedulingEngineOwnerTrialModeEnabled(isOwner: boolean): boolean {
+  return Boolean(
+    isOwner &&
+      SCHEDULING_FEATURES.schedulingEngineOwnerPreview &&
+      SCHEDULING_FEATURES.schedulingEngineOwnerTrialMode &&
+      !SCHEDULING_FEATURES.schedulingEngineV1,
+  );
 }
 
