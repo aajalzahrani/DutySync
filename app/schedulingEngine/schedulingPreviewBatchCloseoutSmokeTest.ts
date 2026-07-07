@@ -37,4 +37,9 @@ export function runSchedulingPreviewBatchCloseoutSmokeTest(): void {
   assert(model.reviewRequiredNow, "Review model should require review now.");
   assert(!model.canProceedWithoutReview, "Review model should block proceeding without review.");
   assert(model.failedChecklistItems === 0, "There should be no failed checklist items.");
+  assert(
+    model.checklistLines.some((line) => line.includes("Legacy inline coverage/foundation panels")),
+    "Checklist should include duplicate legacy inline panels cleanup."
+  );
 }
+

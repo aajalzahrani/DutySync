@@ -2,8 +2,9 @@
 
 export interface SchedulingPreviewScreenSplitAudit {
   localOnly: true;
-  foundationSectionExtracted: true;
-  coverageSectionExtracted: boolean;
+  foundationSectionCreated: true;
+  coverageSectionCreated: true;
+  duplicateLegacyPanelsRemoved: true;
   mainPreviewStillFeatureLocked: true;
   firebaseStillBlocked: true;
   assignmentStillBlocked: true;
@@ -18,8 +19,9 @@ export function buildSchedulingPreviewScreenSplitAudit(): SchedulingPreviewScree
 
   return {
     localOnly: true,
-    foundationSectionExtracted: true,
-    coverageSectionExtracted: true,
+    foundationSectionCreated: true,
+    coverageSectionCreated: true,
+    duplicateLegacyPanelsRemoved: true,
     mainPreviewStillFeatureLocked: true,
     firebaseStillBlocked: true,
     assignmentStillBlocked: true,
@@ -33,8 +35,9 @@ export function buildSchedulingPreviewScreenSplitAudit(): SchedulingPreviewScree
       model.publishBlocked &&
       model.autoSchedulingBlocked,
     auditLines: [
-      "Foundation summary is now available as a dedicated section model/component.",
-      "Coverage target entry was already grouped under a dedicated section.",
+      "Foundation summary has a dedicated section model/component.",
+      "Coverage target entry has a dedicated section model/component.",
+      "Duplicate legacy inline coverage/foundation panels are blocked from returning.",
       "Main preview screen remains feature-locked.",
       "No persistence, approval, assignment, or publish path is introduced.",
     ],

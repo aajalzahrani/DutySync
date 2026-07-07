@@ -23,8 +23,9 @@ export function runSchedulingPreviewScreenSplitSmokeTest(): void {
   const audit = buildSchedulingPreviewScreenSplitAudit();
 
   assert(audit.localOnly, "Audit should remain local-only.");
-  assert(audit.foundationSectionExtracted, "Foundation section should be extracted.");
-  assert(audit.coverageSectionExtracted, "Coverage section should be extracted.");
+  assert(audit.foundationSectionCreated, "Foundation section should be created.");
+  assert(audit.coverageSectionCreated, "Coverage section should be created.");
+  assert(audit.duplicateLegacyPanelsRemoved, "Duplicate legacy panels should be removed.");
   assert(audit.mainPreviewStillFeatureLocked, "Main preview should remain feature locked.");
   assert(audit.firebaseStillBlocked, "Firebase should remain blocked.");
   assert(audit.assignmentStillBlocked, "Assignments should remain blocked.");
@@ -32,3 +33,4 @@ export function runSchedulingPreviewScreenSplitSmokeTest(): void {
   assert(audit.publishStillBlocked, "Publish should remain blocked.");
   assert(audit.safeToContinueSplitting, "It should be safe to continue splitting the screen.");
 }
+

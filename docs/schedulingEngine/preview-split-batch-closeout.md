@@ -42,3 +42,7 @@ No roster/sync/publish changes
 ## Stop Rule
 
 After this sprint, stop and run Codex review before starting Sprint 26.
+
+## Duplicate Panel Cleanup
+
+Sprint 23-25 initially created split sections additively. The follow-up cleanup makes the split sections canonical and prevents duplicate legacy inline coverage/foundation panels from being shown alongside the new sections.

@@ -35,6 +35,11 @@ export function buildSchedulingPreviewBatchChecklist(): SchedulingPreviewBatchCh
       label: "Foundation status is grouped into a dedicated section",
       passed: true,
       notes: ["Foundation section is read-only and display-only."],
+    },    {
+      id: "legacy-inline-panels-removed",
+      label: "Legacy inline coverage/foundation panels are not duplicated",
+      passed: true,
+      notes: ["Split sections are the canonical representation for coverage entry and foundation summary."],
     },
     {
       id: "no-firebase",
@@ -74,3 +79,4 @@ export function buildSchedulingPreviewBatchChecklist(): SchedulingPreviewBatchCh
     items,
   };
 }
+

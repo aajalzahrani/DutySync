@@ -21,7 +21,6 @@ import { buildManualPlanningWorkspacePreviewModel } from "./schedulingEngine/man
 import { buildPlanningDecisionPreviewModel } from "./schedulingEngine/planningDecisionPreviewModel";
 import { buildPlanningGovernancePreviewModel } from "./schedulingEngine/planningGovernancePreviewModel";
 import { buildSchedulingFoundationCloseoutPreviewModel } from "./schedulingEngine/schedulingFoundationCloseoutPreviewModel";
-import { buildCoverageTargetEntryPreviewModel } from "./schedulingEngine/coverageTargetEntryPreviewModel";
 import {
   buildSchedulingRuleSummary,
   formatSchedulingRuleSummary,
@@ -91,7 +90,6 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
   const decisionPreview = buildPlanningDecisionPreviewModel();
   const governancePreview = buildPlanningGovernancePreviewModel();
   const foundationCloseout = buildSchedulingFoundationCloseoutPreviewModel();
-  const coverageEntry = buildCoverageTargetEntryPreviewModel();
 
   return (
     <SafeAreaView style={s.screen} edges={["top", "bottom"]}>
@@ -390,41 +388,7 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
           ))}
         </SectionCard>
 
-        <SectionCard
-          title={coverageEntry.title}
-          subtitle={coverageEntry.subtitle}
-        >
-          <Line label="Local only" value="Yes" />
-          <Line label="Valid for local preview" value={coverageEntry.validForLocalPreview ? "Yes" : "No"} />
-          <Line label="Valid for manual planning" value="No" />
-          <Line label="Valid for Firebase write" value="No" />
-          <Line label="Coverage draft cells" value={coverageEntry.totalCells} />
-          <Line label="Empty cells" value={coverageEntry.emptyCells} />
-          <Line label="Editing/review cells" value={coverageEntry.editingCells} />
-          <Line label="Required staff total" value={coverageEntry.requiredStaffTotal} />
-          <Line label="Optional staff total" value={coverageEntry.optionalStaffTotal} />
-          <Line label="Local change count" value={coverageEntry.changeCount} />
-
-          <Text style={s.listTitle}>Sample Local Draft Lines</Text>
-          {coverageEntry.sampleLines.map((line) => (
-            <Text key={line} style={s.mutedText}>- {line}</Text>
-          ))}
-
-          <Text style={s.listTitle}>Coverage Entry Warnings</Text>
-          {coverageEntry.warningLines.length ? (
-            coverageEntry.warningLines.map((line) => (
-              <Text key={line} style={s.warningText}>- {line}</Text>
-            ))
-          ) : (
-            <Text style={s.mutedText}>No warnings.</Text>
-          )}
-
-          <Text style={s.listTitle}>Coverage Entry Safety</Text>
-          {coverageEntry.safetyLines.map((line) => (
-            <Text key={line} style={s.mutedText}>- {line}</Text>
-          ))}
-        </SectionCard>
-
+        {/* Split preview sections are canonical. Do not re-add legacy inline coverage/foundation panels. */}
         <CoverageTargetEntrySection />
 
 
@@ -613,16 +577,4 @@ const s = StyleSheet.create({
     fontWeight: "700",
   },
 });
-
-
-
-
-
-
-
-
-
-
-
-
 
