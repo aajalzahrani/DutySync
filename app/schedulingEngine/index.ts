@@ -150,5 +150,5 @@ export * from "./governance/schedulingPhaseSafetyMatrix";
 export * from "./governance/schedulingPhaseReviewGate";
 export * from "./governance/schedulingPhaseConsolidationPlan";
 export * from "./governance/schedulingPhaseBatchCloseoutModel";
-
+export * from "../schedulingPreviewSections/schedulingPreviewSectionRegistry";
 

@@ -1,4 +1,5 @@
-﻿import { runSchedulingPhaseGovernanceSmokeTest } from "./governance/schedulingPhaseGovernanceSmokeTest";
+﻿import { runSchedulingPreviewSectionRegistrySmokeTest } from "./schedulingPreviewSectionRegistrySmokeTest";
+import { runSchedulingPhaseGovernanceSmokeTest } from "./governance/schedulingPhaseGovernanceSmokeTest";
 import { runAutoSchedulerDryRunSmokeTest } from "./autoSchedulerDryRun/autoSchedulerDryRunSmokeTest";
 import { runPublishSafetyDryRunSmokeTest } from "./publishSafety/publishSafetyDryRunSmokeTest";
 import { runManualPlanningLocalDraftPrepSmokeTest } from "./manualPlanningLocalDraftPrepSmokeTest";
@@ -233,6 +234,11 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
     name: "schedulingPhaseGovernance",
     run: runSchedulingPhaseGovernanceSmokeTest,
   },
+
+  {
+    name: "schedulingPreviewSectionRegistry",
+    run: runSchedulingPreviewSectionRegistrySmokeTest,
+  },
 ] as const;
 
 function getErrorMessage(error: unknown): string {
@@ -294,6 +300,7 @@ export function assertSchedulingSmokeTestReportPassed(report: SchedulingSmokeTes
 
   throw new Error(`Scheduling engine smoke tests failed:\n${failed}`);
 }
+
 
 
 

@@ -1,7 +1,5 @@
 ﻿import React from "react";
-import SchedulingPhaseGovernanceCloseoutSection from "./schedulingPreviewSections/SchedulingPhaseGovernanceCloseoutSection";
-import AutoSchedulerDryRunReadinessSection from "./schedulingPreviewSections/AutoSchedulerDryRunReadinessSection";
-import PublishSafetyDryRunSection from "./schedulingPreviewSections/PublishSafetyDryRunSection";
+import LatePhaseSchedulingPreviewSections from "./schedulingPreviewSections/LatePhaseSchedulingPreviewSections";
 import ManualPlanningLocalReadinessSection from "./ManualPlanningLocalReadinessSection";
 import SchedulingSafePersistencePrepSection from "./SchedulingSafePersistencePrepSection";
 import SchedulingPersistenceDesignSection from "./SchedulingPersistenceDesignSection";
@@ -410,11 +408,7 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
 
         <ManualPlanningLocalReadinessSection />
 
-        <PublishSafetyDryRunSection />
-
-        <AutoSchedulerDryRunReadinessSection />
-
-        <SchedulingPhaseGovernanceCloseoutSection />
+        <LatePhaseSchedulingPreviewSections />
 
         <SchedulingPreviewBatchReviewSection />
 
@@ -598,7 +592,4 @@ const s = StyleSheet.create({
     fontWeight: "700",
   },
 });
-
-
-
 
