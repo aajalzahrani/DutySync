@@ -11,6 +11,7 @@ import {
 } from "./schedulingEngine/schedulingPreferenceReviewModel";
 import { createDefaultSchedulingRuleSet } from "./schedulingEngine/schedulingRuleDefaults";
 import { evaluateSchedulingRuleReadiness } from "./schedulingEngine/schedulingRuleReadiness";
+import { buildManualPlanningSandboxPreviewModel } from "./schedulingEngine/manualPlanningSandboxPreviewModel";
 import {
   buildSchedulingRuleSummary,
   formatSchedulingRuleSummary,
@@ -73,6 +74,7 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
   const ruleSummary = buildSchedulingRuleSummary(ruleSet);
   const ruleReadiness = evaluateSchedulingRuleReadiness(ruleSet);
   const ruleSummaryText = formatSchedulingRuleSummary(ruleSummary);
+  const manualSandbox = buildManualPlanningSandboxPreviewModel();
 
   return (
     <SafeAreaView style={s.screen} edges={["top", "bottom"]}>
@@ -133,6 +135,33 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
           <Text style={s.listTitle}>Warnings</Text>
           {ruleReadiness.warnings.length ? (
             ruleReadiness.warnings.map((warning) => (
+              <Text key={warning} style={s.warningText}>- {warning}</Text>
+            ))
+          ) : (
+            <Text style={s.mutedText}>No warnings.</Text>
+          )}
+        </SectionCard>
+        <SectionCard
+          title={manualSandbox.title}
+          subtitle={manualSandbox.subtitle}
+        >
+          <Line label="Ready for manual sandbox" value={manualSandbox.readyForManualSandbox ? "Yes" : "No"} />
+          <Line label="Ready for auto scheduling" value="No" />
+          <Line label="Ready for Firebase" value="No" />
+          <Line label="Planning days" value={manualSandbox.planningDays} />
+          <Line label="Demand cells" value={manualSandbox.demandCells} />
+          <Line label="Coverage targets entered" value={manualSandbox.coverageTargetsEntered ? "Yes" : "No"} />
+          <Line label="Eligibility checks" value={manualSandbox.eligibilityTotal} />
+          <Line label="Needs owner review" value={manualSandbox.eligibilityNeedsOwnerReview} />
+
+          <Text style={s.listTitle}>Sandbox Safety</Text>
+          {manualSandbox.safetyLines.map((line) => (
+            <Text key={line} style={s.mutedText}>- {line}</Text>
+          ))}
+
+          <Text style={s.listTitle}>Sandbox Warnings</Text>
+          {manualSandbox.warnings.length ? (
+            manualSandbox.warnings.map((warning) => (
               <Text key={warning} style={s.warningText}>- {warning}</Text>
             ))
           ) : (
@@ -319,3 +348,4 @@ const s = StyleSheet.create({
     fontWeight: "700",
   },
 });
+

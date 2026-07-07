@@ -62,4 +62,5 @@ export * from "./planningPeriod";
 export * from "./shiftDemandModel";
 export * from "./manualPlanningEligibility";
 export * from "./manualPlanningSandboxReadiness";
+export * from "./manualPlanningSandboxPreviewModel";
 

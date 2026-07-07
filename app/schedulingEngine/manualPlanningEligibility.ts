@@ -39,7 +39,7 @@ export function evaluateManualPlanningEligibility(input: {
   }
 
   if (preferences.ramadanPreference.requiresRamadanReview) {
-    status = status === "blocked" ? status : "needs_owner_review";
+    status = "needs_owner_review";
     reasons.push("Ramadan-sensitive profile requires owner review.");
   }
 
@@ -87,3 +87,4 @@ export function summarizeManualPlanningEligibility(results: ManualPlanningEligib
     blocked: results.filter((item) => item.status === "blocked").length,
   };
 }
+
