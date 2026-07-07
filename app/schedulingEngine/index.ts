@@ -6,4 +6,5 @@ export * from "./profileReview";
 export * from "./profileValidation";
 export * from "./profileStoreContract";
 export * from "./profileStoreAdapter";
+export * from "./profileActions";
 
