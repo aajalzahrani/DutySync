@@ -73,4 +73,8 @@ export * from "./candidateConstraintEvaluation";
 export * from "./candidateConstraintMatrix";
 export * from "./candidatePoolReadiness";
 export * from "./candidatePoolPreviewModel";
+export * from "./manualPlanningWorkspaceModel";
+export * from "./manualPlanningWorkspaceReadiness";
+export * from "./manualPlanningWorkspaceAudit";
+export * from "./manualPlanningWorkspacePreviewModel";
 

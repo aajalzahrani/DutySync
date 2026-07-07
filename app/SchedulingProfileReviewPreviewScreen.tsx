@@ -14,6 +14,7 @@ import { evaluateSchedulingRuleReadiness } from "./schedulingEngine/schedulingRu
 import { buildManualPlanningSandboxPreviewModel } from "./schedulingEngine/manualPlanningSandboxPreviewModel";
 import { buildCoverageTargetPreviewModel } from "./schedulingEngine/coverageTargetPreviewModel";
 import { buildCandidatePoolPreviewModel } from "./schedulingEngine/candidatePoolPreviewModel";
+import { buildManualPlanningWorkspacePreviewModel } from "./schedulingEngine/manualPlanningWorkspacePreviewModel";
 import {
   buildSchedulingRuleSummary,
   formatSchedulingRuleSummary,
@@ -79,6 +80,7 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
   const manualSandbox = buildManualPlanningSandboxPreviewModel();
   const coverageTargets = buildCoverageTargetPreviewModel();
   const candidatePool = buildCandidatePoolPreviewModel();
+  const manualWorkspace = buildManualPlanningWorkspacePreviewModel();
 
   return (
     <SafeAreaView style={s.screen} edges={["top", "bottom"]}>
@@ -225,6 +227,45 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
           <Text style={s.listTitle}>Candidate Pool Warnings</Text>
           {candidatePool.warnings.length ? (
             candidatePool.warnings.map((warning) => (
+              <Text key={warning} style={s.warningText}>- {warning}</Text>
+            ))
+          ) : (
+            <Text style={s.mutedText}>No warnings.</Text>
+          )}
+        </SectionCard>
+
+        <SectionCard
+          title={manualWorkspace.title}
+          subtitle={manualWorkspace.subtitle}
+        >
+          <Line label="Local only" value="Yes" />
+          <Line label="Ready for display" value={manualWorkspace.readyForDisplay ? "Yes" : "No"} />
+          <Line label="Ready for manual assignments" value="No" />
+          <Line label="Ready for auto scheduling" value="No" />
+          <Line label="Ready for Firebase" value="No" />
+          <Line label="Total slots" value={manualWorkspace.totalSlots} />
+          <Line label="Not-ready slots" value={manualWorkspace.notReadySlots} />
+          <Line label="Empty slots" value={manualWorkspace.emptySlots} />
+          <Line label="Blocked slots" value={manualWorkspace.blockedSlots} />
+          <Line label="Total required staff" value={manualWorkspace.totalRequiredStaff} />
+          <Line label="Total filled staff" value={manualWorkspace.totalFilledStaff} />
+          <Line label="Remaining gap" value={manualWorkspace.totalRemainingGap} />
+
+          <Text style={s.listTitle}>Sample Empty Slots</Text>
+          {manualWorkspace.sampleSlots.map((slot) => (
+            <Text key={slot.slotId} style={s.mutedText}>
+              - {slot.dateIso} / {slot.shiftName} / {slot.status} / gap {slot.remainingGap}
+            </Text>
+          ))}
+
+          <Text style={s.listTitle}>Workspace Safety</Text>
+          {manualWorkspace.safetyLines.map((line) => (
+            <Text key={line} style={s.mutedText}>- {line}</Text>
+          ))}
+
+          <Text style={s.listTitle}>Workspace Warnings</Text>
+          {manualWorkspace.warnings.length ? (
+            manualWorkspace.warnings.map((warning) => (
               <Text key={warning} style={s.warningText}>- {warning}</Text>
             ))
           ) : (
@@ -411,6 +452,7 @@ const s = StyleSheet.create({
     fontWeight: "700",
   },
 });
+
 
 
 
