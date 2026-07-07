@@ -1,4 +1,5 @@
-﻿import { runSchedulingPreviewBatchCloseoutSmokeTest } from "./schedulingPreviewBatchCloseoutSmokeTest";
+﻿import { runCoverageTargetLocalUxCompletionSmokeTest } from "./coverageTargetLocalUxCompletionSmokeTest";
+import { runSchedulingPreviewBatchCloseoutSmokeTest } from "./schedulingPreviewBatchCloseoutSmokeTest";
 import { runSchedulingPreviewScreenSplitSmokeTest } from "./schedulingPreviewScreenSplitSmokeTest";
 import { runCoverageTargetEntryUiHardeningSmokeTest } from "./coverageTargetEntryUiHardeningSmokeTest";
 import { runCoverageTargetEntryReviewSummarySmokeTest } from "./coverageTargetEntryReviewSummarySmokeTest";
@@ -191,6 +192,11 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
     name: "schedulingPreviewBatchCloseout",
     run: runSchedulingPreviewBatchCloseoutSmokeTest,
   },
+
+  {
+    name: "coverageTargetLocalUxCompletion",
+    run: runCoverageTargetLocalUxCompletionSmokeTest,
+  },
 ] as const;
 
 function getErrorMessage(error: unknown): string {
@@ -252,6 +258,7 @@ export function assertSchedulingSmokeTestReportPassed(report: SchedulingSmokeTes
 
   throw new Error(`Scheduling engine smoke tests failed:\n${failed}`);
 }
+
 
 
 

@@ -112,4 +112,9 @@ export * from "./schedulingPreviewScreenSplitAudit";
 export * from "./schedulingPreviewBatchChecklist";
 export * from "./schedulingPreviewBatchCloseoutAudit";
 export * from "./schedulingPreviewBatchReviewModel";
+export * from "./coverageTargetPresetModel";
+export * from "./coverageTargetPresetApplication";
+export * from "./coverageTargetValidationUxModel";
+export * from "./coverageTargetLocalReviewWorkflow";
+export * from "./coverageTargetLocalReadinessDashboard";
 
