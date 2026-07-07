@@ -1,0 +1,22 @@
+﻿# Proposed patch only - do not apply blindly
+
+Add this import near other screen imports:
+
+import SchedulingProfileReviewPreviewScreen from "./app/SchedulingProfileReviewPreviewScreen";
+
+Add this route only inside the approved internal/admin Stack:
+
+<Stack.Screen
+  name="SchedulingProfileReview"
+  component={SchedulingProfileReviewPreviewScreen}
+  options={{
+    title: "Scheduling Profile Review",
+    headerShown: true,
+  }}
+/>
+
+Important:
+- This is not applied.
+- Do not add a menu entry yet.
+- Feature flag remains false.
+- Owner must approve exact stack location before applying.
