@@ -137,10 +137,11 @@ export * from "../schedulingPreviewSections/schedulingPreviewSectionRegistry";
 export * from "./publishSafety";
 export * from "./autoSchedulerDryRun";
 export * from "./governance";
-export * from "../schedulingPreviewSections";
 export * from "./localScheduleBoard";
 export * from "./manualPlacementSandbox";
 export * from "./localScheduleValidation";
 export * from "./draftSaveDryRunGate";
 export * from "./localBoardEditor";
+export * from "./localCandidatePool";
+export * from "./localDraftReviewPackage";
 

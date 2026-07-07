@@ -9,4 +9,6 @@ export { default as ManualPlacementSandboxSection } from "./ManualPlacementSandb
 export { default as LocalScheduleValidationSection } from "./LocalScheduleValidationSection";
 export { default as DraftSaveDryRunGateSection } from "./DraftSaveDryRunGateSection";
 export { default as InteractiveLocalBoardEditorSection } from "./InteractiveLocalBoardEditorSection";
+export { default as LocalCandidatePoolSuggestionsSection } from "./LocalCandidatePoolSuggestionsSection";
+export { default as LocalDraftReviewPackageSection } from "./LocalDraftReviewPackageSection";
 
