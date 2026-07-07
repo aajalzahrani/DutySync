@@ -1,4 +1,5 @@
 ﻿import React from "react";
+import { LocalScheduleBoardBuilderSection, ManualPlacementSandboxSection } from "./schedulingPreviewSections";
 import { LatePhaseSchedulingPreviewSections, SchedulingFinalCleanupGovernanceSection } from "./schedulingPreviewSections";
 import ManualPlanningLocalReadinessSection from "./ManualPlanningLocalReadinessSection";
 import SchedulingSafePersistencePrepSection from "./SchedulingSafePersistencePrepSection";
@@ -407,6 +408,10 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
         <SchedulingSafePersistencePrepSection />
 
         <ManualPlanningLocalReadinessSection />
+
+        <LocalScheduleBoardBuilderSection />
+
+        <ManualPlacementSandboxSection />
 
         <LatePhaseSchedulingPreviewSections />
 

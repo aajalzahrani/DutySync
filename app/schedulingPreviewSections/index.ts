@@ -4,4 +4,6 @@ export { default as AutoSchedulerDryRunReadinessSection } from "./AutoSchedulerD
 export { default as SchedulingPhaseGovernanceCloseoutSection } from "./SchedulingPhaseGovernanceCloseoutSection";
 export * from "./schedulingPreviewSectionRegistry";
 export { default as SchedulingFinalCleanupGovernanceSection } from "./SchedulingFinalCleanupGovernanceSection";
+export { default as LocalScheduleBoardBuilderSection } from "./LocalScheduleBoardBuilderSection";
+export { default as ManualPlacementSandboxSection } from "./ManualPlacementSandboxSection";
 

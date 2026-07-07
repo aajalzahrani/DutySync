@@ -138,4 +138,6 @@ export * from "./publishSafety";
 export * from "./autoSchedulerDryRun";
 export * from "./governance";
 export * from "../schedulingPreviewSections";
+export * from "./localScheduleBoard";
+export * from "./manualPlacementSandbox";
 
