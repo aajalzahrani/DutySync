@@ -105,4 +105,6 @@ export * from "./coverageTargetEntryReviewSummary";
 export * from "./coverageTargetEntryReadiness";
 export * from "./coverageTargetEntryLocalOnlyContract";
 export * from "./coverageTargetEntryPanelModel";
+export * from "./coverageTargetEntrySectionModel";
+export * from "./coverageTargetEntryUiHardeningAudit";
 

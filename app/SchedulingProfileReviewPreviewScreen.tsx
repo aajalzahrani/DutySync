@@ -1,6 +1,5 @@
 ﻿import React from "react";
-import CoverageTargetEntryReviewPanel from "./CoverageTargetEntryReviewPanel";
-import CoverageTargetEntryLocalPanel from "./CoverageTargetEntryLocalPanel";
+import CoverageTargetEntrySection from "./CoverageTargetEntrySection";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -423,6 +422,9 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
             <Text key={line} style={s.mutedText}>- {line}</Text>
           ))}
         </SectionCard>
+
+        <CoverageTargetEntrySection />
+
       </ScrollView>
     </SafeAreaView>
   );
@@ -603,6 +605,7 @@ const s = StyleSheet.create({
     fontWeight: "700",
   },
 });
+
 
 
 
