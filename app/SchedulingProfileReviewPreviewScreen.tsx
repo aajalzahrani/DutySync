@@ -12,6 +12,7 @@ import {
 import { createDefaultSchedulingRuleSet } from "./schedulingEngine/schedulingRuleDefaults";
 import { evaluateSchedulingRuleReadiness } from "./schedulingEngine/schedulingRuleReadiness";
 import { buildManualPlanningSandboxPreviewModel } from "./schedulingEngine/manualPlanningSandboxPreviewModel";
+import { buildCoverageTargetPreviewModel } from "./schedulingEngine/coverageTargetPreviewModel";
 import {
   buildSchedulingRuleSummary,
   formatSchedulingRuleSummary,
@@ -75,6 +76,7 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
   const ruleReadiness = evaluateSchedulingRuleReadiness(ruleSet);
   const ruleSummaryText = formatSchedulingRuleSummary(ruleSummary);
   const manualSandbox = buildManualPlanningSandboxPreviewModel();
+  const coverageTargets = buildCoverageTargetPreviewModel();
 
   return (
     <SafeAreaView style={s.screen} edges={["top", "bottom"]}>
@@ -162,6 +164,31 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
           <Text style={s.listTitle}>Sandbox Warnings</Text>
           {manualSandbox.warnings.length ? (
             manualSandbox.warnings.map((warning) => (
+              <Text key={warning} style={s.warningText}>- {warning}</Text>
+            ))
+          ) : (
+            <Text style={s.mutedText}>No warnings.</Text>
+          )}
+        </SectionCard>
+        <SectionCard
+          title={coverageTargets.title}
+          subtitle={coverageTargets.subtitle}
+        >
+          <Line label="Local only" value="Yes" />
+          <Line label="Valid target plan" value={coverageTargets.valid ? "Yes" : "No"} />
+          <Line label="Coverage cells" value={coverageTargets.totalCells} />
+          <Line label="Targets entered" value={coverageTargets.targetCellsEntered} />
+          <Line label="Total required staff" value={coverageTargets.totalRequiredStaff} />
+          <Line label="Current gap" value={coverageTargets.totalGap} />
+          <Line label="Ready for manual planning" value="No" />
+          <Line label="Ready for auto scheduling" value="No" />
+
+          <Text style={s.listTitle}>Gap Summary</Text>
+          <Text style={s.preText}>{coverageTargets.summaryText}</Text>
+
+          <Text style={s.listTitle}>Coverage Warnings</Text>
+          {coverageTargets.warnings.length ? (
+            coverageTargets.warnings.map((warning) => (
               <Text key={warning} style={s.warningText}>- {warning}</Text>
             ))
           ) : (
@@ -348,4 +375,5 @@ const s = StyleSheet.create({
     fontWeight: "700",
   },
 });
+
 

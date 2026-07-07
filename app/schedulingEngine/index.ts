@@ -63,4 +63,9 @@ export * from "./shiftDemandModel";
 export * from "./manualPlanningEligibility";
 export * from "./manualPlanningSandboxReadiness";
 export * from "./manualPlanningSandboxPreviewModel";
+export * from "./coverageTargetModel";
+export * from "./coverageTargetDefaults";
+export * from "./coverageTargetValidation";
+export * from "./coverageGapAnalysis";
+export * from "./coverageTargetPreviewModel";
 
