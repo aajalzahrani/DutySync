@@ -14,4 +14,5 @@ export * from "./smokeTestRunner";
 export * from "./profileReviewViewModel";
 export * from "./devSampleData";
 export * from "./featureGate";
+export * from "./navigationGate";
 
