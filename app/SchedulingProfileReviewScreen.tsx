@@ -233,7 +233,7 @@ export default function SchedulingProfileReviewScreen() {
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.title}>Scheduling Profile Review</Text>
-        <Text style={styles.subtitle}>Local controller preview â€¢ sample data only</Text>
+        <Text style={styles.subtitle}>Local controller preview - sample data only</Text>
       </View>
 
       <View style={styles.summaryGrid}>
@@ -502,3 +502,4 @@ const styles = StyleSheet.create({
     color: "#6B7280",
   },
 });
+

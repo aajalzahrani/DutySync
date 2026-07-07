@@ -76,7 +76,8 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
   {
     name: "safetyAuditManifest",
     run: runSafetyAuditManifestSmokeTest,
-  },] as const;
+  },
+] as const;
 
 function getErrorMessage(error: unknown): string {
   if (error instanceof Error) {
@@ -137,6 +138,7 @@ export function assertSchedulingSmokeTestReportPassed(report: SchedulingSmokeTes
 
   throw new Error(`Scheduling engine smoke tests failed:\n${failed}`);
 }
+
 
 
 
