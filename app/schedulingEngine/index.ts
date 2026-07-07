@@ -25,4 +25,7 @@ export * from "./activationChecklist";
 export * from "./smokeTestCommandPlan";
 export * from "./implementationRunbook";
 export * from "./smokeTestCliHelper";
+export * from "./firebaseReadOnlyPlan";
+export * from "./readOnlyProfileAdapterShape";
+export * from "./firebaseActivationApproval";
 
