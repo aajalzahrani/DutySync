@@ -19,4 +19,7 @@ export * from "./smokeTestRegistry";
 export * from "./profileReviewController";
 export * from "./previewGate";
 export * from "./manualAccessNotes";
+export * from "./profileImportDryRun";
+export * from "./readinessReport";
+export * from "./activationChecklist";
 
