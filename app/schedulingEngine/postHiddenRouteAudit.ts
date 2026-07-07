@@ -16,7 +16,7 @@ export interface SchedulingPostHiddenRouteAudit {
 export function buildSchedulingPostHiddenRouteAudit(): SchedulingPostHiddenRouteAudit {
   const route = getSchedulingHiddenRouteDefinition();
   const releaseImpact = getSchedulingReleaseImpactAssessment();
-  const featureEnabled = SCHEDULING_FEATURES.schedulingEngineV1;
+  const featureEnabled: boolean = Boolean(SCHEDULING_FEATURES.schedulingEngineV1);
 
   const safeStatus =
     route.routeName === "SchedulingProfileReview" &&
@@ -58,3 +58,4 @@ export function formatSchedulingPostHiddenRouteAudit(
     `Notes: ${audit.notes.join(" | ")}`,
   ].join("\n");
 }
+
