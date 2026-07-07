@@ -34,4 +34,8 @@ export * from "./readOnlyIntegrationPlan";
 export * from "./milestoneReport";
 export * from "./ownerReviewPacket";
 export * from "./phaseFreezeChecklist";
+export * from "./qualityGate";
+export * from "./rollbackPlan";
+export * from "./codexReviewPrompt";
+export * from "./nextDecisionMatrix";
 

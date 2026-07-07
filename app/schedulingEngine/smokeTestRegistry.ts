@@ -1,4 +1,5 @@
-﻿import { runMilestoneReportSmokeTest } from "./milestoneReportSmokeTest";
+﻿import { runQualityGateSmokeTest } from "./qualityGateSmokeTest";
+import { runMilestoneReportSmokeTest } from "./milestoneReportSmokeTest";
 import { runReadOnlyIntegrationOrchestratorSmokeTest } from "./readOnlyIntegrationOrchestratorSmokeTest";
 import { runStaffDirectoryMapperSmokeTest } from "./staffDirectoryMapperSmokeTest";
 import { runProfileActionsSmokeTest } from "./profileActionsSmokeTest";
@@ -66,6 +67,10 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
   {
     name: "milestoneReport",
     run: runMilestoneReportSmokeTest,
+  },
+  {
+    name: "qualityGate",
+    run: runQualityGateSmokeTest,
   },] as const;
 
 function getErrorMessage(error: unknown): string {
@@ -127,5 +132,6 @@ export function assertSchedulingSmokeTestReportPassed(report: SchedulingSmokeTes
 
   throw new Error(`Scheduling engine smoke tests failed:\n${failed}`);
 }
+
 
 
