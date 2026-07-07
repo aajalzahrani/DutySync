@@ -43,4 +43,7 @@ export * from "./hiddenRouteWiringPlan";
 export * from "./releaseImpactAssessment";
 export * from "./phaseHandoffSummary";
 export * from "./hiddenRouteContract";
+export * from "./postHiddenRouteAudit";
+export * from "./hiddenEntryPointPlan";
+export * from "./ownerPreviewChecklist";
 
