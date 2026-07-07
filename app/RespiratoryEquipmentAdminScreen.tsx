@@ -141,7 +141,7 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
     if (!permission?.granted) {
       const response = await requestPermission();
       if (!response.granted) {
-        Alert.alert('Camera permission needed', 'Allow camera access to scan equipment asset tags or KFMC property numbers. You can still enter the Asset Tag manually.');
+        Alert.alert('Camera permission needed', 'Allow camera access to scan equipment asset tags or property numbers. You can still enter the Asset Tag manually.');
         return;
       }
     }
@@ -162,7 +162,7 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
       setLoading(true);
       const found = await getRespiratoryDevice(assetSearch);
       if (!found) {
-        Alert.alert('Not found', 'No active device was found for this Asset Tag or KFMC Property Number. You can still create it below.');
+        Alert.alert('Not found', 'No active device was found for this Asset Tag or Property Number. You can still create it below.');
         setDeviceForm((prev) => ({ ...prev, assetTag: assetSearch.trim().toUpperCase() }));
         return;
       }
@@ -294,14 +294,14 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
 
           <PremiumCard>
             <Text style={s.blockTitle}>Device Master</Text>
-            <Text style={s.blockSubtitle}>Add, edit, correct, scan, or retire devices by Asset Tag or KFMC Property Number.</Text>
+            <Text style={s.blockSubtitle}>Add, edit, correct, scan, or retire devices by Asset Tag or Property Number.</Text>
             <View style={s.searchRow}>
               <TouchableOpacity style={s.iconBtn} onPress={openScanner} activeOpacity={0.88}><Ionicons name="barcode-outline" size={22} color="#fff" /></TouchableOpacity>
-              <TextInput value={assetSearch} onChangeText={setAssetSearch} placeholder="Asset Tag or KFMC Property No." placeholderTextColor={colors.mutedText} autoCapitalize="characters" style={[s.input, { flex: 1, marginBottom: 0 }]} />
+              <TextInput value={assetSearch} onChangeText={setAssetSearch} placeholder="Asset Tag or Property No." placeholderTextColor={colors.mutedText} autoCapitalize="characters" style={[s.input, { flex: 1, marginBottom: 0 }]} />
               <TouchableOpacity style={s.iconBtn} onPress={searchDevice} activeOpacity={0.88}><Ionicons name="search" size={22} color="#fff" /></TouchableOpacity>
             </View>
             <TextInput value={String(deviceForm.assetTag || '')} onChangeText={(value) => setDeviceForm((prev) => ({ ...prev, assetTag: value }))} placeholder="Asset Tag" placeholderTextColor={colors.mutedText} autoCapitalize="characters" style={s.input} />
-            <TextInput value={String(deviceForm.propertyNumber || '')} onChangeText={(value) => setDeviceForm((prev) => ({ ...prev, propertyNumber: value }))} placeholder="KFMC Property Number" placeholderTextColor={colors.mutedText} autoCapitalize="characters" style={s.input} />
+            <TextInput value={String(deviceForm.propertyNumber || '')} onChangeText={(value) => setDeviceForm((prev) => ({ ...prev, propertyNumber: value }))} placeholder="Property Number" placeholderTextColor={colors.mutedText} autoCapitalize="characters" style={s.input} />
             <TextInput value={String(deviceForm.deviceTypeName || '')} onChangeText={(value) => setDeviceForm((prev) => ({ ...prev, deviceTypeName: value }))} placeholder="Device Type" placeholderTextColor={colors.mutedText} style={s.input} />
             <TextInput value={String(deviceForm.model || '')} onChangeText={(value) => setDeviceForm((prev) => ({ ...prev, model: value }))} placeholder="Model" placeholderTextColor={colors.mutedText} style={s.input} />
             <TextInput value={String(deviceForm.serialNumber || '')} onChangeText={(value) => setDeviceForm((prev) => ({ ...prev, serialNumber: value }))} placeholder="Serial Number" placeholderTextColor={colors.mutedText} style={s.input} />
