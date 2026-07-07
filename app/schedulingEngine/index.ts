@@ -107,4 +107,6 @@ export * from "./coverageTargetEntryLocalOnlyContract";
 export * from "./coverageTargetEntryPanelModel";
 export * from "./coverageTargetEntrySectionModel";
 export * from "./coverageTargetEntryUiHardeningAudit";
+export * from "./schedulingFoundationSectionModel";
+export * from "./schedulingPreviewScreenSplitAudit";
 

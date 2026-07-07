@@ -1,4 +1,5 @@
 ﻿import React from "react";
+import SchedulingFoundationSection from "./SchedulingFoundationSection";
 import CoverageTargetEntrySection from "./CoverageTargetEntrySection";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -425,6 +426,9 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
 
         <CoverageTargetEntrySection />
 
+
+        <SchedulingFoundationSection />
+
       </ScrollView>
     </SafeAreaView>
   );
@@ -605,6 +609,7 @@ const s = StyleSheet.create({
     fontWeight: "700",
   },
 });
+
 
 
 
