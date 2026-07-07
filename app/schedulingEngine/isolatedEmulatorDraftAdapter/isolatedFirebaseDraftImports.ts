@@ -17,7 +17,9 @@ export {
   getDoc,
   getDocs,
   limit,
+  orderBy,
   query,
   setDoc,
   where,
 } from "firebase/firestore";
+

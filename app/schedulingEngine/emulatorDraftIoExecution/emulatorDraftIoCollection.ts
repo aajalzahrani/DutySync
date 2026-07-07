@@ -1,9 +1,12 @@
-﻿import {
+﻿import { EMULATOR_DRAFT_VERSION_SUBCOLLECTION } from "./emulatorDraftVersionStorageContract";
+import {
   collection,
   doc,
   getDoc,
   getDocs,
   query,
+  limit,
+  orderBy,
   setDoc,
   where,
   type Firestore,
@@ -44,7 +47,20 @@ export function ownerStatusDraftQuery(db: Firestore, ownerUid: string, status: "
     draftCollectionRef(db),
     where("ownerUid", "==", ownerUid),
     where("status", "==", status),
+    orderBy("updatedAt", "desc"),
+    limit(50),
+  );
+}
+
+export function draftVersionDocumentRef(db: Firestore, draftId: string, versionId: string) {
+  return doc(
+    db,
+    EMULATOR_DRAFT_COLLECTION_NAME,
+    draftId,
+    EMULATOR_DRAFT_VERSION_SUBCOLLECTION,
+    versionId,
   );
 }
 
 export { getDoc, getDocs, setDoc };
+

@@ -72,7 +72,7 @@ function SectionCard({
 
 export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
   const user = route?.params?.user || {};
-  const featureEnabled = Boolean(SCHEDULING_FEATURES.schedulingEngineV1);
+  const featureEnabled = Boolean((SCHEDULING_FEATURES.schedulingEngineV1 || SCHEDULING_FEATURES.schedulingEngineOwnerPreview));
 
   if (!featureEnabled) {
     return (

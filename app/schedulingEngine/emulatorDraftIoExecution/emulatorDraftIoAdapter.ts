@@ -5,7 +5,7 @@ import {
 } from "./emulatorDraftIoExecutionFlags";
 import { buildEmulatorDraftIoExecutionGuardDecision, assertEmulatorDraftIoNoProductionPaths } from "./emulatorDraftIoExecutionGuard";
 import { buildEmulatorDraftIoPayloadPreview } from "./emulatorDraftIoPayloadFactory";
-import { draftDocumentRef, getDoc, getDocs, ownerStatusDraftQuery, setDoc } from "./emulatorDraftIoCollection";
+import { draftDocumentRef, draftVersionDocumentRef, getDoc, getDocs, ownerStatusDraftQuery, setDoc } from "./emulatorDraftIoCollection";
 import type { EmulatorDraftIoOperation, EmulatorDraftIoResult } from "./emulatorDraftIoExecutionTypes";
 
 function blocked(operation: EmulatorDraftIoOperation, message: string): EmulatorDraftIoResult {
@@ -99,8 +99,8 @@ export async function createDraftVersionInEmulatorOnly(
   }
 
   const payload = buildEmulatorDraftIoPayloadPreview();
-  const versionId = `${payload.draftId}-v1`;
-  await setDoc(draftDocumentRef(db, versionId), {
+  const versionId = "v1";
+  await setDoc(draftVersionDocumentRef(db, payload.draftId, versionId), {
     ...payload.data,
     parentDraftId: payload.draftId,
     version: 1,
@@ -109,3 +109,4 @@ export async function createDraftVersionInEmulatorOnly(
 
   return success("version", 1, `Created emulator draft version ${versionId}.`);
 }
+

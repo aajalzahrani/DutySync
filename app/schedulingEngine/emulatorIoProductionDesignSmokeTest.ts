@@ -4,6 +4,7 @@
   buildEmulatorDraftIoCollectionContract,
   buildEmulatorDraftIoExecutionGuardDecision,
   buildEmulatorDraftIoPayloadPreview,
+  buildEmulatorDraftVersionStorageContract,
   createDraftInEmulatorOnly,
   createDraftVersionInEmulatorOnly,
   listDraftsFromEmulatorOnly,
@@ -53,6 +54,11 @@ export async function runEmulatorIoProductionDesignSmokeTest(): Promise<void> {
   assert(collection.forbiddenCollectionName === "schedulingV1_employees", "Forbidden employees collection should be documented.");
   assert(collection.ownerScoped, "Owner scope should be required.");
   assert(collection.statusScoped, "Status scope should be required.");
+  const versionStorage = buildEmulatorDraftVersionStorageContract();
+  assert(versionStorage.versionSubcollection === "versions", "Version storage should use versions subcollection.");
+  assert(versionStorage.versionDocIdShape === "v{number}", "Version document ID shape should be deterministic.");
+  assert(!versionStorage.productionWriteEnabled, "Version storage should not enable production write.");
+  assert(!versionStorage.productionReadEnabled, "Version storage should not enable production read.");
   assert(!collection.productionAccess, "Production access should be disabled.");
 
   const payload = buildEmulatorDraftIoPayloadPreview();
@@ -157,3 +163,5 @@ export async function runEmulatorIoProductionDesignSmokeTest(): Promise<void> {
   assert(!ownerReadSummary.readyForProductionWrite, "Production write should not be ready.");
   assert(!ownerReadSummary.readyForPublish, "Publish should not be ready.");
 }
+
+
