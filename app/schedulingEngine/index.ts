@@ -99,4 +99,6 @@ export * from "./coverageTargetEntryValidation";
 export * from "./coverageTargetEntryAudit";
 export * from "./coverageTargetEntryPreviewModel";
 export * from "./schedulingPreviewPanelRegistry";
+export * from "./coverageTargetEntrySession";
+export * from "./coverageTargetEntryUiSafety";
 
