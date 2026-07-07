@@ -1,4 +1,5 @@
-﻿import { runStaffDirectoryMapperSmokeTest } from "./staffDirectoryMapperSmokeTest";
+﻿import { runReadOnlyIntegrationOrchestratorSmokeTest } from "./readOnlyIntegrationOrchestratorSmokeTest";
+import { runStaffDirectoryMapperSmokeTest } from "./staffDirectoryMapperSmokeTest";
 import { runProfileActionsSmokeTest } from "./profileActionsSmokeTest";
 import { runProfileReviewExportSmokeTest } from "./profileReviewExportSmokeTest";
 import { runProfileReviewViewModelSmokeTest } from "./profileReviewViewModelSmokeTest";
@@ -56,7 +57,11 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
     name: "navigationGate",
     run: runSchedulingNavigationGateSmokeTest,
   },
-] as const;
+
+  {
+    name: "readOnlyIntegrationOrchestrator",
+    run: runReadOnlyIntegrationOrchestratorSmokeTest,
+  },] as const;
 
 function getErrorMessage(error: unknown): string {
   if (error instanceof Error) {
@@ -117,3 +122,4 @@ export function assertSchedulingSmokeTestReportPassed(report: SchedulingSmokeTes
 
   throw new Error(`Scheduling engine smoke tests failed:\n${failed}`);
 }
+
