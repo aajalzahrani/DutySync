@@ -11,4 +11,7 @@ export * from "./profileReviewExport";
 export * from "./settingsSchema";
 export * from "./profileRuntimeGuards";
 export * from "./smokeTestRunner";
+export * from "./profileReviewViewModel";
+export * from "./devSampleData";
+export * from "./featureGate";
 

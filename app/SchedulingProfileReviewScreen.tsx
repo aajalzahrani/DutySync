@@ -11,33 +11,11 @@ import {
 import {
   buildProfileReviewViewModel,
   buildSchedulingProfileReview,
-  SCHEDULING_FEATURES,
+  getSchedulingFeatureGate,
+  SCHEDULING_ENGINE_SAMPLE_STAFF_ROWS,
   type ProfileReviewFilter,
   type ProfileReviewRowViewModel,
-  type StaffDirectoryRow,
 } from "./schedulingEngine";
-
-const SAMPLE_ROWS: StaffDirectoryRow[] = [
-  {
-    Status: "Active",
-    "Employee ID": "001306",
-    "E mail Display Name": "Sample CC Staff",
-    "Working Areas": "(CC);#(GC)",
-    Religion: "Muslim",
-    Position: "Respiratory Therapist",
-    Department: "Respiratory",
-    Section: "Critical Care",
-  },
-  {
-    Status: "Active",
-    "Employee ID": "009999",
-    "E mail Display Name": "Sample Admin",
-    "Working Areas": "(Admin Support)",
-    Religion: "Non-Muslim",
-    Position: "Admin Support",
-    Department: "Respiratory Administration",
-  },
-];
 
 const FILTERS: ProfileReviewFilter[] = [
   "needs_action",
@@ -126,19 +104,21 @@ export default function SchedulingProfileReviewScreen() {
   const [activeFilter, setActiveFilter] = useState<ProfileReviewFilter>("needs_action");
   const [searchText, setSearchText] = useState("");
 
-  const review = useMemo(() => buildSchedulingProfileReview(SAMPLE_ROWS), []);
+  const review = useMemo(() => buildSchedulingProfileReview(SCHEDULING_ENGINE_SAMPLE_STAFF_ROWS), []);
   const viewModel = useMemo(
     () => buildProfileReviewViewModel(review, activeFilter, "priority", searchText),
     [activeFilter, review, searchText],
   );
 
-  if (!SCHEDULING_FEATURES.schedulingEngineV1) {
+  const featureGate = getSchedulingFeatureGate("schedulingEngineV1");
+
+  if (!featureGate.enabled) {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.disabledCard}>
           <Text style={styles.title}>Scheduling Engine</Text>
           <Text style={styles.disabledText}>
-            Scheduling Engine is disabled by feature flag.
+            {featureGate.reason}
           </Text>
           <Text style={styles.disabledSubtle}>
             This screen is read-only and not connected to Firebase.
@@ -349,3 +329,4 @@ const styles = StyleSheet.create({
     color: "#6B7280",
   },
 });
+
