@@ -1,4 +1,5 @@
 ﻿import React from "react";
+import SchedulingPreviewBatchReviewSection from "./SchedulingPreviewBatchReviewSection";
 import SchedulingFoundationSection from "./SchedulingFoundationSection";
 import CoverageTargetEntrySection from "./CoverageTargetEntrySection";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
@@ -429,6 +430,9 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
 
         <SchedulingFoundationSection />
 
+
+        <SchedulingPreviewBatchReviewSection />
+
       </ScrollView>
     </SafeAreaView>
   );
@@ -609,6 +613,7 @@ const s = StyleSheet.create({
     fontWeight: "700",
   },
 });
+
 
 
 

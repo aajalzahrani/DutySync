@@ -109,4 +109,7 @@ export * from "./coverageTargetEntrySectionModel";
 export * from "./coverageTargetEntryUiHardeningAudit";
 export * from "./schedulingFoundationSectionModel";
 export * from "./schedulingPreviewScreenSplitAudit";
+export * from "./schedulingPreviewBatchChecklist";
+export * from "./schedulingPreviewBatchCloseoutAudit";
+export * from "./schedulingPreviewBatchReviewModel";
 
