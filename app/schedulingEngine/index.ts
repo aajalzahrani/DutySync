@@ -77,4 +77,9 @@ export * from "./manualPlanningWorkspaceModel";
 export * from "./manualPlanningWorkspaceReadiness";
 export * from "./manualPlanningWorkspaceAudit";
 export * from "./manualPlanningWorkspacePreviewModel";
+export * from "./planningSelectionModel";
+export * from "./candidateExplanationModel";
+export * from "./planningDecisionGuardrails";
+export * from "./planningDecisionAudit";
+export * from "./planningDecisionPreviewModel";
 

@@ -15,6 +15,7 @@ import { buildManualPlanningSandboxPreviewModel } from "./schedulingEngine/manua
 import { buildCoverageTargetPreviewModel } from "./schedulingEngine/coverageTargetPreviewModel";
 import { buildCandidatePoolPreviewModel } from "./schedulingEngine/candidatePoolPreviewModel";
 import { buildManualPlanningWorkspacePreviewModel } from "./schedulingEngine/manualPlanningWorkspacePreviewModel";
+import { buildPlanningDecisionPreviewModel } from "./schedulingEngine/planningDecisionPreviewModel";
 import {
   buildSchedulingRuleSummary,
   formatSchedulingRuleSummary,
@@ -81,6 +82,7 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
   const coverageTargets = buildCoverageTargetPreviewModel();
   const candidatePool = buildCandidatePoolPreviewModel();
   const manualWorkspace = buildManualPlanningWorkspacePreviewModel();
+  const decisionPreview = buildPlanningDecisionPreviewModel();
 
   return (
     <SafeAreaView style={s.screen} edges={["top", "bottom"]}>
@@ -272,6 +274,37 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
             <Text style={s.mutedText}>No warnings.</Text>
           )}
         </SectionCard>
+
+        <SectionCard
+          title={decisionPreview.title}
+          subtitle={decisionPreview.subtitle}
+        >
+          <Line label="Local only" value="Yes" />
+          <Line label="Selected employee" value={decisionPreview.selectedEmployeeId} />
+          <Line label="Selected shift" value={decisionPreview.selectedShiftName} />
+          <Line label="Selected date" value={decisionPreview.selectedDateIso} />
+          <Line label="Candidate score" value={decisionPreview.selectedScore} />
+          <Line label="Explanation result" value={decisionPreview.explanationResult} />
+          <Line label="Can create assignment" value="No" />
+          <Line label="Can persist to Firebase" value="No" />
+          <Line label="Can publish schedule" value="No" />
+          <Line label="Can run auto scheduler" value="No" />
+          <Line label="Guardrail blockers" value={decisionPreview.blockerCount} />
+          <Line label="Guardrail warnings" value={decisionPreview.warningCount} />
+
+          <Text style={s.listTitle}>Candidate Explanation</Text>
+          {decisionPreview.explanationLines.map((line) => (
+            <Text key={line} style={s.mutedText}>- {line}</Text>
+          ))}
+
+          <Text style={s.listTitle}>Guardrail Summary</Text>
+          <Text style={s.preText}>{decisionPreview.guardrailSummary}</Text>
+
+          <Text style={s.listTitle}>Decision Safety</Text>
+          {decisionPreview.safetyLines.map((line) => (
+            <Text key={line} style={s.mutedText}>- {line}</Text>
+          ))}
+        </SectionCard>
       </ScrollView>
     </SafeAreaView>
   );
@@ -452,6 +485,7 @@ const s = StyleSheet.create({
     fontWeight: "700",
   },
 });
+
 
 
 
