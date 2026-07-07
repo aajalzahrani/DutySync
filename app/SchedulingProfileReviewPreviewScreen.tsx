@@ -17,6 +17,7 @@ import { buildCandidatePoolPreviewModel } from "./schedulingEngine/candidatePool
 import { buildManualPlanningWorkspacePreviewModel } from "./schedulingEngine/manualPlanningWorkspacePreviewModel";
 import { buildPlanningDecisionPreviewModel } from "./schedulingEngine/planningDecisionPreviewModel";
 import { buildPlanningGovernancePreviewModel } from "./schedulingEngine/planningGovernancePreviewModel";
+import { buildSchedulingFoundationCloseoutPreviewModel } from "./schedulingEngine/schedulingFoundationCloseoutPreviewModel";
 import {
   buildSchedulingRuleSummary,
   formatSchedulingRuleSummary,
@@ -85,6 +86,7 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
   const manualWorkspace = buildManualPlanningWorkspacePreviewModel();
   const decisionPreview = buildPlanningDecisionPreviewModel();
   const governancePreview = buildPlanningGovernancePreviewModel();
+  const foundationCloseout = buildSchedulingFoundationCloseoutPreviewModel();
 
   return (
     <SafeAreaView style={s.screen} edges={["top", "bottom"]}>
@@ -347,6 +349,41 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
             <Text key={line} style={s.mutedText}>- {line}</Text>
           ))}
         </SectionCard>
+
+        <SectionCard
+          title={foundationCloseout.title}
+          subtitle={foundationCloseout.subtitle}
+        >
+          <Line label="Foundation / architecture" value={`${foundationCloseout.foundationPercent}%`} />
+          <Line label="Production scheduling" value={`${foundationCloseout.productionSchedulingPercent}%`} />
+          <Line label="Firebase scheduling" value={`${foundationCloseout.firebaseSchedulingPercent}%`} />
+          <Line label="Auto scheduling" value={`${foundationCloseout.autoSchedulingPercent}%`} />
+          <Line label="Inventory areas" value={foundationCloseout.inventoryTotal} />
+          <Line label="Preview-ready areas" value={foundationCloseout.inventoryPreviewReady} />
+          <Line label="Blocked-by-design areas" value={foundationCloseout.inventoryBlockedByDesign} />
+          <Line label="Safety invariants" value={foundationCloseout.safetyInvariantCount} />
+          <Line label="Release allowed" value="No" />
+          <Line label="Release blockers" value={foundationCloseout.releaseBlockerCount} />
+          <Line label="Roadmap steps remaining" value={foundationCloseout.roadmapCount} />
+
+          <Text style={s.listTitle}>Recommended Next Step</Text>
+          <Text style={s.warningText}>- {foundationCloseout.recommendedNextStep}</Text>
+
+          <Text style={s.listTitle}>Closeout Safety</Text>
+          {foundationCloseout.safetyLines.map((line) => (
+            <Text key={line} style={s.mutedText}>- {line}</Text>
+          ))}
+
+          <Text style={s.listTitle}>Release Blockers</Text>
+          {foundationCloseout.blockerLines.map((line) => (
+            <Text key={line} style={s.warningText}>- {line}</Text>
+          ))}
+
+          <Text style={s.listTitle}>Remaining Roadmap</Text>
+          {foundationCloseout.roadmapLines.map((line) => (
+            <Text key={line} style={s.mutedText}>- {line}</Text>
+          ))}
+        </SectionCard>
       </ScrollView>
     </SafeAreaView>
   );
@@ -527,6 +564,7 @@ const s = StyleSheet.create({
     fontWeight: "700",
   },
 });
+
 
 
 

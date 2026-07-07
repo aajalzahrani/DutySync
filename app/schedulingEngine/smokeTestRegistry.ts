@@ -1,4 +1,5 @@
-﻿import { runPlanningGovernanceSmokeTest } from "./planningGovernanceSmokeTest";
+﻿import { runSchedulingFoundationCloseoutSmokeTest } from "./schedulingFoundationCloseoutSmokeTest";
+import { runPlanningGovernanceSmokeTest } from "./planningGovernanceSmokeTest";
 import { runPlanningDecisionGuardrailsSmokeTest } from "./planningDecisionGuardrailsSmokeTest";
 import { runManualPlanningWorkspaceSmokeTest } from "./manualPlanningWorkspaceSmokeTest";
 import { runCandidatePoolPlanningSmokeTest } from "./candidatePoolPlanningSmokeTest";
@@ -149,6 +150,11 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
     name: "planningGovernance",
     run: runPlanningGovernanceSmokeTest,
   },
+
+  {
+    name: "schedulingFoundationCloseout",
+    run: runSchedulingFoundationCloseoutSmokeTest,
+  },
 ] as const;
 
 function getErrorMessage(error: unknown): string {
@@ -210,6 +216,7 @@ export function assertSchedulingSmokeTestReportPassed(report: SchedulingSmokeTes
 
   throw new Error(`Scheduling engine smoke tests failed:\n${failed}`);
 }
+
 
 
 
