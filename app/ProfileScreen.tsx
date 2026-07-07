@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+﻿import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Application from 'expo-application';
 import { signOut } from 'firebase/auth';
 import React, { useMemo } from 'react';
@@ -24,7 +24,7 @@ const TAP_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 } as const;
 const SECTION_DEFS = [
   { title: 'Personal', keys: ['myProfile', 'notifications'] },
   { title: 'Work Tools', keys: ['communicationDirectory', 'myTools', 'management'] },
-  { title: 'Administration', keys: ['operation', 'owner'] },
+  { title: 'Administration', keys: ['operation', 'schedulingEngine', 'owner'] },
   { title: 'Support', keys: ['policies', 'about'] },
 ];
 
@@ -90,6 +90,13 @@ export default function ProfileScreen({ navigation, route }: any) {
         visible: ownerOrOperation,
       },
       {
+        key: 'schedulingEngine',
+        title: 'Scheduling Engine',
+        subtitle: 'Preview scheduling profiles and readiness.',
+        icon: 'calendar-outline',
+        visible: ownerOnly,
+      },
+      {
         key: 'owner',
         title: 'Owner',
         subtitle: 'Broadcasts, access requests, reset password, and Personnel File controls.',
@@ -144,6 +151,11 @@ export default function ProfileScreen({ navigation, route }: any) {
   })`;
 
   function openGroup(group: GroupRow) {
+    if (group.key === 'schedulingEngine') {
+      navigation.navigate('SchedulingProfileReview', { user });
+      return;
+    }
+
     navigation.navigate('ProfileGroupDetail', { groupKey: group.key, user });
   }
 
@@ -403,3 +415,5 @@ const s = StyleSheet.create({
     fontWeight: '900',
   },
 });
+
+
