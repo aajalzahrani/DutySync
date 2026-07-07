@@ -63,7 +63,7 @@ export default function RealisticOwnerTrialModeSection() {
         <TrialButton label="Trial Load Draft" onPress={() => setState((current) => trialLoadDraft(current))} />
         <TrialButton label="Trial Create Version" onPress={() => setState((current) => trialCreateVersion(current))} />
         <TrialButton label="Trial Owner Review" onPress={() => setState((current) => trialPrepareOwnerReview(current))} />
-        <TrialButton label="Simulate Publish" onPress={() => setState((current) => trialSimulatePublish(current))} />
+        <TrialButton label="Trial Publish Simulation" onPress={() => setState((current) => trialSimulatePublish(current))} />
       </View>
 
       {draft ? (
@@ -128,3 +128,4 @@ const styles = StyleSheet.create({
   mutedText: { color: colors.mutedText, fontSize: 12, fontWeight: "700", lineHeight: 18 },
   warningText: { color: colors.amber, fontSize: 12, fontWeight: "800", lineHeight: 18 },
 });
+

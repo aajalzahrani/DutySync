@@ -73,7 +73,33 @@ function SectionCard({
 
 export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
   const user = route?.params?.user || {};
-  const featureEnabled = Boolean((SCHEDULING_FEATURES.schedulingEngineV1 || SCHEDULING_FEATURES.schedulingEngineOwnerPreview));
+  const normalizedRole = String(user?.role || user?.userRole || user?.accessLevel || "").trim().toLowerCase();
+  const isOwnerForSchedulingPreview = Boolean(
+    user?.isOwner === true ||
+      user?.owner === true ||
+      normalizedRole === "owner" ||
+      normalizedRole === "admin_owner" ||
+      normalizedRole === "super_owner",
+  );
+  const featureEnabled = Boolean(
+    isOwnerForSchedulingPreview &&
+      (SCHEDULING_FEATURES.schedulingEngineV1 || SCHEDULING_FEATURES.schedulingEngineOwnerPreview),
+  );
+
+  if (!isOwnerForSchedulingPreview) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+        <View style={{ flex: 1, justifyContent: "center", padding: 24 }}>
+          <Text style={{ color: colors.text, fontSize: 24, fontWeight: "900", marginBottom: 10 }}>
+            Owner access required
+          </Text>
+          <Text style={{ color: colors.mutedText, fontSize: 14, fontWeight: "700", lineHeight: 20 }}>
+            Scheduling Engine preview is available only for owner trial testing.
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   if (!featureEnabled) {
     return (
@@ -647,4 +673,5 @@ const s = StyleSheet.create({
     fontWeight: "700",
   },
 });
+
 
