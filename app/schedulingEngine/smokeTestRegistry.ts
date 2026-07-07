@@ -1,4 +1,5 @@
-﻿import { runLocalScheduleValidationAndSaveGateSmokeTest } from "./localScheduleValidationAndSaveGateSmokeTest";
+﻿import { runInteractiveLocalBoardEditorSmokeTest } from "./interactiveLocalBoardEditorSmokeTest";
+import { runLocalScheduleValidationAndSaveGateSmokeTest } from "./localScheduleValidationAndSaveGateSmokeTest";
 import { runLocalScheduleBoardAndPlacementSmokeTest } from "./localScheduleBoardAndPlacementSmokeTest";
 import { runSchedulingDomainBarrelCleanupSmokeTest } from "./schedulingDomainBarrelCleanupSmokeTest";
 import { runSchedulingPreviewSectionRegistrySmokeTest } from "./schedulingPreviewSectionRegistrySmokeTest";
@@ -257,6 +258,11 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
     name: "localScheduleValidationAndSaveGate",
     run: runLocalScheduleValidationAndSaveGateSmokeTest,
   },
+
+  {
+    name: "interactiveLocalBoardEditor",
+    run: runInteractiveLocalBoardEditorSmokeTest,
+  },
 ] as const;
 
 function getErrorMessage(error: unknown): string {
@@ -318,6 +324,7 @@ export function assertSchedulingSmokeTestReportPassed(report: SchedulingSmokeTes
 
   throw new Error(`Scheduling engine smoke tests failed:\n${failed}`);
 }
+
 
 
 

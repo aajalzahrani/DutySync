@@ -1,10 +1,15 @@
-﻿import { createLocalScheduleBoardPreview, type LocalScheduleBoardCell } from "../localScheduleBoard";
+﻿import {
+  createLocalScheduleBoardPreview,
+  type LocalScheduleBoardCell,
+  type LocalScheduleBoardCellStatus,
+} from "../localScheduleBoard";
 import { createManualPlacementSandboxPreview } from "./manualPlacementSandboxModel";
 
 export interface ManualPlacementMergedBoardCell extends LocalScheduleBoardCell {
   previewPlacedEmployeeIds: readonly string[];
   previewPlacementCount: number;
   previewGapAfterPlacement: number;
+  previewStatus: LocalScheduleBoardCellStatus;
 }
 
 export interface ManualPlacementMergedBoard {
@@ -15,6 +20,17 @@ export interface ManualPlacementMergedBoard {
   firebaseWriteEnabled: false;
   publishEnabled: false;
   cells: readonly ManualPlacementMergedBoardCell[];
+}
+
+function resolvePreviewStatus(
+  requiredStaff: number,
+  previewGapAfterPlacement: number,
+): LocalScheduleBoardCellStatus {
+  if (requiredStaff === 0) {
+    return "not_required";
+  }
+
+  return previewGapAfterPlacement > 0 ? "open_gap" : "covered_preview";
 }
 
 export function buildManualPlacementMergedBoard(): ManualPlacementMergedBoard {
@@ -40,6 +56,7 @@ export function buildManualPlacementMergedBoard(): ManualPlacementMergedBoard {
         previewPlacedEmployeeIds,
         previewPlacementCount: previewPlacedEmployeeIds.length,
         previewGapAfterPlacement,
+        previewStatus: resolvePreviewStatus(cell.requiredStaff, previewGapAfterPlacement),
       };
     }),
   };

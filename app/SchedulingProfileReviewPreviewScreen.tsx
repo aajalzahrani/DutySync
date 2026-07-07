@@ -1,4 +1,5 @@
 ﻿import React from "react";
+import { InteractiveLocalBoardEditorSection } from "./schedulingPreviewSections";
 import { LocalScheduleValidationSection, DraftSaveDryRunGateSection } from "./schedulingPreviewSections";
 import { LocalScheduleBoardBuilderSection, ManualPlacementSandboxSection } from "./schedulingPreviewSections";
 import { LatePhaseSchedulingPreviewSections, SchedulingFinalCleanupGovernanceSection } from "./schedulingPreviewSections";
@@ -417,6 +418,8 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
         <LocalScheduleValidationSection />
 
         <DraftSaveDryRunGateSection />
+
+        <InteractiveLocalBoardEditorSection />
 
         <LatePhaseSchedulingPreviewSections />
 

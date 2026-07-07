@@ -142,4 +142,5 @@ export * from "./localScheduleBoard";
 export * from "./manualPlacementSandbox";
 export * from "./localScheduleValidation";
 export * from "./draftSaveDryRunGate";
+export * from "./localBoardEditor";
 

@@ -8,4 +8,5 @@ export { default as LocalScheduleBoardBuilderSection } from "./LocalScheduleBoar
 export { default as ManualPlacementSandboxSection } from "./ManualPlacementSandboxSection";
 export { default as LocalScheduleValidationSection } from "./LocalScheduleValidationSection";
 export { default as DraftSaveDryRunGateSection } from "./DraftSaveDryRunGateSection";
+export { default as InteractiveLocalBoardEditorSection } from "./InteractiveLocalBoardEditorSection";
 
