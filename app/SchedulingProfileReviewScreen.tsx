@@ -1,6 +1,7 @@
 ﻿import React, { useMemo, useState } from "react";
 import {
   FlatList,
+  Pressable,
   SafeAreaView,
   StyleSheet,
   Text,
@@ -9,12 +10,18 @@ import {
 } from "react-native";
 
 import {
-  buildProfileReviewViewModel,
-  buildSchedulingProfileReview,
+  buildProfileReviewControllerState,
+  controllerBulkConfirmReadyProfiles,
+  controllerConfirmProfile,
+  controllerResetProfileToReview,
+  controllerSetHomeGroup,
   getSchedulingFeatureGate,
+  rebuildProfileReviewControllerState,
   SCHEDULING_ENGINE_SAMPLE_STAFF_ROWS,
+  type ProfileReviewControllerState,
   type ProfileReviewFilter,
   type ProfileReviewRowViewModel,
+  type SchedulingHomeGroupValue,
 } from "./schedulingEngine";
 
 const FILTERS: ProfileReviewFilter[] = [
@@ -26,6 +33,16 @@ const FILTERS: ProfileReviewFilter[] = [
   "warnings",
   "errors",
   "all",
+];
+
+const QUICK_HOME_GROUPS: SchedulingHomeGroupValue[] = [
+  "CC_SHIFTS",
+  "GC_SHIFTS",
+  "AMBULATORY",
+  "RESPIRATORY_EDUCATION",
+  "RESPIRATORY_ASSISTANT",
+  "ADMIN",
+  "UNASSIGNED",
 ];
 
 function formatFilterLabel(filter: ProfileReviewFilter): string {
@@ -71,7 +88,39 @@ function SummaryCard({
   );
 }
 
-function ReviewRow({ row }: { row: ProfileReviewRowViewModel }) {
+function ActionButton({
+  label,
+  disabled,
+  onPress,
+}: {
+  label: string;
+  disabled?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      style={[styles.actionButton, disabled && styles.actionButtonDisabled]}
+    >
+      <Text style={[styles.actionButtonText, disabled && styles.actionButtonTextDisabled]}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+function ReviewRow({
+  row,
+  onSetHomeGroup,
+  onConfirm,
+  onReset,
+}: {
+  row: ProfileReviewRowViewModel;
+  onSetHomeGroup: (employeeId: string, homeGroup: SchedulingHomeGroupValue) => void;
+  onConfirm: (employeeId: string) => void;
+  onReset: (employeeId: string) => void;
+}) {
   return (
     <View style={styles.rowCard}>
       <View style={styles.rowHeader}>
@@ -96,6 +145,33 @@ function ReviewRow({ row }: { row: ProfileReviewRowViewModel }) {
       <Text style={styles.rowSmall}>Issues: {row.issueText}</Text>
       <Text style={styles.rowSmall}>Warnings: {row.warningText}</Text>
       <Text style={styles.rowSmall}>Errors: {row.errorText}</Text>
+
+      <View style={styles.quickGroups}>
+        {QUICK_HOME_GROUPS.map((homeGroup) => (
+          <Text
+            key={`${row.employeeId}-${homeGroup}`}
+            onPress={() => onSetHomeGroup(row.employeeId, homeGroup)}
+            style={[
+              styles.quickGroupChip,
+              row.homeGroup === homeGroup && styles.quickGroupChipActive,
+            ]}
+          >
+            {homeGroup}
+          </Text>
+        ))}
+      </View>
+
+      <View style={styles.rowActions}>
+        <ActionButton
+          label="Confirm"
+          disabled={!row.canConfirm}
+          onPress={() => onConfirm(row.employeeId)}
+        />
+        <ActionButton
+          label="Reset Review"
+          onPress={() => onReset(row.employeeId)}
+        />
+      </View>
     </View>
   );
 }
@@ -103,23 +179,48 @@ function ReviewRow({ row }: { row: ProfileReviewRowViewModel }) {
 export default function SchedulingProfileReviewScreen() {
   const [activeFilter, setActiveFilter] = useState<ProfileReviewFilter>("needs_action");
   const [searchText, setSearchText] = useState("");
-
-  const review = useMemo(() => buildSchedulingProfileReview(SCHEDULING_ENGINE_SAMPLE_STAFF_ROWS), []);
-  const viewModel = useMemo(
-    () => buildProfileReviewViewModel(review, activeFilter, "priority", searchText),
-    [activeFilter, review, searchText],
+  const [controllerState, setControllerState] = useState<ProfileReviewControllerState>(() =>
+    buildProfileReviewControllerState(SCHEDULING_ENGINE_SAMPLE_STAFF_ROWS),
   );
 
   const featureGate = getSchedulingFeatureGate("schedulingEngineV1");
+
+  const viewModel = useMemo(
+    () =>
+      rebuildProfileReviewControllerState(controllerState, {
+        filter: activeFilter,
+        sort: "priority",
+        searchText,
+      }).viewModel,
+    [activeFilter, controllerState, searchText],
+  );
+
+  function applyControllerResult(next: ReturnType<typeof controllerSetHomeGroup>) {
+    setControllerState(next.state);
+  }
+
+  function handleSetHomeGroup(employeeId: string, homeGroup: SchedulingHomeGroupValue) {
+    applyControllerResult(controllerSetHomeGroup(controllerState, employeeId, homeGroup));
+  }
+
+  function handleConfirm(employeeId: string) {
+    applyControllerResult(controllerConfirmProfile(controllerState, employeeId));
+  }
+
+  function handleReset(employeeId: string) {
+    applyControllerResult(controllerResetProfileToReview(controllerState, employeeId));
+  }
+
+  function handleBulkConfirm() {
+    applyControllerResult(controllerBulkConfirmReadyProfiles(controllerState));
+  }
 
   if (!featureGate.enabled) {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.disabledCard}>
           <Text style={styles.title}>Scheduling Engine</Text>
-          <Text style={styles.disabledText}>
-            {featureGate.reason}
-          </Text>
+          <Text style={styles.disabledText}>{featureGate.reason}</Text>
           <Text style={styles.disabledSubtle}>
             This screen is read-only and not connected to Firebase.
           </Text>
@@ -132,7 +233,7 @@ export default function SchedulingProfileReviewScreen() {
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.title}>Scheduling Profile Review</Text>
-        <Text style={styles.subtitle}>Read-only preview â€¢ local sample data only</Text>
+        <Text style={styles.subtitle}>Local controller preview â€¢ sample data only</Text>
       </View>
 
       <View style={styles.summaryGrid}>
@@ -140,6 +241,17 @@ export default function SchedulingProfileReviewScreen() {
         <SummaryCard label="Needs Action" value={viewModel.counts.needsAction} />
         <SummaryCard label="Ready" value={viewModel.counts.readyToConfirm} />
         <SummaryCard label="Unassigned" value={viewModel.counts.unassigned} />
+      </View>
+
+      <View style={styles.toolbar}>
+        <ActionButton
+          label="Bulk Confirm Ready"
+          disabled={viewModel.counts.readyToConfirm === 0}
+          onPress={handleBulkConfirm}
+        />
+        {controllerState.lastMessage ? (
+          <Text style={styles.messageText}>{controllerState.lastMessage}</Text>
+        ) : null}
       </View>
 
       <TextInput
@@ -163,7 +275,14 @@ export default function SchedulingProfileReviewScreen() {
       <FlatList
         data={viewModel.filteredRows}
         keyExtractor={(item) => item.employeeId}
-        renderItem={({ item }) => <ReviewRow row={item} />}
+        renderItem={({ item }) => (
+          <ReviewRow
+            row={item}
+            onSetHomeGroup={handleSetHomeGroup}
+            onConfirm={handleConfirm}
+            onReset={handleReset}
+          />
+        )}
         contentContainerStyle={styles.listContent}
         ListEmptyComponent={<Text style={styles.empty}>No rows match the current filter.</Text>}
       />
@@ -234,6 +353,15 @@ const styles = StyleSheet.create({
     marginTop: 4,
     fontSize: 12,
     color: "#6B7280",
+  },
+  toolbar: {
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  messageText: {
+    fontSize: 12,
+    color: "#374151",
   },
   search: {
     marginHorizontal: 16,
@@ -323,10 +451,54 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: "#6B7280",
   },
+  quickGroups: {
+    marginTop: 10,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  quickGroupChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "#FFFFFF",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "#D1D5DB",
+    color: "#374151",
+    fontSize: 11,
+    overflow: "hidden",
+  },
+  quickGroupChipActive: {
+    backgroundColor: "#DCFCE7",
+    borderColor: "#22C55E",
+    color: "#166534",
+  },
+  rowActions: {
+    marginTop: 10,
+    flexDirection: "row",
+    gap: 8,
+  },
+  actionButton: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: "#111827",
+  },
+  actionButtonDisabled: {
+    backgroundColor: "#E5E7EB",
+  },
+  actionButtonText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  actionButtonTextDisabled: {
+    color: "#9CA3AF",
+  },
   empty: {
     padding: 16,
     textAlign: "center",
     color: "#6B7280",
   },
 });
-
