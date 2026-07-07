@@ -101,4 +101,8 @@ export * from "./coverageTargetEntryPreviewModel";
 export * from "./schedulingPreviewPanelRegistry";
 export * from "./coverageTargetEntrySession";
 export * from "./coverageTargetEntryUiSafety";
+export * from "./coverageTargetEntryReviewSummary";
+export * from "./coverageTargetEntryReadiness";
+export * from "./coverageTargetEntryLocalOnlyContract";
+export * from "./coverageTargetEntryPanelModel";
 
