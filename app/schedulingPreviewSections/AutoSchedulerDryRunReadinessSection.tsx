@@ -1,8 +1,8 @@
 ﻿import React, { useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { colors } from "./theme";
-import { buildAutoSchedulerDryRunReadinessModel } from "./schedulingEngine/autoSchedulerDryRunReadinessModel";
+import { colors } from "../theme";
+import { buildAutoSchedulerDryRunReadinessModel } from "../schedulingEngine/autoSchedulerDryRun/autoSchedulerDryRunReadinessModel";
 
 function Line({ label, value }: { label: string; value: string | number }) {
   return (
@@ -164,3 +164,5 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
 });
+
+

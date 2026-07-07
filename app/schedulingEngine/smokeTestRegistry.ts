@@ -1,6 +1,6 @@
-﻿import { runSchedulingPhaseGovernanceSmokeTest } from "./schedulingPhaseGovernanceSmokeTest";
-import { runAutoSchedulerDryRunSmokeTest } from "./autoSchedulerDryRunSmokeTest";
-import { runPublishSafetyDryRunSmokeTest } from "./publishSafetyDryRunSmokeTest";
+﻿import { runSchedulingPhaseGovernanceSmokeTest } from "./governance/schedulingPhaseGovernanceSmokeTest";
+import { runAutoSchedulerDryRunSmokeTest } from "./autoSchedulerDryRun/autoSchedulerDryRunSmokeTest";
+import { runPublishSafetyDryRunSmokeTest } from "./publishSafety/publishSafetyDryRunSmokeTest";
 import { runManualPlanningLocalDraftPrepSmokeTest } from "./manualPlanningLocalDraftPrepSmokeTest";
 import { runSchedulingSafePersistencePrepSmokeTest } from "./schedulingSafePersistencePrepSmokeTest";
 import { runSchedulingPersistenceDesignSmokeTest } from "./schedulingPersistenceDesignSmokeTest";
@@ -294,6 +294,9 @@ export function assertSchedulingSmokeTestReportPassed(report: SchedulingSmokeTes
 
   throw new Error(`Scheduling engine smoke tests failed:\n${failed}`);
 }
+
+
+
 
 
 

@@ -1,8 +1,8 @@
 ﻿import React, { useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { colors } from "./theme";
-import { buildPublishDryRunReadinessModel } from "./schedulingEngine/publishDryRunReadinessModel";
+import { colors } from "../theme";
+import { buildSchedulingPhaseBatchCloseoutModel } from "../schedulingEngine/governance/schedulingPhaseBatchCloseoutModel";
 
 function Line({ label, value }: { label: string; value: string | number }) {
   return (
@@ -13,51 +13,50 @@ function Line({ label, value }: { label: string; value: string | number }) {
   );
 }
 
-export default function PublishSafetyDryRunSection() {
-  const model = useMemo(() => buildPublishDryRunReadinessModel(), []);
+export default function SchedulingPhaseGovernanceCloseoutSection() {
+  const model = useMemo(() => buildSchedulingPhaseBatchCloseoutModel(), []);
 
   return (
     <View style={styles.section}>
       <View style={styles.header}>
-        <Text style={styles.kicker}>Phase Patch 43-47</Text>
+        <Text style={styles.kicker}>Phase Patch 55-60</Text>
         <Text style={styles.title}>{model.title}</Text>
         <Text style={styles.subtitle}>{model.subtitle}</Text>
       </View>
 
       <View style={styles.card}>
-        <Line label="Contract only" value="Yes" />
-        <Line label="Dry-run only" value="Yes" />
-        <Line label="Ready for dry-run review" value={model.readyForDryRunReview ? "Yes" : "No"} />
-        <Line label="Real publish path" value="Disabled" />
-        <Line label="Workspace mutation path" value="Disabled" />
-        <Line label="Firebase write path" value="Disabled" />
+        <Line label="Local only" value="Yes" />
+        <Line label="Cleanup only" value="Yes" />
+        <Line label="Review required now" value="Yes" />
+        <Line label="Ready for Codex review" value={model.readyForCodexReview ? "Yes" : "No"} />
+        <Line label="Proceed without review" value="Blocked" />
+        <Line label="Real persistence path" value="Disabled" />
         <Line label="Assignment path" value="Disabled" />
-        <Line label="Approval path" value="Disabled" />
-        <Line label="Auto scheduling path" value="Disabled" />
-        <Line label="Preview slots" value={model.slotPreviewCount} />
-        <Line label="Selected employees" value={model.selectedEmployeeCount} />
-        <Line label="Future confirmation requirements" value={model.confirmationRequirementCount} />
-        <Line label="Implemented confirmations" value={model.implementedConfirmationCount} />
+        <Line label="Publish execution path" value="Disabled" />
+        <Line label="Auto scheduler execution path" value="Disabled" />
+        <Line label="Phase items" value={model.phaseCount} />
+        <Line label="Safety rows" value={model.safetyRowCount} />
+        <Line label="Cleanup recommendations" value={model.consolidationItemCount} />
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.listTitle}>Safety Contract</Text>
+        <Text style={styles.listTitle}>Phase Catalog</Text>
+        {model.catalogLines.map((line) => (
+          <Text key={line} style={styles.mutedText}>- {line}</Text>
+        ))}
+
+        <Text style={styles.listTitle}>Safety Matrix</Text>
         {model.safetyLines.map((line) => (
           <Text key={line} style={styles.warningText}>- {line}</Text>
         ))}
 
-        <Text style={styles.listTitle}>Payload Preview</Text>
-        {model.payloadLines.map((line) => (
-          <Text key={line} style={styles.mutedText}>- {line}</Text>
-        ))}
-
-        <Text style={styles.listTitle}>Mutation Blocker</Text>
-        {model.blockerLines.map((line) => (
+        <Text style={styles.listTitle}>Review Gate</Text>
+        {model.gateLines.map((line) => (
           <Text key={line} style={styles.warningText}>- {line}</Text>
         ))}
 
-        <Text style={styles.listTitle}>Future Confirmation Requirements</Text>
-        {model.confirmationLines.map((line) => (
+        <Text style={styles.listTitle}>Consolidation Plan</Text>
+        {model.consolidationLines.map((line) => (
           <Text key={line} style={styles.mutedText}>- {line}</Text>
         ))}
 
@@ -153,3 +152,5 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
 });
+
+

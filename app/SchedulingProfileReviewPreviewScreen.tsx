@@ -1,7 +1,7 @@
 ﻿import React from "react";
-import SchedulingPhaseGovernanceCloseoutSection from "./SchedulingPhaseGovernanceCloseoutSection";
-import AutoSchedulerDryRunReadinessSection from "./AutoSchedulerDryRunReadinessSection";
-import PublishSafetyDryRunSection from "./PublishSafetyDryRunSection";
+import SchedulingPhaseGovernanceCloseoutSection from "./schedulingPreviewSections/SchedulingPhaseGovernanceCloseoutSection";
+import AutoSchedulerDryRunReadinessSection from "./schedulingPreviewSections/AutoSchedulerDryRunReadinessSection";
+import PublishSafetyDryRunSection from "./schedulingPreviewSections/PublishSafetyDryRunSection";
 import ManualPlanningLocalReadinessSection from "./ManualPlanningLocalReadinessSection";
 import SchedulingSafePersistencePrepSection from "./SchedulingSafePersistencePrepSection";
 import SchedulingPersistenceDesignSection from "./SchedulingPersistenceDesignSection";
@@ -598,4 +598,7 @@ const s = StyleSheet.create({
     fontWeight: "700",
   },
 });
+
+
+
 
