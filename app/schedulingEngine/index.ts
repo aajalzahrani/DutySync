@@ -2,4 +2,5 @@
 export * from "./types";
 export * from "./defaults";
 export * from "./staffDirectoryMapper";
+export * from "./profileReview";
 
