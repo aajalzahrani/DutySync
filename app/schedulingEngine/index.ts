@@ -133,7 +133,6 @@ export * from "./manualPlanningCoverageGapMatching";
 export * from "./manualPlanningCandidateReviewNotes";
 export * from "./manualPlanningLocalDraftQuality";
 export * from "./manualPlanningLocalReadinessReviewModel";
-export * from "../schedulingPreviewSections/schedulingPreviewSectionRegistry";
 export * from "./publishSafety";
 export * from "./autoSchedulerDryRun";
 export * from "./governance";
@@ -149,4 +148,6 @@ export * from "./draftPersistenceBoundary";
 export * from "./localDraftLifecycle";
 export * from "./saveRequestPreview";
 export * from "./persistenceReadinessPreflight";
+export * from "./controlledDraftPersistenceDesign";
+export * from "./localScheduleFinalization";
 

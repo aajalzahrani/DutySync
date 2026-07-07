@@ -16,4 +16,6 @@ export { default as DraftPersistenceBoundarySection } from "./DraftPersistenceBo
 export { default as LocalDraftLifecycleSection } from "./LocalDraftLifecycleSection";
 export { default as SaveRequestPreviewSection } from "./SaveRequestPreviewSection";
 export { default as PersistenceReadinessPreflightSection } from "./PersistenceReadinessPreflightSection";
+export { default as ControlledDraftPersistenceDesignSection } from "./ControlledDraftPersistenceDesignSection";
+export { default as LocalScheduleFinalReviewSection } from "./LocalScheduleFinalReviewSection";
 
