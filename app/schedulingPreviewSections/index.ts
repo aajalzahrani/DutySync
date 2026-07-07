@@ -20,4 +20,5 @@ export { default as ControlledDraftPersistenceDesignSection } from "./Controlled
 export { default as LocalScheduleFinalReviewSection } from "./LocalScheduleFinalReviewSection";
 export { default as ControlledDraftSaveReadinessSection } from "./ControlledDraftSaveReadinessSection";
 export { default as HardGatedDraftWriteAndOwnerReviewSection } from "./HardGatedDraftWriteAndOwnerReviewSection";
+export { default as PublishReadinessAndControlledExecutionSection } from "./PublishReadinessAndControlledExecutionSection";
 
