@@ -38,4 +38,8 @@ export * from "./qualityGate";
 export * from "./rollbackPlan";
 export * from "./codexReviewPrompt";
 export * from "./nextDecisionMatrix";
+export * from "./safetyAuditManifest";
+export * from "./hiddenRouteWiringPlan";
+export * from "./releaseImpactAssessment";
+export * from "./phaseHandoffSummary";
 
