@@ -1,4 +1,5 @@
-﻿import { runIsolatedEmulatorDraftAdapterSmokeTest } from "./isolatedEmulatorDraftAdapterSmokeTest";
+﻿import { runEmulatorIoProductionDesignSmokeTest } from "./emulatorIoProductionDesignSmokeTest";
+import { runIsolatedEmulatorDraftAdapterSmokeTest } from "./isolatedEmulatorDraftAdapterSmokeTest";
 import { runPublishReadinessAndControlledExecutionSmokeTest } from "./publishReadinessAndControlledExecutionSmokeTest";
 import { runHardGatedDraftWriteAndOwnerReviewSmokeTest } from "./hardGatedDraftWriteAndOwnerReviewSmokeTest";
 import { runControlledDraftSaveReadinessSmokeTest } from "./controlledDraftSaveReadinessSmokeTest";
@@ -311,6 +312,11 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
     name: "isolatedEmulatorDraftAdapter",
     run: runIsolatedEmulatorDraftAdapterSmokeTest,
   },
+
+  {
+    name: "emulatorIoProductionDesign",
+    run: runEmulatorIoProductionDesignSmokeTest,
+  },
 ] as const;
 
 function getErrorMessage(error: unknown): string {
@@ -372,6 +378,7 @@ export function assertSchedulingSmokeTestReportPassed(report: SchedulingSmokeTes
 
   throw new Error(`Scheduling engine smoke tests failed:\n${failed}`);
 }
+
 
 
 

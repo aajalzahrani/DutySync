@@ -22,4 +22,5 @@ export { default as ControlledDraftSaveReadinessSection } from "./ControlledDraf
 export { default as HardGatedDraftWriteAndOwnerReviewSection } from "./HardGatedDraftWriteAndOwnerReviewSection";
 export { default as PublishReadinessAndControlledExecutionSection } from "./PublishReadinessAndControlledExecutionSection";
 export { default as IsolatedEmulatorDraftAdapterSection } from "./IsolatedEmulatorDraftAdapterSection";
+export { default as EmulatorDraftIoAndProductionDesignSection } from "./EmulatorDraftIoAndProductionDesignSection";
 
