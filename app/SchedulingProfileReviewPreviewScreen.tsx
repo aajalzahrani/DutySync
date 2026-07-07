@@ -1,4 +1,5 @@
 ﻿import React from "react";
+import PublishSafetyDryRunSection from "./PublishSafetyDryRunSection";
 import ManualPlanningLocalReadinessSection from "./ManualPlanningLocalReadinessSection";
 import SchedulingSafePersistencePrepSection from "./SchedulingSafePersistencePrepSection";
 import SchedulingPersistenceDesignSection from "./SchedulingPersistenceDesignSection";
@@ -406,6 +407,8 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
         <SchedulingSafePersistencePrepSection />
 
         <ManualPlanningLocalReadinessSection />
+
+        <PublishSafetyDryRunSection />
 
         <SchedulingPreviewBatchReviewSection />
 
