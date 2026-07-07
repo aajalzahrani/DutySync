@@ -8,7 +8,7 @@ import {
   getProfileReviewRowsWithWarnings,
   profileReviewRowsToCsv,
 } from "./profileReviewExport";
-import { setProfileHomeGroup } from "./profileActions";
+import { confirmSchedulingProfile, setProfileHomeGroup } from "./profileActions";
 
 function assert(condition: boolean, message: string): void {
   if (!condition) {
@@ -62,13 +62,20 @@ export function runProfileReviewExportSmokeTest(): void {
   const warningRows = getProfileReviewRowsWithWarnings(review);
   assert(warningRows.length >= 1, "Unassigned profiles should produce warnings.");
 
-  const assignedProfile = setProfileHomeGroup(review.items[0].profile, "CC_SHIFTS").profile;
+  const assignedProfile = setProfileHomeGroup(review.items[1].profile, "ADMIN").profile;
+  const confirmCheck = confirmSchedulingProfile(assignedProfile);
+
+  assert(confirmCheck.validation.isValid, "Assigned fixture profile should be valid before export readiness check.");
+  assert(confirmCheck.profile.reviewStatus === "confirmed", "Assigned fixture profile should be confirmable.");
+
   const assignedReview = buildSchedulingProfileReview(rows, {
-    "001306": assignedProfile,
+    "009999": assignedProfile,
   });
 
   const readyToConfirm = getProfileReviewRowsReadyToConfirm(assignedReview);
   assert(readyToConfirm.length === 1, "Assigned valid profile should be ready to confirm.");
+  assert(readyToConfirm[0].employeeId === "009999", "Ready-to-confirm row should be the assigned admin fixture.");
 }
+
 
 

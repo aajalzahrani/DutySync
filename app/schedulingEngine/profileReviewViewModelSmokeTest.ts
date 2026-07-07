@@ -50,11 +50,13 @@ export function runProfileReviewViewModelSmokeTest(): void {
   const sorted = sortProfileReviewRows(viewModel.rows, "priority");
   assert(sorted[0].priority >= sorted[1].priority, "Priority sort should place highest priority first.");
 
-  const assigned = setProfileHomeGroup(review.items[0].profile, "CC_SHIFTS").profile;
+  const assigned = setProfileHomeGroup(review.items[1].profile, "ADMIN").profile;
   const assignedReview = buildSchedulingProfileReview(rows, {
-    "001306": assigned,
+    "009999": assigned,
   });
 
   const assignedViewModel = buildProfileReviewViewModel(assignedReview, "ready_to_confirm");
   assert(assignedViewModel.filteredRows.length === 1, "Assigned valid profile should appear in ready_to_confirm filter.");
+  assert(assignedViewModel.filteredRows[0].employeeId === "009999", "Ready-to-confirm row should be the assigned admin fixture.");
 }
+
