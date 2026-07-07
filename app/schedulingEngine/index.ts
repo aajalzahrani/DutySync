@@ -4,4 +4,5 @@ export * from "./defaults";
 export * from "./staffDirectoryMapper";
 export * from "./profileReview";
 export * from "./profileValidation";
+export * from "./profileStoreContract";
 
