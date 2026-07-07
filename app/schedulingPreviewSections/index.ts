@@ -6,4 +6,6 @@ export * from "./schedulingPreviewSectionRegistry";
 export { default as SchedulingFinalCleanupGovernanceSection } from "./SchedulingFinalCleanupGovernanceSection";
 export { default as LocalScheduleBoardBuilderSection } from "./LocalScheduleBoardBuilderSection";
 export { default as ManualPlacementSandboxSection } from "./ManualPlacementSandboxSection";
+export { default as LocalScheduleValidationSection } from "./LocalScheduleValidationSection";
+export { default as DraftSaveDryRunGateSection } from "./DraftSaveDryRunGateSection";
 
