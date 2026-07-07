@@ -1,67 +1,321 @@
 ﻿import React from "react";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+
+import { colors } from "./theme";
+import { SCHEDULING_FEATURES } from "./schedulingEngine/features";
+import { buildLocalSchedulingPreferencePreviewData } from "./schedulingEngine/schedulingPreferenceLocalPreviewData";
 import {
-  SafeAreaView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+  buildSchedulingPreferenceReviewModel,
+  formatSchedulingPreferenceReviewSummary,
+} from "./schedulingEngine/schedulingPreferenceReviewModel";
+import { createDefaultSchedulingRuleSet } from "./schedulingEngine/schedulingRuleDefaults";
+import { evaluateSchedulingRuleReadiness } from "./schedulingEngine/schedulingRuleReadiness";
+import {
+  buildSchedulingRuleSummary,
+  formatSchedulingRuleSummary,
+} from "./schedulingEngine/schedulingRuleSummary";
 
-import SchedulingProfileReviewScreen from "./SchedulingProfileReviewScreen";
-import { getSchedulingLocalPreviewGate } from "./schedulingEngine";
+function Line({ label, value }: { label: string; value: string | number | boolean }) {
+  return (
+    <View style={s.line}>
+      <Text style={s.lineLabel}>{label}</Text>
+      <Text style={s.lineValue}>{String(value)}</Text>
+    </View>
+  );
+}
 
-/**
- * Hidden local preview wrapper.
- *
- * Not wired into navigation.
- * Not connected to Firebase.
- * Intended only for manual developer import/testing later.
- */
-export default function SchedulingProfileReviewPreviewScreen() {
-  const gate = getSchedulingLocalPreviewGate();
+function SectionCard({
+  title,
+  subtitle,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <View style={s.card}>
+      <Text style={s.cardTitle}>{title}</Text>
+      {!!subtitle && <Text style={s.cardSub}>{subtitle}</Text>}
+      <View style={s.cardBody}>{children}</View>
+    </View>
+  );
+}
 
-  if (!gate.canRenderPreview) {
+export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
+  const user = route?.params?.user || {};
+  const featureEnabled = Boolean(SCHEDULING_FEATURES.schedulingEngineV1);
+
+  if (!featureEnabled) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.card}>
-          <Text style={styles.title}>Scheduling Preview Locked</Text>
-          <Text style={styles.body}>{gate.reason}</Text>
-          <Text style={styles.subtle}>
-            Feature flag is still false. This preview wrapper is intentionally hidden.
-          </Text>
+      <SafeAreaView style={s.screen} edges={["top", "bottom"]}>
+        <View style={s.lockedWrap}>
+          <View style={s.lockedCard}>
+            <Text style={s.kicker}>Scheduling Engine</Text>
+            <Text style={s.lockedTitle}>Preview Locked</Text>
+            <Text style={s.lockedSub}>
+              Scheduling Engine is registered for owner testing, but the feature flag is off.
+            </Text>
+            <Text style={s.lockedNote}>
+              No Firebase reads, no writes, and no schedule generation are active.
+            </Text>
+          </View>
         </View>
       </SafeAreaView>
     );
   }
 
-  return <SchedulingProfileReviewScreen />;
+  const preferenceData = buildLocalSchedulingPreferencePreviewData();
+  const preferenceModel = buildSchedulingPreferenceReviewModel(preferenceData);
+  const preferenceSummary = formatSchedulingPreferenceReviewSummary(preferenceModel);
+  const ruleSet = createDefaultSchedulingRuleSet();
+  const ruleSummary = buildSchedulingRuleSummary(ruleSet);
+  const ruleReadiness = evaluateSchedulingRuleReadiness(ruleSet);
+  const ruleSummaryText = formatSchedulingRuleSummary(ruleSummary);
+
+  return (
+    <SafeAreaView style={s.screen} edges={["top", "bottom"]}>
+      <ScrollView contentContainerStyle={s.scroll} showsVerticalScrollIndicator={false}>
+        <View style={s.header}>
+          <Text style={s.kicker}>Owner Local Preview</Text>
+          <Text style={s.title}>Scheduling Engine</Text>
+          <Text style={s.subtitle}>
+            Local-only preview for scheduling profiles, preferences, and rules.
+          </Text>
+          <Text style={s.userText}>
+            User: {user?.fullName || user?.employeeName || user?.email || "Owner"}
+          </Text>
+        </View>
+
+        <SectionCard
+          title="Safety Status"
+          subtitle="This preview is intentionally disconnected from production scheduling."
+        >
+          <Line label="Firebase reads" value="No" />
+          <Line label="Firebase writes" value="No" />
+          <Line label="Schedule generation" value="No" />
+          <Line label="Roster/sync/publish changes" value="No" />
+          <Line label="Local preview data" value="Yes" />
+        </SectionCard>
+
+        <SectionCard title="Preference Summary" subtitle="Local sample preferences only.">
+          <Text style={s.preText}>{preferenceSummary}</Text>
+        </SectionCard>
+
+        <SectionCard title="Preference Review Rows">
+          {preferenceModel.rows.map((row) => (
+            <View key={row.employeeId} style={s.rowCard}>
+              <View style={s.rowHead}>
+                <Text style={s.rowTitle}>{row.employeeId}</Text>
+                <Text style={[s.badge, row.needsOwnerReview ? s.badgeWarn : s.badgeOk]}>
+                  {row.needsOwnerReview ? "Needs review" : "Ready"}
+                </Text>
+              </View>
+              <Line label="Religion" value={row.religionGroup} />
+              <Line label="Preferred shifts" value={row.preferredShifts.join(", ") || "None"} />
+              <Line label="Avoided shifts" value={row.avoidedShifts.join(", ") || "None"} />
+              <Line label="Max consecutive" value={row.maxConsecutiveShifts || "Not set"} />
+              <Line label="Rest days after block" value={row.minRestDaysAfterBlock ?? "Not set"} />
+              <Line label="Max weekends" value={row.maxWeekendsPerPeriod ?? "Not set"} />
+            </View>
+          ))}
+        </SectionCard>
+
+        <SectionCard title="Rule Summary" subtitle="Rules are model-only. Coverage targets remain disabled.">
+          <Text style={s.preText}>{ruleSummaryText}</Text>
+        </SectionCard>
+
+        <SectionCard title="Rule Readiness">
+          <Line label="Ready for local preview" value={ruleReadiness.readyForLocalPreview ? "Yes" : "No"} />
+          <Line label="Ready for Firebase read-only" value="No" />
+          <Line label="Ready for schedule generation" value="No" />
+          <Text style={s.listTitle}>Warnings</Text>
+          {ruleReadiness.warnings.length ? (
+            ruleReadiness.warnings.map((warning) => (
+              <Text key={warning} style={s.warningText}>- {warning}</Text>
+            ))
+          ) : (
+            <Text style={s.mutedText}>No warnings.</Text>
+          )}
+        </SectionCard>
+      </ScrollView>
+    </SafeAreaView>
+  );
 }
 
-const styles = StyleSheet.create({
-  container: {
+const s = StyleSheet.create({
+  screen: {
     flex: 1,
-    backgroundColor: "#F7F8FA",
+    backgroundColor: colors.cream,
   },
-  card: {
-    margin: 16,
-    padding: 16,
-    borderRadius: 14,
-    backgroundColor: "#FFFFFF",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "#E5E7EB",
+  lockedWrap: {
+    flex: 1,
+    padding: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  lockedCard: {
+    width: "100%",
+    maxWidth: 520,
+    borderRadius: 28,
+    padding: 22,
+    backgroundColor: "#fff",
+    borderWidth: 1,
+    borderColor: colors.lightBorder,
+  },
+  kicker: {
+    color: colors.coral,
+    fontSize: 12,
+    fontWeight: "900",
+    letterSpacing: 0.7,
+    textTransform: "uppercase",
+  },
+  lockedTitle: {
+    color: colors.text,
+    fontSize: 28,
+    fontWeight: "900",
+    marginTop: 8,
+  },
+  lockedSub: {
+    color: colors.mutedText,
+    fontSize: 15,
+    fontWeight: "700",
+    lineHeight: 22,
+    marginTop: 10,
+  },
+  lockedNote: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: "800",
+    lineHeight: 20,
+    marginTop: 16,
+  },
+  scroll: {
+    padding: 18,
+    paddingBottom: 80,
+  },
+  header: {
+    marginBottom: 14,
   },
   title: {
-    fontSize: 20,
-    fontWeight: "700",
-    color: "#111827",
-  },
-  body: {
-    marginTop: 8,
-    fontSize: 15,
-    color: "#374151",
-  },
-  subtle: {
+    color: colors.text,
+    fontSize: 31,
+    fontWeight: "900",
     marginTop: 6,
+  },
+  subtitle: {
+    color: colors.mutedText,
+    fontSize: 15,
+    fontWeight: "700",
+    lineHeight: 22,
+    marginTop: 8,
+  },
+  userText: {
+    color: colors.text,
     fontSize: 13,
-    color: "#6B7280",
+    fontWeight: "800",
+    marginTop: 10,
+  },
+  card: {
+    borderRadius: 24,
+    padding: 16,
+    marginTop: 14,
+    backgroundColor: "#fff",
+    borderWidth: 1,
+    borderColor: colors.lightBorder,
+  },
+  cardTitle: {
+    color: colors.text,
+    fontSize: 18,
+    fontWeight: "900",
+  },
+  cardSub: {
+    color: colors.mutedText,
+    fontSize: 13,
+    fontWeight: "700",
+    lineHeight: 19,
+    marginTop: 4,
+  },
+  cardBody: {
+    marginTop: 12,
+  },
+  line: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    gap: 12,
+    paddingVertical: 7,
+  },
+  lineLabel: {
+    color: colors.mutedText,
+    fontSize: 13,
+    fontWeight: "800",
+    flex: 1,
+  },
+  lineValue: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: "900",
+    flex: 1,
+    textAlign: "right",
+  },
+  preText: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: "700",
+    lineHeight: 21,
+  },
+  rowCard: {
+    borderRadius: 18,
+    padding: 13,
+    backgroundColor: colors.cream2,
+    borderWidth: 1,
+    borderColor: colors.lightBorder,
+    marginBottom: 10,
+  },
+  rowHead: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 6,
+  },
+  rowTitle: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: "900",
+  },
+  badge: {
+    borderRadius: 999,
+    overflow: "hidden",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    fontSize: 11,
+    fontWeight: "900",
+  },
+  badgeWarn: {
+    color: colors.amber,
+    backgroundColor: colors.amberSoft,
+  },
+  badgeOk: {
+    color: colors.sage,
+    backgroundColor: colors.sageSoft,
+  },
+  listTitle: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: "900",
+    marginTop: 10,
+    marginBottom: 4,
+  },
+  warningText: {
+    color: colors.amber,
+    fontSize: 13,
+    fontWeight: "800",
+    lineHeight: 20,
+  },
+  mutedText: {
+    color: colors.mutedText,
+    fontSize: 13,
+    fontWeight: "700",
   },
 });

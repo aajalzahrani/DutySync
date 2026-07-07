@@ -1,4 +1,5 @@
-﻿import { runSchedulingRulesSmokeTest } from "./schedulingRulesSmokeTest";
+﻿import { runSchedulingLocalPreviewUiAuditSmokeTest } from "./schedulingLocalPreviewUiAuditSmokeTest";
+import { runSchedulingRulesSmokeTest } from "./schedulingRulesSmokeTest";
 import { runSchedulingPreferenceReviewModelSmokeTest } from "./schedulingPreferenceReviewModelSmokeTest";
 import { runSchedulingPreferencesSmokeTest } from "./schedulingPreferencesSmokeTest";
 import { runPostHiddenRouteAuditSmokeTest } from "./postHiddenRouteAuditSmokeTest";
@@ -102,6 +103,10 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
   {
     name: "schedulingRules",
     run: runSchedulingRulesSmokeTest,
+  },
+  {
+    name: "schedulingLocalPreviewUiAudit",
+    run: runSchedulingLocalPreviewUiAuditSmokeTest,
   },] as const;
 
 function getErrorMessage(error: unknown): string {
@@ -163,6 +168,7 @@ export function assertSchedulingSmokeTestReportPassed(report: SchedulingSmokeTes
 
   throw new Error(`Scheduling engine smoke tests failed:\n${failed}`);
 }
+
 
 
 
