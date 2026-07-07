@@ -1,4 +1,5 @@
 ﻿import React from "react";
+import SchedulingSafePersistencePrepSection from "./SchedulingSafePersistencePrepSection";
 import SchedulingPersistenceDesignSection from "./SchedulingPersistenceDesignSection";
 import CoverageTargetUxCompletionSection from "./CoverageTargetUxCompletionSection";
 import SchedulingPreviewBatchReviewSection from "./SchedulingPreviewBatchReviewSection";
@@ -400,6 +401,8 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
         <CoverageTargetUxCompletionSection />
 
         <SchedulingPersistenceDesignSection />
+
+        <SchedulingSafePersistencePrepSection />
 
         <SchedulingPreviewBatchReviewSection />
 
