@@ -42,4 +42,5 @@ export * from "./safetyAuditManifest";
 export * from "./hiddenRouteWiringPlan";
 export * from "./releaseImpactAssessment";
 export * from "./phaseHandoffSummary";
+export * from "./hiddenRouteContract";
 
