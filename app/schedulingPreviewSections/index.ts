@@ -13,4 +13,7 @@ export { default as LocalCandidatePoolSuggestionsSection } from "./LocalCandidat
 export { default as LocalDraftReviewPackageSection } from "./LocalDraftReviewPackageSection";
 export { default as LocalConflictResolutionSection } from "./LocalConflictResolutionSection";
 export { default as DraftPersistenceBoundarySection } from "./DraftPersistenceBoundarySection";
+export { default as LocalDraftLifecycleSection } from "./LocalDraftLifecycleSection";
+export { default as SaveRequestPreviewSection } from "./SaveRequestPreviewSection";
+export { default as PersistenceReadinessPreflightSection } from "./PersistenceReadinessPreflightSection";
 

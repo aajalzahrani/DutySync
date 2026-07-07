@@ -1,4 +1,5 @@
-﻿import { runLocalConflictAndPersistenceBoundarySmokeTest } from "./localConflictAndPersistenceBoundarySmokeTest";
+﻿import { runLifecycleSavePreflightSmokeTest } from "./lifecycleSavePreflightSmokeTest";
+import { runLocalConflictAndPersistenceBoundarySmokeTest } from "./localConflictAndPersistenceBoundarySmokeTest";
 import { runLocalCandidateAndReviewPackageSmokeTest } from "./localCandidateAndReviewPackageSmokeTest";
 import { runInteractiveLocalBoardEditorSmokeTest } from "./interactiveLocalBoardEditorSmokeTest";
 import { runLocalScheduleValidationAndSaveGateSmokeTest } from "./localScheduleValidationAndSaveGateSmokeTest";
@@ -275,6 +276,11 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
     name: "localConflictAndPersistenceBoundary",
     run: runLocalConflictAndPersistenceBoundarySmokeTest,
   },
+
+  {
+    name: "lifecycleSavePreflight",
+    run: runLifecycleSavePreflightSmokeTest,
+  },
 ] as const;
 
 function getErrorMessage(error: unknown): string {
@@ -336,6 +342,7 @@ export function assertSchedulingSmokeTestReportPassed(report: SchedulingSmokeTes
 
   throw new Error(`Scheduling engine smoke tests failed:\n${failed}`);
 }
+
 
 
 
