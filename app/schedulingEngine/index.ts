@@ -68,4 +68,9 @@ export * from "./coverageTargetDefaults";
 export * from "./coverageTargetValidation";
 export * from "./coverageGapAnalysis";
 export * from "./coverageTargetPreviewModel";
+export * from "./candidatePoolModel";
+export * from "./candidateConstraintEvaluation";
+export * from "./candidateConstraintMatrix";
+export * from "./candidatePoolReadiness";
+export * from "./candidatePoolPreviewModel";
 

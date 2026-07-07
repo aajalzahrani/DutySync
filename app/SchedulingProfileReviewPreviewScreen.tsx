@@ -13,6 +13,7 @@ import { createDefaultSchedulingRuleSet } from "./schedulingEngine/schedulingRul
 import { evaluateSchedulingRuleReadiness } from "./schedulingEngine/schedulingRuleReadiness";
 import { buildManualPlanningSandboxPreviewModel } from "./schedulingEngine/manualPlanningSandboxPreviewModel";
 import { buildCoverageTargetPreviewModel } from "./schedulingEngine/coverageTargetPreviewModel";
+import { buildCandidatePoolPreviewModel } from "./schedulingEngine/candidatePoolPreviewModel";
 import {
   buildSchedulingRuleSummary,
   formatSchedulingRuleSummary,
@@ -77,6 +78,7 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
   const ruleSummaryText = formatSchedulingRuleSummary(ruleSummary);
   const manualSandbox = buildManualPlanningSandboxPreviewModel();
   const coverageTargets = buildCoverageTargetPreviewModel();
+  const candidatePool = buildCandidatePoolPreviewModel();
 
   return (
     <SafeAreaView style={s.screen} edges={["top", "bottom"]}>
@@ -189,6 +191,40 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
           <Text style={s.listTitle}>Coverage Warnings</Text>
           {coverageTargets.warnings.length ? (
             coverageTargets.warnings.map((warning) => (
+              <Text key={warning} style={s.warningText}>- {warning}</Text>
+            ))
+          ) : (
+            <Text style={s.mutedText}>No warnings.</Text>
+          )}
+        </SectionCard>
+
+        <SectionCard
+          title={candidatePool.title}
+          subtitle={candidatePool.subtitle}
+        >
+          <Line label="Local only" value="Yes" />
+          <Line label="Ready for preview" value={candidatePool.readyForPreview ? "Yes" : "No"} />
+          <Line label="Ready for assignments" value="No" />
+          <Line label="Ready for auto scheduling" value="No" />
+          <Line label="Ready for Firebase" value="No" />
+          <Line label="Candidates" value={candidatePool.candidateTotal} />
+          <Line label="Candidate profiles needing review" value={candidatePool.candidateNeedsOwnerReview} />
+          <Line label="Demand cells evaluated" value={candidatePool.demandCellsEvaluated} />
+          <Line label="Total evaluations" value={candidatePool.totalEvaluations} />
+          <Line label="Hard blocked combinations" value={candidatePool.hardBlocked} />
+          <Line label="Combinations needing review" value={candidatePool.needsOwnerReview} />
+          <Line label="Average score" value={candidatePool.averageScore} />
+          <Line label="Highest score" value={candidatePool.highestScore} />
+          <Line label="Lowest score" value={candidatePool.lowestScore} />
+
+          <Text style={s.listTitle}>Candidate Pool Safety</Text>
+          {candidatePool.safetyLines.map((line) => (
+            <Text key={line} style={s.mutedText}>- {line}</Text>
+          ))}
+
+          <Text style={s.listTitle}>Candidate Pool Warnings</Text>
+          {candidatePool.warnings.length ? (
+            candidatePool.warnings.map((warning) => (
               <Text key={warning} style={s.warningText}>- {warning}</Text>
             ))
           ) : (
@@ -375,5 +411,6 @@ const s = StyleSheet.create({
     fontWeight: "700",
   },
 });
+
 
 

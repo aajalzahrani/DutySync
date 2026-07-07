@@ -1,4 +1,5 @@
-﻿import { runCoverageTargetPlanningSmokeTest } from "./coverageTargetPlanningSmokeTest";
+﻿import { runCandidatePoolPlanningSmokeTest } from "./candidatePoolPlanningSmokeTest";
+import { runCoverageTargetPlanningSmokeTest } from "./coverageTargetPlanningSmokeTest";
 import { runManualPlanningSandboxPreviewModelSmokeTest } from "./manualPlanningSandboxPreviewModelSmokeTest";
 import { runManualPlanningSandboxSmokeTest } from "./manualPlanningSandboxSmokeTest";
 import { runSchedulingLocalPreviewUiAuditSmokeTest } from "./schedulingLocalPreviewUiAuditSmokeTest";
@@ -125,6 +126,11 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
     name: "coverageTargetPlanning",
     run: runCoverageTargetPlanningSmokeTest,
   },
+
+  {
+    name: "candidatePoolPlanning",
+    run: runCandidatePoolPlanningSmokeTest,
+  },
 ] as const;
 
 function getErrorMessage(error: unknown): string {
@@ -186,6 +192,7 @@ export function assertSchedulingSmokeTestReportPassed(report: SchedulingSmokeTes
 
   throw new Error(`Scheduling engine smoke tests failed:\n${failed}`);
 }
+
 
 
 
