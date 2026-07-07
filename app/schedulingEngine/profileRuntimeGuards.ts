@@ -39,6 +39,7 @@ export const SHIFT_NAME_VALUES: readonly ShiftName[] = [
   "Day",
   "Night",
   "Admin",
+  "Mixed",
 ] as const;
 
 export interface RuntimeGuardResult<T> {
@@ -148,8 +149,4 @@ export function guardSchedulingProfileEnums(profile: EmployeeSchedulingProfile):
     errors,
   };
 }
-
-
-
-
 
