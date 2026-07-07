@@ -127,4 +127,10 @@ export * from "./schedulingDryRunSaveSimulation";
 export * from "./schedulingDisabledPersistenceCommand";
 export * from "./schedulingDraftVersioningReadiness";
 export * from "./schedulingSafePersistencePrepReviewModel";
+export * from "./manualPlanningLocalDraftModel";
+export * from "./manualPlanningIntentionPreview";
+export * from "./manualPlanningCoverageGapMatching";
+export * from "./manualPlanningCandidateReviewNotes";
+export * from "./manualPlanningLocalDraftQuality";
+export * from "./manualPlanningLocalReadinessReviewModel";
 
