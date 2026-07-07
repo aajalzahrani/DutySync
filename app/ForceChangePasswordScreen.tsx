@@ -20,12 +20,21 @@ import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { auth, db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { PremiumCard, ui } from './DutySyncUI';
+import { hasAcceptedCurrentPolicy } from './policy';
 
 export default function ForceChangePasswordScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [saving, setSaving] = useState(false);
+
+  function getPostPasswordDestination(nextUser: any) {
+    const role = String(nextUser?.role || '').trim().toLowerCase();
+    if (Platform.OS === 'web' && ['owner', 'operation'].includes(role)) {
+      return { name: 'OperationsPortal', params: { user: nextUser } };
+    }
+    return { name: 'MainTabs', params: { user: nextUser, screen: 'HomeTab' } };
+  }
 
   async function changePassword() {
     const next = password.trim();
@@ -52,7 +61,12 @@ export default function ForceChangePasswordScreen({ navigation, route }: any) {
       });
       const updatedUser = { ...user, mustChangePassword: false };
       await AsyncStorage.setItem('currentUser', JSON.stringify(updatedUser));
-      navigation.reset({ index: 0, routes: [{ name: 'MainTabs', params: { user: updatedUser } }] });
+      if (!hasAcceptedCurrentPolicy(updatedUser)) {
+        navigation.reset({ index: 0, routes: [{ name: 'PolicyScreen', params: { user: updatedUser, requireAccept: true } }] });
+        return;
+      }
+      const destination = getPostPasswordDestination(updatedUser);
+      navigation.reset({ index: 0, routes: [{ name: destination.name, params: destination.params }] });
     } catch (error) {
       console.log('Force change password error:', error);
       Alert.alert('Password change failed', 'Please sign in again with the temporary password and try changing it immediately.');
@@ -63,7 +77,7 @@ export default function ForceChangePasswordScreen({ navigation, route }: any) {
   }
 
   return (
-    <SafeAreaView style={ui.screen} edges={["top"]}>
+    <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 80 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={s.header}>

@@ -92,16 +92,10 @@ android {
         applicationId 'com.aajalzahrani.staffreqsnew'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 27
-        versionName "1.25.2"
+        versionCode 130
+        versionName "1.28.80"
     }
     signingConfigs {
-        easRelease {
-            storeFile file(DUTYSYNC_UPLOAD_STORE_FILE)
-            storePassword DUTYSYNC_UPLOAD_STORE_PASSWORD
-            keyAlias DUTYSYNC_UPLOAD_KEY_ALIAS
-            keyPassword DUTYSYNC_UPLOAD_KEY_PASSWORD
-        }
         debug {
             storeFile file('debug.keystore')
             storePassword 'android'
@@ -116,7 +110,7 @@ android {
         release {
             // Caution! In production, you need to generate your own keystore file.
             // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.easRelease
+            signingConfig signingConfigs.debug
             shrinkResources (findProperty('android.enableShrinkResourcesInReleaseBuilds')?.toBoolean() ?: false)
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"

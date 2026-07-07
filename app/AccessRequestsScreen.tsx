@@ -1,0 +1,241 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { httpsCallable } from 'firebase/functions';
+import { collection, getDocs, limit, orderBy, query } from 'firebase/firestore';
+
+import { auth, cloudFunctions, db } from './firebaseConfig';
+import { colors, shadow } from './theme';
+import { EmptyBox, PremiumCard, StatusBadge, formatDateTime, roleKey, ui } from './DutySyncUI';
+
+const PRIMARY_OWNER_EMPLOYEE_ID = '7838';
+
+type AccessRequestRow = {
+  id: string;
+  fullName: string;
+  employeeId: string;
+  email: string;
+  requestedRole: string;
+  reason: string;
+  status: string;
+  createdAt?: any;
+  reviewedAt?: any;
+  reviewedBy?: string;
+};
+
+function normalizeRequest(id: string, raw: any): AccessRequestRow {
+  return {
+    id,
+    fullName: String(raw?.fullName || raw?.name || 'Unknown'),
+    employeeId: String(raw?.employeeId || ''),
+    email: String(raw?.email || ''),
+    requestedRole: String(raw?.requestedRole || 'employee'),
+    reason: String(raw?.reason || raw?.notes || ''),
+    status: String(raw?.status || 'pending'),
+    createdAt: raw?.createdAt || null,
+    reviewedAt: raw?.reviewedAt || null,
+    reviewedBy: String(raw?.reviewedBy || ''),
+  };
+}
+
+export default function AccessRequestsScreen({ navigation, route }: any) {
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [requests, setRequests] = useState<AccessRequestRow[]>([]);
+  const user = route?.params?.user || {};
+  const isOwner = roleKey(user?.role) === 'owner';
+  const isPrimaryOwner = normalizeEmployeeIdForSafety(user?.employeeId || user?.id) === PRIMARY_OWNER_EMPLOYEE_ID;
+
+  useEffect(() => {
+    if (!isOwner) {
+      setLoading(false);
+      setRequests([]);
+      return;
+    }
+    loadRequests();
+  }, []);
+
+  async function loadRequests(isRefresh = false) {
+    try {
+      if (isRefresh) setRefreshing(true);
+      else setLoading(true);
+      const snap = await getDocs(query(collection(db, 'accessRequests'), orderBy('createdAt', 'desc'), limit(100)));
+      setRequests(snap.docs.map((doc) => normalizeRequest(doc.id, doc.data())));
+    } catch (error) {
+      console.log('Access requests load error:', error);
+      setRequests([]);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }
+
+  async function reviewRequest(item: AccessRequestRow, decision: 'approved' | 'rejected') {
+    if (decision === 'approved' && isProtectedAccessRole(item.requestedRole) && !isPrimaryOwner) {
+      Alert.alert('Not allowed', 'You do not have permission to perform this action.');
+      return;
+    }
+    const currentAuthUser = auth.currentUser;
+    if (!currentAuthUser) {
+      Alert.alert('Sign in required', 'Please sign out and sign in again before reviewing requests.');
+      return;
+    }
+
+    Alert.alert(
+      decision === 'approved' ? 'Approve request?' : 'Reject request?',
+      `This will mark the request as ${decision}.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: decision === 'approved' ? 'Approve' : 'Reject',
+          style: decision === 'approved' ? 'default' : 'destructive',
+          onPress: async () => {
+            try {
+              const fn = httpsCallable(cloudFunctions, 'reviewAccessRequest');
+              const idToken = await currentAuthUser.getIdToken(true);
+              await fn({
+                requestId: item.id,
+                decision,
+                idToken,
+              });
+              Alert.alert('Done', `Request marked as ${decision}.`);
+              loadRequests(true);
+            } catch (error: any) {
+              console.log('Review access request error:', error);
+              Alert.alert('Update failed', error?.message || 'Could not update the access request.');
+            }
+          },
+        },
+      ]
+    );
+  }
+
+  return (
+    <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
+      <ScrollView
+        contentContainerStyle={ui.scroll}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => isOwner && loadRequests(true)} />}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={s.header}>
+          <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()} activeOpacity={0.85}>
+            <Ionicons name="arrow-back" size={22} color={colors.text} />
+          </TouchableOpacity>
+          <View style={{ flex: 1 }}>
+            <Text style={s.title}>Access Requests</Text>
+            <Text style={s.sub}>Approve or reject request access submissions.</Text>
+          </View>
+        </View>
+
+        <PremiumCard>
+          <Text style={s.cardTitle}>Owner review</Text>
+          <Text style={s.helper}>This is the approval queue for new access requests submitted from the login page.</Text>
+        </PremiumCard>
+
+        {!isOwner ? (
+          <EmptyBox title="Not allowed" subtitle="Only the Owner can review access requests." />
+        ) : loading ? (
+          <ActivityIndicator color={colors.coral} style={{ marginTop: 40 }} />
+        ) : requests.length === 0 ? (
+          <EmptyBox title="No access requests" subtitle="New requests will appear here once users submit them." />
+        ) : (
+          requests.map((item) => (
+            <PremiumCard key={item.id}>
+              <View style={s.cardHead}>
+                <View style={s.iconBox}>
+                  <Ionicons name="person-add-outline" size={22} color={colors.coral} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.itemTitle}>{item.fullName}</Text>
+                  <Text style={s.itemSub}>{item.employeeId || 'No employee ID'} · {item.email}</Text>
+                </View>
+                <StatusBadge status={item.status} />
+              </View>
+
+              <View style={s.detailBox}>
+                <Text style={s.detailLabel}>Requested role</Text>
+                <Text style={s.detailValue}>{formatRole(item.requestedRole)}</Text>
+                <Text style={[s.detailLabel, { marginTop: 12 }]}>Submitted</Text>
+                <Text style={s.detailValue}>{formatDateTime(item.createdAt)}</Text>
+                {!!item.reason && (
+                  <>
+                    <Text style={[s.detailLabel, { marginTop: 12 }]}>Reason</Text>
+                    <Text style={s.detailValue}>{item.reason}</Text>
+                  </>
+                )}
+              </View>
+
+              {!!item.reviewedAt && (
+                <Text style={s.reviewMeta}>Reviewed by {item.reviewedBy || 'Owner'} · {formatDateTime(item.reviewedAt)}</Text>
+              )}
+
+              {item.status === 'pending' ? (
+                <View style={s.actions}>
+                  <TouchableOpacity style={[s.actionBtn, { backgroundColor: colors.sage }]} onPress={() => reviewRequest(item, 'approved')} activeOpacity={0.88}>
+                    <Text style={s.actionText}>Approve</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={[s.actionBtn, { backgroundColor: colors.red }]} onPress={() => reviewRequest(item, 'rejected')} activeOpacity={0.88}>
+                    <Text style={s.actionText}>Reject</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <View style={s.reviewedBox}>
+                  <Text style={s.reviewedText}>Already reviewed</Text>
+                </View>
+              )}
+            </PremiumCard>
+          ))
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+function formatRole(role: string) {
+  const value = String(role || '').trim().toLowerCase();
+  if (value === 'line_manager') return 'Line Manager';
+  if (value === 'operation') return 'Operation';
+  if (value === 'supervisor') return 'Supervisor';
+  return 'Employee';
+}
+
+function normalizeEmployeeIdForSafety(value: any) {
+  return String(value || '').trim().replace(/^0+(?=\d)/, '');
+}
+
+function isProtectedAccessRole(role: string) {
+  const value = String(role || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  return value === 'owner' || value === 'operation' || value === 'operations';
+}
+
+const s = StyleSheet.create({
+  header: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 18 },
+  backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
+  title: { color: colors.text, fontSize: 26, fontWeight: '900' },
+  sub: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 2, lineHeight: 18 },
+  cardTitle: { color: colors.text, fontSize: 20, fontWeight: '900' },
+  helper: { color: colors.mutedText, fontSize: 13, fontWeight: '700', lineHeight: 19, marginTop: 6 },
+  cardHead: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 },
+  iconBox: { width: 48, height: 48, borderRadius: 18, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
+  itemTitle: { color: colors.text, fontSize: 17, fontWeight: '900' },
+  itemSub: { color: colors.mutedText, fontSize: 12, fontWeight: '700', marginTop: 3, lineHeight: 17 },
+  detailBox: { backgroundColor: 'rgba(16,33,61,0.03)', borderRadius: 18, padding: 14, marginBottom: 12 },
+  detailLabel: { color: colors.mutedText, fontSize: 12, fontWeight: '800' },
+  detailValue: { color: colors.text, fontSize: 14, fontWeight: '900', marginTop: 4, lineHeight: 20 },
+  reviewMeta: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginBottom: 10 },
+  actions: { flexDirection: 'row', gap: 10 },
+  actionBtn: { flex: 1, minHeight: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  actionText: { color: '#fff', fontSize: 14, fontWeight: '900' },
+  reviewedBox: { backgroundColor: colors.sageSoft, borderRadius: 16, alignItems: 'center', justifyContent: 'center', minHeight: 48 },
+  reviewedText: { color: colors.sage, fontWeight: '900' },
+});

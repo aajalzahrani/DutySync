@@ -90,7 +90,7 @@ export const shadow = {
   },
 };
 
-export type UserRole = 'employee' | 'line_manager' | 'operation' | 'owner';
+export type UserRole = 'employee' | 'orientee' | 'supervisor' | 'line_manager' | 'operation' | 'owner';
 
 export type RoleConfig = {
   label: string;
@@ -110,6 +110,24 @@ export const ROLE_CONFIG: Record<UserRole, RoleConfig> = {
     canApproveRequests: false,
     canManageEmployees: false,
     canViewReports: false,
+    canUploadRosters: false,
+  },
+  orientee: {
+    label: 'Orientee',
+    badge: 'OR',
+    canBookVacation: false,
+    canApproveRequests: false,
+    canManageEmployees: false,
+    canViewReports: false,
+    canUploadRosters: false,
+  },
+  supervisor: {
+    label: 'Supervisor',
+    badge: 'SUP',
+    canBookVacation: false,
+    canApproveRequests: false,
+    canManageEmployees: false,
+    canViewReports: true,
     canUploadRosters: false,
   },
   line_manager: {
@@ -148,6 +166,8 @@ export function getRoleConfig(role?: string): RoleConfig {
   if (['owner', 'own', 'admin'].includes(value)) return ROLE_CONFIG.owner;
   if (['operation', 'operations', 'ops', 'operator'].includes(value)) return ROLE_CONFIG.operation;
   if (['line_manager', 'linemanager', 'line_manger', 'lm', 'manager'].includes(value)) return ROLE_CONFIG.line_manager;
+  if (['supervisor', 'sup', 'shift_supervisor'].includes(value)) return ROLE_CONFIG.supervisor;
+  if (['orientee', 'orientees', 'trainee', 'trainees', 'student'].includes(value)) return ROLE_CONFIG.orientee;
   if (['employee', 'emp', 'staff', 'user'].includes(value)) return ROLE_CONFIG.employee;
 
   return ROLE_CONFIG.employee;

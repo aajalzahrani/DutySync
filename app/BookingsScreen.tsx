@@ -15,15 +15,20 @@ import {
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { collection, doc, getDocs, limit, query, Timestamp, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, query, Timestamp, updateDoc, where, writeBatch } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { AppHeader, EmptyBox, FieldRow, PremiumCard, StatusBadge, formatHumanDate, ui } from './DutySyncUI';
+import { AppHeader, EmptyBox, FieldRow, PremiumCard, StatusBadge, formatHumanDate, roleKey, ui } from './DutySyncUI';
+import { getPeriodForDate } from './usePeriodCalculation';
+import { chunkIds, loadManagedEmployeeIds } from './managerScope';
+import { getDemoBookings, getDemoEmployees, isDemoUser } from './demoData';
+import { BOOKING_LEAVE_TYPES, normalizeLeaveTypeName } from './leaveTypes';
 
 type BookingStatus = 'Confirmation Sent' | 'Confirmed' | 'Cancelled';
 type Segment = { vacationType: string; from: string; to: string };
 type SegmentForm = { vacationType: string; fromDate: Date | null; toDate: Date | null; showFrom?: boolean; showTo?: boolean };
+type NewConfirmationPayload = { segments: Segment[]; officialSystemEntryDeadline: string };
 type Booking = {
   id: string;
   employeeName: string;
@@ -34,32 +39,102 @@ type Booking = {
   segments: Segment[];
   totalBookingPeriod?: string;
   totalDays?: number;
+  periodLabels?: string[];
   createdAt?: any;
+  confirmedAt?: any;
+  officialSystemEntryDeadline?: string;
+  cancelledAt?: any;
 };
 type EmployeeLite = { id: string; employeeId: string; fullName: string; email?: string; lineManagerId?: string; role?: string };
+type RequestPeriodWindow = { label: string; start: string; end: string; period: number; year: number };
 
 const FILTERS = ['All', 'Confirmation Sent', 'Confirmed', 'Cancelled'];
-const VACATION_TYPES = ['Annual Leave', 'Eid Holiday Leave', 'Educational Day', 'Professional Leave', 'National Day', 'Founding Day', 'Maternity Leave', 'Unpaid leave', 'Hajj Leave', 'Other'];
+const VACATION_TYPES = BOOKING_LEAVE_TYPES;
 export default function BookingsScreen({ route }: any) {
   const user = route?.params?.user || {};
+  const currentRole = roleKey(user?.role);
+  const focusBookingId = String(route?.params?.bookingId || '').trim();
+  const canManageBookings = ['owner', 'operation', 'line_manager'].includes(currentRole);
+  const personalBookingsOnly = !canManageBookings;
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [employees, setEmployees] = useState<EmployeeLite[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('All');
+  const [periodFilter, setPeriodFilter] = useState('All Periods');
   const [modalVisible, setModalVisible] = useState(false);
+  const [requestPolicy, setRequestPolicy] = useState<any>(null);
 
   useEffect(() => { loadData(); }, []);
 
   async function loadData() {
     try {
       setLoading(true);
-      const [bookingSnap, employeeSnap] = await Promise.all([
-        getDocs(query(collection(db, 'bookings'), limit(80))),
-        getDocs(query(collection(db, 'employees'), where('isActive', '==', true), limit(300))),
+      if (isDemoUser(user)) {
+        setEmployees(getDemoEmployees());
+        setBookings(getDemoBookings().map((item: any) => normalizeBooking(item.id, item)));
+        return;
+      }
+      const loadedRequestPolicy = await loadRequestPolicyForBookingPeriods();
+      setRequestPolicy(loadedRequestPolicy);
+      const ownEmployeeId = String(user?.employeeId || user?.id || '').trim();
+
+      if (currentRole === 'line_manager') {
+        const allowedIds = new Set(await loadManagedEmployeeIds(user, true));
+        const employeeSnaps = await Promise.all(
+          chunkIds(Array.from(allowedIds)).map((ids) => getDocs(query(collection(db, 'employees'), where('employeeId', 'in', ids), limit(40))))
+        );
+        const scopedEmployees = employeeSnaps
+          .flatMap((snap) => snap.docs.map((d) => normalizeEmployee(d.id, d.data())))
+          .sort((a, b) => a.fullName.localeCompare(b.fullName));
+        setEmployees(scopedEmployees);
+
+        if (!allowedIds.size) {
+          setBookings([]);
+          return;
+        }
+
+        const snaps = await Promise.all(
+          chunkIds(Array.from(allowedIds)).map((ids) => getDocs(query(collection(db, 'bookings'), where('employeeId', 'in', ids), limit(80))))
+        );
+        const scopedBookings = snaps
+          .flatMap((snap) => snap.docs.map((docSnap) => normalizeBooking(docSnap.id, docSnap.data())))
+          .sort((a, b) => sortableTime(b.createdAt) - sortableTime(a.createdAt))
+          .slice(0, 160);
+        setBookings(scopedBookings);
+        return;
+      }
+
+      if (canManageBookings) {
+        const [employeeSnap, bookingSnap] = await Promise.all([
+          getDocs(query(collection(db, 'employees'), where('isActive', '==', true), limit(700))),
+          getDocs(query(collection(db, 'bookings'), limit(120))),
+        ]);
+        const allEmployees = employeeSnap.docs.map((d) => normalizeEmployee(d.id, d.data())).sort((a, b) => a.fullName.localeCompare(b.fullName));
+        const allBookings = bookingSnap.docs.map((docSnap) => normalizeBooking(docSnap.id, docSnap.data())).sort((a, b) => sortableTime(b.createdAt) - sortableTime(a.createdAt));
+        setBookings(allBookings);
+        setEmployees(allEmployees);
+        return;
+      }
+
+      if (!ownEmployeeId) {
+        setBookings([]);
+        setEmployees([]);
+        return;
+      }
+
+      const [ownBookingSnap, ownEmployeeSnap] = await Promise.all([
+        getDocs(query(collection(db, 'bookings'), where('employeeId', '==', ownEmployeeId), limit(40))),
+        getDocs(query(collection(db, 'employees'), where('employeeId', '==', ownEmployeeId), limit(1))),
       ]);
-      setBookings(bookingSnap.docs.map((docSnap) => normalizeBooking(docSnap.id, docSnap.data())));
-      setEmployees(employeeSnap.docs.map((d) => normalizeEmployee(d.id, d.data())).sort((a, b) => a.fullName.localeCompare(b.fullName)));
+
+      const ownBookings = ownBookingSnap.docs
+        .map((docSnap) => normalizeBooking(docSnap.id, docSnap.data()))
+        .sort((a, b) => sortableTime(b.createdAt) - sortableTime(a.createdAt));
+      const ownEmployees = ownEmployeeSnap.docs.map((docSnap) => normalizeEmployee(docSnap.id, docSnap.data()));
+
+      setBookings(ownBookings);
+      setEmployees(ownEmployees);
     } catch (error) {
       console.log('Bookings load error:', error);
       setBookings([]);
@@ -70,6 +145,10 @@ export default function BookingsScreen({ route }: any) {
   }
 
   async function resendConfirmation(item: Booking) {
+    if (isDemoUser(user)) {
+      Alert.alert('Demo mode', 'This is sample data. Sign in with your account to take action.');
+      return;
+    }
     try {
       const totalBookingPeriod = item.totalBookingPeriod || getTotalPeriod(item.segments);
 
@@ -78,7 +157,7 @@ export default function BookingsScreen({ route }: any) {
         employeeId: item.employeeId,
         employeeDocId: item.employeeId,
         title: 'Vacation Confirmation Resent',
-        message: `Your vacation confirmation for ${totalBookingPeriod} has been resent.`,
+        message: `Your vacation confirmation for ${totalBookingPeriod} has been resent.${item.officialSystemEntryDeadline ? ` Official system entry deadline: ${item.officialSystemEntryDeadline}.` : ''}`,
         type: 'booking',
         targetType: 'booking',
         targetId: item.id,
@@ -95,6 +174,10 @@ export default function BookingsScreen({ route }: any) {
   }
 
   async function markAsConfirmed(item: Booking) {
+    if (isDemoUser(user)) {
+      Alert.alert('Demo mode', 'This is sample data. Sign in with your account to take action.');
+      return;
+    }
     Alert.alert('Mark as Confirmed', 'Use this only after HR/RMS/Mawared approval is confirmed.', [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -117,11 +200,64 @@ export default function BookingsScreen({ route }: any) {
     ]);
   }
 
-  async function createConfirmation(employee: EmployeeLite, segments: Segment[]) {
+  async function cancelConfirmation(item: Booking) {
+    if (isDemoUser(user)) {
+      Alert.alert('Demo mode', 'This is sample data. Sign in with your account to take action.');
+      return;
+    }
+    Alert.alert('Cancel Confirmation', 'Cancel this vacation confirmation and notify the employee only?', [
+      { text: 'Keep', style: 'cancel' },
+      {
+        text: 'Cancel Confirmation',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            const now = Timestamp.now();
+            const batch = writeBatch(db);
+            const bookingRef = doc(db, 'bookings', item.id);
+            batch.update(bookingRef, {
+              status: 'Cancelled',
+              cancelledBy: user?.employeeId || user?.id || '',
+              cancelledAt: now,
+              updatedAt: now,
+            });
+            batch.set(doc(collection(db, 'notifications')), {
+              userId: item.employeeId,
+              employeeId: item.employeeId,
+              employeeDocId: item.employeeId,
+              type: 'booking',
+              targetType: 'booking',
+              targetId: item.id,
+              bookingId: item.id,
+              title: 'Vacation Confirmation Cancelled',
+              message: `Your vacation confirmation for ${item.totalBookingPeriod || getTotalPeriod(item.segments)} has been cancelled.`,
+              isRead: false,
+              createdAt: now,
+            });
+            await batch.commit();
+            setBookings((prev) => prev.map((b) => (b.id === item.id ? { ...b, status: 'Cancelled', cancelledAt: now } : b)));
+            Alert.alert('Cancelled', 'The employee has been notified.');
+          } catch (error) {
+            console.log('Cancel confirmation error:', error);
+            Alert.alert('Error', 'Could not cancel confirmation.');
+          }
+        },
+      },
+    ]);
+  }
+
+  async function createConfirmation(employee: EmployeeLite, payload: NewConfirmationPayload) {
+    if (isDemoUser(user)) {
+      Alert.alert('Demo mode', 'This is sample data. Sign in with your account to create confirmations.');
+      return;
+    }
     if (!employee.employeeId) {
       Alert.alert('Missing employee', 'Please select an employee.');
       return;
     }
+    const segments = payload.segments || [];
+    const officialSystemEntryDeadline = payload.officialSystemEntryDeadline || '';
+
     if (!segments.length) {
       Alert.alert('Missing details', 'Please add at least one vacation segment.');
       return;
@@ -145,6 +281,8 @@ export default function BookingsScreen({ route }: any) {
         segments,
         totalDays,
         totalBookingPeriod,
+        periodLabels: getSegmentPeriodLabels(segments, requestPolicy),
+        officialSystemEntryDeadline,
         status: 'Confirmation Sent',
         createdBy: user?.employeeId || user?.id || '',
         sentAt: now,
@@ -159,23 +297,11 @@ export default function BookingsScreen({ route }: any) {
         type: 'booking',
         relatedId: bookingRef.id,
         title: 'Vacation Confirmation',
-        message: `Your vacation confirmation for ${totalBookingPeriod} is ready.`,
+        message: `Your vacation confirmation for ${totalBookingPeriod} is ready.${officialSystemEntryDeadline ? ` Please enter it in the official system before ${officialSystemEntryDeadline}.` : ''}`,
         isRead: false,
         createdAt: now,
       });
 
-      if (employee.lineManagerId) {
-        const lmNotificationRef = doc(collection(db, 'notifications'));
-        batch.set(lmNotificationRef, {
-          userId: employee.lineManagerId,
-          type: 'booking',
-          relatedId: bookingRef.id,
-          title: 'Vacation Confirmation Follow-up',
-          message: `${employee.fullName} received a vacation confirmation. Mark as confirmed after RMS/Mawared approval.`,
-          isRead: false,
-          createdAt: now,
-        });
-      }
 
       await batch.commit();
       const newBooking = normalizeBooking(bookingRef.id, bookingData);
@@ -188,45 +314,70 @@ export default function BookingsScreen({ route }: any) {
     }
   }
 
+  const availablePeriods = useMemo(() => {
+    const values = new Set<string>();
+    bookings.forEach((item) => getBookingPeriodLabels(item, requestPolicy).forEach((label) => values.add(label)));
+    return ['All Periods', ...Array.from(values).sort(comparePeriodLabels)];
+  }, [bookings, requestPolicy]);
+
   const filtered = useMemo(() => {
     const s = search.trim().toLowerCase();
     return bookings.filter((item) => {
       const matchesFilter = filter === 'All' || String(item.status) === filter;
+      const matchesPeriod = periodFilter === 'All Periods' || getBookingPeriodLabels(item, requestPolicy).includes(periodFilter);
       const matchesSearch = !s || item.employeeName.toLowerCase().includes(s) || item.employeeId.toLowerCase().includes(s);
-      return matchesFilter && matchesSearch;
+      return matchesFilter && matchesPeriod && matchesSearch;
     });
-  }, [bookings, filter, search]);
+  }, [bookings, filter, periodFilter, requestPolicy, search]);
 
   return (
-    <SafeAreaView style={ui.screen} edges={["top"]}>
+    <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 160 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <AppHeader title="Bookings" subtitle="Vacation Confirmations" user={user} />
+          <AppHeader title="Bookings" subtitle={personalBookingsOnly ? "Your vacation confirmations" : "Vacation confirmations"} user={user} />
 
-          <TouchableOpacity style={s.newBtn} onPress={() => setModalVisible(true)} activeOpacity={0.85}>
-            <Ionicons name="add-circle-outline" size={20} color="#fff" />
-            <Text style={s.newBtnText}>New Vacation Confirmation</Text>
-          </TouchableOpacity>
+          {canManageBookings && (
+            <TouchableOpacity style={s.newBtn} onPress={() => setModalVisible(true)} activeOpacity={0.85}>
+              <Ionicons name="add-circle-outline" size={20} color="#fff" />
+              <Text style={s.newBtnText}>New Vacation Confirmation</Text>
+            </TouchableOpacity>
+          )}
 
-          <View style={s.searchWrap}>
-            <Ionicons name="search-outline" size={18} color={colors.mutedText} />
-            <TextInput value={search} onChangeText={setSearch} placeholder="Search by employee name, ID" placeholderTextColor={colors.mutedText} style={s.searchInput} autoCorrect={false} />
-          </View>
+          {canManageBookings && (
+            <>
+              <View style={s.searchWrap}>
+                <Ionicons name="search-outline" size={18} color={colors.mutedText} />
+                <TextInput value={search} onChangeText={setSearch} placeholder="Search by employee name, ID" placeholderTextColor={colors.mutedText} style={s.searchInput} autoCorrect={false} />
+              </View>
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipsScroll} contentContainerStyle={s.chipsContent}>
-            {FILTERS.map((item) => (
-              <TouchableOpacity key={item} style={[s.chip, filter === item && s.chipActive]} onPress={() => setFilter(item)} activeOpacity={0.85}>
-                <Text style={[s.chipText, filter === item && s.chipTextActive]}>{item}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipsScroll} contentContainerStyle={s.chipsContent}>
+                {FILTERS.map((item) => (
+                  <TouchableOpacity key={item} style={[s.chip, filter === item && s.chipActive]} onPress={() => setFilter(item)} activeOpacity={0.85}>
+                    <Text style={[s.chipText, filter === item && s.chipTextActive]}>{item}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipsScroll} contentContainerStyle={s.chipsContent}>
+                {availablePeriods.map((item) => (
+                  <TouchableOpacity key={item} style={[s.chip, periodFilter === item && s.chipActive]} onPress={() => setPeriodFilter(item)} activeOpacity={0.85}>
+                    <Text style={[s.chipText, periodFilter === item && s.chipTextActive]}>{item}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </>
+          )}
 
           {loading ? (
             <ActivityIndicator color={colors.coral} style={{ marginTop: 40 }} />
           ) : filtered.length === 0 ? (
-            <EmptyBox title="No bookings found" subtitle="Vacation confirmations will appear here." />
+            <EmptyBox title="No bookings found" subtitle={personalBookingsOnly ? "Your vacation confirmations will appear here." : "Vacation confirmations will appear here."} />
           ) : (
-            filtered.map((item) => <BookingCard key={item.id} item={item} onMarkConfirmed={() => markAsConfirmed(item)} onResend={() => resendConfirmation(item)} />)
+            [...filtered].sort((a, b) => {
+              if (focusBookingId && a.id === focusBookingId) return -1;
+              if (focusBookingId && b.id === focusBookingId) return 1;
+              return sortableTime(b.createdAt) - sortableTime(a.createdAt);
+            }).map((item) => <BookingCard key={item.id} item={item} canManage={canManageBookings} periodPolicy={requestPolicy} onMarkConfirmed={() => markAsConfirmed(item)} onResend={() => resendConfirmation(item)} onCancel={() => cancelConfirmation(item)} />)
           )}
         </ScrollView>
 
@@ -245,6 +396,8 @@ function NewConfirmationModal({ visible, employees, onClose, onSubmit }: any) {
   const [queryText, setQueryText] = useState('');
   const [selectedEmployee, setSelectedEmployee] = useState<EmployeeLite | null>(null);
   const [segments, setSegments] = useState<SegmentForm[]>([{ vacationType: 'Annual Leave', fromDate: null, toDate: null }]);
+  const [officialSystemEntryDeadline, setOfficialSystemEntryDeadline] = useState<Date | null>(null);
+  const [showDeadline, setShowDeadline] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -252,6 +405,8 @@ function NewConfirmationModal({ visible, employees, onClose, onSubmit }: any) {
     setQueryText('');
     setSelectedEmployee(null);
     setSegments([{ vacationType: 'Annual Leave', fromDate: null, toDate: null }]);
+    setOfficialSystemEntryDeadline(null);
+    setShowDeadline(false);
     setSaving(false);
   }, [visible]);
 
@@ -266,7 +421,22 @@ function NewConfirmationModal({ visible, employees, onClose, onSubmit }: any) {
   }
 
   function addSegment() {
-    setSegments((prev) => [...prev, { vacationType: 'Eid Holiday Leave', fromDate: null, toDate: null }]);
+    setSegments((prev) => {
+      const last = prev[prev.length - 1];
+      if (!last?.fromDate && !last?.toDate) {
+        return [...prev, { vacationType: 'Annual Leave', fromDate: null, toDate: null }];
+      }
+
+      const baseDate = last.toDate || last.fromDate;
+      if (!baseDate) {
+        return [...prev, { vacationType: 'Annual Leave', fromDate: null, toDate: null }];
+      }
+
+      const spanDays = getSegmentDurationDays(last);
+      const nextStart = addLocalDays(baseDate, 1);
+      const nextEnd = addLocalDays(nextStart, Math.max(0, spanDays - 1));
+      return [...prev, { vacationType: 'Annual Leave', fromDate: nextStart, toDate: nextEnd }];
+    });
   }
 
   async function submit() {
@@ -275,12 +445,16 @@ function NewConfirmationModal({ visible, employees, onClose, onSubmit }: any) {
       return;
     }
     const prepared: Segment[] = segments.map((s) => ({
-      vacationType: s.vacationType,
+      vacationType: normalizeLeaveTypeName(s.vacationType) || s.vacationType,
       from: s.fromDate ? isoDate(s.fromDate) : '',
       to: s.toDate ? isoDate(s.toDate) : '',
     }));
+    if (!officialSystemEntryDeadline) {
+      Alert.alert('Missing deadline', 'Please select the official system entry deadline.');
+      return;
+    }
     setSaving(true);
-    await onSubmit(selectedEmployee, prepared);
+    await onSubmit(selectedEmployee, { segments: prepared, officialSystemEntryDeadline: isoDate(officialSystemEntryDeadline) });
     setSaving(false);
   }
 
@@ -336,7 +510,7 @@ function NewConfirmationModal({ visible, employees, onClose, onSubmit }: any) {
 
                   {segment.showFrom && (
                     <DateTimePicker
-                      value={segment.fromDate || new Date()}
+                      value={segment.fromDate || getSegmentPickerFallback(segments, index, 'from') || new Date()}
                       mode="date"
                       display={Platform.OS === 'ios' ? 'inline' : 'default'}
                       onChange={(_, d) => {
@@ -349,7 +523,7 @@ function NewConfirmationModal({ visible, employees, onClose, onSubmit }: any) {
 
                   {segment.showTo && (
                     <DateTimePicker
-                      value={segment.toDate || segment.fromDate || new Date()}
+                      value={segment.toDate || segment.fromDate || getSegmentPickerFallback(segments, index, 'to') || new Date()}
                       mode="date"
                       display={Platform.OS === 'ios' ? 'inline' : 'default'}
                       onChange={(_, d) => {
@@ -372,6 +546,23 @@ function NewConfirmationModal({ visible, employees, onClose, onSubmit }: any) {
                 <Ionicons name="add" size={18} color={colors.coral} />
                 <Text style={s.addSegmentText}>Add Vacation Segment</Text>
               </TouchableOpacity>
+
+              <View style={s.segmentBox}>
+                <Text style={s.segmentHeader}>Official System Entry Deadline</Text>
+                <DatePickerButton label="RMS/Mawared Deadline" date={officialSystemEntryDeadline} onPress={() => setShowDeadline(true)} />
+                {showDeadline && (
+                  <DateTimePicker
+                    value={officialSystemEntryDeadline || new Date()}
+                    mode="date"
+                    display={Platform.OS === 'ios' ? 'inline' : 'default'}
+                    onChange={(_, d) => {
+                      if (Platform.OS !== 'ios') setShowDeadline(false);
+                      if (d) setOfficialSystemEntryDeadline(d);
+                    }}
+                  />
+                )}
+                {Platform.OS === 'ios' && showDeadline && <DoneSmall onPress={() => setShowDeadline(false)} />}
+              </View>
 
               <View style={s.summaryBox}>
                 <FieldRow label="Total Booking Period" value={getTotalPeriod(segments.map(formToSegment))} />
@@ -404,7 +595,10 @@ function DoneSmall({ onPress }: { onPress: () => void }) {
   return <TouchableOpacity style={s.doneSmall} onPress={onPress}><Text style={s.doneSmallText}>Done</Text></TouchableOpacity>;
 }
 
-function BookingCard({ item, onMarkConfirmed, onResend }: { item: Booking; onMarkConfirmed: () => void; onResend: () => void }) {
+function BookingCard({ item, canManage, periodPolicy, onMarkConfirmed, onResend, onCancel }: { item: Booking; canManage: boolean; periodPolicy?: any; onMarkConfirmed: () => void; onResend: () => void; onCancel: () => void }) {
+  const status = String(item.status || '');
+  const isConfirmed = status === 'Confirmed';
+  const isCancelled = status === 'Cancelled';
   return (
     <PremiumCard>
       <View style={s.cardHead}>
@@ -427,14 +621,20 @@ function BookingCard({ item, onMarkConfirmed, onResend }: { item: Booking; onMar
       <View style={s.divider} />
       <FieldRow label="Total Booking Period" value={item.totalBookingPeriod || getTotalPeriod(item.segments)} />
       <FieldRow label="Total Days" value={item.totalDays ?? calculateTotalDays(item.segments)} />
+      <FieldRow label="Period" value={getBookingPeriodLabels(item, periodPolicy).join(', ') || 'Not available'} />
+      <FieldRow label="RMS/Mawared Entry Deadline" value={item.officialSystemEntryDeadline ? formatHumanDate(item.officialSystemEntryDeadline, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Not set'} />
 
       <View style={s.actions}>
-        <ActionButton title={String(item.status) === 'Confirmation Sent' ? 'Resend Confirmation' : 'Send Confirmation'} icon="send-outline" onPress={onResend} />
-        <ActionButton title="View Details" icon="eye-outline" onPress={() => Alert.alert(item.employeeName, `${getTotalPeriod(item.segments)}  ${calculateTotalDays(item.segments)} days`)} />
+        {canManage && !isConfirmed && !isCancelled && <ActionButton title={status === 'Confirmation Sent' ? 'Resend Confirmation' : 'Send Confirmation'} icon="send-outline" onPress={onResend} />}
+        <ActionButton title="View Details" icon="eye-outline" onPress={() => Alert.alert(item.employeeName, `${getTotalPeriod(item.segments)}  ${calculateTotalDays(item.segments)} days${item.officialSystemEntryDeadline ? `
+Deadline: ${item.officialSystemEntryDeadline}` : ''}`)} />
       </View>
-      <View style={s.actions}>
-        <ActionButton title="Mark as Confirmed" icon="checkmark-circle-outline" onPress={onMarkConfirmed} disabled={String(item.status) === 'Confirmed'} />
-              </View>
+      {canManage && !isCancelled && (
+        <View style={s.actions}>
+          {!isConfirmed && <ActionButton title="Mark as Confirmed" icon="checkmark-circle-outline" onPress={onMarkConfirmed} />}
+          <ActionButton title="Cancel Confirmation" icon="close-circle-outline" onPress={onCancel} />
+        </View>
+      )}
     </PremiumCard>
   );
 }
@@ -457,15 +657,39 @@ function normalizeBooking(id: string, raw: any): Booking {
     employeeEmail: String(raw?.employeeEmail || ''),
     lineManagerId: String(raw?.lineManagerId || ''),
     status: String(raw?.status || 'Confirmation Sent'),
-    segments: segments.map((s: any) => ({ vacationType: String(s?.vacationType || s?.type || 'Vacation Segment'), from: normalizeDate(s?.from || s?.startDate), to: normalizeDate(s?.to || s?.endDate) })),
+    segments: segments.map((s: any) => {
+      const vacationType = normalizeLeaveTypeName(s?.vacationType || s?.type) || String(s?.vacationType || s?.type || 'Vacation Segment');
+      return { vacationType, from: normalizeDate(s?.from || s?.startDate), to: normalizeDate(s?.to || s?.endDate) };
+    }),
     totalBookingPeriod: raw?.totalBookingPeriod || '',
     totalDays: typeof raw?.totalDays === 'number' ? raw.totalDays : undefined,
+    periodLabels: Array.isArray(raw?.periodLabels) ? raw.periodLabels.map((x: any) => String(x)) : undefined,
     createdAt: raw?.createdAt || null,
+    confirmedAt: raw?.confirmedAt || null,
+    cancelledAt: raw?.cancelledAt || null,
+    officialSystemEntryDeadline: normalizeDate(raw?.officialSystemEntryDeadline || raw?.officialSystemDeadline || raw?.entryDeadline),
   };
+}
+
+function sortableTime(value: any) {
+  if (value?.toDate) return value.toDate().getTime();
+  if (typeof value?.seconds === 'number') return value.seconds * 1000;
+  const date = new Date(value || 0);
+  return Number.isNaN(date.getTime()) ? 0 : date.getTime();
 }
 
 function normalizeEmployee(id: string, raw: any): EmployeeLite {
   return { id, employeeId: String(raw?.employeeId || ''), fullName: String(raw?.fullName || raw?.name || ''), email: raw?.email || '', lineManagerId: raw?.lineManagerId || raw?.lineManager || '', role: raw?.role || 'employee' };
+}
+
+async function loadRequestPolicyForBookingPeriods() {
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'requestPolicy'));
+    return snap.exists() ? snap.data() : null;
+  } catch (error) {
+    console.log('Booking period policy load error:', error);
+    return null;
+  }
 }
 
 function normalizeDate(value: any) {
@@ -477,6 +701,33 @@ function normalizeDate(value: any) {
   return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
 }
 function isoDate(d: Date) { return d.toISOString().slice(0, 10); }
+function addLocalDays(date: Date, days: number) {
+  const next = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  next.setDate(next.getDate() + days);
+  return next;
+}
+
+function getSegmentDurationDays(segment: SegmentForm) {
+  if (!segment.fromDate || !segment.toDate) return 1;
+  const start = new Date(segment.fromDate.getFullYear(), segment.fromDate.getMonth(), segment.fromDate.getDate());
+  const end = new Date(segment.toDate.getFullYear(), segment.toDate.getMonth(), segment.toDate.getDate());
+  const diff = Math.floor((end.getTime() - start.getTime()) / 86400000) + 1;
+  return Math.max(1, diff);
+}
+
+function getSegmentPickerFallback(segments: SegmentForm[], index: number, target: 'from' | 'to') {
+  const current = segments[index];
+  if (current?.fromDate || current?.toDate) {
+    return target === 'to' ? current.toDate || current.fromDate : current.fromDate || current.toDate;
+  }
+  const previous = segments[index - 1];
+  const baseDate = previous?.toDate || previous?.fromDate;
+  if (!baseDate) return null;
+  const nextStart = addLocalDays(baseDate, 1);
+  if (target === 'from') return nextStart;
+  return addLocalDays(nextStart, Math.max(0, getSegmentDurationDays(previous) - 1));
+}
+
 function formToSegment(s: SegmentForm): Segment {
   return { vacationType: s.vacationType, from: s.fromDate ? isoDate(s.fromDate) : '', to: s.toDate ? isoDate(s.toDate) : '' };
 }
@@ -497,6 +748,74 @@ function calculateDays(from: string, to: string) {
   const b = new Date(`${to}T00:00:00`);
   if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return 0;
   return Math.max(0, Math.floor((b.getTime() - a.getTime()) / 86400000) + 1);
+}
+
+function buildRequestPeriodWindows(policy: any): RequestPeriodWindow[] {
+  const windows = new Map<string, RequestPeriodWindow>();
+  const sources = [policy?.periodSettings, policy?.periods].filter(Boolean);
+
+  sources.forEach((source) => {
+    Object.values(source || {}).forEach((raw: any) => {
+      const start = normalizeDate(raw?.periodStartDate);
+      const end = normalizeDate(raw?.periodEndDate);
+      const period = Number(raw?.period || 0);
+      const year = Number(raw?.year || 0);
+      const label = String(raw?.periodLabel || (period && year ? `Period ${period} ${year}` : '')).trim();
+      if (!start || !end || !label) return;
+      windows.set(`${label}_${start}_${end}`, { label, start, end, period, year });
+    });
+  });
+
+  return Array.from(windows.values()).sort((a, b) => a.start.localeCompare(b.start) || comparePeriodLabels(a.label, b.label));
+}
+
+function getPeriodLabelForDate(value: string, policy?: any) {
+  const date = normalizeDate(value);
+  if (!date) return 'Not available';
+  const configured = buildRequestPeriodWindows(policy).find((period) => period.start <= date && period.end >= date);
+  if (configured?.label) return configured.label;
+  const info = getPeriodForDate(new Date(`${date}T00:00:00`));
+  return info?.label || `Period ${info?.period || ''} ${info?.year || ''}`.trim() || 'Not available';
+}
+
+function getRangePeriodLabels(from: string, to: string, policy?: any) {
+  const start = normalizeDate(from);
+  const end = normalizeDate(to || from);
+  const windows = buildRequestPeriodWindows(policy);
+  if (start && end && windows.length) {
+    const labels = windows
+      .filter((period) => period.start <= end && period.end >= start)
+      .map((period) => period.label);
+    if (labels.length) return labels;
+  }
+  return [getPeriodLabelForDate(start, policy), getPeriodLabelForDate(end, policy)];
+}
+
+function getSegmentPeriodLabels(segments: Segment[], policy?: any) {
+  const labels = new Set<string>();
+  segments.forEach((seg) => {
+    getRangePeriodLabels(seg.from, seg.to, policy).forEach((label) => labels.add(label));
+  });
+  return Array.from(labels).filter((label) => label && label !== 'Not available').sort(comparePeriodLabels);
+}
+
+function getBookingPeriodLabels(item: Booking, policy?: any) {
+  if (policy && item.segments?.length) return getSegmentPeriodLabels(item.segments, policy);
+  if (item.periodLabels?.length) return item.periodLabels;
+  return getSegmentPeriodLabels(item.segments, policy);
+}
+
+function parsePeriodLabel(label: string) {
+  const match = String(label || '').match(/Period\s+(\d+)\s+(\d{4})/i);
+  return match ? { period: Number(match[1]), year: Number(match[2]) } : { period: 999, year: 9999 };
+}
+
+function comparePeriodLabels(a: string, b: string) {
+  if (a === 'All Periods') return -1;
+  if (b === 'All Periods') return 1;
+  const pa = parsePeriodLabel(a);
+  const pb = parsePeriodLabel(b);
+  return pa.year - pb.year || pa.period - pb.period || a.localeCompare(b);
 }
 
 const s = StyleSheet.create({

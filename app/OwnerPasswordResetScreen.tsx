@@ -15,7 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { httpsCallable } from 'firebase/functions';
 
-import { cloudFunctions } from './firebaseConfig';
+import { auth, cloudFunctions } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { PremiumCard, roleKey, ui } from './DutySyncUI';
 
@@ -58,8 +58,12 @@ export default function OwnerPasswordResetScreen({ navigation, route }: any) {
           onPress: async () => {
             try {
               setSaving(true);
+              const idToken = await auth.currentUser?.getIdToken(true);
+              if (!idToken) {
+                throw new Error('Authentication is required. Please sign out and sign in again.');
+              }
               const fn = httpsCallable(cloudFunctions, 'resetEmployeeTemporaryPassword');
-              await fn({ employeeIdOrEmail: identifier, temporaryPassword: temp });
+              await fn({ employeeIdOrEmail: identifier, temporaryPassword: temp, idToken });
               setEmployeeIdOrEmail('');
               setPassword('');
               setConfirm('');
@@ -77,7 +81,7 @@ export default function OwnerPasswordResetScreen({ navigation, route }: any) {
   }
 
   return (
-    <SafeAreaView style={ui.screen} edges={["top"]}>
+    <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 150 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={s.header}>

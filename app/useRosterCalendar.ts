@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { collection, doc, getDoc, getDocs, limit, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, doc, getDoc, limit, onSnapshot, query, where } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { getDemoRosterItems, isDemoUser } from './demoData';
+import { normalizeBookingLeaveImpacts } from './bookingScheduleImpact';
+import {
+  buildRosterDocIdsForEmployee,
+  buildRosterUploadScope,
+  loadCurrentRosterUploads,
+} from './currentRosterUploads';
 import {
   EmployeeRosterDoc,
   RosterItem,
@@ -19,6 +25,8 @@ const CACHE_PREFIX = 'dutysync:roster-calendar:v1';
 const ACTIVE_EVENT_IMPACT_STATUSES = [
   'pending_operation_review',
   'approved_schedule_pending_update',
+  'pending_line_manager_approval',
+  'line_manager_approved',
   'schedule_updated_pending_line_manager_followup',
   'schedule_updated_pending_operation_closure',
   'schedule_updated_pending_line_manager_closure',
@@ -26,7 +34,7 @@ const ACTIVE_EVENT_IMPACT_STATUSES = [
   'operation_closed',
   'line_manager_closed',
 ];
-const UNAVAILABLE_EVENT_TYPES = new Set(['sick_leave', 'emergency_leave', 'annual_leave', 'death_leave', 'accompany_leave', 'absence']);
+const UNAVAILABLE_EVENT_TYPES = new Set(['sick_leave', 'emergency_leave', 'annual_leave', 'death_leave', 'accompany_leave', 'absence', 'booking_leave']);
 const SUPPORT_EVENT_TYPES = new Set(['overtime', 'time_owing']);
 
 function addDays(date: Date, days: number) {
@@ -54,8 +62,8 @@ function calendarEnd(date: Date) {
   return addDays(last, 6 - last.getDay());
 }
 
-function cacheKey(employeeId: string, visibleMonth: Date) {
-  return `${CACHE_PREFIX}:${employeeId}:${visibleMonth.getFullYear()}-${String(visibleMonth.getMonth() + 1).padStart(2, '0')}`;
+function cacheKey(employeeId: string, visibleMonth: Date, scope: string) {
+  return `${CACHE_PREFIX}:${employeeId}:${visibleMonth.getFullYear()}-${String(visibleMonth.getMonth() + 1).padStart(2, '0')}:${scope}`;
 }
 
 function periodsForRange(start: Date, end: Date) {
@@ -153,24 +161,6 @@ type CalendarEventImpact = {
   hours?: number;
 };
 
-async function loadCalendarEventImpacts(employeeId: string, startIso: string, endIso: string) {
-  if (!employeeId) return [];
-  try {
-    const snap = await getDocs(query(
-      collection(db, 'shiftEvents'),
-      where('employeeIdNormalized', '==', employeeId),
-      where('status', 'in', ACTIVE_EVENT_IMPACT_STATUSES),
-      limit(80),
-    ));
-    return snap.docs
-      .map((docSnap) => normalizeCalendarEventImpact(docSnap.id, docSnap.data()))
-      .filter((event) => eventDateKeys(event).some((date) => date >= startIso && date <= endIso));
-  } catch (error) {
-    console.log('Calendar event impact load error:', error);
-    return [];
-  }
-}
-
 function normalizeCalendarEventImpact(id: string, raw: any): CalendarEventImpact {
   const startDate = String(raw?.startDate || '').trim();
   const endDate = String(raw?.endDate || startDate).trim();
@@ -208,11 +198,15 @@ function parseIsoDate(value: string) {
 function applyCalendarEventImpacts(rows: RosterItem[], events: CalendarEventImpact[], employeeId: string) {
   if (!events.length) return rows;
   let nextRows = [...rows];
+  const consumedUnavailableEvents = new Set<string>();
   events.forEach((event) => {
     const dates = eventDateKeys(event);
     dates.forEach((date) => {
       const eventShift = normalizeEventShift(event.shift);
       if (UNAVAILABLE_EVENT_TYPES.has(event.eventType)) {
+        const key = `${date}|${eventShift || 'any'}|unavailable`;
+        if (consumedUnavailableEvents.has(key)) return;
+        consumedUnavailableEvents.add(key);
         nextRows = nextRows.filter((row) => row.date !== date || !rowMatchesShift(row, eventShift));
         nextRows.push(makeEventCalendarRow(event, date, employeeId, 'VACATION'));
         return;
@@ -230,7 +224,7 @@ function applyCalendarEventImpacts(rows: RosterItem[], events: CalendarEventImpa
             rosterSource: 'Event',
           };
         });
-        if (!changed) nextRows.push(makeEventCalendarRow(event, date, employeeId, 'DAY_SHIFT'));
+        if (!changed) nextRows.push(makeEventCalendarRow(event, date, employeeId, eventShift === 'night' ? 'NIGHT_SHIFT' : 'DAY_SHIFT'));
         return;
       }
       if (SUPPORT_EVENT_TYPES.has(event.eventType)) {
@@ -259,6 +253,10 @@ function makeEventCalendarRow(event: CalendarEventImpact, date: string, employee
   };
 }
 
+function filterCalendarEventsForRange(events: CalendarEventImpact[], startIso: string, endIso: string) {
+  return events.filter((event) => eventDateKeys(event).some((date) => date >= startIso && date <= endIso));
+}
+
 function normalizeEventShift(value: string) {
   const shift = String(value || '').trim().toLowerCase();
   if (shift === 'night' || shift === 'n') return 'night';
@@ -270,7 +268,7 @@ function rowMatchesShift(row: RosterItem, shift: string) {
   if (!shift) return true;
   const type = String(row.shiftType || '').toUpperCase();
   if (shift === 'night') return type.includes('NIGHT') || String(row.shiftCode || '').toUpperCase().startsWith('N');
-  return type.includes('DAY') || String(row.shiftCode || '').toUpperCase().startsWith('D') || String(row.shiftCode || '').startsWith('9');
+  return type.includes('DAY') || String(row.shiftCode || '').toUpperCase().startsWith('D') || String(row.shiftCode || '').startsWith('9') || String(row.shiftCode || '').startsWith('6');
 }
 
 export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
@@ -303,9 +301,13 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
       return;
     }
 
-    const key = cacheKey(normalizedId, visibleMonth);
-    let mountedItems: RosterItem[] = [];
-    let unsubscribers: Array<() => void> = [];
+      const currentUploads = await loadCurrentRosterUploads(new Date(range.startIso));
+      const uploadScope = buildRosterUploadScope(currentUploads);
+      const key = cacheKey(normalizedId, visibleMonth, uploadScope);
+      let mountedItems: RosterItem[] = [];
+      let unsubscribers: Array<() => void> = [];
+      let latestEvents: CalendarEventImpact[] = [];
+    let latestBookingImpacts: CalendarEventImpact[] = [];
 
     try {
       setLoading(true);
@@ -318,9 +320,12 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
       }
 
       const periods = periodsForRange(range.start, range.end);
-      const ids = periods.flatMap((period) =>
-        ROSTER_TYPES.map((type) => `${type}_${normalizedId}_${period.year}_p${period.period}`),
-      );
+      const ids = Array.from(new Set([
+        ...periods.flatMap((period) =>
+          ROSTER_TYPES.map((type) => `${type}_${normalizedId}_${period.year}_p${period.period}`),
+        ),
+        ...buildRosterDocIdsForEmployee(normalizedId, currentUploads),
+      ]));
 
       const refs = ids.map((id) => doc(db, 'employeeRosters', id));
       const latestDocs = new Map<string, EmployeeRosterDoc>();
@@ -340,8 +345,9 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
             return rosterPriority(a.rosterType) - rosterPriority(b.rosterType);
           });
 
-        const eventImpacts = await loadCalendarEventImpacts(normalizedId, range.startIso, range.endIso);
-        const effectiveRows = applyCalendarEventImpacts(rows, eventImpacts, normalizedId);
+        const eventImpacts = filterCalendarEventsForRange(latestEvents, range.startIso, range.endIso);
+        const bookingImpacts = filterCalendarEventsForRange(latestBookingImpacts, range.startIso, range.endIso);
+        const effectiveRows = applyCalendarEventImpacts(rows, [...eventImpacts, ...bookingImpacts], normalizedId);
         await AsyncStorage.setItem(key, JSON.stringify(effectiveRows));
         setItems(effectiveRows);
         setFromCache(false);
@@ -361,6 +367,31 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
           recompute().catch((error) => console.log('useRosterCalendar recompute error:', error));
         }),
       );
+      unsubscribersRef.current.push(onSnapshot(
+        query(
+          collection(db, 'shiftEvents'),
+          where('employeeIdNormalized', '==', normalizedId),
+          where('status', 'in', ACTIVE_EVENT_IMPACT_STATUSES),
+          limit(80),
+        ),
+        (snap) => {
+          latestEvents = snap.docs.map((docSnap) => normalizeCalendarEventImpact(docSnap.id, docSnap.data()));
+          recompute().catch((error) => console.log('useRosterCalendar event recompute error:', error));
+        },
+        (error) => console.log('useRosterCalendar event listener error:', error),
+      ));
+      unsubscribersRef.current.push(onSnapshot(
+        query(
+          collection(db, 'bookings'),
+          where('employeeId', '==', String(employeeId || normalizedId).trim()),
+          limit(80),
+        ),
+        (snap) => {
+          latestBookingImpacts = snap.docs.flatMap((docSnap) => normalizeBookingLeaveImpacts(docSnap.id, docSnap.data())) as CalendarEventImpact[];
+          recompute().catch((error) => console.log('useRosterCalendar booking recompute error:', error));
+        },
+        (error) => console.log('useRosterCalendar booking listener error:', error),
+      ));
     } catch (error) {
       console.log('useRosterCalendar error:', error);
       if (!mountedItems.length) setItems([]);

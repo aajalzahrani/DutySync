@@ -1,14 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator, Alert, FlatList, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ActivityIndicator, Alert, FlatList, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { collection, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
+import { addDoc, collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { AppHeader, FieldRow, PremiumCard, roleKey, ui } from './DutySyncUI';
 import DutySyncAdBanner from './DutySyncAdBanner';
+import OfficialScheduleExportModal from './OfficialScheduleExportModal';
 import {
   defaultCoverageSettings,
   getClinicIdealCount,
@@ -22,18 +23,23 @@ import {
   formatOrienteeShiftLabel,
   isOrienteeShiftCode,
   normalizeOrienteeAreaKey,
+  normalizeOrienteeCode,
   normalizeOrienteeShiftKey,
-  orienteeMatchesArea,
   orienteeMatchesTrainer,
+  orienteeTrainerCodeCandidates,
   parseOrienteeCode,
   resolveOrienteeTrainerArea,
   resolveOrienteeTrainerShift,
   trainerMatchesOrienteeShift,
 } from './orienteeUtils';
 import { getOperationalShiftSlots, type OperationalShiftCode } from './shiftTiming';
+import { loadConfirmedBookingLeaveImpactMap } from './bookingScheduleImpact';
+import { isDemoUser } from './demoData';
 
 const TWO_HOURS = 2 * 60 * 60 * 1000;
 const OWNER_REFRESH_TTL = 10 * 60 * 1000;
+const HIT_SLOP_10 = { top: 10, bottom: 10, left: 10, right: 10 };
+const HIT_SLOP_8 = { top: 8, bottom: 8, left: 8, right: 8 };
 const DASHBOARD_CACHE_SCHEMA_VERSION = 'v4';
 const DASHBOARD_SUMMARY_CACHE_KEY = `dutysync:dashboard:summary:${DASHBOARD_CACHE_SCHEMA_VERSION}`;
 const DASHBOARD_COVERAGE_CACHE_KEY = `dutysync:dashboard:coverage:${DASHBOARD_CACHE_SCHEMA_VERSION}`;
@@ -43,6 +49,8 @@ const COVERAGE_TYPES = ['cc', 'gc', 'admin', 'ambulatory'];
 const ACTIVE_EVENT_IMPACT_STATUSES = [
   'pending_operation_review',
   'approved_schedule_pending_update',
+  'pending_line_manager_approval',
+  'line_manager_approved',
   'schedule_updated_pending_line_manager_followup',
   'schedule_updated_pending_operation_closure',
   'schedule_updated_pending_line_manager_closure',
@@ -63,6 +71,18 @@ const STAFF_ADJUSTMENT_LABELS: Record<string, string> = {
   ambulatory: 'Ambulatory Clinic',
   education: 'Education',
 };
+const ACTIONABLE_SWAP_STATUSES = new Set([
+  '',
+  'pending',
+  'pending_employee',
+  'pending_employee_response',
+  'pending_b',
+  'accepted_by_employee',
+  'employee_accepted',
+  'pending_operation',
+  'pending_operation_approval',
+  'pending_operation_review',
+]);
 
 type CoverageDay = {
   date: string;
@@ -106,6 +126,14 @@ type OnDutyStaffMember = {
   adjustmentStatus?: 'excluded' | 'manual' | 'transferred';
 };
 
+type QuickCodeChangeTarget = {
+  key: string;
+  area: string;
+  areaLabel: string;
+  code: string;
+  label: string;
+};
+
 type OrienteeStaffMember = {
   employeeId?: string;
   employeeIdNormalized?: string;
@@ -119,6 +147,7 @@ type OrienteeStaffMember = {
   trainerShift?: string;
   targetArea?: string;
   targetShift?: string;
+  sourceShift?: string;
   orienteeUnassigned?: boolean;
   shiftCode?: string;
   shiftLabel?: string;
@@ -132,6 +161,8 @@ type OrienteeManualAssignment = {
   orienteeKey: string;
   orienteeName?: string;
   orienteeCode?: string;
+  orienteeEmployeeId?: string;
+  orienteeEmployeeIdNormalized?: string;
   sourceArea?: string;
   targetArea?: string;
   targetShift?: string;
@@ -155,6 +186,7 @@ type OrienteeDetailRow = {
   targetAreaLabel: string;
   targetShift: string;
   targetShiftLabel: string;
+  trainerNumber?: string;
   trainerName: string;
   trainerCode: string;
   trainerEmployeeId?: string;
@@ -163,6 +195,11 @@ type OrienteeDetailRow = {
   reason: string;
   entry: OrienteeStaffMember;
   manualAssignment?: OrienteeManualAssignment;
+};
+
+type TrainerCandidate = OnDutyStaffMember & {
+  __suggestedTrainer?: boolean;
+  __currentTrainer?: boolean;
 };
 
 type LoadStatsGroupSummary = {
@@ -225,10 +262,13 @@ type SelectedCoverageTile = {
   idealLabel?: string;
 };
 
+type CoverageShiftKey = 'day' | 'night';
+
 type CoverageAdjustChangeHandler = (nextSelected?: SelectedCoverageTile | null) => void;
 
 export default function OperationsDashboardScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
+  const demo = isDemoUser(user);
   const isOwnerUser = roleKey(user?.role) === 'owner';
   const refreshCooldownMs = isOwnerUser ? OWNER_REFRESH_TTL : TWO_HOURS;
   const [loading, setLoading] = useState(true);
@@ -237,22 +277,78 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   const [coverage, setCoverage] = useState<any>(null);
   const [onCallWeek, setOnCallWeek] = useState<any[]>([]);
   const [selectedCoverageTile, setSelectedCoverageTile] = useState<SelectedCoverageTile | null>(null);
+  const [officialExportVisible, setOfficialExportVisible] = useState(false);
+  const canExportOfficialSchedule = ['owner', 'operation'].includes(roleKey(user?.role));
 
   useEffect(() => {
+    if (demo) {
+      loadDemoDashboard();
+      const unsubscribe = navigation?.addListener?.('focus', () => loadDemoDashboard());
+      return unsubscribe;
+    }
     loadDashboard();
     const unsubscribe = navigation?.addListener?.('focus', () => loadDashboard());
     return unsubscribe;
-  }, [navigation, user?.employeeId, user?.id, user?.email, user?.role]);
+  }, [navigation, demo, user?.employeeId, user?.id, user?.email, user?.role]);
 
   useEffect(() => {
+    if (demo) return undefined;
     const timer = setInterval(() => {
       void loadDashboard();
     }, TWO_HOURS);
     return () => clearInterval(timer);
-  }, [navigation, user?.employeeId, user?.id, user?.email, user?.role]);
+  }, [navigation, demo, user?.employeeId, user?.id, user?.email, user?.role]);
+
+  const liveEventDatesKey = useMemo(() => {
+    const dates = uniqueStrings([
+      summary?.todayCoverage?.date,
+      summary?.nextCoverage?.date,
+      ...(Array.isArray(summary?.weeklyCoverage) ? summary.weeklyCoverage.map((day: CoverageDay) => day?.date) : []),
+    ]).filter(isIsoDate);
+    return dates.join('|');
+  }, [summary?.todayCoverage?.date, summary?.nextCoverage?.date, summary?.weeklyCoverage]);
+
+  useEffect(() => {
+    if (demo) return undefined;
+    const dates = liveEventDatesKey.split('|').filter(isIsoDate);
+    if (!dates.length) return undefined;
+
+    const initialized = new Set<string>();
+    const unsubscribers = dates.map((date) => onSnapshot(
+      query(
+        collection(db, 'shiftEvents'),
+        where('affectedDates', 'array-contains', date),
+        where('status', 'in', ACTIVE_EVENT_IMPACT_STATUSES),
+        limit(120),
+      ),
+      () => {
+        if (!initialized.has(date)) {
+          initialized.add(date);
+          return;
+        }
+        void loadDashboard(true, true);
+      },
+      (error) => console.log('Dashboard live event listener error:', error),
+    ));
+
+    return () => unsubscribers.forEach((unsubscribe) => unsubscribe?.());
+  }, [demo, liveEventDatesKey]);
+
+  function loadDemoDashboard() {
+    const bundle = buildDemoDashboardBundle();
+    setSummary(bundle.summary);
+    setCoverage(bundle.coverage);
+    setOnCallWeek(bundle.onCallWeek);
+    setLoading(false);
+    setRefreshing(false);
+  }
 
   async function loadDashboard(force = false, bypassCooldown = false) {
     try {
+      if (demo) {
+        loadDemoDashboard();
+        return;
+      }
       const [cachedSummary, cachedCoverage, cachedOnCall] = await Promise.all([
         readCachedJson(DASHBOARD_SUMMARY_CACHE_KEY),
         readCachedJson(DASHBOARD_COVERAGE_CACHE_KEY),
@@ -272,8 +368,18 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       const canHitServer = bypassCooldown || shouldHitServer({ isOwnerUser, force, meta, refreshCooldownMs });
 
       if (!canHitServer) {
+        const [scheduleStatus, liveRequestsSnapshot] = await Promise.all([
+          loadScheduleStatus(),
+          loadLiveRequestsSnapshot(cachedSummary?.requestsSnapshot),
+        ]);
+        const nextCachedSummary = {
+          ...(cachedSummary || fallbackSummary()),
+          scheduleStatus,
+          requestsSnapshot: liveRequestsSnapshot,
+        };
+        setSummary(nextCachedSummary);
+        await writeCachedJson(DASHBOARD_SUMMARY_CACHE_KEY, nextCachedSummary);
         if (!hasUsableCache) {
-          setSummary(fallbackSummary());
           setCoverage(fallbackCoverageSettings());
           setOnCallWeek([]);
         }
@@ -297,6 +403,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
           loadLoadStatsForDate(baseTodayCoverage.date),
           loadActiveEventImpactMap(eventDates),
         ]);
+        const liveRequestsSnapshot = await loadLiveRequestsSnapshot(cachedSummary.requestsSnapshot);
         const adjustedTodayCoverage = applyEventImpactsToCoverageDay(baseTodayCoverage, eventImpactsByDate[baseTodayCoverage.date] || []);
         const adjustedNextCoverage = applyEventImpactsToCoverageDay(baseNextCoverage, eventImpactsByDate[baseNextCoverage.date] || []);
         const adjustedWeeklyCoverage = cachedWeeklyCoverage.map((day: CoverageDay) => applyEventImpactsToCoverageDay(day, eventImpactsByDate[day.date] || []));
@@ -307,6 +414,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
           weeklyCoverage: adjustedWeeklyCoverage,
           loadStatsToday: todayLoadStats,
           staffAdjustmentsToday: {},
+          requestsSnapshot: liveRequestsSnapshot,
           scheduleStatus,
           coverageSource: 'rosterDailyCoverage',
           lastRefreshAt: new Date().toISOString(),
@@ -333,6 +441,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         loadLoadStatsForDate(baseTodayCoverage.date),
         loadActiveEventImpactMap(eventDates),
       ]);
+      const liveRequestsSnapshot = await loadLiveRequestsSnapshot(summarySnap.exists() ? (summarySnap.data() as any)?.requestsSnapshot : cachedSummary?.requestsSnapshot);
       const adjustedWeeklyCoverage = weeklyCoverage.map((day) => applyEventImpactsToCoverageDay(day, eventImpactsByDate[day.date] || []));
       const todayCoverage = adjustedWeeklyCoverage[0] || baseTodayCoverage;
       const nextCoverage = applyEventImpactsToCoverageDay(baseNextCoverage, eventImpactsByDate[baseNextCoverage.date] || []);
@@ -348,7 +457,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         weeklyCoverage: adjustedWeeklyCoverage,
         loadStatsToday: todayLoadStats,
         staffAdjustmentsToday: {},
-        requestsSnapshot: normalizeRequestsSnapshot(baseSummary.requestsSnapshot),
+        requestsSnapshot: liveRequestsSnapshot,
         scheduleStatus,
         coverageSource: 'rosterDailyCoverage',
         lastRefreshAt: new Date().toISOString(),
@@ -383,6 +492,8 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   const data = summary || fallbackSummary();
   const c = coverage || fallbackCoverageSettings();
   const { current: currentSlot, next: nextSlot } = getOperationalShiftSlots(new Date());
+  const currentCoverageShift = getCoverageShiftFromSlot(currentSlot.shift);
+  const nextCoverageShift = getCoverageShiftFromSlot(nextSlot.shift);
   const today = normalizeCoverageDay(data.todayCoverage || fallbackCoverageDay(currentSlot.date, currentSlot.shift));
   const nextCoverage = normalizeCoverageDay(data.nextCoverage || fallbackCoverageDay(nextSlot.date, nextSlot.shift));
   const weeklyCoverage: CoverageDay[] = (Array.isArray(data.weeklyCoverage) ? data.weeklyCoverage : [today]).map(normalizeCoverageDay);
@@ -412,52 +523,14 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   );
 
   const shiftCoverageBlocks = useMemo(() => {
-    const dayBlock = {
-      key: 'day',
-      date: today.date,
-      title: 'Day Shift Coverage',
-      total: today.dayShift,
-      items: [
-        makeCoverageTileItem('CC Staff', 'cc', 'day', today.ccDay, getCoverageMinimumTotal(c, 'cc', 'day'), 'medical-outline', today, data.loadStatsToday?.DAY?.cc || null),
-        makeCoverageTileItem('GC Staff', 'gc', 'day', today.gcDay, getCoverageMinimumTotal(c, 'gc', 'day'), 'people-outline', today, data.loadStatsToday?.DAY?.gc || null),
-        makeCoverageTileItem('ER Staff', 'er', 'day', today.erDay, getCoverageMinimumTotal(c, 'er', 'day'), 'flash-outline', today, data.loadStatsToday?.DAY?.er || null),
-      ],
-    };
+    return getCoverageSectionsOrdered(
+      buildCoverageShiftBlock(today, currentCoverageShift, c, data.loadStatsToday, 'current'),
+      buildCoverageShiftBlock(nextCoverage, nextCoverageShift, c, data.loadStatsToday, 'next'),
+    );
+  }, [today, nextCoverage, currentCoverageShift, nextCoverageShift, c, data.loadStatsToday]);
 
-    const nightBlock = {
-      key: 'night',
-      date: today.date,
-      title: 'Night Shift Coverage',
-      total: today.nightShift,
-      items: [
-        makeCoverageTileItem('CC Staff', 'cc', 'night', today.ccNight, getCoverageMinimumTotal(c, 'cc', 'night'), 'medical-outline', today, data.loadStatsToday?.NIGHT?.cc || null),
-        makeCoverageTileItem('GC Staff', 'gc', 'night', today.gcNight, getCoverageMinimumTotal(c, 'gc', 'night'), 'people-outline', today, data.loadStatsToday?.NIGHT?.gc || null),
-        makeCoverageTileItem('ER Staff', 'er', 'night', today.erNight, getCoverageMinimumTotal(c, 'er', 'night'), 'flash-outline', today, data.loadStatsToday?.NIGHT?.er || null),
-      ],
-    };
-
-    const nextShiftBlock = {
-      key: 'next-shift',
-      date: nextCoverage.date,
-      title: nextCoverage.activeShift === 'night' ? 'Night Shift Coverage' : 'Day Shift Coverage',
-      total: nextCoverage.activeShift === 'night' ? nextCoverage.nightShift : nextCoverage.dayShift,
-      items: [
-        makeCoverageTileItem('CC Staff', 'cc', nextCoverage.activeShift, nextCoverage.activeShift === 'night' ? nextCoverage.ccNight : nextCoverage.ccDay, getCoverageMinimumTotal(c, 'cc', nextCoverage.activeShift), 'medical-outline', nextCoverage, null),
-        makeCoverageTileItem('GC Staff', 'gc', nextCoverage.activeShift, nextCoverage.activeShift === 'night' ? nextCoverage.gcNight : nextCoverage.gcDay, getCoverageMinimumTotal(c, 'gc', nextCoverage.activeShift), 'people-outline', nextCoverage, null),
-        makeCoverageTileItem('ER Staff', 'er', nextCoverage.activeShift, nextCoverage.activeShift === 'night' ? nextCoverage.erNight : nextCoverage.erDay, getCoverageMinimumTotal(c, 'er', nextCoverage.activeShift), 'flash-outline', nextCoverage, null),
-      ],
-    };
-
-    return today.activeShift === 'night' ? [nightBlock, nextShiftBlock] : [dayBlock, nextShiftBlock];
-  }, [today, nextCoverage, c, data.loadStatsToday]);
-
-  const activeShift = today.activeShift === 'night' ? 'Night' : 'Day';
-  const activeCoverage = {
-    cc: today.activeShift === 'night' ? today.ccNight : today.ccDay,
-    gc: today.activeShift === 'night' ? today.gcNight : today.gcDay,
-    er: today.activeShift === 'night' ? today.erNight : today.erDay,
-  };
-  const totalActive = activeCoverage.cc + activeCoverage.gc + activeCoverage.er;
+  const activeShift = currentCoverageShift === 'night' ? 'Night' : 'Day';
+  const totalActive = getCoverageTotalForShift(today, currentCoverageShift);
   const lastRefreshDate = useMemo(() => toDate(data?.lastRefreshAt), [data?.lastRefreshAt]);
   const metaRefreshDate = lastRefreshDate;
   const canRefresh = isOwnerUser || !metaRefreshDate || Date.now() - metaRefreshDate.getTime() >= refreshCooldownMs;
@@ -496,14 +569,14 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
                   <Text style={s.kicker}>RCA</Text>
                   <Text style={s.liveTitle}>Live Dashboard</Text>
                 </View>
-                <TouchableOpacity style={[s.refreshOrb, !canRefresh && s.refreshOrbDisabled]} onPress={refreshData} disabled={refreshing || !canRefresh}>
+                <TouchableOpacity style={[s.refreshOrb, !canRefresh && s.refreshOrbDisabled]} onPress={refreshData} disabled={refreshing || !canRefresh} hitSlop={HIT_SLOP_10}>
                   {refreshing ? <ActivityIndicator color="#fff" /> : <Ionicons name="refresh" size={28} color="#fff" />}
                 </TouchableOpacity>
               </View>
 
               <View style={s.shiftPillRow}>
                 <View style={s.shiftPill}>
-                  <Ionicons name={today.activeShift === 'night' ? 'moon-outline' : 'sunny-outline'} size={18} color="#FFD577" />
+                  <Ionicons name={currentCoverageShift === 'night' ? 'moon-outline' : 'sunny-outline'} size={18} color="#FFD577" />
                   <Text style={s.shiftPillText}>{activeShift} Shift</Text>
                 </View>
                 <Text style={s.liveDate}>{formatShortDate(today.date)}</Text>
@@ -626,11 +699,28 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
 
             <DutySyncAdBanner placement="dashboard" />
 
+            {canExportOfficialSchedule && (
+              <>
+                <SectionHeader icon="document-text-outline" title="Official Schedule Export" subtitle="PDF package with signatures" />
+                <TouchableOpacity style={s.exportCard} onPress={() => setOfficialExportVisible(true)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+                  <View style={s.exportIcon}>
+                    <Ionicons name="document-text-outline" size={24} color={colors.coral} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.exportTitle}>Export Official Schedule</Text>
+                    <Text style={s.exportSub}>A4 landscape PDF with prepared and approved signature blocks.</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={22} color={colors.mutedText} />
+                </TouchableOpacity>
+              </>
+            )}
+
           </>
         )}
         <CoverageStaffModal
           selected={selectedCoverageTile}
           user={user}
+          navigation={navigation}
           rosterUploadId={data.scheduleStatus?.rosterUploadId || ''}
           settings={c}
           onChanged={(nextSelected) => {
@@ -641,6 +731,13 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
             void loadDashboard(true, true);
           }}
           onClose={() => setSelectedCoverageTile(null)}
+        />
+        <OfficialScheduleExportModal
+          visible={officialExportVisible}
+          onClose={() => setOfficialExportVisible(false)}
+          user={user}
+          defaultArea="all"
+          defaultShift="both"
         />
       </ScrollView>
     </SafeAreaView>
@@ -678,6 +775,7 @@ async function loadActiveEventImpactMap(dates: string[]) {
   uniqueDates.forEach((date) => { result[date] = []; });
   if (!uniqueDates.length) return result;
 
+  const bookingImpactsByDate = await loadConfirmedBookingLeaveImpactMap(uniqueDates);
   await Promise.all(uniqueDates.map(async (date) => {
     try {
       const snap = await getDocs(query(
@@ -686,12 +784,15 @@ async function loadActiveEventImpactMap(dates: string[]) {
         where('status', 'in', ACTIVE_EVENT_IMPACT_STATUSES),
         limit(120),
       ));
-      result[date] = snap.docs
-        .map((docSnap) => normalizeDashboardEventImpact(docSnap.id, docSnap.data()))
-        .filter((event) => eventAppliesOnDate(event, date));
+      result[date] = [
+        ...snap.docs
+          .map((docSnap) => normalizeDashboardEventImpact(docSnap.id, docSnap.data()))
+          .filter((event) => eventAppliesOnDate(event, date)),
+        ...((bookingImpactsByDate[date] || []) as DashboardEventImpact[]),
+      ];
     } catch (error) {
       console.log('Dashboard event impact load error:', error);
-      result[date] = [];
+      result[date] = [...((bookingImpactsByDate[date] || []) as DashboardEventImpact[])];
     }
   }));
   return result;
@@ -791,14 +892,23 @@ function applyEventImpactsToCoverageDay(day: CoverageDay, events: DashboardEvent
   const dayStaff = [...normalized.onDutyStaffDay];
   const nightStaff = [...normalized.onDutyStaffNight];
   const coverageStaff = [...normalized.coverageStaff];
+  const consumedUnavailableEvents = new Set<string>();
 
   events.forEach((event) => {
     if (!eventAppliesOnDate(event, normalized.date)) return;
     const shift = normalizeDashboardShift(event.shift);
-    if (!shift && (UNAVAILABLE_EVENT_TYPES.has(event.eventType) || SUPPORT_EVENT_TYPES.has(event.eventType) || event.eventType === 'code_change')) return;
+    if (!shift && (SUPPORT_EVENT_TYPES.has(event.eventType) || event.eventType === 'code_change')) return;
 
     if (UNAVAILABLE_EVENT_TYPES.has(event.eventType)) {
-      removeEventEmployee(shift === 'night' ? nightStaff : dayStaff, event);
+      const eventKey = eventImpactPersonKey(event, normalized.date, shift || 'any');
+      if (consumedUnavailableEvents.has(eventKey)) return;
+      consumedUnavailableEvents.add(eventKey);
+      if (shift === 'night') removeEventEmployee(nightStaff, event);
+      else if (shift === 'day') removeEventEmployee(dayStaff, event);
+      else {
+        removeEventEmployee(dayStaff, event);
+        removeEventEmployee(nightStaff, event);
+      }
       removeEventEmployee(coverageStaff, event);
       return;
     }
@@ -891,15 +1001,21 @@ function eventMatchesMember(member: OnDutyStaffMember, event: DashboardEventImpa
   const eventId = event.employeeIdNormalized || normalizeAdjustmentEmployeeId(event.employeeId);
   const memberId = normalizeAdjustmentEmployeeId(member.employeeIdNormalized || member.employeeId);
   if (eventId && memberId && eventId === memberId) return true;
+  if (eventId) return false;
   const eventCode = String(event.originalShiftCode || '').trim().toUpperCase();
   if (eventCode && String(member.shiftCode || '').trim().toUpperCase() === eventCode) return true;
   return false;
 }
 
+function eventImpactPersonKey(event: DashboardEventImpact, date: string, shift: string) {
+  const id = event.employeeIdNormalized || normalizeAdjustmentEmployeeId(event.employeeId);
+  const code = String(event.originalShiftCode || event.code || '').trim().toUpperCase();
+  return `${date}|${shift}|${id || code || event.id}`;
+}
+
 function removeEventEmployee(list: OnDutyStaffMember[], event: DashboardEventImpact) {
-  for (let index = list.length - 1; index >= 0; index -= 1) {
-    if (eventMatchesMember(list[index], event)) list.splice(index, 1);
-  }
+  const index = list.findIndex((member) => eventMatchesMember(member, event));
+  if (index >= 0) list.splice(index, 1);
 }
 
 function takeEventEmployee(list: OnDutyStaffMember[], event: DashboardEventImpact) {
@@ -1029,6 +1145,7 @@ function collectOrienteeStaff(docs: any[]) {
         trainerShift: String(item?.trainerShift || '').trim().toLowerCase(),
         targetArea: String(item?.targetArea || '').trim().toLowerCase(),
         targetShift: String(item?.targetShift || '').trim().toLowerCase(),
+        sourceShift: String(item?.sourceShift || item?.shift || doc?.shift || '').trim().toLowerCase(),
         orienteeUnassigned: item?.orienteeUnassigned === true,
         shiftCode: String(item?.shiftCode || '').trim(),
         shiftLabel: String(item?.shiftLabel || '').trim(),
@@ -1093,6 +1210,54 @@ function formatSelectedShift(value: string) {
   return text ? text.charAt(0).toUpperCase() + text.slice(1) : 'Details';
 }
 
+function getCoverageShiftFromSlot(shift: OperationalShiftCode): CoverageShiftKey {
+  return shift === 'NIGHT' ? 'night' : 'day';
+}
+
+function getCoverageTitleForShift(shift: CoverageShiftKey) {
+  return shift === 'night' ? 'Night Shift Coverage' : 'Day Shift Coverage';
+}
+
+function getCoverageTotalForShift(day: CoverageDay, shift: CoverageShiftKey) {
+  return shift === 'night' ? safeNumber(day.nightShift) : safeNumber(day.dayShift);
+}
+
+function getCoverageAreaValue(day: CoverageDay, area: 'cc' | 'gc' | 'er', shift: CoverageShiftKey) {
+  if (area === 'cc') return shift === 'night' ? safeNumber(day.ccNight) : safeNumber(day.ccDay);
+  if (area === 'gc') return shift === 'night' ? safeNumber(day.gcNight) : safeNumber(day.gcDay);
+  return shift === 'night' ? safeNumber(day.erNight) : safeNumber(day.erDay);
+}
+
+function getCoverageLoadStats(loadStatsToday: any, area: 'cc' | 'gc' | 'er', shift: CoverageShiftKey): LoadStatsGroupSummary | null {
+  const shiftKey = shift === 'night' ? 'NIGHT' : 'DAY';
+  return loadStatsToday?.[shiftKey]?.[area] || null;
+}
+
+function buildCoverageShiftBlock(day: CoverageDay, shift: CoverageShiftKey, coverageSettings: any, loadStatsToday: any, keyPrefix: string) {
+  return {
+    key: `${keyPrefix}-${day.date}-${shift}`,
+    date: day.date,
+    shift,
+    title: getCoverageTitleForShift(shift),
+    total: getCoverageTotalForShift(day, shift),
+    items: [
+      makeCoverageTileItem('CC Staff', 'cc', shift, getCoverageAreaValue(day, 'cc', shift), getCoverageMinimumTotal(coverageSettings, 'cc', shift), 'medical-outline', day, getCoverageLoadStats(loadStatsToday, 'cc', shift)),
+      makeCoverageTileItem('GC Staff', 'gc', shift, getCoverageAreaValue(day, 'gc', shift), getCoverageMinimumTotal(coverageSettings, 'gc', shift), 'people-outline', day, getCoverageLoadStats(loadStatsToday, 'gc', shift)),
+      makeCoverageTileItem('ER Staff', 'er', shift, getCoverageAreaValue(day, 'er', shift), getCoverageMinimumTotal(coverageSettings, 'er', shift), 'flash-outline', day, getCoverageLoadStats(loadStatsToday, 'er', shift)),
+    ],
+  };
+}
+
+function getCoverageSectionsOrdered(...sections: ReturnType<typeof buildCoverageShiftBlock>[]) {
+  const seen = new Set<string>();
+  return sections.filter((section) => {
+    const key = `${section.date}-${section.shift}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 function makeCoverageTileItem(title: string, area: 'cc' | 'gc' | 'er', shift: 'day' | 'night', value: number, ideal: number, icon: string, day: CoverageDay, loadStats: LoadStatsGroupSummary | null = null) {
   const list = shift === 'night' ? day.onDutyStaffNight : day.onDutyStaffDay;
   const staff = list.filter((member) => String(member.area || '').toLowerCase() === area);
@@ -1140,9 +1305,12 @@ async function loadLoadStatsForDate(date: string) {
   snaps.forEach((snap, index) => {
     if (!snap.exists()) return;
     const data: any = snap.data();
-    const shift = String(data.shift || (ids[index].includes('_NIGHT_') ? 'NIGHT' : 'DAY')).toUpperCase();
+    const expectedShift = ids[index].includes('_NIGHT_') ? 'NIGHT' : 'DAY';
     const fallbackGroup = ids[index].endsWith('_GC') ? 'gc' : ids[index].endsWith('_ER') ? 'er' : 'cc';
+    const savedDate = String(data.date || date).trim();
+    const shift = String(data.shift || expectedShift).toUpperCase();
     const group = String(data.group || fallbackGroup).toLowerCase();
+    if (savedDate !== date || shift !== expectedShift || group !== fallbackGroup) return;
     result[shift] = result[shift] || {};
     result[shift][group] = normalizeLoadStatsSummary(data, date, shift, group as 'cc' | 'gc' | 'er');
   });
@@ -1400,6 +1568,25 @@ function adjustmentAreaKey(area: any) {
   return text || 'cc';
 }
 
+function dashboardEventAreaKey(area: any, member?: any) {
+  const tileArea = adjustmentAreaKey(area);
+  if (tileArea === 'education' || tileArea === 'educator9d') return 'education';
+  if (['pft', 'pr', 'bronchoscopy', 'ambulatory'].includes(tileArea)) return 'ambulatory';
+  if (['cc', 'gc', 'er', 'admin'].includes(tileArea)) return tileArea;
+
+  const memberArea = adjustmentAreaKey(member?.normalizedArea || member?.area || member?.coverageArea || member?.category || member?.categoryLabel || member?.areaLabel || member?.sourceRosterType || member?.rosterType);
+  if (['pft', 'pr', 'bronchoscopy', 'ambulatory'].includes(memberArea)) return 'ambulatory';
+  if (['cc', 'gc', 'er', 'admin', 'education'].includes(memberArea)) return memberArea;
+
+  const code = String(member?.shiftCode || '').trim().toUpperCase();
+  const number = Number((code.match(/\d+/) || [''])[0]);
+  if (Number.isFinite(number) && number >= 40 && number <= 45) return 'er';
+  if (/^9D\d+/.test(code) || code === 'ED') return 'education';
+  if (/^[96]/.test(code)) return 'admin';
+  if (code.includes('AMB') || /^P\d+/.test(code) || /^RH\d*/.test(code) || /^BR\d*/.test(code)) return 'ambulatory';
+  return 'other';
+}
+
 function adjustmentDocShift(value: any) {
   const shift = String(value || '').trim().toLowerCase();
   if (shift === 'clinic') return 'CLINIC';
@@ -1444,6 +1631,70 @@ function getAvailableShiftCodesForTile(tile: SelectedCoverageTile | null) {
       .filter(Boolean)
   );
   return base.filter((code) => !used.has(code));
+}
+
+function inferShiftFromCodeForQuickChange(code: any) {
+  const normalized = normalizeAssignableShiftCode(code);
+  if (!normalized) return '';
+  if (['AN', 'PN', 'NS'].includes(normalized) || normalized.startsWith('N')) return 'night';
+  if (['AD', 'PD', 'DS'].includes(normalized) || normalized.startsWith('D') || /^[96]/.test(normalized)) return 'day';
+  return '';
+}
+
+function shouldSkipQuickCodeChangeCode(code: any) {
+  const normalized = normalizeAssignableShiftCode(code);
+  if (!normalized || normalized === '-' || normalized === 'OFF') return true;
+  return isOrienteeShiftCode(normalized);
+}
+
+function quickCodeChangeAreaLabel(area: string) {
+  const normalized = adjustmentAreaKey(area);
+  if (STAFF_ADJUSTMENT_LABELS[normalized]) return STAFF_ADJUSTMENT_LABELS[normalized];
+  if (normalized === 'admin') return 'Admin';
+  if (normalized === 'other') return 'Other';
+  return normalized.toUpperCase();
+}
+
+function buildQuickCodeChangeTargets(tile: SelectedCoverageTile | null): QuickCodeChangeTarget[] {
+  if (!tile) return [];
+  const shift = getTileDefaultShift(tile);
+  const seen = new Map<string, QuickCodeChangeTarget>();
+  const source = [...(tile.allShiftStaff || []), ...(tile.staff || [])];
+
+  source.forEach((member: OnDutyStaffMember) => {
+    const code = normalizeAssignableShiftCode(member.shiftCode);
+    if (shouldSkipQuickCodeChangeCode(code)) return;
+
+    const codeShift = inferShiftFromCodeForQuickChange(code);
+    if (codeShift && codeShift !== shift) return;
+
+    const area = dashboardEventAreaKey(tile.area, member);
+    const areaLabel = quickCodeChangeAreaLabel(area);
+    const key = `${area}|${code}`;
+    if (!seen.has(key)) {
+      seen.set(key, {
+        key,
+        area,
+        areaLabel,
+        code,
+        label: `${code} - ${areaLabel}`,
+      });
+    }
+  });
+
+  if (!seen.size) {
+    const area = dashboardEventAreaKey(tile.area);
+    const areaLabel = quickCodeChangeAreaLabel(area);
+    getAssignableShiftCodesForTile(tile).forEach((code) => {
+      const key = `${area}|${code}`;
+      seen.set(key, { key, area, areaLabel, code, label: `${code} - ${areaLabel}` });
+    });
+  }
+
+  return Array.from(seen.values()).sort((a, b) => {
+    const areaCompare = compareNatural(a.areaLabel, b.areaLabel);
+    return areaCompare || compareNatural(a.code, b.code);
+  });
 }
 
 
@@ -1549,16 +1800,69 @@ function findExistingStaffForAdd(employeeId: string, name: string, staff: OnDuty
 
 function selectedAreaSupportsOrientees(area: any) {
   const text = String(area || '').toLowerCase();
-  return ['cc', 'gc', 'ambulatory', 'educator9d', 'education'].includes(text);
+  const normalized = normalizeOrienteeAreaKey(text);
+  return ['cc', 'gc', 'ambulatory', 'educator9d', 'education', 'er', 'pft', 'pr', 'bronchoscopy'].includes(text)
+    || ['cc', 'gc', 'ambulatory', 'education', 'er'].includes(normalized);
+}
+
+function getOrienteeMatchingAreaForStaffMember(member: OnDutyStaffMember, fallbackArea: any) {
+  return normalizeOrienteeAreaKey(member?.rosterType || member?.category || fallbackArea || member?.area)
+    || normalizeOrienteeAreaKey(fallbackArea || member?.area);
+}
+
+function getOrienteeTargetContext(entry: OrienteeStaffMember, tile: SelectedCoverageTile | null) {
+  const tileArea = normalizeOrienteeAreaKey(tile?.area);
+  const tileShift = getTileDefaultShift(tile);
+  const sourceArea = normalizeOrienteeAreaKey(entry?.sourceRosterType || entry?.rosterType || tileArea);
+  const sourceShift = normalizeOrienteeShiftKey(entry?.sourceShift || entry?.targetShift || entry?.trainerShift);
+  const parsed = parseOrienteeCode(
+    entry?.orienteeCode || entry?.shiftCode,
+    sourceArea || tileArea,
+    sourceShift,
+  );
+  const resolvedShift = resolveOrienteeTrainerShift(entry, sourceShift);
+  const parsedShift = normalizeOrienteeShiftKey(parsed.targetShift);
+  const targetShift = normalizeOrienteeShiftKey(
+    resolvedShift && resolvedShift !== 'current'
+      ? resolvedShift
+      : parsedShift && parsedShift !== 'current'
+        ? parsedShift
+        : sourceShift || ''
+  );
+  const targetArea = normalizeOrienteeAreaKey(
+    resolveOrienteeTrainerArea(entry) || parsed.targetArea || sourceArea || tileArea
+  );
+  const trainerNumber = String(entry?.trainerNumber || parsed.trainerNumber || '').replace(/^0+/, '');
+
+  return {
+    parsed,
+    sourceArea,
+    sourceShift,
+    targetArea,
+    targetShift,
+    trainerNumber,
+  };
+}
+
+function orienteeMatchesSelectedTileContext(entry: OrienteeStaffMember, tile: SelectedCoverageTile | null) {
+  if (!tile) return false;
+  const rawArea = String(tile.area || '').toLowerCase();
+  const tileArea = normalizeOrienteeAreaKey(rawArea);
+  const isEducationTile = rawArea === 'educator9d' || tileArea === 'education';
+  if (!isEducationTile && !selectedAreaSupportsOrientees(tileArea)) return false;
+
+  const tileShift = getTileDefaultShift(tile);
+  const context = getOrienteeTargetContext(entry, tile);
+  if (!context.targetShift || context.targetShift !== tileShift) return false;
+
+  if (isEducationTile) return true;
+  return context.targetArea === tileArea;
 }
 
 function getRelevantOrienteesForSelectedTile(tile: SelectedCoverageTile | null) {
   if (!tile) return [];
   const orienteeStaff = Array.isArray(tile.orienteeStaff) ? tile.orienteeStaff : [];
-  const area = String(tile.area || '').toLowerCase();
-  if (area === 'educator9d' || area === 'education') return orienteeStaff;
-  if (!selectedAreaSupportsOrientees(area)) return [];
-  return orienteeStaff.filter((entry) => orienteeMatchesArea(entry, area));
+  return orienteeStaff.filter((entry) => orienteeMatchesSelectedTileContext(entry, tile));
 }
 
 function orienteeManualDocId(date: string, orienteeKey: string) {
@@ -1568,9 +1872,10 @@ function orienteeManualDocId(date: string, orienteeKey: string) {
 function orienteeKeyForEntry(entry: OrienteeStaffMember, tile?: SelectedCoverageTile | null) {
   const date = String(tile?.date || '').trim();
   const sourceArea = normalizeOrienteeAreaKey(entry?.sourceRosterType || entry?.rosterType || tile?.area);
+  const sourceShift = normalizeOrienteeShiftKey(entry?.sourceShift || entry?.targetShift || entry?.trainerShift || tile?.shift);
   const code = String(entry?.orienteeCode || entry?.shiftCode || 'O').trim().toUpperCase();
   const person = String(entry?.employeeIdNormalized || entry?.employeeId || entry?.employeeName || '').trim().toLowerCase();
-  return [date, sourceArea || 'unknown', code || 'O', person || 'unknown'].join('|');
+  return [date, sourceArea || 'unknown', sourceShift || 'unknown', code || 'O', person || 'unknown'].join('|');
 }
 
 function formatAreaLabel(area: any) {
@@ -1594,6 +1899,7 @@ function getTileDefaultShift(tile: SelectedCoverageTile | null) {
 
 function getTrainerPoolForTile(tile: SelectedCoverageTile | null) {
   if (!tile) return [];
+  const tileShift = getTileDefaultShift(tile);
   const all = [
     ...(tile.coverageDay?.onDutyStaffDay || []),
     ...(tile.coverageDay?.onDutyStaffNight || []),
@@ -1603,6 +1909,7 @@ function getTrainerPoolForTile(tile: SelectedCoverageTile | null) {
   const seen = new Set<string>();
   return all.filter((member) => {
     if (!member || member.isExcluded || isOrienteeShiftCode(member.shiftCode)) return false;
+    if (tileShift && !trainerMatchesOrienteeShift(member, tileShift)) return false;
     const memberArea = normalizeOrienteeAreaKey(member.area || member.category || member.rosterType);
     if (memberArea === 'admin') return false;
     const key = staffKey(member);
@@ -1628,7 +1935,8 @@ function getMatchedOrienteesForMember(
   manualAssignments: OrienteeManualAssignment[] = [],
   tile?: SelectedCoverageTile | null,
 ) {
-  if (!selectedAreaSupportsOrientees(selectedArea)) return [];
+  const matchArea = getOrienteeMatchingAreaForStaffMember(member, selectedArea);
+  if (!selectedAreaSupportsOrientees(matchArea) && !selectedAreaSupportsOrientees(selectedArea)) return [];
   if (member?.isExcluded) return [];
   const memberKey = staffKey(member);
   return orienteeStaff.filter((entry) => {
@@ -1638,7 +1946,7 @@ function getMatchedOrienteesForMember(
       const trainerKey = String(member.employeeIdNormalized || member.employeeId || member.employeeName || '').trim().toLowerCase();
       return !!manualKey && manualKey === trainerKey;
     }
-    return orienteeMatchesTrainer(member, entry, selectedArea, selectedShift);
+    return orienteeMatchesTrainer(member, entry, matchArea || selectedArea, selectedShift);
   }).map((entry) => {
     const manual = getManualAssignmentForEntry(entry, tile || null, manualAssignments);
     return manual ? { ...entry, trainerNumber: extractTrainerNumber(manual.trainerShiftCode || entry.trainerNumber) } : entry;
@@ -1652,23 +1960,19 @@ function buildOrienteeDetailsRows(tile: SelectedCoverageTile | null, manualAssig
   const tileShift = getTileDefaultShift(tile);
 
   return orienteeStaff.map((entry) => {
-    const sourceArea = normalizeOrienteeAreaKey(entry?.sourceRosterType || entry?.rosterType || tile.area);
-    const parsed = parseOrienteeCode(entry?.orienteeCode || entry?.shiftCode, sourceArea || tile.area, tileShift);
-    const targetArea = resolveOrienteeTrainerArea(entry) || parsed.targetArea || sourceArea || normalizeOrienteeAreaKey(tile.area);
-    const resolvedShift = resolveOrienteeTrainerShift(entry, tileShift);
-    const targetShift = resolvedShift === 'current' ? tileShift : resolvedShift || tileShift;
-    const trainerNumber = String(entry?.trainerNumber || parsed.trainerNumber || '').replace(/^0+/, '');
+    const context = getOrienteeTargetContext(entry, tile);
+    const sourceArea = context.sourceArea;
+    const sourceShift = context.sourceShift;
+    const parsed = context.parsed;
+    const targetArea = context.targetArea || sourceArea || normalizeOrienteeAreaKey(tile.area);
+    const targetShift = context.targetShift || tileShift;
+    const trainerNumber = context.trainerNumber;
     const key = orienteeKeyForEntry(entry, tile);
     const manual = getManualAssignmentForEntry(entry, tile, manualAssignments);
 
-    const automaticTrainer = trainerNumber
-      ? trainerPool.find((member) => {
-          const memberArea = normalizeOrienteeAreaKey(member.area || member.category || member.rosterType);
-          if (targetArea && memberArea !== targetArea) return false;
-          if (!trainerMatchesOrienteeShift(member, targetShift)) return false;
-          return extractTrainerNumber(member.shiftCode) === trainerNumber;
-        })
-      : null;
+    const automaticTrainer = trainerPool.find((member) =>
+      orienteeMatchesTrainer(member, entry, targetArea || sourceArea || tile.area, targetShift)
+    ) || null;
 
     const manualTrainer = manual ? trainerPool.find((member) => {
       const manualId = String(manual.trainerEmployeeIdNormalized || manual.trainerEmployeeId || manual.trainerName || '').trim().toLowerCase();
@@ -1677,7 +1981,8 @@ function buildOrienteeDetailsRows(tile: SelectedCoverageTile | null, manualAssig
     }) : null;
 
     const resolvedTrainer = manualTrainer || (manual ? null : automaticTrainer);
-    const hasManualTrainer = !!manual?.trainerName || !!manual?.trainerEmployeeId || !!manual?.trainerEmployeeIdNormalized;
+    const hasManualReference = !!manual?.trainerName || !!manual?.trainerEmployeeId || !!manual?.trainerEmployeeIdNormalized;
+    const hasManualTrainer = !!manualTrainer;
     const hasTrainer = !!resolvedTrainer || hasManualTrainer;
     const trainerName = resolvedTrainer?.employeeName || manual?.trainerName || '';
     const trainerCode = resolvedTrainer?.shiftCode || manual?.trainerShiftCode || (trainerNumber ? `#${trainerNumber}` : '');
@@ -1685,7 +1990,7 @@ function buildOrienteeDetailsRows(tile: SelectedCoverageTile | null, manualAssig
       ? 'manual'
       : resolvedTrainer
         ? 'matched'
-        : trainerNumber
+        : trainerNumber || hasManualReference
           ? 'unmatched'
           : 'unassigned';
     const reason = status === 'matched'
@@ -1693,7 +1998,7 @@ function buildOrienteeDetailsRows(tile: SelectedCoverageTile | null, manualAssig
       : status === 'manual'
         ? 'Manually assigned'
         : status === 'unmatched'
-          ? `No ${formatAreaLabel(targetArea)} ${formatOrienteeShiftLabel(targetShift)} trainer found for ${trainerNumber}`
+          ? 'Trainer unavailable'
           : 'No trainer number in code';
 
     return {
@@ -1838,6 +2143,8 @@ function CoverageShiftBlock({ title, subtitle, total, items, onTilePress }: any)
 }
 
 function CoverageTile({ title, value, ideal, icon, staff, needByHours, finalNeed, onPress }: any) {
+  const { width: screenWidth } = useWindowDimensions();
+  const compact = screenWidth < 340;
   const numericValue = safeNumber(value);
   const numericIdeal = Math.max(0, safeNumber(ideal));
   const pct = percentOf(numericValue, numericIdeal);
@@ -1848,7 +2155,7 @@ function CoverageTile({ title, value, ideal, icon, staff, needByHours, finalNeed
   const finalNeedValue = Number.isFinite(Number(finalNeed)) ? Number(finalNeed) : numericIdeal;
   const need = finalNeedValue - numericValue;
   return (
-    <TouchableOpacity style={s.coverageTile} onPress={onPress} activeOpacity={0.88}>
+    <TouchableOpacity style={[s.coverageTile, compact && s.compactCoverageTile]} onPress={onPress} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
       <View style={s.tileTop}>
         <View style={s.tileIcon}><Ionicons name={icon} size={22} color={statusColor} /></View>
         <Text style={[s.tilePct, { color: statusColor }]}>{pct}%</Text>
@@ -1874,7 +2181,9 @@ function CoverageTile({ title, value, ideal, icon, staff, needByHours, finalNeed
 }
 
 
-function CoverageStaffModal({ selected, user, rosterUploadId, onChanged, onClose, settings }: { selected: SelectedCoverageTile | null; user: any; rosterUploadId: string; onChanged: CoverageAdjustChangeHandler; onClose: () => void; settings: any }) {
+function CoverageStaffModal({ selected, user, navigation, rosterUploadId, onChanged, onClose, settings }: { selected: SelectedCoverageTile | null; user: any; navigation?: any; rosterUploadId: string; onChanged: CoverageAdjustChangeHandler; onClose: () => void; settings: any }) {
+  const { width: screenWidth } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<'staff' | 'load'>('staff');
   const [addOpen, setAddOpen] = useState(false);
@@ -1889,6 +2198,16 @@ function CoverageStaffModal({ selected, user, rosterUploadId, onChanged, onClose
   const [clinicLoadStats, setClinicLoadStats] = useState<LoadStatsGroupSummary | null>(null);
   const [manualAssignments, setManualAssignments] = useState<OrienteeManualAssignment[]>([]);
   const [assignOrientee, setAssignOrientee] = useState<OrienteeDetailRow | null>(null);
+  const [pendingOrienteeAssignment, setPendingOrienteeAssignment] = useState<{ row: OrienteeDetailRow; trainer: OnDutyStaffMember } | null>(null);
+  const [trainerSearch, setTrainerSearch] = useState('');
+  const [savingOrienteeAssignment, setSavingOrienteeAssignment] = useState(false);
+  const [quickCodeChangeMember, setQuickCodeChangeMember] = useState<OnDutyStaffMember | null>(null);
+  const [quickCodeChangeTarget, setQuickCodeChangeTarget] = useState<QuickCodeChangeTarget | null>(null);
+  const [quickCodeChangeReason, setQuickCodeChangeReason] = useState('');
+  const [savingQuickCodeChange, setSavingQuickCodeChange] = useState(false);
+  const [matchRefreshKey, setMatchRefreshKey] = useState(0);
+  const [refreshingMatches, setRefreshingMatches] = useState(false);
+  const [matchesRefreshMessage, setMatchesRefreshMessage] = useState('');
   const currentSelected = viewSelected || selected;
   const rawStaff = Array.isArray(currentSelected?.staff) ? currentSelected.staff : [];
   const currentRole = roleKey(user?.role);
@@ -1896,8 +2215,12 @@ function CoverageStaffModal({ selected, user, rosterUploadId, onChanged, onClose
   const selectedAdjustmentArea = adjustmentAreaKey(selectedArea);
   const canAdjust = false;
   const canManageOrientees = ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
+  const canAddEventFromDashboard = ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
+  const canQuickCodeChange = ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
+  const canUseStaffActions = canAdjust || canAddEventFromDashboard || canQuickCodeChange;
   const assignableShiftCodes = useMemo(() => getAssignableShiftCodesForTile(currentSelected), [currentSelected]);
   const availableShiftCodes = useMemo(() => getAvailableShiftCodesForTile(currentSelected), [currentSelected]);
+  const quickCodeChangeTargets = useMemo(() => buildQuickCodeChangeTargets(currentSelected), [currentSelected]);
   const requiresManualShiftCode = assignableShiftCodes.length > 0;
   const supportsLoadStats = ['cc', 'gc', 'er', 'pft', 'pr', 'bronchoscopy', 'educator9d', 'education'].includes(selectedArea);
   const clinicRowKey = clinicLoadStatsAreaKey(selectedArea);
@@ -1905,13 +2228,24 @@ function CoverageStaffModal({ selected, user, rosterUploadId, onChanged, onClose
     () => getRelevantOrienteesForSelectedTile(currentSelected),
     [currentSelected],
   );
+  const staffCardOrientees = useMemo(() => {
+    const isEducation = selectedArea === 'educator9d' || selectedArea === 'education';
+    if (isEducation) return relevantOrientees;
+    const dayOrientees = Array.isArray(currentSelected?.coverageDay?.orienteeStaff)
+      ? currentSelected!.coverageDay!.orienteeStaff
+      : [];
+    return dayOrientees.length ? dayOrientees : relevantOrientees;
+  }, [currentSelected, relevantOrientees, selectedArea]);
+
   const orienteeDetailRows = useMemo(
     () => buildOrienteeDetailsRows(currentSelected, manualAssignments),
-    [currentSelected, manualAssignments],
+    [currentSelected, manualAssignments, matchRefreshKey],
   );
   const matchedOrientees = orienteeDetailRows.filter((item) => item.status === 'matched' || item.status === 'manual').length;
   const unmatchedOrientees = orienteeDetailRows.filter((item) => item.status === 'unmatched').length;
   const unassignedOrientees = orienteeDetailRows.filter((item) => item.status === 'unassigned').length;
+  const compactModal = screenWidth < 380;
+  const staffCardColumns = compactModal ? 1 : 2;
 
   useEffect(() => {
     let mounted = true;
@@ -1943,6 +2277,13 @@ function CoverageStaffModal({ selected, user, rosterUploadId, onChanged, onClose
       setManualLookupMessage('');
       setActionMember(null);
       setAssignOrientee(null);
+      setPendingOrienteeAssignment(null);
+      setTrainerSearch('');
+      setQuickCodeChangeMember(null);
+      setQuickCodeChangeTarget(null);
+      setQuickCodeChangeReason('');
+      setSavingQuickCodeChange(false);
+      setMatchRefreshKey(0);
     }
   }, [selected?.date, selected?.shift, selected?.area]);
 
@@ -2010,6 +2351,41 @@ function CoverageStaffModal({ selected, user, rosterUploadId, onChanged, onClose
     };
   }, [addOpen, manualId, manualLookupCache]);
 
+  async function readManualAssignmentsForDate(date: string) {
+    const q = query(collection(db, 'orienteeManualAssignments'), where('date', '==', date));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((item) => ({ id: item.id, ...(item.data() as any) }))
+      .filter((item) => item.status !== 'inactive');
+  }
+
+  async function refreshOrienteeMatchesWithFeedback() {
+    if (refreshingMatches) return;
+    if (!currentSelected?.date) {
+      setManualAssignments([]);
+      setMatchRefreshKey((value) => value + 1);
+      setMatchesRefreshMessage('No date selected.');
+      return;
+    }
+    setRefreshingMatches(true);
+    setMatchesRefreshMessage('Refreshing matches...');
+    try {
+      const assignments = await readManualAssignmentsForDate(currentSelected.date);
+      setManualAssignments(assignments);
+      setMatchRefreshKey((value) => value + 1);
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      setMatchesRefreshMessage(`Matches refreshed ${hh}:${mm}`);
+    } catch (error) {
+      console.log('Orientee manual assignments refresh error:', error);
+      setMatchesRefreshMessage('Could not refresh matches.');
+      Alert.alert('Refresh failed', 'Could not refresh trainer matches. Please try again.');
+    } finally {
+      setRefreshingMatches(false);
+    }
+  }
+
   useEffect(() => {
     let mounted = true;
     async function loadManualAssignments() {
@@ -2018,10 +2394,9 @@ function CoverageStaffModal({ selected, user, rosterUploadId, onChanged, onClose
         return;
       }
       try {
-        const q = query(collection(db, 'orienteeManualAssignments'), where('date', '==', currentSelected.date));
-        const snap = await getDocs(q);
+        const assignments = await readManualAssignmentsForDate(currentSelected.date);
         if (!mounted) return;
-        setManualAssignments(snap.docs.map((item) => ({ id: item.id, ...(item.data() as any) })).filter((item) => item.status !== 'inactive'));
+        setManualAssignments(assignments);
       } catch (error) {
         console.log('Orientee manual assignments load error:', error);
         if (mounted) setManualAssignments([]);
@@ -2283,6 +2658,20 @@ function CoverageStaffModal({ selected, user, rosterUploadId, onChanged, onClose
 
   function getAvailableTrainersForOrientee(row: OrienteeDetailRow | null) {
     if (!row || !currentSelected) return [];
+    const trainerPersonKey = (member: any) => String(member?.employeeIdNormalized || member?.employeeId || member?.employeeName || '').trim().toLowerCase();
+    const currentTrainerKeys = new Set(
+      [row.trainerEmployeeId, row.trainerName === 'Not assigned' ? '' : row.trainerName]
+        .map((value) => String(value || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+    const isCurrentTrainer = (member: OnDutyStaffMember) => {
+      const memberKeys = [
+        String(member.employeeIdNormalized || '').trim().toLowerCase(),
+        String(member.employeeId || '').trim().toLowerCase(),
+        String(member.employeeName || '').trim().toLowerCase(),
+      ].filter(Boolean);
+      return memberKeys.some((key) => currentTrainerKeys.has(key));
+    };
     const takenTrainerKeys = new Set(
       orienteeDetailRows
         .filter((item) => item.hasTrainer && item.key !== row.key)
@@ -2290,26 +2679,106 @@ function CoverageStaffModal({ selected, user, rosterUploadId, onChanged, onClose
         .filter(Boolean)
     );
     const all = getTrainerPoolForTile(currentSelected);
-    return all
-      .filter((member) => {
-        const area = normalizeOrienteeAreaKey(member.area || member.category || member.rosterType);
-        if (!area) return false;
-        if (!trainerMatchesOrienteeShift(member, normalizeOrienteeShiftKey(row.targetShift))) return false;
-        const memberKey = String(member.employeeIdNormalized || member.employeeId || member.employeeName || '').trim().toLowerCase();
-        return !!memberKey && !takenTrainerKeys.has(memberKey);
-      })
-      .sort((a, b) => String(a.employeeName || '').localeCompare(String(b.employeeName || ''), 'en'));
+    const orienteeCandidate: OrienteeStaffMember = {
+      employeeName: row.orienteeName,
+      orienteeCode: row.orienteeCode,
+      shiftCode: row.orienteeCode,
+      sourceRosterType: row.sourceArea,
+      targetArea: row.targetArea,
+      targetShift: row.targetShift,
+      sourceShift: row.targetShift,
+      trainerNumber: row.trainerNumber,
+    };
+    const targetShift = normalizeOrienteeShiftKey(row.targetShift || getTileDefaultShift(currentSelected));
+    const targetArea = normalizeOrienteeAreaKey(row.targetArea || row.sourceArea || currentSelected.area);
+    const codeCandidates = new Set(orienteeTrainerCodeCandidates(row.orienteeCode, targetShift));
+
+    const sameShiftAvailable = all.filter((member) => {
+      const memberKey = trainerPersonKey(member);
+      const current = isCurrentTrainer(member);
+      if (!memberKey || (!current && takenTrainerKeys.has(memberKey))) return false;
+
+      const memberCode = normalizeOrienteeCode(member.shiftCode);
+      const memberShift = normalizeOrienteeShiftKey(member.shift);
+      const shiftMatches = targetShift
+        ? trainerMatchesOrienteeShift(member, targetShift)
+          || (targetShift === 'day' && !!memberCode && !/^N\d+/.test(memberCode) && !memberCode.includes('NIGHT') && memberShift !== 'night')
+          || (targetShift === 'night' && (memberShift === 'night' || /^N\d+/.test(memberCode) || memberCode.includes('NIGHT')))
+        : true;
+      if (!shiftMatches) return false;
+
+      // The code match is a suggestion, not a hard filter. For manual assignment,
+      // keep every available same-shift trainer visible so unmatched/unassigned trainees
+      // can still be handled even when the imported trainee code has no exact match.
+      return true;
+    });
+
+    const withSuggestionFlag: TrainerCandidate[] = sameShiftAvailable.map((member) => {
+      const memberCode = normalizeOrienteeCode(member.shiftCode);
+      const suggested = orienteeMatchesTrainer(member, orienteeCandidate, row.targetArea || row.sourceArea, targetShift)
+        || codeCandidates.has(memberCode);
+      return { ...member, __suggestedTrainer: suggested, __currentTrainer: isCurrentTrainer(member) };
+    });
+
+    return withSuggestionFlag.sort((a, b) => {
+      const aCurrent = a.__currentTrainer ? 1 : 0;
+      const bCurrent = b.__currentTrainer ? 1 : 0;
+      if (aCurrent !== bCurrent) return bCurrent - aCurrent;
+      const aSuggested = (a as any).__suggestedTrainer ? 1 : 0;
+      const bSuggested = (b as any).__suggestedTrainer ? 1 : 0;
+      if (aSuggested !== bSuggested) return bSuggested - aSuggested;
+      const aArea = normalizeOrienteeAreaKey(a.area || a.category || a.rosterType);
+      const bArea = normalizeOrienteeAreaKey(b.area || b.category || b.rosterType);
+      const aSameArea = targetArea && aArea === targetArea ? 1 : 0;
+      const bSameArea = targetArea && bArea === targetArea ? 1 : 0;
+      if (aSameArea !== bSameArea) return bSameArea - aSameArea;
+      return String(a.employeeName || '').localeCompare(String(b.employeeName || ''), 'en');
+    });
   }
+
+  const availableTrainersForAssignOrientee = useMemo(
+    () => getAvailableTrainersForOrientee(assignOrientee),
+    [assignOrientee, orienteeDetailRows, currentSelected],
+  );
+
+  const filteredTrainersForAssignOrientee = useMemo(() => {
+    const needle = trainerSearch.trim().replace(/\s+/g, ' ').toLowerCase();
+    if (!needle) return availableTrainersForAssignOrientee;
+    return availableTrainersForAssignOrientee.filter((trainer) => {
+      const haystack = [
+        trainer.employeeName,
+        trainer.employeeId,
+        trainer.employeeIdNormalized,
+        trainer.area,
+        trainer.areaLabel,
+        trainer.category,
+        trainer.categoryLabel,
+        trainer.rosterType,
+        trainer.shift,
+        trainer.shiftCode,
+        trainer.shiftLabel,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+      return haystack.includes(needle);
+    });
+  }, [availableTrainersForAssignOrientee, trainerSearch]);
 
   async function saveOrienteeManualAssignment(row: OrienteeDetailRow, trainer: OnDutyStaffMember) {
     if (!currentSelected) return;
+    if (savingOrienteeAssignment) return;
     try {
+      setSavingOrienteeAssignment(true);
       const assignment: OrienteeManualAssignment = {
         date: currentSelected.date,
         status: 'active',
         orienteeKey: row.key,
         orienteeName: row.orienteeName,
         orienteeCode: row.orienteeCode,
+        orienteeEmployeeId: row.entry?.employeeId || row.entry?.employeeIdNormalized || '',
+        orienteeEmployeeIdNormalized: row.entry?.employeeIdNormalized || row.entry?.employeeId || '',
         sourceArea: row.sourceArea,
         targetArea: row.targetArea,
         targetShift: row.targetShift,
@@ -2325,19 +2794,153 @@ function CoverageStaffModal({ selected, user, rosterUploadId, onChanged, onClose
       const docId = orienteeManualDocId(currentSelected.date, row.key);
       await setDoc(doc(db, 'orienteeManualAssignments', docId), assignment, { merge: true });
       setManualAssignments((prev) => {
-        const without = prev.filter((item) => item.orienteeKey !== row.key);
+        const without = prev.filter((item) => item.orienteeKey !== row.key && item.id !== docId);
         return [...without, { ...assignment, id: docId }];
       });
+      setMatchRefreshKey((value) => value + 1);
+      setPendingOrienteeAssignment(null);
       setAssignOrientee(null);
+      setTrainerSearch('');
     } catch (error) {
       console.log('Orientee manual assignment save error:', error);
       Alert.alert('Error', 'Could not assign trainer to this trainee.');
+    } finally {
+      setSavingOrienteeAssignment(false);
     }
   }
 
+  function confirmOrienteeManualAssignment(row: OrienteeDetailRow, trainer: OnDutyStaffMember) {
+    if (savingOrienteeAssignment) return;
+    const isCurrent = (trainer as TrainerCandidate).__currentTrainer;
+    if (isCurrent) {
+      return;
+    }
+    setPendingOrienteeAssignment({ row, trainer });
+  }
+
   function showMemberActions(member: OnDutyStaffMember) {
-    if (!canAdjust) return;
+    if (!canUseStaffActions) return;
     setActionMember(member);
+  }
+
+  function openEventShortcut(member: OnDutyStaffMember) {
+    if (!currentSelected) return;
+    const targetShift = getTileDefaultShift(currentSelected) === 'night' ? 'night' : 'day';
+    const targetArea = dashboardEventAreaKey(currentSelected.area, member);
+    const shiftCode = String(member.shiftCode || '').trim();
+    const employeeId = String(member.employeeId || member.employeeIdNormalized || '').trim();
+    const employeeName = String(member.employeeName || employeeId || 'Staff').trim();
+    setActionMember(null);
+    onClose?.();
+    navigation?.navigate?.('EventsTab', {
+      user,
+      eventPrefill: {
+        source: 'dashboard',
+        employeeId,
+        employeeName,
+        date: currentSelected.date,
+        shift: targetShift,
+        area: targetArea,
+        code: shiftCode,
+        scheduleAssignment: String(member.shiftLabel || member.categoryLabel || member.areaLabel || shiftCode || '').trim(),
+      },
+    });
+  }
+
+  function openQuickCodeChange(member: OnDutyStaffMember) {
+    if (!currentSelected || !canQuickCodeChange) return;
+    const originalCode = normalizeAssignableShiftCode(member.shiftCode);
+    const originalArea = dashboardEventAreaKey(currentSelected.area, member);
+    const preferred = quickCodeChangeTargets.find((item) => item.code !== originalCode || item.area !== originalArea) || quickCodeChangeTargets[0] || null;
+    setActionMember(null);
+    setQuickCodeChangeMember(member);
+    setQuickCodeChangeTarget(preferred);
+    setQuickCodeChangeReason('');
+  }
+
+  async function saveQuickCodeChange() {
+    if (!currentSelected || !quickCodeChangeMember || !quickCodeChangeTarget || savingQuickCodeChange) return;
+    const employeeId = String(quickCodeChangeMember.employeeId || quickCodeChangeMember.employeeIdNormalized || '').trim();
+    const employeeName = String(quickCodeChangeMember.employeeName || employeeId || 'Staff').trim();
+    const originalShiftCode = normalizeAssignableShiftCode(quickCodeChangeMember.shiftCode);
+    const newShiftCode = normalizeAssignableShiftCode(quickCodeChangeTarget.code);
+    const originalArea = dashboardEventAreaKey(currentSelected.area, quickCodeChangeMember);
+    const reason = quickCodeChangeReason.trim();
+    const targetShift = getTileDefaultShift(currentSelected) === 'night' ? 'night' : 'day';
+
+    if (!employeeId && !employeeName) {
+      Alert.alert('Missing employee', 'Could not identify this staff member.');
+      return;
+    }
+    if (!newShiftCode) {
+      Alert.alert('Missing code', 'Select the new shift code.');
+      return;
+    }
+    if (originalShiftCode === newShiftCode && originalArea === quickCodeChangeTarget.area) {
+      Alert.alert('No change selected', 'Pick a different code or area before saving.');
+      return;
+    }
+    if (!reason) {
+      Alert.alert('Reason required', 'Enter a reason for this code change.');
+      return;
+    }
+    if (isDemoUser(user)) {
+      Alert.alert('Demo mode', 'Demo data is read-only.');
+      return;
+    }
+
+    try {
+      setSavingQuickCodeChange(true);
+      const now = serverTimestamp();
+      await addDoc(collection(db, 'shiftEvents'), {
+        employeeId,
+        employeeIdNormalized: normalizeAdjustmentEmployeeId(employeeId),
+        employeeName,
+        lineManagerId: String((quickCodeChangeMember as any).lineManagerId || '').trim(),
+        lineManagerName: String((quickCodeChangeMember as any).lineManagerName || '').trim(),
+        eventType: 'code_change',
+        eventTypeLabel: 'Code Change',
+        status: 'pending_operation_review',
+        startDate: currentSelected.date,
+        endDate: currentSelected.date,
+        affectedDates: [currentSelected.date],
+        durationDays: 1,
+        shift: targetShift,
+        area: quickCodeChangeTarget.area,
+        originalArea: quickCodeChangeTarget.area,
+        originalShiftCode,
+        newShiftCode,
+        code: '',
+        hours: 0,
+        reason,
+        notes: '',
+        affectsCoverage: true,
+        requiresOperationApproval: true,
+        requiresHrEntry: false,
+        hrEntryStatus: 'not_required',
+        closurePath: 'operation_closure',
+        source: 'dashboard_quick_code_change',
+        scheduleImpactStatus: 'active',
+        followUpStatus: 'not_started',
+        scheduleAssignment: String(quickCodeChangeMember.shiftLabel || quickCodeChangeMember.categoryLabel || quickCodeChangeMember.areaLabel || originalShiftCode || '').trim(),
+        createdAt: now,
+        createdBy: user?.employeeId || '',
+        createdByName: user?.fullName || user?.employeeName || user?.name || '',
+        updatedAt: now,
+        updatedBy: user?.employeeId || '',
+        updatedByName: user?.fullName || user?.employeeName || user?.name || '',
+      });
+      setQuickCodeChangeMember(null);
+      setQuickCodeChangeTarget(null);
+      setQuickCodeChangeReason('');
+      onChanged?.(currentSelected);
+      Alert.alert('Saved', 'Code change event was created for Operation review.');
+    } catch (error) {
+      console.log('Quick code change save error:', error);
+      Alert.alert('Save failed', 'Could not save this code change.');
+    } finally {
+      setSavingQuickCodeChange(false);
+    }
   }
 
   const effectiveLoadStats = currentSelected?.loadStats || clinicLoadStats;
@@ -2353,25 +2956,34 @@ function CoverageStaffModal({ selected, user, rosterUploadId, onChanged, onClose
 
   return (
     <Modal visible={!!selected} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <SafeAreaView style={s.staffGridScreen} edges={['top', 'bottom']}>
+      <SafeAreaView
+        style={[
+          s.staffGridScreen,
+          {
+            paddingTop: Math.max(insets.top + 8, 16),
+            paddingBottom: Math.max(insets.bottom, 12),
+          },
+        ]}
+        edges={['top', 'bottom']}
+      >
         <View style={s.staffGridHeader}>
-          <View style={{ flex: 1 }}>
-            <Text style={s.sheetTitle}>{currentSelected?.title || 'Coverage staff'}</Text>
+          <View style={s.staffGridTitleColumn}>
+            <Text style={s.sheetTitle} numberOfLines={2}>{currentSelected?.title || 'Coverage staff'}</Text>
             <Text style={s.sheetSub}>
               {currentSelected ? `${formatShortDate(currentSelected.date)} | ${formatSelectedShift(currentSelected.shift)} | ${currentSelected.value} counted` : ''}
             </Text>
           </View>
-          <TouchableOpacity style={s.sheetClose} onPress={onClose} activeOpacity={0.85}>
+          <TouchableOpacity style={s.sheetClose} onPress={onClose} activeOpacity={0.85} hitSlop={HIT_SLOP_10}>
             <Ionicons name="close" size={22} color={colors.text} />
           </TouchableOpacity>
         </View>
 
         <View style={s.modalTabs}>
-          <TouchableOpacity style={[s.modalTab, tab === 'staff' && s.modalTabActive]} onPress={() => setTab('staff')} activeOpacity={0.88}>
+          <TouchableOpacity style={[s.modalTab, tab === 'staff' && s.modalTabActive]} onPress={() => setTab('staff')} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
             <Text style={[s.modalTabText, tab === 'staff' && s.modalTabTextActive]}>Staff List</Text>
           </TouchableOpacity>
           {supportsLoadStats && (
-            <TouchableOpacity style={[s.modalTab, tab === 'load' && s.modalTabActive]} onPress={() => setTab('load')} activeOpacity={0.88}>
+            <TouchableOpacity style={[s.modalTab, tab === 'load' && s.modalTabActive]} onPress={() => setTab('load')} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
               <Text style={[s.modalTabText, tab === 'load' && s.modalTabTextActive]}>Load Stats</Text>
             </TouchableOpacity>
           )}
@@ -2392,7 +3004,7 @@ function CoverageStaffModal({ selected, user, rosterUploadId, onChanged, onClose
                 clearButtonMode="while-editing"
               />
               {!!search.trim() && (
-                <TouchableOpacity onPress={() => setSearch('')} activeOpacity={0.85}>
+                <TouchableOpacity onPress={() => setSearch('')} activeOpacity={0.85} hitSlop={HIT_SLOP_10}>
                   <Ionicons name="close-circle" size={18} color={colors.mutedText} />
                 </TouchableOpacity>
               )}
@@ -2446,6 +3058,7 @@ function CoverageStaffModal({ selected, user, rosterUploadId, onChanged, onClose
                                   style={[s.codePill, selectedCode && s.codePillActive]}
                                   onPress={() => setManualCode(code)}
                                   activeOpacity={0.86}
+                                  hitSlop={HIT_SLOP_8}
                                 >
                                   <Text style={[s.codePillText, selectedCode && s.codePillTextActive]}>{code}</Text>
                                 </TouchableOpacity>
@@ -2468,14 +3081,15 @@ function CoverageStaffModal({ selected, user, rosterUploadId, onChanged, onClose
                           setManualLookupMessage('');
                         }}
                         activeOpacity={0.88}
+                        hitSlop={HIT_SLOP_8}
                       >
                         <Text style={s.smallCancelText}>Cancel</Text>
                       </TouchableOpacity>
-                      <TouchableOpacity style={s.smallSaveBtn} onPress={addManualStaff} activeOpacity={0.88}><Text style={s.smallSaveText}>Add</Text></TouchableOpacity>
+                      <TouchableOpacity style={s.smallSaveBtn} onPress={addManualStaff} activeOpacity={0.88} hitSlop={HIT_SLOP_8}><Text style={s.smallSaveText}>Add</Text></TouchableOpacity>
                     </View>
                   </>
                 ) : (
-                  <TouchableOpacity style={s.addStaffButton} onPress={() => setAddOpen(true)} activeOpacity={0.88}>
+                  <TouchableOpacity style={s.addStaffButton} onPress={() => setAddOpen(true)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
                     <Ionicons name="add" size={18} color="#fff" />
                     <Text style={s.addStaffButtonText}>Add Staff</Text>
                   </TouchableOpacity>
@@ -2485,14 +3099,14 @@ function CoverageStaffModal({ selected, user, rosterUploadId, onChanged, onClose
 
             <FlatList
               data={staff}
-              key="coverage-staff-grid"
-              numColumns={2}
+              key={`coverage-staff-grid-${staffCardColumns}`}
+              numColumns={staffCardColumns}
               keyExtractor={(member, index) =>
                 `${member.employeeIdNormalized || member.employeeId || member.employeeName || 'staff'}-${member.shiftCode || 'code'}-${index}`
               }
               style={s.staffGridList}
               contentContainerStyle={staff.length ? s.staffGridContent : s.staffGridEmptyContent}
-              columnWrapperStyle={s.staffGridRow}
+              columnWrapperStyle={staffCardColumns > 1 ? s.staffGridRow : undefined}
               showsVerticalScrollIndicator
               keyboardShouldPersistTaps="handled"
               extraData={staff.map((member) => `${member.employeeIdNormalized || member.employeeId || member.employeeName || 'staff'}:${member.isExcluded ? 'excluded' : 'included'}:${member.adjustmentStatus || ''}`).join('|')}
@@ -2510,9 +3124,9 @@ function CoverageStaffModal({ selected, user, rosterUploadId, onChanged, onClose
               }
               renderItem={({ item: member }) => (
                 (() => {
-                  const memberOrientees = getMatchedOrienteesForMember(member, selectedArea, relevantOrientees, currentSelected?.shift, manualAssignments, currentSelected);
+                  const memberOrientees = getMatchedOrienteesForMember(member, selectedArea, staffCardOrientees, currentSelected?.shift, manualAssignments, currentSelected);
                   return (
-                    <TouchableOpacity style={[s.staffGridCard, member.isExcluded && s.staffGridCardExcluded]} onPress={() => showMemberActions(member)} activeOpacity={canAdjust ? 0.82 : 1} disabled={!canAdjust}>
+                    <TouchableOpacity style={[s.staffGridCard, member.isExcluded && s.staffGridCardExcluded]} onPress={() => showMemberActions(member)} activeOpacity={canUseStaffActions ? 0.82 : 1} disabled={!canUseStaffActions} hitSlop={canUseStaffActions ? HIT_SLOP_8 : undefined}>
                       <View style={s.staffGridTop}>
                         <View style={[s.staffMiniAvatar, member.isExcluded && s.staffMiniAvatarExcluded]}>
                           <Text style={s.staffAvatarText}>{initials(member.employeeName)}</Text>
@@ -2537,7 +3151,7 @@ function CoverageStaffModal({ selected, user, rosterUploadId, onChanged, onClose
                           </Text>
                         </View>
                       ) : null}
-                      {canAdjust && <Text style={s.staffActionHint}>{member.isExcluded ? 'Tap to include' : 'Tap to adjust'}</Text>}
+                      {canUseStaffActions && <Text style={s.staffActionHint}>{canAdjust ? (member.isExcluded ? 'Tap to include' : 'Tap to adjust') : 'Tap to add event'}</Text>}
                     </TouchableOpacity>
                   );
                 })()
@@ -2580,22 +3194,52 @@ function CoverageStaffModal({ selected, user, rosterUploadId, onChanged, onClose
                     <Text style={s.sheetSummaryValue}>{orienteeDetailRows.length.toFixed(0)}</Text>
                   </View>
                 </View>
+                <TouchableOpacity
+                  style={[s.recheckMatchesButton, refreshingMatches && s.recheckMatchesButtonDisabled]}
+                  onPress={refreshOrienteeMatchesWithFeedback}
+                  disabled={refreshingMatches}
+                  activeOpacity={0.86}
+                  hitSlop={HIT_SLOP_8}
+                >
+                  {refreshingMatches ? (
+                    <ActivityIndicator size="small" color={colors.navy} />
+                  ) : (
+                    <Ionicons name="refresh-outline" size={17} color={colors.navy} />
+                  )}
+                  <Text style={s.recheckMatchesText}>{refreshingMatches ? 'Refreshing Matches...' : 'Refresh Matches'}</Text>
+                </TouchableOpacity>
+                {matchesRefreshMessage ? <Text style={s.recheckMatchesStatus}>{matchesRefreshMessage}</Text> : null}
                 {orienteeDetailRows.length ? (
                   <View style={s.loadStatsGrid}>
                     {orienteeDetailRows.map((row, index) => {
-                      const canAssign = canManageOrientees && (row.status === 'unmatched' || row.status === 'unassigned');
+                      const canOpenTrainerPicker = canManageOrientees && ['matched', 'manual', 'unmatched', 'unassigned'].includes(row.status);
+                      const isChangeTrainer = row.status === 'matched' || row.status === 'manual';
+                      const isMatchedTrainer = row.status === 'matched' || row.status === 'manual';
+                      const isMissingTrainer = row.status === 'unmatched' || row.status === 'unassigned';
                       return (
-                        <TouchableOpacity key={row.key} style={[s.loadStatsRow, canAssign && s.assignableOrienteeRow]} onPress={() => canAssign && setAssignOrientee(row)} activeOpacity={canAssign ? 0.84 : 1} disabled={!canAssign}>
+                        <View key={row.key} style={[s.loadStatsRow, compactModal && s.compactLoadStatsRow, isMatchedTrainer && s.matchedOrienteeRow, isMissingTrainer && s.assignableOrienteeRow]}>
                           <View style={s.orienteeDetailTop}>
                             <Text style={s.loadAreaName} numberOfLines={2}>{index + 1}. {row.orienteeName} - {row.orienteeCode}</Text>
-                            <Text style={[s.orienteeStatusPill, row.status === 'matched' || row.status === 'manual' ? s.orienteeStatusMatched : row.status === 'unmatched' ? s.orienteeStatusUnmatched : s.orienteeStatusUnassigned]}>{row.status.toUpperCase()}</Text>
+                            <Text style={[s.orienteeStatusPill, row.status === 'matched' || row.status === 'manual' ? s.orienteeStatusMatched : row.status === 'unmatched' ? s.orienteeStatusUnmatched : s.orienteeStatusUnassigned]}>{row.status === 'manual' ? 'ASSIGNED' : row.status === 'matched' ? 'MATCHED' : row.status === 'unmatched' ? 'NEEDS TRAINER' : 'UNASSIGNED'}</Text>
                           </View>
                           <Text style={s.loadAreaMetric}>Trainer: {row.trainerName}{row.trainerCode ? ` (${row.trainerCode})` : ''}</Text>
                           <Text style={s.loadAreaMetric}>Target: {row.targetAreaLabel} {row.targetShiftLabel}</Text>
-                          <Text style={s.loadAreaMetric}>From: {formatAreaLabel(row.sourceArea)} | Status: {row.status}</Text>
-                          <Text style={s.loadAreaMetric}>{row.reason}</Text>
-                          {canAssign ? <Text style={s.assignHint}>Tap to assign an available on-duty trainer</Text> : null}
-                        </TouchableOpacity>
+                          {canOpenTrainerPicker ? (
+                            <TouchableOpacity
+                              style={[s.trainerActionButton, isChangeTrainer && s.trainerActionButtonChange]}
+                              onPress={() => {
+                                setTrainerSearch('');
+                                setAssignOrientee(row);
+                              }}
+                              activeOpacity={0.86}
+                              hitSlop={HIT_SLOP_8}
+                            >
+                              <Text style={[s.trainerActionText, isChangeTrainer && s.trainerActionTextChange]}>
+                                {isChangeTrainer ? 'Change Trainer' : 'Select Trainer'}
+                              </Text>
+                            </TouchableOpacity>
+                          ) : null}
+                        </View>
                       );
                     })}
                   </View>
@@ -2661,10 +3305,10 @@ function CoverageStaffModal({ selected, user, rosterUploadId, onChanged, onClose
                 </View>
               </>
             )}
-            {loadStatsRows.length ? (
+            {!isEducationTile && (loadStatsRows.length ? (
               <View style={s.loadStatsGrid}>
                 {loadStatsRows.map((row: any) => (
-                  <View key={row.area} style={s.loadStatsRow}>
+                  <View key={row.area} style={[s.loadStatsRow, compactModal && s.compactLoadStatsRow]}>
                     <Text style={s.loadAreaName}>{row.area}</Text>
                     {clinicRowKey ? (
                       <Text style={s.loadAreaMetric}>{clinicNeedLabel(row.area)}: {safeNumber(row.patientCount).toFixed(0)}</Text>
@@ -2682,67 +3326,296 @@ function CoverageStaffModal({ selected, user, rosterUploadId, onChanged, onClose
                 <Ionicons name="stats-chart-outline" size={26} color={colors.mutedText} />
                 <Text style={s.emptyText}>Load stats not submitted for this shift.</Text>
               </View>
-            )}
+            ))}
           </ScrollView>
         )}
 
         {!!assignOrientee && (
-          <View style={s.actionOverlay}>
-            <View style={s.actionSheet}>
-              <View style={s.actionIconBox}>
-                <Ionicons name="person-add-outline" size={30} color={colors.coral} />
-              </View>
-              <Text style={s.actionTitle}>Assign Trainer</Text>
-              <Text style={s.actionSub}>{assignOrientee.orienteeName} | {assignOrientee.orienteeCode} | {assignOrientee.targetAreaLabel} {assignOrientee.targetShiftLabel}</Text>
-              <ScrollView style={{ maxHeight: 360 }} contentContainerStyle={s.actionGrid} showsVerticalScrollIndicator={false}>
-                {getAvailableTrainersForOrientee(assignOrientee).length ? getAvailableTrainersForOrientee(assignOrientee).map((trainer) => (
-                  <TouchableOpacity key={staffKey(trainer)} style={s.actionButton} onPress={() => saveOrienteeManualAssignment(assignOrientee, trainer)} activeOpacity={0.88}>
-                    <Text style={s.actionButtonText}>{trainer.employeeName}</Text>
-                    <Text style={s.actionButtonSub}>{formatAreaLabel(trainer.area || trainer.category)} | {trainer.shiftCode} | {formatOrienteeShiftLabel(trainer.shift)}</Text>
+          <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={() => { if (!savingOrienteeAssignment) { setPendingOrienteeAssignment(null); setAssignOrientee(null); } }}>
+            <View style={s.actionOverlay}>
+              <SafeAreaView style={s.actionOverlaySafe} edges={['top', 'bottom']}>
+                <View style={s.actionSheet}>
+                  <TouchableOpacity
+                    style={s.actionSheetClose}
+                    onPress={() => {
+                      if (savingOrienteeAssignment) return;
+                      setPendingOrienteeAssignment(null);
+                      setAssignOrientee(null);
+                      setTrainerSearch('');
+                    }}
+                    disabled={savingOrienteeAssignment}
+                    activeOpacity={0.85}
+                    hitSlop={HIT_SLOP_10}
+                  >
+                    <Ionicons name="close" size={22} color={colors.text} />
                   </TouchableOpacity>
-                )) : (
-                  <View style={s.staffEmptyBox}>
-                    <Ionicons name="information-circle-outline" size={24} color={colors.mutedText} />
-                    <Text style={s.emptyText}>No available on-duty trainers for this orientee shift.</Text>
+                  <View style={s.actionIconBox}>
+                    <Ionicons name="person-add-outline" size={30} color={colors.coral} />
                   </View>
-                )}
-                <TouchableOpacity style={[s.actionButton, s.actionButtonCancel]} onPress={() => setAssignOrientee(null)} activeOpacity={0.88}>
-                  <Text style={s.actionButtonCancelText}>Cancel</Text>
-                </TouchableOpacity>
-              </ScrollView>
+                  <Text style={s.actionTitle}>{assignOrientee.status === 'matched' || assignOrientee.status === 'manual' ? 'Change Trainer' : 'Assign Trainer'}</Text>
+                  <View style={s.orienteePickerHeader}>
+                    <Text style={s.orienteePickerLabel}>Trainee</Text>
+                    <Text style={s.orienteePickerName}>{assignOrientee.orienteeName}</Text>
+                    <Text style={s.orienteePickerMeta}>{assignOrientee.orienteeCode} · {assignOrientee.targetAreaLabel} {assignOrientee.targetShiftLabel}</Text>
+                  </View>
+                  {pendingOrienteeAssignment ? (
+                    <View style={s.trainerConfirmBox}>
+                      <Text style={s.trainerConfirmTitle}>
+                        {pendingOrienteeAssignment.row.status === 'matched' || pendingOrienteeAssignment.row.status === 'manual'
+                          ? 'Confirm Trainer Change'
+                          : 'Confirm Trainer Assignment'}
+                      </Text>
+                      <View style={s.trainerConfirmLine}>
+                        <Text style={s.trainerConfirmLabel}>Trainee</Text>
+                        <Text style={s.trainerConfirmValue}>{pendingOrienteeAssignment.row.orienteeName || 'Trainee'} ({pendingOrienteeAssignment.row.orienteeCode || '-'})</Text>
+                      </View>
+                      <View style={s.trainerConfirmLine}>
+                        <Text style={s.trainerConfirmLabel}>Trainer</Text>
+                        <Text style={s.trainerConfirmValue}>{pendingOrienteeAssignment.trainer.employeeName || 'Trainer'} ({pendingOrienteeAssignment.trainer.shiftCode || '-'})</Text>
+                      </View>
+                      <Text style={s.trainerConfirmMeta}>
+                        {formatShortDate(currentSelected?.date || '')} | {pendingOrienteeAssignment.row.targetAreaLabel} {pendingOrienteeAssignment.row.targetShiftLabel}
+                      </Text>
+                      <View style={s.trainerConfirmActions}>
+                        <TouchableOpacity
+                          style={[s.trainerConfirmButton, s.trainerConfirmCancel, savingOrienteeAssignment && s.actionButtonDisabled]}
+                          onPress={() => { if (!savingOrienteeAssignment) setPendingOrienteeAssignment(null); }}
+                          activeOpacity={savingOrienteeAssignment ? 1 : 0.88}
+                          disabled={savingOrienteeAssignment}
+                          hitSlop={HIT_SLOP_8}
+                        >
+                          <Text style={s.actionButtonCancelText}>Cancel</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[s.trainerConfirmButton, s.trainerConfirmPrimary, savingOrienteeAssignment && s.actionButtonDisabled]}
+                          onPress={() => { void saveOrienteeManualAssignment(pendingOrienteeAssignment.row, pendingOrienteeAssignment.trainer); }}
+                          activeOpacity={savingOrienteeAssignment ? 1 : 0.88}
+                          disabled={savingOrienteeAssignment}
+                          hitSlop={HIT_SLOP_8}
+                        >
+                          {savingOrienteeAssignment ? (
+                            <ActivityIndicator color="#FFFFFF" />
+                          ) : (
+                            <Text style={s.actionButtonPrimaryText}>{pendingOrienteeAssignment.row.status === 'matched' || pendingOrienteeAssignment.row.status === 'manual' ? 'Confirm Change' : 'Confirm Assignment'}</Text>
+                          )}
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ) : (
+                    <>
+                      <View style={[s.staffSearchBox, s.trainerSearchBox]}>
+                        <Ionicons name="search" size={18} color={colors.mutedText} />
+                        <TextInput
+                          value={trainerSearch}
+                          onChangeText={setTrainerSearch}
+                          placeholder="Search trainers or area"
+                          placeholderTextColor={colors.mutedText}
+                          style={s.staffSearchInput}
+                          autoCorrect={false}
+                          autoCapitalize="none"
+                          clearButtonMode="while-editing"
+                        />
+                        {!!trainerSearch.trim() && (
+                          <TouchableOpacity onPress={() => setTrainerSearch('')} activeOpacity={0.85} hitSlop={HIT_SLOP_10}>
+                            <Ionicons name="close-circle" size={18} color={colors.mutedText} />
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                      <ScrollView style={{ maxHeight: 360 }} contentContainerStyle={s.actionGrid} showsVerticalScrollIndicator={false}>
+                        {filteredTrainersForAssignOrientee.length ? filteredTrainersForAssignOrientee.map((trainer) => (
+                          <TouchableOpacity
+                            key={staffKey(trainer)}
+                            style={[s.actionButton, s.trainerCandidateButton, compactModal && s.compactTrainerCandidateButton, ((trainer as TrainerCandidate).__currentTrainer || savingOrienteeAssignment) && s.actionButtonDisabled]}
+                            onPress={() => confirmOrienteeManualAssignment(assignOrientee, trainer)}
+                            activeOpacity={(trainer as TrainerCandidate).__currentTrainer || savingOrienteeAssignment ? 1 : 0.88}
+                            disabled={(trainer as TrainerCandidate).__currentTrainer || savingOrienteeAssignment}
+                            hitSlop={HIT_SLOP_8}
+                          >
+                            {savingOrienteeAssignment ? <ActivityIndicator color={colors.navy} /> : <Text style={s.actionButtonText}>{trainer.employeeName}</Text>}
+                            <View style={s.trainerBadgeRow}>
+                              {(trainer as TrainerCandidate).__currentTrainer ? (
+                                <Text style={[s.trainerBadge, s.trainerBadgeCurrent]}>Current</Text>
+                              ) : null}
+                              {(trainer as TrainerCandidate).__suggestedTrainer ? (
+                                <Text style={[s.trainerBadge, s.trainerBadgeSuggested]}>Suggested</Text>
+                              ) : (
+                                <Text style={[s.trainerBadge, s.trainerBadgeAvailable]}>Available</Text>
+                              )}
+                            </View>
+                            <Text style={s.actionButtonSub}>{formatAreaLabel(trainer.area || trainer.category)} | {trainer.shiftCode} | {formatOrienteeShiftLabel(trainer.shift)}</Text>
+                          </TouchableOpacity>
+                        )) : (
+                          <View style={s.staffEmptyBox}>
+                            <Ionicons name="information-circle-outline" size={24} color={colors.mutedText} />
+                            <Text style={s.emptyText}>No trainers found</Text>
+                          </View>
+                        )}
+                        <TouchableOpacity style={[s.actionButton, compactModal && s.compactActionButton, s.actionButtonCancel, savingOrienteeAssignment && s.actionButtonDisabled]} onPress={() => { if (savingOrienteeAssignment) return; setPendingOrienteeAssignment(null); setAssignOrientee(null); setTrainerSearch(''); }} activeOpacity={savingOrienteeAssignment ? 1 : 0.88} disabled={savingOrienteeAssignment} hitSlop={HIT_SLOP_8}>
+                          <Text style={s.actionButtonCancelText}>Cancel</Text>
+                        </TouchableOpacity>
+                      </ScrollView>
+                    </>
+                  )}
+                </View>
+              </SafeAreaView>
             </View>
-          </View>
+          </Modal>
         )}
 
         {!!actionMember && (
-          <View style={s.actionOverlay}>
-            <View style={s.actionSheet}>
-              <View style={s.actionIconBox}>
-                <Ionicons name={actionMember?.isExcluded ? 'refresh-outline' : 'swap-horizontal-outline'} size={30} color={colors.coral} />
-              </View>
-              <Text style={s.actionTitle}>{actionMember?.employeeName || 'Staff'}</Text>
-              <Text style={s.actionSub}>Temporary adjustment for this shift only.</Text>
-              <View style={s.actionGrid}>
-                {actionMember?.isExcluded ? (
-                  <TouchableOpacity style={[s.actionButton, s.actionButtonPrimary]} onPress={() => actionMember && includeMember(actionMember)} activeOpacity={0.88}>
-                    <Text style={s.actionButtonPrimaryText}>Include in this shift</Text>
+          <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={() => setActionMember(null)}>
+            <View style={s.actionOverlay}>
+              <SafeAreaView style={s.actionOverlaySafe} edges={['top', 'bottom']}>
+                <View style={s.actionSheet}>
+                  <TouchableOpacity
+                    style={s.actionSheetClose}
+                    onPress={() => setActionMember(null)}
+                    activeOpacity={0.85}
+                    hitSlop={HIT_SLOP_10}
+                  >
+                    <Ionicons name="close" size={22} color={colors.text} />
                   </TouchableOpacity>
-                ) : (
-                  <TouchableOpacity style={[s.actionButton, s.actionButtonDanger]} onPress={() => actionMember && excludeMember(actionMember)} activeOpacity={0.88}>
-                    <Text style={s.actionButtonDangerText}>Exclude</Text>
-                  </TouchableOpacity>
-                )}
-                {!actionMember?.isExcluded && STAFF_ADJUSTMENT_AREAS.filter((item) => item !== adjustmentAreaKey(currentSelected?.area)).map((target) => (
-                  <TouchableOpacity key={target} style={s.actionButton} onPress={() => actionMember && transferMember(actionMember, target)} activeOpacity={0.88}>
-                    <Text style={s.actionButtonText}>Transfer to {STAFF_ADJUSTMENT_LABELS[target] || target.toUpperCase()}</Text>
-                  </TouchableOpacity>
-                ))}
-                <TouchableOpacity style={[s.actionButton, s.actionButtonCancel]} onPress={() => setActionMember(null)} activeOpacity={0.88}>
-                  <Text style={s.actionButtonCancelText}>Cancel</Text>
-                </TouchableOpacity>
-              </View>
+                  <View style={s.actionIconBox}>
+                    <Ionicons name={canAdjust && actionMember?.isExcluded ? 'refresh-outline' : 'calendar-number-outline'} size={30} color={colors.coral} />
+                  </View>
+                  <Text style={s.actionTitle}>{actionMember?.employeeName || 'Staff'}</Text>
+                  <Text style={s.actionSub}>{canAdjust ? 'Temporary adjustment for this shift only.' : 'Create a schedule event for this staff member.'}</Text>
+                  <View style={s.actionGrid}>
+                    {canQuickCodeChange && (
+                      <TouchableOpacity style={[s.actionButton, compactModal && s.compactActionButton, s.actionButtonPrimary]} onPress={() => actionMember && openQuickCodeChange(actionMember)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+                        <Text style={s.actionButtonPrimaryText}>Quick Code Change</Text>
+                      </TouchableOpacity>
+                    )}
+                    {canAddEventFromDashboard && (
+                      <TouchableOpacity style={[s.actionButton, compactModal && s.compactActionButton, s.actionButtonPrimary]} onPress={() => actionMember && openEventShortcut(actionMember)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+                        <Text style={s.actionButtonPrimaryText}>Add Event</Text>
+                      </TouchableOpacity>
+                    )}
+                    {canAdjust && actionMember?.isExcluded ? (
+                      <TouchableOpacity style={[s.actionButton, compactModal && s.compactActionButton, s.actionButtonPrimary]} onPress={() => actionMember && includeMember(actionMember)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+                        <Text style={s.actionButtonPrimaryText}>Include in this shift</Text>
+                      </TouchableOpacity>
+                    ) : canAdjust ? (
+                      <TouchableOpacity style={[s.actionButton, compactModal && s.compactActionButton, s.actionButtonDanger]} onPress={() => actionMember && excludeMember(actionMember)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+                        <Text style={s.actionButtonDangerText}>Exclude</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                    {canAdjust && !actionMember?.isExcluded && STAFF_ADJUSTMENT_AREAS.filter((item) => item !== adjustmentAreaKey(currentSelected?.area)).map((target) => (
+                      <TouchableOpacity key={target} style={[s.actionButton, compactModal && s.compactActionButton]} onPress={() => actionMember && transferMember(actionMember, target)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+                        <Text style={s.actionButtonText}>Transfer to {STAFF_ADJUSTMENT_LABELS[target] || target.toUpperCase()}</Text>
+                      </TouchableOpacity>
+                    ))}
+                    <TouchableOpacity style={[s.actionButton, compactModal && s.compactActionButton, s.actionButtonCancel]} onPress={() => setActionMember(null)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+                      <Text style={s.actionButtonCancelText}>Cancel</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              </SafeAreaView>
             </View>
-          </View>
+          </Modal>
+        )}
+
+        {!!quickCodeChangeMember && (
+          <Modal
+            visible
+            transparent
+            animationType="fade"
+            statusBarTranslucent
+            onRequestClose={() => {
+              if (savingQuickCodeChange) return;
+              setQuickCodeChangeMember(null);
+            }}
+          >
+            <View style={s.actionOverlay}>
+              <SafeAreaView style={s.actionOverlaySafe} edges={['top', 'bottom']}>
+                <View style={s.actionSheet}>
+                  <TouchableOpacity
+                    style={s.actionSheetClose}
+                    onPress={() => {
+                      if (savingQuickCodeChange) return;
+                      setQuickCodeChangeMember(null);
+                    }}
+                    disabled={savingQuickCodeChange}
+                    activeOpacity={0.85}
+                    hitSlop={HIT_SLOP_10}
+                  >
+                    <Ionicons name="close" size={22} color={colors.text} />
+                  </TouchableOpacity>
+                  <View style={s.actionIconBox}>
+                    <Ionicons name="swap-horizontal-outline" size={30} color={colors.coral} />
+                  </View>
+                  <Text style={s.actionTitle}>Quick Code Change</Text>
+                  <Text style={s.actionSub}>Create a Code Change event for Operation review.</Text>
+                  <PremiumCard style={{ marginBottom: 12 }}>
+                    <FieldRow label="Employee" value={quickCodeChangeMember.employeeName || 'Staff'} />
+                    <FieldRow label="Schedule date" value={formatShortDate(currentSelected?.date || '')} />
+                    <FieldRow label="Shift" value={getTileDefaultShift(currentSelected) === 'night' ? 'Night' : 'Day'} />
+                    <FieldRow label="Current code" value={normalizeAssignableShiftCode(quickCodeChangeMember.shiftCode) || 'Not available'} />
+                  </PremiumCard>
+                  <Text style={s.addStaffTitle}>New code</Text>
+                  {quickCodeChangeTargets.length ? (
+                    <View style={s.codePickerBox}>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.codePillRow}>
+                        {quickCodeChangeTargets.map((target) => {
+                          const selectedTarget = quickCodeChangeTarget?.key === target.key;
+                          return (
+                            <TouchableOpacity
+                              key={target.key}
+                              style={[s.codePill, selectedTarget && s.codePillActive]}
+                              onPress={() => setQuickCodeChangeTarget(target)}
+                              disabled={savingQuickCodeChange}
+                              activeOpacity={0.86}
+                              hitSlop={HIT_SLOP_8}
+                            >
+                              <Text style={[s.codePillText, selectedTarget && s.codePillTextActive]}>{target.label}</Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </ScrollView>
+                    </View>
+                  ) : (
+                    <View style={s.staffEmptyBox}>
+                      <Ionicons name="information-circle-outline" size={24} color={colors.mutedText} />
+                      <Text style={s.emptyText}>No code options available for this shift.</Text>
+                    </View>
+                  )}
+                  <Text style={s.addStaffTitle}>Reason</Text>
+                  <TextInput
+                    value={quickCodeChangeReason}
+                    onChangeText={setQuickCodeChangeReason}
+                    placeholder="Reason for code change"
+                    placeholderTextColor={colors.mutedText}
+                    style={[s.addStaffInput, { minHeight: 72, textAlignVertical: 'top', paddingTop: 12 }]}
+                    multiline
+                    editable={!savingQuickCodeChange}
+                  />
+                  <View style={s.actionGrid}>
+                    <TouchableOpacity
+                      style={[s.actionButton, compactModal && s.compactActionButton, s.actionButtonPrimary, savingQuickCodeChange && s.actionButtonDisabled]}
+                      onPress={saveQuickCodeChange}
+                      disabled={savingQuickCodeChange || !quickCodeChangeTarget}
+                      activeOpacity={savingQuickCodeChange ? 1 : 0.88}
+                      hitSlop={HIT_SLOP_8}
+                    >
+                      {savingQuickCodeChange ? <ActivityIndicator color="#FFFFFF" /> : <Text style={s.actionButtonPrimaryText}>Save Code Change</Text>}
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[s.actionButton, compactModal && s.compactActionButton, s.actionButtonCancel, savingQuickCodeChange && s.actionButtonDisabled]}
+                      onPress={() => {
+                        if (savingQuickCodeChange) return;
+                        setQuickCodeChangeMember(null);
+                      }}
+                      disabled={savingQuickCodeChange}
+                      activeOpacity={savingQuickCodeChange ? 1 : 0.88}
+                      hitSlop={HIT_SLOP_8}
+                    >
+                      <Text style={s.actionButtonCancelText}>Cancel</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              </SafeAreaView>
+            </View>
+          </Modal>
         )}
       </SafeAreaView>
     </Modal>
@@ -2813,13 +3686,15 @@ function ClinicsDayCard({ title, date, item, settings, onTilePress }: any) {
 }
 
 function ClinicTile({ icon, title, label, value, ideal, wide, onPress, staffCount, orienteeCount }: any) {
+  const { width: screenWidth } = useWindowDimensions();
+  const compact = screenWidth < 360;
   const numericValue = safeNumber(value);
   const numericIdeal = Math.max(0, safeNumber(ideal));
   const pct = percentOf(numericValue, numericIdeal);
   const good = numericIdeal > 0 ? numericValue >= numericIdeal : numericValue > 0;
   const color = good ? colors.sage : colors.coral;
   return (
-    <TouchableOpacity style={[s.clinicTile, wide && s.clinicTileWide]} onPress={onPress} activeOpacity={0.88} disabled={!onPress}>
+    <TouchableOpacity style={[s.clinicTile, compact && s.compactClinicTile]} onPress={onPress} activeOpacity={0.88} disabled={!onPress} hitSlop={onPress ? HIT_SLOP_8 : undefined}>
       <View style={s.clinicTop}>
         <View style={s.tileIcon}><Ionicons name={icon} size={21} color={color} /></View>
         <Text style={[s.tilePct, { color }]}>{pct}%</Text>
@@ -3171,6 +4046,191 @@ function fallbackCoverageDay(date: string, forcedShift?: OperationalShiftCode): 
   };
 }
 
+function buildDemoDashboardBundle() {
+  const now = new Date();
+  const slots = getOperationalShiftSlots(now);
+  const currentDate = parseIsoDateLocal(slots.current.date);
+  const today = buildDemoCoverageDay(slots.current.date, getCoverageShiftFromSlot(slots.current.shift));
+  const next = buildDemoCoverageDay(slots.next.date, getCoverageShiftFromSlot(slots.next.shift));
+  const weeklyCoverage = Array.from({ length: 7 }, (_, index) => {
+    const date = toIsoDate(addDays(currentDate, index));
+    const shift = date === slots.current.date ? getCoverageShiftFromSlot(slots.current.shift) : 'day';
+    return buildDemoCoverageDay(date, shift);
+  });
+  const summary = {
+    ...fallbackSummary(),
+    todayCoverage: today,
+    nextCoverage: next,
+    weeklyCoverage,
+    loadStatsToday: buildDemoLoadStats(today.date),
+    requestsSnapshot: normalizeRequestsSnapshot({
+      vacationRequests: 6,
+      shiftSwapRequests: 3,
+      pending: 4,
+      approved: 3,
+      rejected: 2,
+    }),
+    scheduleStatus: {
+      lastUpload: formatDateTime(now),
+      uploadedBy: 'Demo Operation Lead',
+      coveredPeriod: 'Demo 6-week schedule',
+      totalEmployees: 216,
+    },
+    coverageSource: 'demo',
+    refreshMode: 'demo',
+    lastRefreshAt: now.toISOString(),
+  };
+
+  return {
+    summary,
+    coverage: fallbackCoverageSettings(),
+    onCallWeek: weeklyCoverage.map((day, index) => ({
+      date: day.date,
+      name: `Demo On-Call ${index + 1}`,
+      shiftCode: index % 2 === 0 ? '9' : 'V',
+    })),
+  };
+}
+
+function buildDemoCoverageDay(date: string, activeShift: CoverageShiftKey): CoverageDay {
+  const ccDay = buildDemoStaff('cc', 'day', 19, 'D');
+  const ccNight = buildDemoStaff('cc', 'night', 20, 'N');
+  const gcDay = buildDemoStaff('gc', 'day', 14, 'D');
+  const gcNight = buildDemoStaff('gc', 'night', 13, 'N');
+  const erDay = buildDemoStaff('er', 'day', 3, 'D', 40);
+  const erNight = buildDemoStaff('er', 'night', 3, 'N', 40);
+  const dayStaff = [...ccDay, ...gcDay, ...erDay];
+  const nightStaff = [...ccNight, ...gcNight, ...erNight];
+  const coverageStaff = [
+    buildDemoCoverageStaff('pft', 'PFT Clinic', 'P1'),
+    buildDemoCoverageStaff('pft', 'PFT Clinic', 'P7'),
+    buildDemoCoverageStaff('pft', 'PFT Clinic', 'P11'),
+    buildDemoCoverageStaff('pr', 'PR Clinic', 'RH1'),
+    buildDemoCoverageStaff('bronchoscopy', 'Bronchoscopy Clinic', 'BR1'),
+    buildDemoCoverageStaff('ambulatory', 'Ambulatory Clinic', 'AMB'),
+    buildDemoCoverageStaff('educator9d', 'Education', '9D1'),
+    buildDemoCoverageStaff('educator9d', 'Education', '9D2'),
+  ];
+  return {
+    date,
+    activeShift,
+    dayShift: dayStaff.length,
+    nightShift: nightStaff.length,
+    ccDay: ccDay.length,
+    ccNight: ccNight.length,
+    gcDay: gcDay.length,
+    gcNight: gcNight.length,
+    erDay: erDay.length,
+    erNight: erNight.length,
+    activePftClinic: 3,
+    activePrClinic: 1,
+    activeBronchoscopyClinic: 1,
+    activeAmbulatoryClinic: 1,
+    racdCoordinator: 1,
+    educator9D: 2,
+    ccStaff: activeShift === 'night' ? ccNight.length : ccDay.length,
+    gcStaff: activeShift === 'night' ? gcNight.length : gcDay.length,
+    erStaff: activeShift === 'night' ? erNight.length : erDay.length,
+    onDutyStaffDay: dayStaff,
+    onDutyStaffNight: nightStaff,
+    coverageStaff,
+    orienteeStaff: [
+      {
+        employeeId: 'DEMO-OR-001',
+        employeeIdNormalized: 'demo-or-001',
+        employeeName: 'Demo Orientee 01',
+        rosterType: 'ambulatory',
+        sourceRosterType: 'ambulatory',
+        orienteeCode: 'OC5',
+        trainerNumber: '5',
+        targetArea: 'cc',
+        targetShift: 'day',
+        sourceShift: 'day',
+        shiftCode: 'OC5',
+        shiftLabel: 'Demo CC Day Orientee',
+      },
+      {
+        employeeId: 'DEMO-OR-002',
+        employeeIdNormalized: 'demo-or-002',
+        employeeName: 'Demo Orientee 02',
+        rosterType: 'gc',
+        sourceRosterType: 'gc',
+        orienteeCode: 'O7',
+        trainerNumber: '7',
+        targetArea: 'gc',
+        targetShift: 'night',
+        sourceShift: 'night',
+        shiftCode: 'O7',
+        shiftLabel: 'Demo GC Night Orientee',
+      },
+    ],
+  };
+}
+
+function buildDemoStaff(area: 'cc' | 'gc' | 'er', shift: CoverageShiftKey, count: number, prefix: string, startNumber = 1): OnDutyStaffMember[] {
+  const areaLabel = area === 'cc' ? 'Critical Care' : area === 'gc' ? 'General Care' : 'ER';
+  return Array.from({ length: count }, (_, index) => {
+    const number = startNumber + index;
+    return {
+      employeeId: `DEMO-${area.toUpperCase()}-${shift.toUpperCase()}-${String(number).padStart(2, '0')}`,
+      employeeIdNormalized: `demo-${area}-${shift}-${number}`,
+      employeeName: `Demo ${area.toUpperCase()} Staff ${String(number).padStart(2, '0')}`,
+      rosterType: area,
+      area,
+      areaLabel,
+      category: area,
+      categoryLabel: areaLabel,
+      shift,
+      shiftCode: `${prefix}${number}`,
+      shiftLabel: `${prefix}${number} Demo ${areaLabel} ${shift === 'night' ? 'Night' : 'Day'} Shift`,
+    };
+  });
+}
+
+function buildDemoCoverageStaff(area: string, areaLabel: string, shiftCode: string): OnDutyStaffMember {
+  return {
+    employeeId: `DEMO-${String(area).toUpperCase()}-${shiftCode}`,
+    employeeIdNormalized: `demo-${area}-${shiftCode}`.toLowerCase(),
+    employeeName: `Demo ${areaLabel} Staff`,
+    rosterType: area,
+    area,
+    areaLabel,
+    category: area,
+    categoryLabel: areaLabel,
+    shift: area === 'educator9d' ? 'education' : 'clinic',
+    shiftCode,
+    shiftLabel: `${shiftCode} Demo ${areaLabel}`,
+  };
+}
+
+function buildDemoLoadStats(date: string) {
+  const makeStats = (shift: 'DAY' | 'NIGHT', group: 'cc' | 'gc' | 'er', totalHours: number, totalRequiredStaff: number) => ({
+    group,
+    date,
+    shift,
+    totalHours,
+    totalRequiredStaff,
+    totalPatients: 0,
+    updatedAt: new Date().toISOString(),
+    updatedByName: 'Demo Supervisor',
+    areas: {
+      Demo: { hours: totalHours, requiredStaff: totalRequiredStaff, patientCount: 0 },
+    },
+  });
+  return {
+    DAY: {
+      cc: makeStats('DAY', 'cc', 168, 19.75),
+      gc: makeStats('DAY', 'gc', 114, 13.4),
+      er: makeStats('DAY', 'er', 26, 3),
+    },
+    NIGHT: {
+      cc: makeStats('NIGHT', 'cc', 170, 20),
+      gc: makeStats('NIGHT', 'gc', 112, 13.2),
+      er: makeStats('NIGHT', 'er', 24, 3),
+    },
+  };
+}
+
 function fallbackSummary() {
   const slots = getOperationalShiftSlots(new Date());
   const today = fallbackCoverageDay(slots.current.date, slots.current.shift);
@@ -3193,6 +4253,68 @@ function normalizeRequestsSnapshot(value: any) {
     approved: safeCount(raw.approved),
     rejected: safeCount(raw.rejected),
   };
+}
+
+async function loadLiveRequestsSnapshot(fallback?: any) {
+  const next = {
+    vacationRequests: 0,
+    shiftSwapRequests: 0,
+    pending: 0,
+    approved: 0,
+    rejected: 0,
+  };
+
+  try {
+    const [requestsSnap, swapsSnap] = await Promise.all([
+      getDocs(query(collection(db, 'requests'), orderBy('createdAt', 'desc'), limit(200))),
+      getDocs(query(collection(db, 'swaps'), orderBy('createdAt', 'desc'), limit(160))),
+    ]);
+
+    requestsSnap.forEach((requestDoc) => {
+      const raw: any = requestDoc.data() || {};
+      const type = String(raw.requestType || raw.type || '').toLowerCase();
+      if (!type.includes('swap')) next.vacationRequests += 1;
+      tallyRequestStatus(next, raw.status || raw.operationDecision || raw.employeeBResponse);
+    });
+
+    swapsSnap.forEach((swapDoc) => {
+      const raw: any = swapDoc.data() || {};
+      const status = raw.status || raw.operationDecision || raw.employeeBResponse;
+      if (!isActionableSwapStatus(status)) return;
+      next.shiftSwapRequests += 1;
+      next.pending += 1;
+    });
+
+    return normalizeRequestsSnapshot(next);
+  } catch (error) {
+    console.log('Dashboard request stats load error:', error);
+    return normalizeRequestsSnapshot(fallback);
+  }
+}
+
+function isActionableSwapStatus(statusValue: any) {
+  const status = String(statusValue || '').trim().toLowerCase();
+  return ACTIONABLE_SWAP_STATUSES.has(status) || (status.includes('pending') && !status.includes('reject') && !status.includes('cancel'));
+}
+
+function tallyRequestStatus(target: { pending: number; approved: number; rejected: number }, statusValue: any) {
+  const status = String(statusValue || '').trim().toLowerCase();
+  if (!status) {
+    target.pending += 1;
+    return;
+  }
+
+  if (status.includes('reject') || status.includes('declin') || status.includes('cancel')) {
+    target.rejected += 1;
+    return;
+  }
+
+  if (status.includes('approv') || status === 'accepted' || status.includes('closed') || status.includes('completed')) {
+    target.approved += 1;
+    return;
+  }
+
+  target.pending += 1;
 }
 
 function safeCount(value: any) {
@@ -3268,6 +4390,10 @@ const s = StyleSheet.create({
   heroLabel: { color: 'rgba(255,255,255,0.70)', fontSize: 13, fontWeight: '900' },
   liveFoot: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 16 },
   liveFootText: { color: 'rgba(255,255,255,0.72)', fontSize: 11, fontWeight: '800', flex: 1 },
+  exportCard: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 92, borderRadius: 22, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 14, marginBottom: 16, ...shadow.soft },
+  exportIcon: { width: 52, height: 52, borderRadius: 18, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
+  exportTitle: { color: colors.text, fontSize: 16, fontWeight: '900' },
+  exportSub: { color: colors.mutedText, fontSize: 12, lineHeight: 18, fontWeight: '800', marginTop: 3 },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 8, marginBottom: 10 },
   sectionIcon: { width: 46, height: 46, borderRadius: 16, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
   sectionTitle: { color: colors.text, fontSize: 24, fontWeight: '900' },
@@ -3277,8 +4403,10 @@ const s = StyleSheet.create({
   cardSub: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 3 },
   coverageBlockHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, justifyContent: 'space-between' },
   coverageTotal: { color: colors.coral, fontSize: 26, fontWeight: '900' },
-  coverageGrid: { flexDirection: 'row', gap: 10, marginTop: 14 },
-  coverageTile: { width: '31.5%', minHeight: 132, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 10, ...shadow.soft },
+  coverageGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10, marginTop: 14, alignItems: 'flex-start' },
+  coverageTile: { width: '31%', minWidth: 0, flexGrow: 0, flexShrink: 0, minHeight: 122, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 10, ...shadow.soft },
+  compactCoverageTile: { width: '48%', minWidth: 0, minHeight: 116, flexGrow: 0 },
+  fullWidthTile: { width: '100%', minWidth: 0 },
   tileTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   tileIcon: { width: 38, height: 38, borderRadius: 14, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
   tilePct: { fontSize: 10, fontWeight: '900' },
@@ -3305,9 +4433,9 @@ const s = StyleSheet.create({
   weekTrack: { height: 8, borderRadius: 999, backgroundColor: colors.cream2, overflow: 'hidden', marginTop: 6 },
   weekTrackFill: { height: '100%', borderRadius: 999 },
   weekNums: { color: colors.mutedText, fontSize: 10, fontWeight: '900', marginTop: 10 },
-  clinicGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14 },
-  clinicTile: { width: '48.4%', minHeight: 136, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 10, ...shadow.soft },
-  clinicTileWide: { width: '100%', minHeight: 116 },
+  clinicGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14, alignItems: 'flex-start' },
+  clinicTile: { width: '48%', minWidth: 0, flexGrow: 0, minHeight: 136, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 10, ...shadow.soft },
+  compactClinicTile: { width: '100%', minWidth: 0, minHeight: 116 },
   clinicTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   educationRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   onCallRail: { gap: 10, paddingRight: 4 },
@@ -3332,7 +4460,7 @@ const s = StyleSheet.create({
   sheetHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 12 },
   sheetTitle: { color: colors.text, fontSize: 24, fontWeight: '900' },
   sheetSub: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 3 },
-  sheetClose: { width: 42, height: 42, borderRadius: 15, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center' },
+  sheetClose: { width: 46, height: 46, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center' },
   sheetSummaryRow: { flexDirection: 'row', gap: 10, marginTop: 12, marginBottom: 10 },
   sheetSummaryPill: { flex: 1, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 10, alignItems: 'center' },
   sheetSummaryLabel: { color: colors.mutedText, fontSize: 10, fontWeight: '900' },
@@ -3348,8 +4476,9 @@ const s = StyleSheet.create({
   shiftCodeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
   staffEmptyBox: { minHeight: 120, borderRadius: 18, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 18 },
   modalAdFooter: { marginTop: 10, marginBottom: 8 },
-  staffGridScreen: { flex: 1, backgroundColor: colors.cream, paddingHorizontal: 16, paddingTop: 8 },
+  staffGridScreen: { flex: 1, backgroundColor: colors.cream, paddingHorizontal: 16 },
   staffGridHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 12 },
+  staffGridTitleColumn: { flex: 1, minWidth: 0 },
   staffSearchBox: {
     minHeight: 48,
     borderRadius: 18,
@@ -3363,12 +4492,14 @@ const s = StyleSheet.create({
     marginBottom: 10,
   },
   staffSearchInput: { flex: 1, minHeight: 46, color: colors.text, fontSize: 14, fontWeight: '800', padding: 0 },
+  trainerSearchBox: { marginBottom: 12 },
   staffGridList: { flex: 1 },
   staffGridContent: { paddingBottom: 110 },
   staffGridEmptyContent: { flexGrow: 1, justifyContent: 'center', paddingBottom: 110 },
   staffGridRow: { gap: 10 },
   staffGridCard: {
     flex: 1,
+    minWidth: 0,
     minHeight: 128,
     borderRadius: 20,
     backgroundColor: '#FFFFFF',
@@ -3382,7 +4513,7 @@ const s = StyleSheet.create({
     borderColor: '#D5DAE0',
     opacity: 0.72,
   },
-  staffGridTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 9 },
+  staffGridTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 9 },
   staffMiniAvatar: {
     width: 34,
     height: 34,
@@ -3401,7 +4532,7 @@ const s = StyleSheet.create({
     alignItems: 'center',
   },
   shiftCodeBadgeExcluded: { backgroundColor: '#7C8794' },
-  staffGridName: { color: colors.text, fontSize: 13, fontWeight: '900', lineHeight: 17, minHeight: 34 },
+  staffGridName: { color: colors.text, fontSize: 13, fontWeight: '900', lineHeight: 17, minHeight: 34, minWidth: 0 },
   staffGridTextExcluded: { color: '#7C8794' },
   excludedBadge: { alignSelf: 'flex-start', marginTop: 4, borderRadius: 999, backgroundColor: '#D8DEE6', color: '#56616F', paddingHorizontal: 8, paddingVertical: 3, fontSize: 9, fontWeight: '900', overflow: 'hidden' },
   staffGridMeta: { color: colors.mutedText, fontSize: 11, fontWeight: '900', marginTop: 7 },
@@ -3429,28 +4560,31 @@ const s = StyleSheet.create({
   addStaffButtonText: { color: '#fff', fontSize: 13, fontWeight: '900' },
   addStaffTitle: { color: colors.text, fontSize: 13, fontWeight: '900', marginBottom: 8 },
   addStaffInput: { minHeight: 44, borderRadius: 14, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, color: colors.text, fontSize: 14, fontWeight: '800', paddingHorizontal: 12, marginBottom: 8 },
+  codePillRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   lookupRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: -2, marginBottom: 8 },
   lookupText: { flex: 1, color: colors.mutedText, fontSize: 11, fontWeight: '800', lineHeight: 16 },
   codePickerBox: { marginBottom: 10 },
   codePickerTitle: { color: colors.mutedText, fontSize: 11, fontWeight: '900', marginBottom: 7 },
   codePickerWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
-  codePill: { minWidth: 48, minHeight: 34, borderRadius: 12, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  codePill: { minWidth: 48, minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
   codePillActive: { backgroundColor: colors.navy, borderColor: colors.navy },
   codePillText: { color: colors.text, fontSize: 12, fontWeight: '900' },
   codePillTextActive: { color: '#fff' },
   addStaffActions: { flexDirection: 'row', gap: 10 },
-  smallCancelBtn: { flex: 1, minHeight: 42, borderRadius: 14, backgroundColor: colors.cream2, alignItems: 'center', justifyContent: 'center' },
+  smallCancelBtn: { flex: 1, minHeight: 44, borderRadius: 14, backgroundColor: colors.cream2, alignItems: 'center', justifyContent: 'center' },
   smallCancelText: { color: colors.text, fontSize: 12, fontWeight: '900' },
-  smallSaveBtn: { flex: 1, minHeight: 42, borderRadius: 14, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center' },
+  smallSaveBtn: { flex: 1, minHeight: 44, borderRadius: 14, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center' },
   smallSaveText: { color: '#fff', fontSize: 12, fontWeight: '900' },
   staffActionHint: { color: colors.mutedText, fontSize: 9, fontWeight: '900', marginTop: 6 },
   loadStatsList: { flex: 1 },
   loadStatsContent: { paddingBottom: 110, gap: 10 },
-  loadStatsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, writingDirection: 'ltr' },
+  loadStatsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, writingDirection: 'ltr', alignItems: 'flex-start' },
   loadStatsHeaderBox: { borderRadius: 18, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 14, marginBottom: 2 },
   loadStatsHeaderTitle: { color: colors.text, fontSize: 16, fontWeight: '900' },
   loadStatsHeaderSub: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 4 },
-  loadStatsRow: { width: '48%', minHeight: 112, borderRadius: 18, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 14 },
+  loadStatsRow: { width: '48%', minWidth: 0, flexGrow: 0, minHeight: 96, borderRadius: 15, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 10 },
+  compactLoadStatsRow: { width: '48%', minWidth: 0, flexGrow: 0 },
+  matchedOrienteeRow: { borderColor: 'rgba(91,161,126,0.34)', backgroundColor: '#F4FBF7' },
   assignableOrienteeRow: { borderColor: colors.coral, backgroundColor: colors.coralSoft },
   orienteeDetailTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
   orienteeStatusPill: { overflow: 'hidden', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3, fontSize: 8, fontWeight: '900' },
@@ -3458,22 +4592,69 @@ const s = StyleSheet.create({
   orienteeStatusUnmatched: { color: colors.coral, backgroundColor: '#FFF0ED' },
   orienteeStatusUnassigned: { color: colors.amber, backgroundColor: '#FFF6DE' },
   assignHint: { color: colors.coral, fontSize: 11, fontWeight: '900', marginTop: 8 },
+  trainerActionButton: { minHeight: 44, borderRadius: 14, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, marginTop: 10 },
+  trainerActionButtonChange: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.navy },
+  trainerActionText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900', textAlign: 'center' },
+  trainerActionTextChange: { color: colors.navy },
   loadAreaName: { color: colors.text, fontSize: 15, fontWeight: '900' },
   loadAreaMetric: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 5 },
-  actionOverlay: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(14,28,49,0.54)', justifyContent: 'center', padding: 18, zIndex: 50, elevation: 50 },
-  actionSheet: { borderRadius: 26, backgroundColor: '#FFFFFF', padding: 18, ...shadow.soft },
+  recheckMatchesButton: { minHeight: 46, borderRadius: 16, backgroundColor: colors.blueSoft, borderWidth: 1, borderColor: 'rgba(16,33,61,0.08)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 10 },
+  recheckMatchesButtonDisabled: { opacity: 0.72 },
+  recheckMatchesText: { color: colors.navy, fontSize: 13, fontWeight: '900' },
+  recheckMatchesStatus: { marginTop: -4, marginBottom: 10, textAlign: 'center', color: colors.mutedText, fontSize: 12, fontWeight: '800' },
+  actionOverlay: { flex: 1, backgroundColor: 'rgba(14,28,49,0.54)' },
+  actionOverlaySafe: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 18 },
+  actionSheet: { width: '100%', maxWidth: 520, maxHeight: '88%', borderRadius: 26, backgroundColor: '#FFFFFF', padding: 18, paddingTop: 20, ...shadow.soft },
+  actionSheetClose: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    width: 44,
+    height: 44,
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: colors.lightBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 5,
+    ...shadow.soft,
+  },
   actionIconBox: { width: 58, height: 58, borderRadius: 22, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
   actionTitle: { color: colors.text, fontSize: 22, fontWeight: '900' },
   actionSub: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 8, marginBottom: 16 },
-  actionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, writingDirection: 'ltr' },
-  actionButton: { width: '48%', minHeight: 54, borderRadius: 18, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  orienteePickerHeader: { borderRadius: 18, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, marginTop: 10, marginBottom: 14 },
+  orienteePickerLabel: { color: colors.mutedText, fontSize: 11, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 0.4 },
+  orienteePickerName: { color: colors.text, fontSize: 18, fontWeight: '900', marginTop: 5 },
+  orienteePickerMeta: { color: colors.mutedText, fontSize: 13, fontWeight: '900', marginTop: 4 },
+  actionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, writingDirection: 'ltr', justifyContent: 'center' },
+  actionButton: { width: '31.5%', minWidth: 134, maxWidth: 198, flexGrow: 0, minHeight: 56, borderRadius: 18, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  compactActionButton: { width: '47.5%', minWidth: 132, maxWidth: 176, flexGrow: 0 },
+  trainerCandidateButton: { width: '47%', minWidth: 150, maxWidth: 230, minHeight: 86, paddingVertical: 10, alignItems: 'center', justifyContent: 'center' },
+  compactTrainerCandidateButton: { width: '47%', minWidth: 138, maxWidth: 210 },
   actionButtonPrimary: { backgroundColor: colors.navy, borderColor: colors.navy },
   actionButtonDanger: { backgroundColor: '#EF5350', borderColor: '#EF5350' },
   actionButtonCancel: { backgroundColor: '#FFFFFF' },
+  actionButtonDisabled: { opacity: 0.68 },
   actionButtonText: { color: colors.text, fontSize: 12, fontWeight: '900', textAlign: 'center' },
+  trainerBadgeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 4 },
+  trainerBadge: { overflow: 'hidden', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2, fontSize: 9, fontWeight: '900', textAlign: 'center', marginTop: 5 },
+  trainerBadgeCurrent: { color: '#FFFFFF', backgroundColor: colors.navy },
+  trainerBadgeSuggested: { color: colors.sage, backgroundColor: '#E7F5EC' },
+  trainerBadgeAvailable: { color: colors.navy, backgroundColor: colors.blueSoft },
   actionButtonSub: { color: colors.mutedText, fontSize: 10, fontWeight: '800', textAlign: 'center', marginTop: 3 },
   actionButtonPrimaryText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900', textAlign: 'center' },
   actionButtonDangerText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900', textAlign: 'center' },
   actionButtonCancelText: { color: colors.mutedText, fontSize: 12, fontWeight: '900', textAlign: 'center' },
+  trainerConfirmBox: { borderRadius: 20, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 16, gap: 12, marginTop: 4 },
+  trainerConfirmTitle: { color: colors.text, fontSize: 18, fontWeight: '900', textAlign: 'center' },
+  trainerConfirmLine: { borderRadius: 16, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, gap: 4 },
+  trainerConfirmLabel: { color: colors.mutedText, fontSize: 11, fontWeight: '900', textTransform: 'uppercase' },
+  trainerConfirmValue: { color: colors.text, fontSize: 14, fontWeight: '900' },
+  trainerConfirmMeta: { color: colors.mutedText, fontSize: 12, fontWeight: '800', textAlign: 'center' },
+  trainerConfirmActions: { flexDirection: 'row', gap: 10, marginTop: 2 },
+  trainerConfirmButton: { flex: 1, minHeight: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+  trainerConfirmCancel: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder },
+  trainerConfirmPrimary: { backgroundColor: colors.navy, borderWidth: 1, borderColor: colors.navy },
 
 });

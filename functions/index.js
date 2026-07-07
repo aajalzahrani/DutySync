@@ -1,10 +1,32 @@
-﻿const functions = require('firebase-functions');
+const functions = require('firebase-functions');
+const functionsV1 = require('firebase-functions/v1');
+const { onRequest } = require('firebase-functions/v2/https');
+const crypto = require('crypto');
 const admin = require('firebase-admin');
+const {
+  importScheduleFromBase64,
+  detectRosterType,
+} = require('./rosterSync');
+const {
+  PERSONNEL_FILE_INVALID_MESSAGE,
+  importPersonnelFileFromBase64,
+  isPersonnelFileName,
+} = require('./personnelFileSync');
+const {
+  STAFF_DATA_ROSTER_TYPE,
+  ORIENTEE_DATA_ROSTER_TYPE,
+  importStaffDataFromBase64,
+  importOrienteeDataFromBase64,
+  isStaffDataFileName,
+  isOrienteeDataFileName,
+} = require('./staffDirectorySync');
 
 admin.initializeApp();
 
 const db = admin.firestore();
 const auth = admin.auth();
+const storage = admin.storage();
+const PRIMARY_OWNER_EMPLOYEE_ID = '7838';
 
 function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase();
@@ -12,10 +34,315 @@ function normalizeEmail(email) {
 
 function normalizeRole(role) {
   const value = String(role || 'employee').trim().toLowerCase().replace(/[\s-]+/g, '_');
-  if (value === 'owner') return 'owner';
+  if (value === 'owner' || value === 'own' || value === 'admin') return 'owner';
   if (value === 'operation' || value === 'operations') return 'operation';
   if (value === 'line_manager' || value === 'linemanager') return 'line_manager';
+  if (value === 'supervisor' || value === 'sup' || value === 'shift_supervisor') return 'supervisor';
   return 'employee';
+}
+
+function normalizeEmployeeIdForSecurity(value) {
+  return String(value || '').trim().replace(/^0+(?=\d)/, '');
+}
+
+function isPrimaryOwnerEmployee(data = {}) {
+  return normalizeEmployeeIdForSecurity(data.employeeId || data.id) === PRIMARY_OWNER_EMPLOYEE_ID;
+}
+
+function isProtectedRole(role) {
+  const value = normalizeRole(role);
+  return value === 'owner' || value === 'operation';
+}
+
+function assertPrimaryOwnerActor(actor) {
+  if (!isPrimaryOwnerEmployee({ ...(actor?.data || {}), id: actor?.id })) {
+    throw new functions.https.HttpsError('permission-denied', 'You do not have permission to perform this action.');
+  }
+}
+
+function assertProtectedEmployeeNotModifiedByOther(actor, targetData = {}) {
+  if (isPrimaryOwnerEmployee(targetData) && !isPrimaryOwnerEmployee({ ...(actor?.data || {}), id: actor?.id })) {
+    throw new functions.https.HttpsError('permission-denied', 'You do not have permission to perform this action.');
+  }
+}
+
+function isSystemSyncNotification(data) {
+  const type = String(data?.type || data?.targetType || '').trim().toLowerCase();
+  const title = String(data?.title || '').trim().toLowerCase();
+  const message = String(data?.message || data?.body || '').trim().toLowerCase();
+
+  return type === 'schedule_sync'
+    || type === 'sync'
+    || title.startsWith('schedule sync')
+    || message.includes('deadline_exceeded')
+    || message.includes('webhook')
+    || message.includes('import is starting');
+}
+
+function normalizeRequestedAccessRole(role) {
+  const value = String(role || 'employee').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (value === 'operation' || value === 'operations') return 'operation';
+  if (value === 'line_manager' || value === 'linemanager' || value === 'manager') return 'line_manager';
+  if (value === 'supervisor' || value === 'sup' || value === 'shift_supervisor') return 'supervisor';
+  return 'employee';
+}
+
+function normalizeBroadcastTargetScope(value) {
+  const scope = String(value || 'all').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (scope === 'all' || scope === 'employees' || scope === 'employee' || scope === 'staff') return 'all';
+  if (scope === 'supervisor' || scope === 'supervisors') return 'supervisor';
+  if (scope === 'line_manager' || scope === 'line_managers' || scope === 'manager' || scope === 'managers') return 'line_manager';
+  if (scope === 'operation' || scope === 'operations') return 'operation';
+  return '';
+}
+
+function getBroadcastTargetLabel(scope) {
+  if (scope === 'supervisor') return 'Supervisors';
+  if (scope === 'line_manager') return 'Line Managers';
+  if (scope === 'operation') return 'Operation';
+  return 'All Employees';
+}
+
+function matchesBroadcastTarget(employeeData, scope) {
+  if (scope === 'all') return true;
+  return normalizeRole(employeeData?.role) === scope;
+}
+
+function hashBase64Content(base64) {
+  const cleaned = String(base64 || '').trim();
+  if (!cleaned) return '';
+  return crypto.createHash('sha1').update(Buffer.from(cleaned, 'base64')).digest('hex');
+}
+
+function isWithinHours(timestampValue, hours) {
+  if (!timestampValue) return false;
+  const date = typeof timestampValue?.toDate === 'function'
+    ? timestampValue.toDate()
+    : typeof timestampValue?.seconds === 'number'
+      ? new Date(timestampValue.seconds * 1000)
+      : new Date(timestampValue);
+  if (Number.isNaN(date.getTime())) return false;
+  return Date.now() - date.getTime() < hours * 60 * 60 * 1000;
+}
+
+const PERSONNEL_FILE_ROSTER_TYPE = "personnel_file";
+const PERSONNEL_FILE_COOLDOWN_HOURS = 2;
+const PERSONNEL_FILE_UNCHANGED_MESSAGE = "Personnel File is unchanged. Skipping duplicate writes.";
+const PERSONNEL_FILE_COOLDOWN_MESSAGE = "Personnel File sync was processed recently. Next automatic import will run after the 2-hour window.";
+const DIRECTORY_DATA_COOLDOWN_HOURS = 2;
+const DIRECTORY_DATA_UNCHANGED_MESSAGES = {
+  [STAFF_DATA_ROSTER_TYPE]: "Staff Data is unchanged. Skipping duplicate writes.",
+  [ORIENTEE_DATA_ROSTER_TYPE]: "Orientee Data is unchanged. Skipping duplicate writes.",
+};
+const DIRECTORY_DATA_COOLDOWN_MESSAGES = {
+  [STAFF_DATA_ROSTER_TYPE]: "Staff Data sync was processed recently. Next automatic import will run after the 2-hour window.",
+  [ORIENTEE_DATA_ROSTER_TYPE]: "Orientee Data sync was processed recently. Next automatic import will run after the 2-hour window.",
+};
+
+function isPersonnelRosterType(value) {
+  return String(value || "").trim().toLowerCase() === PERSONNEL_FILE_ROSTER_TYPE;
+}
+
+function isDirectoryDataRosterType(value) {
+  const v = String(value || "").trim().toLowerCase();
+  return v === STAFF_DATA_ROSTER_TYPE || v === ORIENTEE_DATA_ROSTER_TYPE;
+}
+
+function getRosterTypeMapValue(mapValue, rosterType) {
+  return mapValue && typeof mapValue === "object" ? mapValue[rosterType] : undefined;
+}
+
+function getOneDrivePersonnelSkip(settings, rosterType, fileHash, isForceForThisRoster) {
+  if (!isPersonnelRosterType(rosterType) || !fileHash) return null;
+  const hashByType = settings.lastFileHashByRosterType && typeof settings.lastFileHashByRosterType === "object"
+    ? settings.lastFileHashByRosterType
+    : {};
+  const processedAtByType = settings.lastProcessedAtByRosterType && typeof settings.lastProcessedAtByRosterType === "object"
+    ? settings.lastProcessedAtByRosterType
+    : {};
+  const lastPersonnelHash = String(getRosterTypeMapValue(hashByType, PERSONNEL_FILE_ROSTER_TYPE) || "").trim();
+  if (lastPersonnelHash && String(fileHash).trim() === lastPersonnelHash) {
+    return {
+      reason: isForceForThisRoster ? "force_unchanged" : "unchanged",
+      status: isForceForThisRoster ? "force_unchanged_skipped" : "unchanged_skipped",
+      statusLabel: "No changes",
+      message: PERSONNEL_FILE_UNCHANGED_MESSAGE,
+    };
+  }
+  if (!isForceForThisRoster && isWithinHours(getRosterTypeMapValue(processedAtByType, PERSONNEL_FILE_ROSTER_TYPE), PERSONNEL_FILE_COOLDOWN_HOURS)) {
+    return {
+      reason: "cooldown",
+      status: "cooldown_skipped",
+      statusLabel: "Cooldown skipped",
+      message: PERSONNEL_FILE_COOLDOWN_MESSAGE,
+    };
+  }
+  return null;
+}
+
+function getOneDriveDirectoryDataSkip(settings, rosterType, fileHash, isForceForThisRoster) {
+  if (!isDirectoryDataRosterType(rosterType) || !fileHash) return null;
+  const hashByType = settings.lastFileHashByRosterType && typeof settings.lastFileHashByRosterType === "object"
+    ? settings.lastFileHashByRosterType
+    : {};
+  const processedAtByType = settings.lastProcessedAtByRosterType && typeof settings.lastProcessedAtByRosterType === "object"
+    ? settings.lastProcessedAtByRosterType
+    : {};
+  const lastHash = String(getRosterTypeMapValue(hashByType, rosterType) || "").trim();
+  if (lastHash && String(fileHash).trim() === lastHash) {
+    return {
+      reason: isForceForThisRoster ? "force_unchanged" : "unchanged",
+      status: isForceForThisRoster ? "force_unchanged_skipped" : "unchanged_skipped",
+      statusLabel: "No changes",
+      message: DIRECTORY_DATA_UNCHANGED_MESSAGES[rosterType] || "Directory file is unchanged. Skipping duplicate writes.",
+    };
+  }
+  if (!isForceForThisRoster && isWithinHours(getRosterTypeMapValue(processedAtByType, rosterType), DIRECTORY_DATA_COOLDOWN_HOURS)) {
+    return {
+      reason: "cooldown",
+      status: "cooldown_skipped",
+      statusLabel: "Cooldown skipped",
+      message: DIRECTORY_DATA_COOLDOWN_MESSAGES[rosterType] || "Directory sync was processed recently. Next automatic import will run after the 2-hour window.",
+    };
+  }
+  return null;
+}
+
+const DASHBOARD_SUMMARY_REF = db.collection('summaries').doc('dashboard_current');
+
+function emptyDashboardRequestsSnapshot() {
+  return {
+    vacationRequests: 0,
+    shiftSwapRequests: 0,
+    pending: 0,
+    approved: 0,
+    rejected: 0,
+  };
+}
+
+function normalizeDashboardStatus(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function isDashboardApprovedStatus(value) {
+  const status = normalizeDashboardStatus(value);
+  return status.includes('approved') || status.includes('accept') || status.includes('confirmed');
+}
+
+function isDashboardRejectedStatus(value) {
+  const status = normalizeDashboardStatus(value);
+  return status.includes('reject') || status.includes('cancel') || status.includes('decline');
+}
+
+function summarizeRequestDoc(raw = {}) {
+  const summary = emptyDashboardRequestsSnapshot();
+  const type = normalizeDashboardStatus(raw.requestType || raw.type);
+  const status = normalizeDashboardStatus(raw.status || raw.operationDecision);
+
+  if (type.includes('vacation') || type.includes('annual') || type.includes('leave')) summary.vacationRequests = 1;
+  if (type.includes('swap')) summary.shiftSwapRequests = 1;
+
+  if (isDashboardApprovedStatus(status)) summary.approved = 1;
+  else if (isDashboardRejectedStatus(status)) summary.rejected = 1;
+  else summary.pending = 1;
+
+  return summary;
+}
+
+function summarizeSwapDoc(raw = {}) {
+  const summary = emptyDashboardRequestsSnapshot();
+  const status = normalizeDashboardStatus(raw.status || raw.operationDecision || raw.employeeBResponse);
+  const operationDecision = normalizeDashboardStatus(raw.operationDecision);
+
+  summary.shiftSwapRequests = 1;
+
+  if (isDashboardApprovedStatus(status) || operationDecision.includes('approved')) summary.approved = 1;
+  else if (isDashboardRejectedStatus(status) || operationDecision.includes('rejected')) summary.rejected = 1;
+  else summary.pending = 1;
+
+  return summary;
+}
+
+function subtractDashboardSnapshots(nextValue, prevValue) {
+  const nextSnapshot = nextValue || emptyDashboardRequestsSnapshot();
+  const prevSnapshot = prevValue || emptyDashboardRequestsSnapshot();
+
+  return {
+    vacationRequests: Number(nextSnapshot.vacationRequests || 0) - Number(prevSnapshot.vacationRequests || 0),
+    shiftSwapRequests: Number(nextSnapshot.shiftSwapRequests || 0) - Number(prevSnapshot.shiftSwapRequests || 0),
+    pending: Number(nextSnapshot.pending || 0) - Number(prevSnapshot.pending || 0),
+    approved: Number(nextSnapshot.approved || 0) - Number(prevSnapshot.approved || 0),
+    rejected: Number(nextSnapshot.rejected || 0) - Number(prevSnapshot.rejected || 0),
+  };
+}
+
+function hasDashboardSnapshotDelta(delta) {
+  return Object.values(delta || {}).some((value) => Number(value || 0) !== 0);
+}
+
+async function rebuildDashboardRequestsSnapshot() {
+  const [requestsSnap, swapsSnap] = await Promise.all([
+    db.collection('requests').get(),
+    db.collection('swaps').get().catch(() => ({ docs: [] })),
+  ]);
+
+  const totals = emptyDashboardRequestsSnapshot();
+
+  requestsSnap.docs.forEach((docSnap) => {
+    const item = summarizeRequestDoc(docSnap.data() || {});
+    totals.vacationRequests += item.vacationRequests;
+    totals.shiftSwapRequests += item.shiftSwapRequests;
+    totals.pending += item.pending;
+    totals.approved += item.approved;
+    totals.rejected += item.rejected;
+  });
+
+  (swapsSnap.docs || []).forEach((docSnap) => {
+    const item = summarizeSwapDoc(typeof docSnap.data === 'function' ? (docSnap.data() || {}) : {});
+    totals.vacationRequests += item.vacationRequests;
+    totals.shiftSwapRequests += item.shiftSwapRequests;
+    totals.pending += item.pending;
+    totals.approved += item.approved;
+    totals.rejected += item.rejected;
+  });
+
+  await DASHBOARD_SUMMARY_REF.set({
+    requestsSnapshot: totals,
+    requestsSnapshotInitializedAt: admin.firestore.FieldValue.serverTimestamp(),
+    requestsSnapshotUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
+
+  return totals;
+}
+
+async function ensureDashboardRequestsSnapshotInitialized() {
+  const snap = await DASHBOARD_SUMMARY_REF.get();
+  const data = snap.data() || {};
+  const current = data.requestsSnapshot || null;
+  const hasCurrentCounts = current && ['vacationRequests', 'shiftSwapRequests', 'pending', 'approved', 'rejected']
+    .some((key) => Number(current[key] || 0) > 0);
+
+  if (data.requestsSnapshotInitializedAt || hasCurrentCounts) {
+    return current || emptyDashboardRequestsSnapshot();
+  }
+
+  return rebuildDashboardRequestsSnapshot();
+}
+
+async function applyDashboardRequestsSnapshotDelta(delta) {
+  if (!hasDashboardSnapshotDelta(delta)) return;
+
+  await DASHBOARD_SUMMARY_REF.set({
+    'requestsSnapshot.vacationRequests': admin.firestore.FieldValue.increment(Number(delta.vacationRequests || 0)),
+    'requestsSnapshot.shiftSwapRequests': admin.firestore.FieldValue.increment(Number(delta.shiftSwapRequests || 0)),
+    'requestsSnapshot.pending': admin.firestore.FieldValue.increment(Number(delta.pending || 0)),
+    'requestsSnapshot.approved': admin.firestore.FieldValue.increment(Number(delta.approved || 0)),
+    'requestsSnapshot.rejected': admin.firestore.FieldValue.increment(Number(delta.rejected || 0)),
+    requestsSnapshotInitializedAt: admin.firestore.FieldValue.serverTimestamp(),
+    requestsSnapshotUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
 }
 
 async function getEmployeeByEmployeeId(employeeId) {
@@ -47,15 +374,50 @@ async function getEmployeeByIdOrEmail(value) {
   return getEmployeeByEmployeeId(identifier);
 }
 
-async function assertOwner(context) {
-  if (!context.auth || !context.auth.uid) {
-    throw new functions.https.HttpsError('unauthenticated', 'Authentication is required.');
+async function notifyOwnersAboutAccessRequest(requestId, title, message) {
+  const snap = await db.collection('employees')
+    .where('role', '==', 'owner')
+    .get();
+
+  const owners = snap.docs.map((doc) => ({ id: doc.id, data: doc.data() || {} }));
+  await Promise.all(owners.map((owner) => createNotificationForUserIfNotRecentDuplicate(
+    owner.id || owner.data.employeeId,
+    title,
+    message,
+    {
+      type: 'access_request',
+      targetType: 'access_request',
+      targetId: requestId,
+    },
+    30
+  )));
+}
+
+async function assertOwner(context, payload = {}) {
+  let uid = context?.auth?.uid || '';
+  let tokenEmail = normalizeEmail(context?.auth?.token?.email);
+
+  // Mobile fallback: some React Native/Firebase callable sessions may not attach
+  // context.auth even when the user is signed in. In that case, verify the ID
+  // token manually and continue with the same Owner check.
+  const suppliedToken = String(payload.idToken || payload.authToken || '').trim();
+  if (!uid && suppliedToken) {
+    try {
+      const decoded = await auth.verifyIdToken(suppliedToken);
+      uid = decoded.uid || '';
+      tokenEmail = normalizeEmail(decoded.email);
+    } catch (error) {
+      console.log('assertOwner token verification failed:', error?.code || error?.message || error);
+    }
   }
 
-  const tokenEmail = normalizeEmail(context.auth.token.email);
+  if (!uid) {
+    throw new functions.https.HttpsError('unauthenticated', 'Authentication is required. Please sign out and sign in again.');
+  }
+
   let employee = null;
 
-  const byUid = await db.collection('employees').where('authUid', '==', context.auth.uid).limit(1).get();
+  const byUid = await db.collection('employees').where('authUid', '==', uid).limit(1).get();
   if (!byUid.empty) {
     const doc = byUid.docs[0];
     employee = { id: doc.id, ref: doc.ref, data: doc.data() };
@@ -66,7 +428,44 @@ async function assertOwner(context) {
   if (!employee || normalizeRole(employee.data.role) !== 'owner') {
     throw new functions.https.HttpsError('permission-denied', 'Only Owner can perform this action.');
   }
-  return employee;
+  return { ...employee, callerUid: uid };
+}
+
+async function assertRosterUploader(context, payload = {}) {
+  let uid = context?.auth?.uid || '';
+  let tokenEmail = normalizeEmail(context?.auth?.token?.email);
+
+  const suppliedToken = String(payload.idToken || payload.authToken || '').trim();
+  if (!uid && suppliedToken) {
+    try {
+      const decoded = await auth.verifyIdToken(suppliedToken);
+      uid = decoded.uid || '';
+      tokenEmail = normalizeEmail(decoded.email);
+    } catch (error) {
+      console.log('assertRosterUploader token verification failed:', error?.code || error?.message || error);
+    }
+  }
+
+  if (!uid) {
+    throw new functions.https.HttpsError('unauthenticated', 'Authentication is required. Please sign out and sign in again.');
+  }
+
+  let employee = null;
+
+  const byUid = await db.collection('employees').where('authUid', '==', uid).limit(1).get();
+  if (!byUid.empty) {
+    const doc = byUid.docs[0];
+    employee = { id: doc.id, ref: doc.ref, data: doc.data() };
+  } else if (tokenEmail) {
+    employee = await getEmployeeByEmail(tokenEmail);
+  }
+
+  const role = normalizeRole(employee?.data?.role);
+  if (!employee || (role !== 'owner' && role !== 'operation')) {
+    throw new functions.https.HttpsError('permission-denied', 'Only Owner or Operation can perform this action.');
+  }
+
+  return { ...employee, callerUid: uid, role };
 }
 
 exports.activateEmployeeAccount = functions.https.onCall(async (data, context) => {
@@ -126,10 +525,11 @@ const password = String(payload.password || payload.newPassword || '').trim();
 });
 
 exports.resetEmployeeTemporaryPassword = functions.https.onCall(async (data, context) => {
-  await assertOwner(context);
+  const payload = data && data.data ? data.data : data || {};
+  const owner = await assertOwner(context, payload);
 
-  const identifier = String(data.employeeIdOrEmail || '').trim();
-  const temporaryPassword = String(data.temporaryPassword || '').trim();
+  const identifier = String(payload.employeeIdOrEmail || '').trim();
+  const temporaryPassword = String(payload.temporaryPassword || '').trim();
   if (!identifier || temporaryPassword.length < 6) {
     throw new functions.https.HttpsError('invalid-argument', 'Employee email and temporary password are required.');
   }
@@ -138,6 +538,8 @@ exports.resetEmployeeTemporaryPassword = functions.https.onCall(async (data, con
   if (!employee) {
     throw new functions.https.HttpsError('not-found', 'Employee not found.');
   }
+  assertProtectedEmployeeNotModifiedByOther(owner, { ...(employee.data || {}), id: employee.id });
+  if (isProtectedRole(employee.data.role)) assertPrimaryOwnerActor(owner);
 
   const email = normalizeEmail(employee.data.email);
   if (!email) {
@@ -171,7 +573,7 @@ exports.resetEmployeeTemporaryPassword = functions.https.onCall(async (data, con
     accountStatus: 'activated',
     mustChangePassword: true,
     passwordResetAt: admin.firestore.FieldValue.serverTimestamp(),
-    passwordResetByUid: context.auth.uid,
+    passwordResetByUid: owner.callerUid,
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   }, { merge: true });
 
@@ -179,8 +581,9 @@ exports.resetEmployeeTemporaryPassword = functions.https.onCall(async (data, con
 });
 
 exports.deleteEmployeeAccount = functions.https.onCall(async (data, context) => {
-  await assertOwner(context);
-  const employeeId = String(data.employeeId || '').trim();
+  const payload = data && data.data ? data.data : data || {};
+  const owner = await assertOwner(context, payload);
+  const employeeId = String(payload.employeeId || '').trim();
   if (!employeeId) {
     throw new functions.https.HttpsError('invalid-argument', 'Employee ID is required.');
   }
@@ -189,10 +592,26 @@ exports.deleteEmployeeAccount = functions.https.onCall(async (data, context) => 
   if (!employee) {
     throw new functions.https.HttpsError('not-found', 'Employee not found.');
   }
+  if (isPrimaryOwnerEmployee({ ...(employee.data || {}), id: employee.id })) {
+    throw new functions.https.HttpsError('permission-denied', 'You do not have permission to perform this action.');
+  }
+  if (isProtectedRole(employee.data.role)) assertPrimaryOwnerActor(owner);
 
-  if (employee.data.authUid) {
+  let uidToDelete = String(employee.data.authUid || '').trim();
+  const email = normalizeEmail(employee.data.email);
+
+  if (!uidToDelete && email) {
     try {
-      await auth.deleteUser(employee.data.authUid);
+      const userRecord = await auth.getUserByEmail(email);
+      uidToDelete = userRecord.uid;
+    } catch (error) {
+      if (error.code !== 'auth/user-not-found') throw error;
+    }
+  }
+
+  if (uidToDelete) {
+    try {
+      await auth.deleteUser(uidToDelete);
     } catch (error) {
       if (error.code !== 'auth/user-not-found') throw error;
     }
@@ -202,9 +621,2695 @@ exports.deleteEmployeeAccount = functions.https.onCall(async (data, context) => 
   return { ok: true };
 });
 
+exports.submitAccessRequest = functions.https.onCall(async (data) => {
+  const payload = data && data.data ? data.data : data || {};
+  const fullName = String(payload.fullName || payload.name || '').trim();
+  const employeeId = String(payload.employeeId || payload.employeeID || '').trim();
+  const email = normalizeEmail(payload.email || payload.workEmail);
+  const requestedRole = normalizeRequestedAccessRole(payload.requestedRole || payload.role);
+  const reason = String(payload.reason || payload.notes || '').trim();
 
+  if (!fullName || !email) {
+    throw new functions.https.HttpsError('invalid-argument', 'Full name and email are required.');
+  }
 
+  const requestRef = db.collection('accessRequests').doc();
+  await requestRef.set({
+    fullName,
+    employeeId,
+    email,
+    requestedRole,
+    requestedRoleLabel: requestedRole === 'line_manager' ? 'Line Manager' : requestedRole === 'operation' ? 'Operation' : requestedRole === 'supervisor' ? 'Supervisor' : 'Employee',
+    reason,
+    status: 'pending',
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    source: 'login_request',
+  });
 
+  try {
+    await notifyOwnersAboutAccessRequest(
+      requestRef.id,
+      'New Access Request',
+      `${fullName} requested ${requestedRole.replace('_', ' ')} access.`
+    );
+  } catch (error) {
+    console.log('notifyOwnersAboutAccessRequest error:', error?.code || error?.message || error);
+  }
 
+  return { ok: true, requestId: requestRef.id };
+});
 
+exports.reviewAccessRequest = functions.https.onCall(async (data, context) => {
+  const payload = data && data.data ? data.data : data || {};
+  const owner = await assertOwner(context, payload);
 
+  const requestId = String(payload.requestId || '').trim();
+  const decision = String(payload.decision || '').trim().toLowerCase();
+  if (!requestId) {
+    throw new functions.https.HttpsError('invalid-argument', 'requestId is required.');
+  }
+  if (!['approved', 'rejected'].includes(decision)) {
+    throw new functions.https.HttpsError('invalid-argument', 'decision must be approved or rejected.');
+  }
+
+  const requestRef = db.collection('accessRequests').doc(requestId);
+  const requestSnap = await requestRef.get();
+  if (!requestSnap.exists) {
+    throw new functions.https.HttpsError('not-found', 'Access request not found.');
+  }
+
+  const requestData = requestSnap.data() || {};
+  const requestedRole = normalizeRequestedAccessRole(requestData.requestedRole || 'employee');
+  if (decision === 'approved' && isProtectedRole(requestedRole)) assertPrimaryOwnerActor(owner);
+  const nextStatus = decision === 'approved' ? 'approved' : 'rejected';
+  const reviewedAt = admin.firestore.FieldValue.serverTimestamp();
+  await requestRef.set({
+    status: nextStatus,
+    reviewedAt,
+    reviewedByUid: owner.callerUid,
+    reviewedByName: String(owner.data.fullName || owner.data.employeeName || 'Owner'),
+    reviewedByRole: 'owner',
+    updatedAt: reviewedAt,
+  }, { merge: true });
+
+  const employeeTarget = await getEmployeeByIdOrEmail(requestData.employeeId || requestData.email || '');
+  if (employeeTarget) {
+    await employeeTarget.ref.set({
+      accessRequestStatus: nextStatus,
+      accessRequestedRole: requestedRole,
+      accessReviewedAt: reviewedAt,
+      accessReviewedByUid: owner.callerUid,
+      accessReviewedByName: String(owner.data.fullName || owner.data.employeeName || 'Owner'),
+      updatedAt: reviewedAt,
+    }, { merge: true });
+
+    const notificationTitle = decision === 'approved' ? 'Access Request Approved' : 'Access Request Rejected';
+    const notificationMessage = decision === 'approved'
+      ? 'Your access request was approved. You can continue with account activation.'
+      : 'Your access request was rejected by the Owner.';
+    await createNotificationForUserIfNotRecentDuplicate(
+      employeeTarget.id || employeeTarget.data.employeeId,
+      notificationTitle,
+      notificationMessage,
+      {
+        type: 'access_request',
+        targetType: 'access_request',
+        targetId: requestId,
+      },
+      30
+    );
+  }
+
+  return { ok: true, status: nextStatus };
+});
+
+function pickNotificationUserId(data) {
+  return String(
+    data.userId ||
+    data.employeeId ||
+    data.employeeDocId ||
+    data.receiverEmployeeId ||
+    ""
+  ).trim();
+}
+
+async function getEmployeeForPush(userId) {
+  if (!userId) return null;
+
+  const direct = await db.collection("employees").doc(userId).get();
+  if (direct.exists) return { id: direct.id, data: direct.data() || {} };
+
+  const byEmployeeId = await db.collection("employees").where("employeeId", "==", userId).limit(1).get();
+  if (!byEmployeeId.empty) {
+    const doc = byEmployeeId.docs[0];
+    return { id: doc.id, data: doc.data() || {} };
+  }
+
+  const normalizedEmail = String(userId || "").trim().toLowerCase();
+  if (normalizedEmail.includes("@")) {
+    const byEmail = await db.collection("employees").where("email", "==", normalizedEmail).limit(1).get();
+    if (!byEmail.empty) {
+      const doc = byEmail.docs[0];
+      return { id: doc.id, data: doc.data() || {} };
+    }
+  }
+
+  return null;
+}
+
+async function createNotificationForUser(userId, title, message, data = {}) {
+  const cleanUserId = String(userId || "").trim();
+  if (!cleanUserId) return;
+  const syncNotification = isSystemSyncNotification({ ...data, title, message });
+  await db.collection("notifications").add({
+    userId: cleanUserId,
+    title,
+    message,
+    body: message,
+    type: String(data.type || "schedule_sync"),
+    targetType: String(data.targetType || "schedule_sync"),
+    targetId: String(data.targetId || ""),
+    requestId: String(data.requestId || ""),
+    bookingId: String(data.bookingId || ""),
+    swapId: String(data.swapId || ""),
+    read: false,
+    isRead: false,
+    category: syncNotification ? "sync" : String(data.category || data.type || "general"),
+    hiddenFromAlerts: syncNotification,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+}
+
+async function createNotificationForUserIfNotRecentDuplicate(userId, title, message, data = {}, minutes = 15) {
+  const cleanUserId = String(userId || "").trim();
+  if (!cleanUserId) return;
+  const type = String(data.type || "schedule_sync");
+  const cutoff = Date.now() - Math.max(1, Number(minutes || 15)) * 60 * 1000;
+  const snap = await db.collection("notifications")
+    .where("userId", "==", cleanUserId)
+    .where("type", "==", type)
+    .orderBy("createdAt", "desc")
+    .limit(8)
+    .get();
+
+  const normalizedTitle = String(title || "").trim().toLowerCase();
+  const normalizedMessage = String(message || "").trim().toLowerCase();
+  const hasRecentDuplicate = snap.docs.some((doc) => {
+    const row = doc.data() || {};
+    const createdAt = row.createdAt && typeof row.createdAt.toDate === "function" ? row.createdAt.toDate().getTime() : 0;
+    if (!createdAt || createdAt < cutoff) return false;
+    const oldTitle = String(row.title || "").trim().toLowerCase();
+    const oldMessage = String(row.message || row.body || "").trim().toLowerCase();
+    return oldTitle === normalizedTitle && oldMessage === normalizedMessage;
+  });
+
+  if (hasRecentDuplicate) return;
+  await createNotificationForUser(cleanUserId, title, message, data);
+}
+
+exports.markNotificationRead = functions.https.onCall(async (data, context) => {
+  const payload = data && data.data ? data.data : data || {};
+  const notificationId = String(payload.notificationId || payload.alertId || "").trim();
+  if (!notificationId) {
+    throw new functions.https.HttpsError("invalid-argument", "notificationId is required.");
+  }
+
+  let uid = context?.auth?.uid || "";
+  let tokenEmail = normalizeEmail(context?.auth?.token?.email);
+  const suppliedToken = String(payload.idToken || payload.authToken || "").trim();
+
+  if (!uid && suppliedToken) {
+    try {
+      const decoded = await auth.verifyIdToken(suppliedToken);
+      uid = decoded.uid || "";
+      tokenEmail = normalizeEmail(decoded.email);
+    } catch (error) {
+      console.log("markNotificationRead token verification failed:", error?.code || error?.message || error);
+    }
+  }
+
+  if (!uid) {
+    throw new functions.https.HttpsError("unauthenticated", "Authentication is required.");
+  }
+
+  let employee = null;
+  const byUid = await db.collection("employees").where("authUid", "==", uid).limit(1).get();
+  if (!byUid.empty) {
+    const doc = byUid.docs[0];
+    employee = { id: doc.id, ref: doc.ref, data: doc.data() || {} };
+  } else if (tokenEmail) {
+    employee = await getEmployeeByEmail(tokenEmail);
+  }
+
+  if (!employee) {
+    throw new functions.https.HttpsError("permission-denied", "Employee profile is not linked to this account.");
+  }
+
+  const employeeKeys = new Set(
+    [employee.id, employee.data.employeeId, tokenEmail]
+      .map((v) => String(v || "").trim())
+      .filter(Boolean)
+  );
+
+  const notifRef = db.collection("notifications").doc(notificationId);
+  const notifSnap = await notifRef.get();
+  if (!notifSnap.exists) {
+    return { ok: true, skipped: true, reason: "not_found" };
+  }
+
+  const notif = notifSnap.data() || {};
+  const ownerCandidates = new Set(
+    [
+      notif.userId,
+      notif.employeeId,
+      notif.receiverEmployeeId,
+      notif.userEmail,
+      notif.email,
+    ]
+      .map((v) => String(v || "").trim())
+      .filter(Boolean)
+  );
+
+  const canAccess = ownerCandidates.size
+    ? Array.from(ownerCandidates).some((v) => employeeKeys.has(v))
+    : false;
+
+  if (!canAccess) {
+    throw new functions.https.HttpsError("permission-denied", "You cannot update this notification.");
+  }
+
+  const summaryIds = Array.from(
+    new Set([
+      employee.id,
+      String(employee.data.employeeId || "").trim(),
+      ...Array.from(ownerCandidates),
+    ].filter(Boolean))
+  );
+
+  await db.runTransaction(async (tx) => {
+    const latest = await tx.get(notifRef);
+    if (!latest.exists) return;
+    const row = latest.data() || {};
+    const syncNotification = isSystemSyncNotification(row);
+    const alreadyRead = row.isRead === true || row.read === true;
+    if (!alreadyRead) {
+      tx.update(notifRef, {
+        isRead: true,
+        read: true,
+        readAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+
+    for (const summaryId of summaryIds) {
+      const summaryRef = db.collection("notificationSummaries").doc(summaryId);
+      const summarySnap = await tx.get(summaryRef);
+      const current = Number((summarySnap.data() || {}).unreadCount || 0);
+      tx.set(summaryRef, {
+        unreadCount: Math.max(0, current - (alreadyRead || syncNotification ? 0 : 1)),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+    }
+  });
+
+  await Promise.all(summaryIds.map((summaryId) => refreshNotificationSummaryCount(summaryId)));
+
+  return { ok: true };
+});
+
+async function refreshNotificationSummaryCount(summaryId) {
+  const cleanId = String(summaryId || "").trim();
+  if (!cleanId) return 0;
+
+  const [byUserId, byEmployeeId] = await Promise.all([
+    db.collection("notifications").where("userId", "==", cleanId).limit(120).get(),
+    db.collection("notifications").where("employeeId", "==", cleanId).limit(120).get(),
+  ]);
+
+  const unread = new Set();
+  [byUserId, byEmployeeId].forEach((snap) => {
+    snap.docs.forEach((docSnap) => {
+      const row = docSnap.data() || {};
+      const isRead = row.isRead === true || row.read === true;
+      if (isRead) return;
+      if (isSystemSyncNotification(row)) return;
+      unread.add(docSnap.id);
+    });
+  });
+
+  await db.collection("notificationSummaries").doc(cleanId).set({
+    unreadCount: unread.size,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    recountedAt: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
+
+  return unread.size;
+}
+
+exports.sendBroadcastNotification = functions.https.onCall(async (data, context) => {
+  const payload = data && data.data ? data.data : data || {};
+  const owner = await assertOwner(context, payload);
+
+  const title = String(payload.title || "").trim();
+  const body = String(payload.body || "").trim();
+  const targetScope = normalizeBroadcastTargetScope(payload.targetScope || "all");
+
+  if (!title || !body) {
+    throw new functions.https.HttpsError("invalid-argument", "Title and body are required.");
+  }
+
+  if (title.length > 120 || body.length > 1000) {
+    throw new functions.https.HttpsError("invalid-argument", "Title or body is too long.");
+  }
+
+  if (!targetScope) {
+    throw new functions.https.HttpsError("invalid-argument", "Invalid broadcast target.");
+  }
+
+  const employeesSnap = await db.collection("employees").where("isActive", "==", true).get();
+  const recipients = employeesSnap.docs
+    .map((doc) => ({ id: doc.id, data: doc.data() || {} }))
+    .filter((item) => String(item.id || item.data.employeeId || "").trim())
+    .filter((item) => matchesBroadcastTarget(item.data, targetScope));
+
+  if (!recipients.length) {
+    throw new functions.https.HttpsError("not-found", `No active ${getBroadcastTargetLabel(targetScope).toLowerCase()} found.`);
+  }
+
+  const broadcastRef = db.collection("broadcasts").doc();
+  const writer = db.bulkWriter();
+  const sentAt = admin.firestore.FieldValue.serverTimestamp();
+  const preview = body.length > 240 ? `${body.slice(0, 237)}...` : body;
+  const targetLabel = getBroadcastTargetLabel(targetScope);
+
+  recipients.forEach((employee) => {
+    const userId = String(employee.data.employeeId || employee.id || "").trim();
+    if (!userId) return;
+    const notificationRef = db.collection("notifications").doc();
+
+    writer.set(notificationRef, {
+      userId,
+      employeeId: userId,
+      type: "broadcast",
+      targetType: "broadcast",
+      targetId: broadcastRef.id,
+      requestId: "",
+      bookingId: "",
+      swapId: "",
+      title,
+      message: body,
+      body,
+      status: "sent",
+      read: false,
+      isRead: false,
+      createdAt: sentAt,
+      targetScope,
+      targetLabel,
+      broadcastId: broadcastRef.id,
+      broadcastByUid: owner.callerUid,
+      broadcastByName: String(owner.data.fullName || owner.data.employeeName || owner.data.name || owner.id || "").trim(),
+    });
+  });
+
+  await writer.close();
+
+  await broadcastRef.set({
+    title,
+    body,
+    preview,
+    targetScope,
+    targetLabel,
+    sentByUid: owner.callerUid,
+    sentByName: String(owner.data.fullName || owner.data.employeeName || owner.data.name || owner.id || "").trim(),
+    recipientCount: recipients.length,
+    createdAt: sentAt,
+    status: "sent",
+  }, { merge: true });
+
+  return { ok: true, recipientCount: recipients.length, broadcastId: broadcastRef.id, targetScope, targetLabel };
+});
+
+async function cleanupScheduleSyncFailureAlertsForUser(userId, limitInput = 200) {
+  const limit = Math.min(Math.max(Number(limitInput || 200), 20), 500);
+  const notificationsRef = db.collection("notifications");
+  const snap = await notificationsRef
+    .where("userId", "==", userId)
+    .where("type", "==", "schedule_sync")
+    .where("read", "==", false)
+    .limit(limit)
+    .get();
+
+  let cleaned = 0;
+  if (!snap.empty) {
+    const writer = db.bulkWriter();
+    snap.docs.forEach((doc) => {
+      const row = doc.data() || {};
+      const title = String(row.title || "").toLowerCase();
+      const message = String(row.message || row.body || "").toLowerCase();
+      const isFailure = title.includes("failed") || message.includes("deadline_exceeded") || message.includes("could not process");
+      if (!isFailure) return;
+      writer.set(doc.ref, {
+        read: true,
+        isRead: true,
+        hiddenFromAlerts: true,
+        archivedAt: admin.firestore.FieldValue.serverTimestamp(),
+        cleanedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+      cleaned++;
+    });
+    await writer.close();
+  }
+
+  const unreadSnap = await notificationsRef
+    .where("userId", "==", userId)
+    .where("read", "==", false)
+    .get();
+
+  await db.collection("notificationSummaries").doc(userId).set({
+    unreadCount: unreadSnap.size,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
+
+  return { ok: true, cleaned, unreadCount: unreadSnap.size };
+}
+
+exports.clearScheduleSyncFailureAlerts = functions.https.onCall(async (data, context) => {
+  const payload = data && data.data ? data.data : data || {};
+  const owner = await assertOwner(context, payload);
+  const userId = String(owner.data.employeeId || owner.id || "").trim();
+  if (!userId) {
+    throw new functions.https.HttpsError("failed-precondition", "Owner employeeId is missing.");
+  }
+  return cleanupScheduleSyncFailureAlertsForUser(userId, payload.limit);
+});
+
+exports.clearScheduleSyncFailureAlertsHttp = onRequest(async (req, res) => {
+  if (req.method !== "POST") {
+    res.status(405).json({ ok: false, error: "POST required" });
+    return;
+  }
+  try {
+    const { data: settings } = await getOneDriveSyncSettings();
+    const expectedSecret = String(settings.webhookSecret || "").trim();
+    const suppliedSecret = getSyncSecretFromRequest(req);
+    if (!expectedSecret || suppliedSecret !== expectedSecret) {
+      res.status(403).json({ ok: false, error: "Invalid secret" });
+      return;
+    }
+    const ownerId = String(settings.updatedBy || settings.lastRequestedBy || "").trim();
+    if (!ownerId) {
+      res.status(400).json({ ok: false, error: "Owner id not found in sync settings." });
+      return;
+    }
+    const result = await cleanupScheduleSyncFailureAlertsForUser(ownerId, Number(req.body?.limit || 300));
+    res.json(result);
+  } catch (error) {
+    console.log("clearScheduleSyncFailureAlertsHttp error:", error);
+    res.status(500).json({ ok: false, error: String(error?.message || error) });
+  }
+});
+
+async function sendExpoPushMessage(token, title, body, data) {
+  const response = await fetch("https://exp.host/--/api/v2/push/send", {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Accept-Encoding": "gzip, deflate",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      to: token,
+      sound: "default",
+      title,
+      body,
+      data: data || {},
+    }),
+  });
+
+  const text = await response.text();
+  return { ok: response.ok, status: response.status, text };
+}
+
+async function countUnreadNotificationOnCreate(snap, notification, userId, title, body) {
+  const cleanUserId = String(userId || "").trim();
+  if (!cleanUserId) return false;
+  if (isSystemSyncNotification(notification)) return false;
+  if (notification.isRead === true || notification.read === true) return false;
+
+  const summaryRef = db.collection("notificationSummaries").doc(cleanUserId);
+  await db.runTransaction(async (tx) => {
+    const latest = await tx.get(snap.ref);
+    if (!latest.exists) return;
+    const row = latest.data() || {};
+    if (row.summaryCounted === true) return;
+    if (row.isRead === true || row.read === true) return;
+    if (isSystemSyncNotification(row)) return;
+
+    tx.set(summaryRef, {
+      unreadCount: admin.firestore.FieldValue.increment(1),
+      lastNotificationTitle: title,
+      lastNotificationMessage: body,
+      lastNotificationType: String(row.type || notification.type || "alert"),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+
+    tx.set(snap.ref, {
+      userId: cleanUserId,
+      employeeId: String(row.employeeId || notification.employeeId || cleanUserId),
+      body,
+      targetType: String(row.targetType || row.type || notification.targetType || notification.type || "alert"),
+      targetId: String(row.targetId || row.requestId || row.bookingId || row.swapId || ""),
+      read: false,
+      isRead: false,
+      summaryCounted: true,
+      summaryCountedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+  });
+
+  return true;
+}
+
+function eventTypeLabel(eventType) {
+  const labels = {
+    sick_leave: "Sick Leave",
+    emergency_leave: "Emergency Leave",
+    annual_leave: "Annual Leave",
+    death_leave: "Death Leave",
+    accompany_leave: "Accompany Leave",
+    absence: "Absence",
+    code_change: "Code Change",
+    early_leave: "Early Leave",
+    late_coming: "Late Coming",
+    overtime: "Overtime",
+    time_owing: "Time Owing",
+  };
+  return labels[String(eventType || "").trim().toLowerCase()] || String(eventType || "Event").trim().replace(/_/g, " ");
+}
+
+const EVENT_LEAVE_TYPES = new Set(["sick_leave", "emergency_leave", "annual_leave", "death_leave", "accompany_leave"]);
+const EVENT_FOLLOW_UP_TYPES = new Set(["sick_leave", "emergency_leave", "annual_leave", "death_leave", "accompany_leave", "absence", "code_change", "time_owing"]);
+const EVENT_SUPPORT_TYPES = new Set(["overtime", "time_owing"]);
+const EVENT_SILENT_TYPES = new Set(["code_change", "early_leave", "late_coming", "booking_leave"]);
+const EVENT_CANCEL_PUSH_TYPES = new Set([]);
+const EVENT_NOISY_CLOSED_STATUSES = new Set(["cancelled", "canceled", "rejected", "rejected_by_operation", "voided", "deleted"]);
+const EVENT_COMPLETED_STATUSES = new Set(["completed", "closed", "operation_closed", "line_manager_closed", "line_manager_followup_completed"]);
+
+function normalizeEventType(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
+function normalizeEventStatus(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
+function normalizeDateString(value) {
+  const raw = String(value || "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  if (value && typeof value.toDate === "function") {
+    return toRiyadhIsoDate(value.toDate());
+  }
+  const date = new Date(raw);
+  return Number.isNaN(date.getTime()) ? "" : toRiyadhIsoDate(date);
+}
+
+function toRiyadhParts(date = new Date()) {
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Riyadh",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const parts = formatter.formatToParts(date);
+  const get = (type) => Number(parts.find((part) => part.type === type)?.value || 0);
+  return { year: get("year"), month: get("month"), day: get("day") };
+}
+
+function toRiyadhIsoDate(date = new Date()) {
+  const { year, month, day } = toRiyadhParts(date);
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function addDaysIsoDate(isoDate, days) {
+  const [year, month, day] = String(isoDate || "").split("-").map(Number);
+  if (!year || !month || !day) return "";
+  const utc = Date.UTC(year, month - 1, day + Number(days || 0), 9, 0, 0);
+  return toRiyadhIsoDate(new Date(utc));
+}
+
+function eventAffectedDates(event) {
+  const dates = Array.isArray(event.affectedDates)
+    ? event.affectedDates.map(normalizeDateString).filter(Boolean)
+    : [];
+  const startDate = normalizeDateString(event.startDate || event.date);
+  const endDate = normalizeDateString(event.endDate || event.startDate || event.date);
+  if (!dates.length && startDate) {
+    let current = startDate;
+    const safeEnd = endDate || startDate;
+    for (let guard = 0; current && current <= safeEnd && guard < 45; guard++) {
+      dates.push(current);
+      current = addDaysIsoDate(current, 1);
+    }
+  }
+  return Array.from(new Set(dates));
+}
+
+function isEventTodayOrTomorrow(event) {
+  const today = toRiyadhIsoDate();
+  const tomorrow = addDaysIsoDate(today, 1);
+  const dates = eventAffectedDates(event);
+  return dates.includes(today) || dates.includes(tomorrow);
+}
+
+function eventRecipientId(value) {
+  return normalizeEmployeeIdForSecurity(value);
+}
+
+function actorIdFromEvent(event, reason) {
+  if (reason === "created") return eventRecipientId(event.createdBy || event.createdByEmployeeId || event.createdById);
+  if (reason === "cancelled") return eventRecipientId(event.cancelledBy || event.updatedBy || event.createdBy || event.cancelledByEmployeeId);
+  return eventRecipientId(event.updatedBy || event.createdBy || event.updatedByEmployeeId);
+}
+
+function shouldPushEventNotification({ event, recipientId, reason }) {
+  const eventType = normalizeEventType(event.eventType);
+  const recipient = eventRecipientId(recipientId);
+  const actor = actorIdFromEvent(event, reason);
+  if (!recipient || actor === recipient) return false;
+
+  if (reason !== "created") return false;
+  if (!isEventTodayOrTomorrow(event)) return false;
+
+  return EVENT_LEAVE_TYPES.has(eventType) || EVENT_SUPPORT_TYPES.has(eventType) || eventType === "absence";
+}
+
+function eventNotificationDocId(eventId, recipientId, reason) {
+  const dedupeKey = `event:${eventId}:${eventRecipientId(recipientId)}:${reason}`;
+  return `event_${crypto.createHash("sha1").update(dedupeKey).digest("hex").slice(0, 32)}`;
+}
+
+async function createEventNotification({ eventId, event, recipientId, title, message, reason, priority = "normal", push = false, extra = {} }) {
+  const cleanRecipientId = eventRecipientId(recipientId);
+  if (!eventId || !cleanRecipientId) return "";
+
+  const dedupeKey = `event:${eventId}:${cleanRecipientId}:${reason}`;
+  const notificationRef = db.collection("notifications").doc(eventNotificationDocId(eventId, cleanRecipientId, reason));
+  await db.runTransaction(async (tx) => {
+    const existing = await tx.get(notificationRef);
+    if (existing.exists) return;
+    tx.set(notificationRef, {
+      userId: cleanRecipientId,
+      employeeId: cleanRecipientId,
+      type: "event",
+      subtype: normalizeEventType(event.eventType),
+      category: "event",
+      targetType: "event",
+      targetId: eventId,
+      eventId,
+      relatedId: eventId,
+      requestId: "",
+      bookingId: "",
+      swapId: "",
+      title,
+      message,
+      body: message,
+      status: normalizeEventStatus(event.status || ""),
+      read: false,
+      isRead: false,
+      delivery: { inApp: true, push: push === true },
+      shouldPush: push === true,
+      priority,
+      reason,
+      dedupeKey,
+      eventDate: normalizeDateString(event.startDate || event.date),
+      eventShift: String(event.shift || "").trim().toLowerCase(),
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      ...extra,
+    });
+  });
+
+  return notificationRef.id;
+}
+
+async function getEmployeeByEmployeeIdLoose(employeeId) {
+  const clean = eventRecipientId(employeeId);
+  if (!clean) return null;
+  const direct = await db.collection("employees").doc(clean).get();
+  if (direct.exists) return { id: direct.id, data: direct.data() || {} };
+  const byEmployeeId = await db.collection("employees").where("employeeId", "==", clean).limit(1).get();
+  if (!byEmployeeId.empty) {
+    const doc = byEmployeeId.docs[0];
+    return { id: doc.id, data: doc.data() || {} };
+  }
+  return null;
+}
+
+function normalizeTrainerAssignmentText(value) {
+  return String(value || "").trim().replace(/\s+/g, " ");
+}
+
+async function findOrienteeNotificationRecipient(assignment = {}) {
+  const directId = eventRecipientId(
+    assignment.orienteeEmployeeIdNormalized
+    || assignment.orienteeEmployeeId
+    || assignment.employeeIdNormalized
+    || assignment.employeeId
+  );
+  if (directId) return directId;
+
+  const orienteeName = normalizeTrainerAssignmentText(assignment.orienteeName).toLowerCase();
+  if (orienteeName) {
+    const byName = await db.collection("employees").where("name", "==", assignment.orienteeName).limit(1).get();
+    if (!byName.empty) return eventRecipientId(byName.docs[0].id || byName.docs[0].data()?.employeeId);
+
+    const byFullName = await db.collection("employees").where("fullName", "==", assignment.orienteeName).limit(1).get();
+    if (!byFullName.empty) return eventRecipientId(byFullName.docs[0].id || byFullName.docs[0].data()?.employeeId);
+  }
+
+  return "";
+}
+
+function trainerAssignmentNotificationMessage({ before = {}, after = {} }) {
+  const targetArea = normalizeTrainerAssignmentText(after.targetArea || after.trainerRosterType || "");
+  const targetShift = normalizeTrainerAssignmentText(after.targetShift || "");
+  const targetParts = [targetArea ? targetArea.toUpperCase() : "your shift", targetShift ? targetShift.charAt(0).toUpperCase() + targetShift.slice(1) : ""].filter(Boolean);
+  const targetLabel = targetParts.join(" ").trim() || "your shift";
+  const newTrainer = normalizeTrainerAssignmentText(after.trainerName || "your trainer");
+  const oldTrainer = normalizeTrainerAssignmentText(before.trainerName || "");
+  if (oldTrainer && oldTrainer.toLowerCase() !== newTrainer.toLowerCase()) {
+    return `Your trainer for ${targetLabel} has been changed to ${newTrainer}.`;
+  }
+  return `Your trainer for ${targetLabel} has been updated to ${newTrainer}.`;
+}
+
+exports.notifyOrienteeTrainerAssignmentChanged = functionsV1.firestore
+  .document("orienteeManualAssignments/{assignmentId}")
+  .onWrite(async (change, context) => {
+    const after = change.after.exists ? (change.after.data() || {}) : null;
+    if (!after || String(after.status || "active").toLowerCase() === "inactive") return null;
+
+    const before = change.before.exists ? (change.before.data() || {}) : {};
+    const beforeTrainerKey = normalizeTrainerAssignmentText(before.trainerEmployeeIdNormalized || before.trainerEmployeeId || before.trainerName).toLowerCase();
+    const afterTrainerKey = normalizeTrainerAssignmentText(after.trainerEmployeeIdNormalized || after.trainerEmployeeId || after.trainerName).toLowerCase();
+    if (!afterTrainerKey || beforeTrainerKey === afterTrainerKey) return null;
+
+    const recipientId = await findOrienteeNotificationRecipient(after);
+    if (!recipientId) {
+      console.log("Orientee trainer notification skipped: no recipient", context.params.assignmentId);
+      return null;
+    }
+
+    const message = trainerAssignmentNotificationMessage({ before, after });
+    const notificationId = `orientee_trainer_${crypto.createHash("sha1").update(`${context.params.assignmentId}:${afterTrainerKey}`).digest("hex").slice(0, 32)}`;
+    await db.collection("notifications").doc(notificationId).set({
+      userId: recipientId,
+      employeeId: recipientId,
+      type: "orientee_trainer",
+      subtype: "trainer_updated",
+      category: "orientee",
+      targetType: "orientee_manual_assignment",
+      targetId: context.params.assignmentId,
+      relatedId: context.params.assignmentId,
+      title: "Trainer Updated",
+      message,
+      body: message,
+      read: false,
+      isRead: false,
+      delivery: { inApp: true, push: true },
+      shouldPush: true,
+      priority: "normal",
+      eventDate: normalizeDateString(after.date),
+      orienteeName: normalizeTrainerAssignmentText(after.orienteeName),
+      orienteeCode: normalizeTrainerAssignmentText(after.orienteeCode),
+      trainerName: normalizeTrainerAssignmentText(after.trainerName),
+      trainerShiftCode: normalizeTrainerAssignmentText(after.trainerShiftCode),
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: false }).catch(async (error) => {
+      if (String(error?.code || "") === "6" || String(error?.message || "").toLowerCase().includes("already exists")) return;
+      throw error;
+    });
+    return null;
+  });
+
+async function getOperationRecipients() {
+  const [operations, owners] = await Promise.all([
+    db.collection("employees").where("role", "==", "operation").where("isActive", "==", true).limit(25).get(),
+    db.collection("employees").where("role", "==", "owner").where("isActive", "==", true).limit(10).get(),
+  ]);
+  const recipients = new Map();
+  [operations, owners].forEach((snap) => {
+    snap.docs.forEach((docSnap) => {
+      const data = docSnap.data() || {};
+      const id = eventRecipientId(data.employeeId || docSnap.id);
+      if (id) recipients.set(id, { id, data });
+    });
+  });
+  return Array.from(recipients.values());
+}
+
+async function getLineManagerIdForEvent(event) {
+  const direct = eventRecipientId(event.lineManagerId || event.lineManagerEmployeeId);
+  if (direct) return direct;
+  const employeeId = eventRecipientId(event.employeeId || event.employeeIdNormalized);
+  const employee = await getEmployeeByEmployeeIdLoose(employeeId);
+  return eventRecipientId(employee?.data?.lineManagerId || employee?.data?.lineManagerEmployeeId || "");
+}
+
+function eventTitleForReason(event, reason) {
+  const label = String(event.eventTypeLabel || eventTypeLabel(event.eventType)).trim();
+  if (reason === "created") return `${label} added`;
+  if (reason === "cancelled") return `${label} cancelled`;
+  if (reason === "updated") return `${label} updated`;
+  if (reason === "follow_up") return `${label} follow-up due`;
+  if (reason === "orientee_unmatched") return "Orientee needs matching";
+  return label;
+}
+
+function eventMessageForReason(event, reason) {
+  const label = String(event.eventTypeLabel || eventTypeLabel(event.eventType)).trim();
+  const name = String(event.employeeName || "Employee").trim();
+  const startDate = normalizeDateString(event.startDate || event.date);
+  const shift = String(event.shift || "").trim();
+  const datePart = startDate ? ` on ${startDate}` : "";
+  const shiftPart = shift ? ` (${shift})` : "";
+
+  if (reason === "created") return `${label} was added for ${name}${datePart}${shiftPart}.`;
+  if (reason === "cancelled") return `${label} for ${name}${datePart}${shiftPart} was cancelled.`;
+  if (reason === "updated") return `${label} for ${name}${datePart}${shiftPart} was updated.`;
+  if (reason === "follow_up") return `${label} for ${name}${datePart}${shiftPart} needs follow-up.`;
+  if (reason === "orientee_unmatched") return `One or more orientees need trainer review${datePart}${shiftPart}.`;
+  return `${label} update for ${name}${datePart}${shiftPart}.`;
+}
+
+function eventNeedsLineManager(event) {
+  const eventType = normalizeEventType(event.eventType);
+  return eventType === "absence" || eventType === "early_leave" || eventType === "late_coming";
+}
+
+async function resolveEventRecipients(event, reason) {
+  const eventType = normalizeEventType(event.eventType);
+  const recipients = new Map();
+  const employeeId = eventRecipientId(event.employeeId || event.employeeIdNormalized);
+
+  const addRecipient = (id) => {
+    const clean = eventRecipientId(id);
+    if (clean) recipients.set(clean, clean);
+  };
+
+  if (reason !== "created") return [];
+  if (EVENT_SILENT_TYPES.has(eventType)) return [];
+
+  if (eventType === "absence") {
+    addRecipient(await getLineManagerIdForEvent(event));
+  } else if (EVENT_LEAVE_TYPES.has(eventType) || EVENT_SUPPORT_TYPES.has(eventType)) {
+    addRecipient(employeeId);
+  } else {
+    return [];
+  }
+
+  return Array.from(recipients.values());
+}
+
+function changedEventFields(before, after) {
+  const fields = ["startDate", "endDate", "shift", "area", "hours", "eventType", "newShiftCode", "code", "originalShiftCode", "employeeId", "employeeIdNormalized"];
+  return fields.filter((field) => JSON.stringify(before?.[field] ?? null) !== JSON.stringify(after?.[field] ?? null));
+}
+
+function isCancelledStatus(status) {
+  const clean = normalizeEventStatus(status);
+  return clean === "cancelled" || clean === "canceled";
+}
+
+function isClosedForFollowUp(status) {
+  const clean = normalizeEventStatus(status);
+  return EVENT_NOISY_CLOSED_STATUSES.has(clean) || EVENT_COMPLETED_STATUSES.has(clean);
+}
+
+function eventFollowUpDueDate(event) {
+  const eventType = normalizeEventType(event.eventType);
+  if (!EVENT_FOLLOW_UP_TYPES.has(eventType)) return "";
+  const endDate = normalizeDateString(event.endDate || event.startDate || event.date);
+  return endDate ? addDaysIsoDate(endDate, 14) : "";
+}
+
+async function syncEventFollowUpFields(ref, event) {
+  return;
+}
+
+async function sendEventNotifications(eventId, event, reason, options = {}) {
+  const recipients = await resolveEventRecipients(event, reason);
+  if (!recipients.length) return [];
+  const created = [];
+  const title = options.title || eventTitleForReason(event, reason);
+  const message = options.message || eventMessageForReason(event, reason);
+
+  for (const recipientId of recipients) {
+    const push = shouldPushEventNotification({ event, recipientId, reason });
+    const notificationId = await createEventNotification({
+      eventId,
+      event,
+      recipientId,
+      title,
+      message,
+      reason,
+      priority: options.priority || (push ? "high" : "normal"),
+      push,
+      extra: options.extra || {},
+    });
+    if (notificationId) created.push(notificationId);
+  }
+  return created;
+}
+
+exports.syncEventNotificationsOnWrite = functionsV1.firestore.document("shiftEvents/{eventId}")
+  .onWrite(async (change, context) => {
+    const eventId = context.params.eventId;
+    if (!change.after.exists) return null;
+
+    const before = change.before.exists ? (change.before.data() || {}) : null;
+    const after = change.after.data() || {};
+    const eventType = normalizeEventType(after.eventType);
+    if (!eventType) return null;
+
+    await syncEventFollowUpFields(change.after.ref, after);
+
+    if (!before) {
+      if (EVENT_LEAVE_TYPES.has(eventType) || eventType === "absence" || EVENT_SUPPORT_TYPES.has(eventType)) {
+        await sendEventNotifications(eventId, after, "created");
+      }
+      return null;
+    }
+
+    return null;
+  });
+
+exports.dailyEventFollowUpReminders = functionsV1.pubsub
+  .schedule("0 10 * * *")
+  .timeZone("Asia/Riyadh")
+  .onRun(async () => {
+    console.log("dailyEventFollowUpReminders disabled for Events workflow.");
+    return null;
+  });
+
+function coverageArray(data, keys) {
+  for (const key of keys) {
+    if (Array.isArray(data?.[key])) return data[key];
+  }
+  return [];
+}
+
+function coverageMemberCode(member) {
+  return String(member?.shiftCode || member?.code || member?.scheduleAssignment || member?.assignment || "").trim().toUpperCase();
+}
+
+function coverageMemberEmployeeId(member) {
+  return eventRecipientId(member?.employeeIdNormalized || member?.employeeId || member?.id || "");
+}
+
+function collectEducation9DStaff(coverageDocs) {
+  const recipients = new Map();
+  coverageDocs.forEach((coverage) => {
+    const lists = [
+      ...coverageArray(coverage, ["onDutyStaffDay", "dayStaff", "staffDay", "staff"]),
+      ...coverageArray(coverage, ["onDutyStaffNight", "nightStaff", "staffNight"]),
+      ...coverageArray(coverage, ["coverageStaff", "educationStaff"]),
+    ];
+    lists.forEach((member) => {
+      const code = coverageMemberCode(member);
+      const employeeId = coverageMemberEmployeeId(member);
+      if (/^9D\d+$/i.test(code) && employeeId) {
+        recipients.set(employeeId, {
+          employeeId,
+          employeeName: String(member?.employeeName || member?.name || "").trim(),
+          code,
+        });
+      }
+    });
+  });
+  return Array.from(recipients.values());
+}
+
+function isUnmatchedOrientee(item) {
+  const status = String(item?.status || item?.matchStatus || item?.assignmentStatus || "").trim().toLowerCase();
+  if (status.includes("unmatched") || status.includes("unassigned") || status === "manual_required") return true;
+  if (item?.unmatched === true || item?.unassigned === true || item?.trainerUnavailable === true) return true;
+  const hasTrainer = !!String(item?.trainerEmployeeId || item?.trainerId || item?.trainerName || "").trim();
+  const code = String(item?.shiftCode || item?.code || "").trim().toUpperCase();
+  return /^O/.test(code) && !hasTrainer;
+}
+
+function collectUnmatchedOrientees(coverageDocs) {
+  const items = [];
+  coverageDocs.forEach((coverage) => {
+    [
+      "orienteeStaff",
+      "orientees",
+      "unmatchedOrientees",
+      "unassignedOrientees",
+      "orienteeAssignments",
+    ].forEach((key) => {
+      const list = Array.isArray(coverage?.[key]) ? coverage[key] : [];
+      list.forEach((item) => {
+        if (isUnmatchedOrientee(item)) items.push(item);
+      });
+    });
+  });
+  return items;
+}
+
+async function loadTodayCoverageDocs(date) {
+  const byDate = await db.collection("rosterDailyCoverage").where("date", "==", date).limit(20).get();
+  if (!byDate.empty) return byDate.docs.map((docSnap) => docSnap.data() || {});
+
+  const fallbackIds = ["cc", "gc", "ambulatory", "admin"].map((type) => `${date}_${type}`);
+  const docs = await Promise.all(fallbackIds.map((id) => db.collection("rosterDailyCoverage").doc(id).get()));
+  return docs.filter((docSnap) => docSnap.exists).map((docSnap) => docSnap.data() || {});
+}
+
+async function createOrienteeEducationNotification({ recipientId, date, unmatchedCount }) {
+  const cleanRecipientId = eventRecipientId(recipientId);
+  if (!cleanRecipientId) return "";
+  const dedupeKey = `orientee_education_matching:${date}:${cleanRecipientId}`;
+  const notificationRef = db.collection("notifications").doc(`orientee_education_matching_${crypto.createHash("sha1").update(dedupeKey).digest("hex").slice(0, 32)}`);
+  await db.runTransaction(async (tx) => {
+    const existing = await tx.get(notificationRef);
+    if (existing.exists) return;
+    tx.set(notificationRef, {
+      userId: cleanRecipientId,
+      employeeId: cleanRecipientId,
+      type: "orientee_matching",
+      category: "orientee",
+      targetType: "coverage",
+      targetId: date,
+      title: "Orientee matching review",
+      message: `${unmatchedCount} orientee${unmatchedCount === 1 ? "" : "s"} need trainer review today.`,
+      body: `${unmatchedCount} orientee${unmatchedCount === 1 ? "" : "s"} need trainer review today.`,
+      eventDate: date,
+      read: false,
+      isRead: false,
+      shouldPush: true,
+      delivery: { inApp: true, push: true },
+      priority: "high",
+      dedupeKey,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  });
+  return notificationRef.id;
+}
+
+exports.dailyOrienteeEducationMatchingReminder = functionsV1.pubsub
+  .schedule("0 6 * * *")
+  .timeZone("Asia/Riyadh")
+  .onRun(async () => {
+    const today = toRiyadhIsoDate();
+    const coverageDocs = await loadTodayCoverageDocs(today);
+    if (!coverageDocs.length) {
+      console.log("dailyOrienteeEducationMatchingReminder skipped: no coverage docs", today);
+      return null;
+    }
+
+    const unmatched = collectUnmatchedOrientees(coverageDocs);
+    if (!unmatched.length) {
+      console.log("dailyOrienteeEducationMatchingReminder skipped: no unmatched orientees", today);
+      return null;
+    }
+
+    const educationStaff = collectEducation9DStaff(coverageDocs);
+    if (!educationStaff.length) {
+      console.log("dailyOrienteeEducationMatchingReminder skipped: no 9D staff", today);
+      return null;
+    }
+
+    let sent = 0;
+    for (const staff of educationStaff) {
+      const id = await createOrienteeEducationNotification({
+        recipientId: staff.employeeId,
+        date: today,
+        unmatchedCount: unmatched.length,
+      });
+      if (id) sent += 1;
+    }
+    console.log("dailyOrienteeEducationMatchingReminder sent:", sent, "date:", today);
+    return null;
+  });
+
+exports.sendPushOnNotificationCreated = functionsV1.firestore.document("notifications/{id}")
+  .onCreate(async (snap, context) => {
+    const notification = snap.data() || {};
+    const userId = pickNotificationUserId(notification);
+    const title = String(notification.title || "DutySync").trim();
+    const body = String(notification.message || notification.body || "You have a new notification.").trim();
+
+    if (!userId) {
+      console.log("Push skipped: notification has no userId", context.params.id);
+      await snap.ref.set({
+        pushStatus: "skipped_no_user",
+        pushCheckedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+      return null;
+    }
+
+    if (isSystemSyncNotification(notification)) {
+      await snap.ref.set({
+        pushStatus: "skipped_sync_log",
+        pushCheckedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+      return null;
+    }
+
+    await countUnreadNotificationOnCreate(snap, notification, userId, title, body);
+
+    if (String(notification.type || "").trim().toLowerCase() === "event") {
+      const delivery = notification.delivery && typeof notification.delivery === "object" ? notification.delivery : {};
+      if (notification.shouldPush !== true || delivery.push !== true) {
+        await snap.ref.set({
+          pushStatus: "skipped_event_suppressed",
+          pushCheckedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true });
+        return null;
+      }
+    }
+
+    const employee = await getEmployeeForPush(userId);
+    if (!employee) {
+      console.log("Push skipped: employee not found", userId);
+      await snap.ref.set({
+        pushStatus: "skipped_employee_not_found",
+        pushCheckedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+      return null;
+    }
+
+    const employeeData = employee.data || {};
+    if (employeeData.notificationsEnabled === false) {
+      console.log("Push skipped: notifications disabled", userId);
+      await snap.ref.set({
+        pushStatus: "skipped_disabled",
+        pushCheckedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+      return null;
+    }
+
+    const token = String(employeeData.pushToken || employeeData.expoPushToken || "").trim();
+    if (!token) {
+      console.log("Push skipped: no push token", userId);
+      await snap.ref.set({
+        pushStatus: "skipped_no_token",
+        pushCheckedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+      return null;
+    }
+
+    const payloadData = {
+      notificationId: context.params.id,
+      type: String(notification.type || ""),
+      targetType: String(notification.targetType || ""),
+      targetId: String(notification.targetId || notification.requestId || notification.bookingId || notification.swapId || ""),
+      eventId: String(notification.eventId || ""),
+      requestId: String(notification.requestId || ""),
+      bookingId: String(notification.bookingId || ""),
+      swapId: String(notification.swapId || ""),
+    };
+
+    const result = await sendExpoPushMessage(token, title, body, payloadData);
+    console.log("Expo push result:", result.text);
+
+    await snap.ref.set({
+      pushStatus: result.ok ? "sent" : "failed",
+      pushHttpStatus: result.status,
+      pushResponse: result.text.slice(0, 900),
+      pushSentAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+
+    return null;
+  });
+
+function getSyncSecretFromRequest(req) {
+  return String(
+    req.get("x-dutysync-secret") ||
+    req.query?.secret ||
+    req.body?.secret ||
+    ""
+  ).trim();
+}
+
+function normalizeRosterTypeKey(value) {
+  const v = String(value || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (v === "personnel_file" || v === "personnel_files" || v === "personal_file" || v === "personal_files" || v === "pf" || v === "files") return "personnel_file";
+  if (v === "staff_data" || v === "staff" || v === "staff_directory" || v === "staffdata") return STAFF_DATA_ROSTER_TYPE;
+  if (v === "orientee_data" || v === "orientee" || v === "orientee_directory" || v === "orienteedata") return ORIENTEE_DATA_ROSTER_TYPE;
+  if (v === "cc" || v === "critical_care" || v === "criticalcare") return "cc";
+  if (v === "gc" || v === "general_care" || v === "generalcare") return "gc";
+  if (v === "ambulatory" || v === "amb" || v === "ambulatory_ed_tech" || v === "ed" || v === "education") return "ambulatory";
+  if (v === "admin" || v === "oncall" || v === "on_call" || v === "admin_on_call") return "admin";
+  return "";
+}
+
+function decodeOneDriveFileName(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  try {
+    return decodeURIComponent(raw);
+  } catch (_) {
+    return raw;
+  }
+}
+
+function getBaseFileName(value) {
+  const decoded = decodeOneDriveFileName(value);
+  return decoded.split(/[\\/]/).pop().trim();
+}
+
+function normalizeClassificationFileName(value) {
+  const base = getBaseFileName(value).replace(/\.[^.]+$/, "");
+  const lower = base.toLowerCase();
+  const compact = lower.replace(/[^a-z0-9]+/g, "");
+  const words = lower.replace(/[^a-z0-9]+/g, " ").trim();
+  return { base, lower, compact, words };
+}
+
+function classifyScheduleRosterTypeFromFileName(fileName) {
+  const { lower, compact, words } = normalizeClassificationFileName(fileName);
+  if (!compact) return "";
+
+  if (compact.includes("criticalcare") || /(^|\s)cc(\s|$)/.test(words)) return "cc";
+  if (compact.includes("generalcare") || /(^|\s)gc(\s|$)/.test(words)) return "gc";
+  if (compact.includes("ambulatory") || /(^|\s)amb(\s|$)/.test(words) || compact.includes("education") || /(^|\s)ed(\s|$)/.test(words) || compact.includes("edtech")) return "ambulatory";
+  if (compact.includes("admin") || compact.includes("oncall") || compact.includes("oncall".replace(/[^a-z0-9]+/g, "")) || lower.includes("on call")) return "admin";
+
+  return normalizeRosterTypeKey(detectRosterType(fileName, ""));
+}
+
+function classifyOneDriveFile(input = {}) {
+  const rawFileName = String(input.fileName || input.name || "").trim();
+  const fileName = getBaseFileName(rawFileName);
+  const hintedRosterType = normalizeRosterTypeKey(input.rosterTypeHint || input.rosterType || input.scheduleType || input.type || "");
+  const normalized = normalizeClassificationFileName(fileName);
+
+  let rosterType = "";
+  let reason = "unsupported_file";
+  let confidence = "unsupported";
+
+  if (isStaffDataFileName(fileName) || normalized.compact.includes("staffdata") || normalized.compact.includes("staffdirectory")) {
+    rosterType = STAFF_DATA_ROSTER_TYPE;
+    reason = "filename_staff_data";
+    confidence = "filename";
+  } else if (isOrienteeDataFileName(fileName) || normalized.compact.includes("orienteedata") || normalized.compact.includes("orienteedirectory")) {
+    rosterType = ORIENTEE_DATA_ROSTER_TYPE;
+    reason = "filename_orientee_data";
+    confidence = "filename";
+  } else if (isPersonnelFileName(fileName) || normalized.compact.includes("personnelfile") || normalized.compact.includes("personnelfiles") || normalized.compact.includes("personalfile") || normalized.compact.includes("personalfiles")) {
+    rosterType = PERSONNEL_FILE_ROSTER_TYPE;
+    reason = "filename_personnel_file";
+    confidence = "filename";
+  } else {
+    const scheduleRosterType = classifyScheduleRosterTypeFromFileName(fileName);
+    if (scheduleRosterType) {
+      rosterType = scheduleRosterType;
+      reason = `filename_schedule_${scheduleRosterType}`;
+      confidence = "filename";
+    } else if (hintedRosterType) {
+      rosterType = hintedRosterType;
+      reason = `hint_${hintedRosterType}`;
+      confidence = "hint";
+    }
+  }
+
+  return {
+    rosterType,
+    fileName,
+    rawFileName,
+    hintedRosterType,
+    reason,
+    confidence,
+    isDirectoryData: rosterType === STAFF_DATA_ROSTER_TYPE || rosterType === ORIENTEE_DATA_ROSTER_TYPE,
+    isPersonnelFile: rosterType === PERSONNEL_FILE_ROSTER_TYPE,
+    isSchedule: ["cc", "gc", "ambulatory", "admin"].includes(rosterType),
+  };
+}
+
+function logOneDriveClassification(context, classification) {
+  console.log("OneDrive file classification:", {
+    context,
+    rawFileName: classification.rawFileName || "",
+    fileName: classification.fileName || "",
+    hintedRosterType: classification.hintedRosterType || "",
+    resolvedRosterType: classification.rosterType || "",
+    reason: classification.reason || "",
+    confidence: classification.confidence || "",
+  });
+}
+
+function isSupportedOneDriveRosterType(rosterType) {
+  return [
+    PERSONNEL_FILE_ROSTER_TYPE,
+    STAFF_DATA_ROSTER_TYPE,
+    ORIENTEE_DATA_ROSTER_TYPE,
+    "cc",
+    "gc",
+    "ambulatory",
+    "admin",
+  ].includes(normalizeRosterTypeKey(rosterType));
+}
+
+function normalizeRosterTypeList(value) {
+  if (Array.isArray(value)) {
+    return Array.from(new Set(value.map((v) => normalizeRosterTypeKey(v)).filter(Boolean)));
+  }
+  const one = normalizeRosterTypeKey(value);
+  return one ? [one] : [];
+}
+
+function isDeadlineExceededError(error) {
+  const msg = String(error?.message || error || "").toLowerCase();
+  return msg.includes("deadline_exceeded") || msg.includes("deadline exceeded");
+}
+
+async function runImportWithRetry(params, attempts = 2) {
+  let lastError = null;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await importScheduleFromBase64(params.ctx, params.payload);
+    } catch (error) {
+      lastError = error;
+      if (!isDeadlineExceededError(error) || i >= attempts - 1) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 800 * (i + 1)));
+    }
+  }
+  throw lastError || new Error("Import failed");
+}
+
+async function importOneDriveSupportedFile({ fileName, fileContentBase64, rosterType, source, uploadedByName, uploadedByEmployeeId }) {
+  const classification = classifyOneDriveFile({ fileName, rosterTypeHint: rosterType });
+  logOneDriveClassification(`import:${source || "unknown"}`, classification);
+
+  if (!classification.rosterType || !isSupportedOneDriveRosterType(classification.rosterType)) {
+    const error = new Error(`${classification.fileName || fileName || "Unknown file"}: unsupported DutySync import file.`);
+    error.publicMessage = `${classification.fileName || fileName || "This file"}: file name is not supported. Use Staff Data, Orientee Data, Personnel Files, Admin, CC, GC, or Ambulatory schedule files.`;
+    throw error;
+  }
+
+  const cleanFileName = classification.fileName || fileName;
+  const payload = {
+    fileName: cleanFileName,
+    fileContentBase64,
+    rosterTypeHint: classification.rosterType,
+    source,
+    uploadedByName,
+    uploadedByEmployeeId,
+  };
+
+  if (classification.rosterType === PERSONNEL_FILE_ROSTER_TYPE) {
+    return await importPersonnelFileFromBase64({ admin, db }, payload);
+  }
+  if (classification.rosterType === STAFF_DATA_ROSTER_TYPE) {
+    return await importStaffDataFromBase64({ admin, db }, payload);
+  }
+  if (classification.rosterType === ORIENTEE_DATA_ROSTER_TYPE) {
+    return await importOrienteeDataFromBase64({ admin, db }, payload);
+  }
+  return await runImportWithRetry({
+    ctx: { admin, db },
+    payload,
+  }, source === "onedrive" ? 3 : 2);
+}
+
+async function getOneDriveSyncSettings() {
+  const ref = db.collection("settings").doc("oneDriveScheduleSync");
+  const snap = await ref.get();
+  return { ref, data: snap.exists ? snap.data() || {} : {} };
+}
+
+function getOneDriveQueueCollection() {
+  return db.collection("oneDriveScheduleSyncQueue");
+}
+
+function getOneDriveBucket() {
+  return storage.bucket("dutysync-onedrive-sync-440521834388");
+}
+
+function makeQueueStoragePath(fileName, rosterType, fileHash) {
+  const cleanType = normalizeRosterTypeKey(rosterType) || "unknown";
+  const cleanHash = String(fileHash || crypto.randomUUID()).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 40) || "file";
+  const safeName = String(fileName || "schedule.xlsx").replace(/[^a-zA-Z0-9._-]/g, "_");
+  return `oneDriveScheduleQueue/${Date.now()}_${cleanType}_${cleanHash}_${safeName}`;
+}
+
+async function uploadOneDrivePayloadToStorage({ fileName, rosterType, fileHash, fileContentBase64 }) {
+  const base64 = String(fileContentBase64 || "").trim();
+  if (!base64) throw new Error("fileContentBase64 is required.");
+
+  const buffer = Buffer.from(base64, "base64");
+  const storagePath = makeQueueStoragePath(fileName, rosterType, fileHash);
+  const file = getOneDriveBucket().file(storagePath);
+  await file.save(buffer, {
+    resumable: false,
+    contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    metadata: {
+      metadata: {
+        originalFileName: String(fileName || ""),
+        rosterType: normalizeRosterTypeKey(rosterType),
+        fileHash: String(fileHash || ""),
+      },
+    },
+  });
+  return storagePath;
+}
+
+async function downloadOneDrivePayloadAsBase64(storagePath) {
+  const [buffer] = await getOneDriveBucket().file(String(storagePath || "")).download();
+  return buffer.toString("base64");
+}
+
+async function deleteOneDrivePayload(storagePath) {
+  const cleanPath = String(storagePath || "").trim();
+  if (!cleanPath) return;
+  try {
+    await getOneDriveBucket().file(cleanPath).delete();
+  } catch (error) {
+    console.log("deleteOneDrivePayload warning:", cleanPath, error?.message || error);
+  }
+}
+
+async function updateOneDriveEvent(eventId, data) {
+  const cleanId = String(eventId || "").trim();
+  if (!cleanId) return;
+  await db.collection("oneDriveScheduleSyncEvents").doc(cleanId).set(data, { merge: true });
+}
+
+async function findExistingQueuedOneDriveJob(fileHash) {
+  const cleanHash = String(fileHash || "").trim();
+  if (!cleanHash) return null;
+
+  const snap = await getOneDriveQueueCollection()
+    .where("fileHash", "==", cleanHash)
+    .limit(6)
+    .get();
+
+  const match = snap.docs.find((docSnap) => {
+    const data = docSnap.data() || {};
+    const status = String(data.status || "").trim().toLowerCase();
+    return status === "queued" || status === "importing";
+  });
+
+  if (!match) return null;
+  return { id: match.id, data: match.data() || {} };
+}
+
+async function tryAcquireOneDriveImportLock(settingsRef, { jobId, fileName, rosterType, eventId }) {
+  const cleanJobId = String(jobId || "").trim();
+  if (!cleanJobId) return { acquired: false, settings: null };
+
+  let acquired = false;
+  let latestSettings = null;
+
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(settingsRef);
+    const settings = snap.exists ? snap.data() || {} : {};
+    latestSettings = settings;
+
+    const activeLock = isImportLockActive(settings);
+    const lockOwner = String(settings.importLockJobId || "").trim();
+
+    if (activeLock && lockOwner && lockOwner !== cleanJobId) {
+      acquired = false;
+      return;
+    }
+
+    tx.set(settingsRef, {
+      lastStatus: "Importing",
+      lastMessage: "Parsing workbook and writing schedule data.",
+      lastSyncAt: admin.firestore.FieldValue.serverTimestamp(),
+      lastWebhookEventId: String(eventId || ""),
+      currentFileName: String(fileName || ""),
+      currentRosterType: normalizeRosterTypeKey(rosterType) || "",
+      importLockJobId: cleanJobId,
+      importLockUntil: admin.firestore.Timestamp.fromMillis(Date.now() + 12 * 60 * 1000),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+
+    acquired = true;
+  });
+
+  return { acquired, settings: latestSettings };
+}
+
+async function releaseOneDriveImportLock(settingsRef, jobId) {
+  const cleanJobId = String(jobId || "").trim();
+  if (!cleanJobId) return;
+
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(settingsRef);
+    const settings = snap.exists ? snap.data() || {} : {};
+    const lockOwner = String(settings.importLockJobId || "").trim();
+    if (lockOwner && lockOwner !== cleanJobId) return;
+
+    tx.set(settingsRef, {
+      importLockJobId: "",
+      importLockUntil: null,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+  });
+}
+
+async function finalizeOneDriveImportSuccess({
+  settingsRef,
+  settingsSnapshot,
+  eventId,
+  fileName,
+  fileHash,
+  rosterTypeHint,
+  result,
+}) {
+  const hashByType = (settingsSnapshot?.lastFileHashByRosterType && typeof settingsSnapshot.lastFileHashByRosterType === "object")
+    ? settingsSnapshot.lastFileHashByRosterType
+    : {};
+  const processedAtByType = (settingsSnapshot?.lastProcessedAtByRosterType && typeof settingsSnapshot.lastProcessedAtByRosterType === "object")
+    ? settingsSnapshot.lastProcessedAtByRosterType
+    : {};
+
+  const importedRosterType = normalizeRosterTypeKey(result.rosterType || rosterTypeHint || "");
+  const nextHashByType = { ...hashByType };
+  const nextProcessedAtByType = { ...processedAtByType };
+
+  if (importedRosterType) {
+    nextHashByType[importedRosterType] = String(fileHash || "");
+    nextProcessedAtByType[importedRosterType] = admin.firestore.FieldValue.serverTimestamp();
+  }
+
+  await updateOneDriveEvent(eventId, {
+    status: "done",
+    message: String(result?.message || "Import completed."),
+    importedAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    result,
+  });
+
+  await settingsRef.set({
+    lastStatus: result.errorsCount > 0 || result.warningsCount > 0 ? "Imported with issues" : "Imported",
+    lastMessage: result.message,
+    lastFileName: String(fileName || ""),
+    lastFileHash: String(fileHash || ""),
+    lastFileHashByRosterType: nextHashByType,
+    lastSyncAt: admin.firestore.FieldValue.serverTimestamp(),
+    lastProcessedAt: admin.firestore.FieldValue.serverTimestamp(),
+    lastProcessedAtByRosterType: nextProcessedAtByType,
+    lastWebhookEventId: String(eventId || ""),
+    currentFileName: "",
+    currentRosterType: importedRosterType,
+    lastImportResult: result,
+    lastIssueErrors: Array.isArray(result.issueErrors) ? result.issueErrors : [],
+    lastIssueWarnings: Array.isArray(result.issueWarnings) ? result.issueWarnings : [],
+    forceSyncPending: false,
+    forceSyncRequestedAt: null,
+    forceSyncRequestedBy: "",
+    forceSyncRequestedByName: "",
+    forceSyncRosterTypes: [],
+    pendingRosterTypes: [],
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
+}
+
+async function finalizeOneDriveImportFailure({
+  settingsRef,
+  syncOwnerId,
+  eventId,
+  fileName,
+  fileHash,
+  rosterType,
+  error,
+  retryScheduled = false,
+}) {
+  const message = normalizeSyncFailureMessage(error);
+  const status = retryScheduled ? "Retry queued" : "Import failed";
+
+  await updateOneDriveEvent(eventId, {
+    status: retryScheduled ? "retry_queued" : "failed",
+    message,
+    failedAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  await settingsRef.set({
+    lastStatus: status,
+    lastMessage: retryScheduled
+      ? "The import timed out. DutySync queued an automatic retry."
+      : message,
+    lastFileName: String(fileName || ""),
+    lastFileHash: String(fileHash || ""),
+    lastSyncAt: admin.firestore.FieldValue.serverTimestamp(),
+    lastProcessedAt: admin.firestore.FieldValue.serverTimestamp(),
+    lastWebhookEventId: String(eventId || ""),
+    currentFileName: "",
+    currentRosterType: normalizeRosterTypeKey(rosterType) || "",
+    forceSyncPending: false,
+    forceSyncRequestedAt: null,
+    forceSyncRequestedBy: "",
+    forceSyncRequestedByName: "",
+    forceSyncRosterTypes: [],
+    pendingRosterTypes: [],
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
+
+  if (!retryScheduled) {
+    await createNotificationForUserIfNotRecentDuplicate(
+      syncOwnerId,
+      "Schedule sync failed",
+      message.slice(0, 300),
+      {
+        type: "schedule_sync",
+        targetType: "schedule_sync",
+        targetId: String(eventId || ""),
+      }
+    );
+  }
+}
+
+async function processOneDriveQueueJob(jobRef, jobData) {
+  const jobId = jobRef.id;
+  const classification = classifyOneDriveFile({
+    fileName: jobData.originalFileName || jobData.fileName || "",
+    rosterTypeHint: jobData.rosterType || "",
+  });
+  logOneDriveClassification('queue_job', classification);
+  const fileName = classification.fileName || fallbackWebhookFileName(jobData.originalFileName || jobData.fileName, jobData.rosterType);
+  const rosterType = classification.rosterType || normalizeRosterTypeKey(jobData.rosterType);
+  const fileHash = String(jobData.fileHash || "").trim();
+  const storagePath = String(jobData.storagePath || "").trim();
+  const eventId = String(jobData.eventId || "").trim();
+  const attemptsSoFar = Number(jobData.attempts || 0);
+  const nextAttemptAt = jobData.nextAttemptAt;
+  const nextAttemptDate = typeof nextAttemptAt?.toDate === "function" ? nextAttemptAt.toDate() : null;
+
+  if (nextAttemptDate && nextAttemptDate.getTime() > Date.now()) {
+    return { processed: false, reason: "waiting_backoff" };
+  }
+
+  if (!rosterType || !isSupportedOneDriveRosterType(rosterType)) {
+    const message = "Queued file is unsupported and was skipped before import.";
+    await jobRef.set({
+      status: "skipped",
+      error: message,
+      lastError: message,
+      finishedAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+    await updateOneDriveEvent(eventId, {
+      status: "skipped",
+      message,
+      finishedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return { processed: true, status: "skipped", reason: "unsupported_file" };
+  }
+
+  const { ref: settingsRef, data: settings } = await getOneDriveSyncSettings();
+  const syncOwnerId = String(settings.updatedBy || settings.lastRequestedBy || "").trim();
+  const { acquired, settings: lockedSettings } = await tryAcquireOneDriveImportLock(settingsRef, {
+    jobId,
+    fileName,
+    rosterType,
+    eventId,
+  });
+
+  if (!acquired) {
+    return { processed: false, reason: "lock_active" };
+  }
+
+  try {
+    await jobRef.set({
+      status: "importing",
+      attempts: attemptsSoFar + 1,
+      startedAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+
+    await updateOneDriveEvent(eventId, {
+      status: "importing",
+      message: "Queued file is now importing.",
+      startedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    const fileContentBase64 = await downloadOneDrivePayloadAsBase64(storagePath);
+    const result = await importOneDriveSupportedFile({
+      fileName,
+      fileContentBase64,
+      rosterType,
+      source: "onedrive",
+    });
+
+    await finalizeOneDriveImportSuccess({
+      settingsRef,
+      settingsSnapshot: lockedSettings || settings,
+      eventId,
+      fileName,
+      fileHash,
+      rosterTypeHint: rosterType,
+      result,
+    });
+
+    await jobRef.set({
+      status: "done",
+      finishedAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      storagePath: "",
+      resultSummary: {
+        rosterType: result.rosterType || result.importKind || rosterType,
+        employeesCount: result.employeesCount,
+        errorsCount: result.errorsCount,
+        warningsCount: result.warningsCount,
+        message: result.message,
+      },
+    }, { merge: true });
+
+    await deleteOneDrivePayload(storagePath);
+    return { processed: true, status: "done" };
+  } catch (error) {
+    const shouldRetry = isDeadlineExceededError(error) && attemptsSoFar + 1 < 3;
+
+    if (shouldRetry) {
+      await jobRef.set({
+        status: "queued",
+        attempts: attemptsSoFar + 1,
+        nextAttemptAt: admin.firestore.Timestamp.fromMillis(Date.now() + 5 * 60 * 1000),
+        lastError: normalizeSyncFailureMessage(error),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+
+      await finalizeOneDriveImportFailure({
+        settingsRef,
+        syncOwnerId,
+        eventId,
+        fileName,
+        fileHash,
+        rosterType,
+        error,
+        retryScheduled: true,
+      });
+      return { processed: true, status: "retry_queued" };
+    }
+
+    await jobRef.set({
+      status: "failed",
+      attempts: attemptsSoFar + 1,
+      lastError: normalizeSyncFailureMessage(error),
+      finishedAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+
+    await finalizeOneDriveImportFailure({
+      settingsRef,
+      syncOwnerId,
+      eventId,
+      fileName,
+      fileHash,
+      rosterType,
+      error,
+      retryScheduled: false,
+    });
+
+    await deleteOneDrivePayload(storagePath);
+    return { processed: true, status: "failed" };
+  } finally {
+    await releaseOneDriveImportLock(settingsRef, jobId);
+  }
+}
+
+exports.requestOneDriveScheduleSync = functions.https.onCall(async (data, context) => {
+  const payload = data && data.data ? data.data : data || {};
+  const owner = await assertOwner(context, payload);
+  const employeeId = String(payload.requestedByEmployeeId || owner.data.employeeId || owner.id || "").trim();
+  const requestedByName = String(payload.requestedByName || owner.data.fullName || owner.data.employeeName || owner.data.name || employeeId || "").trim();
+  const forceSync = payload.forceSync !== false;
+  const rosterTypes = normalizeRosterTypeList(payload.rosterTypes || payload.rosterType);
+
+  const { ref, data: settings } = await getOneDriveSyncSettings();
+  if (settings.enabled !== true) {
+    throw new functions.https.HttpsError("failed-precondition", "OneDrive sync is not enabled.");
+  }
+
+  await ref.set({
+    lastStatus: forceSync ? "Force sync requested" : "Sync requested",
+    lastMessage: forceSync
+      ? "Owner requested a force sync. The next webhook can bypass cooldown once."
+      : "Waiting for Power Automate or backend worker to send the latest OneDrive files.",
+    lastRequestedAt: admin.firestore.FieldValue.serverTimestamp(),
+    lastRequestedBy: employeeId,
+    lastRequestedByName: requestedByName,
+    forceSyncPending: forceSync,
+    forceSyncRequestedAt: forceSync ? admin.firestore.FieldValue.serverTimestamp() : null,
+    forceSyncRequestedBy: forceSync ? employeeId : "",
+    forceSyncRequestedByName: forceSync ? requestedByName : "",
+    forceSyncRosterTypes: forceSync ? rosterTypes : [],
+    pendingRosterTypes: rosterTypes,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
+
+  await db.collection("oneDriveScheduleSyncRequests").add({
+    status: forceSync ? "force_requested" : "requested",
+    requestedBy: employeeId,
+    requestedByName,
+    forceSync,
+    rosterTypes,
+    folderUrl: String(settings.folderUrl || ""),
+    folderName: String(settings.folderName || ""),
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  return { ok: true, rosterTypes };
+});
+
+exports.importScheduleManually = functionsV1
+  .runWith({ timeoutSeconds: 540, memory: '1GB' })
+  .https.onCall(async (data, context) => {
+    const payload = data && data.data ? data.data : data || {};
+    const uploader = await assertRosterUploader(context, payload);
+
+    const fileName = String(payload.fileName || '').trim();
+    const fileContentBase64 = String(payload.fileContentBase64 || '').trim();
+    const rosterTypeHint = String(payload.rosterTypeHint || payload.rosterType || '').trim();
+
+    if (!fileName || !fileContentBase64) {
+      throw new functions.https.HttpsError('invalid-argument', 'File name and file content are required.');
+    }
+
+    const manualClassification = classifyOneDriveFile({ fileName, rosterTypeHint });
+    logOneDriveClassification('manual_upload', manualClassification);
+    const manualRosterType = manualClassification.rosterType;
+
+    if (!manualRosterType || !isSupportedOneDriveRosterType(manualRosterType)) {
+      throw new functions.https.HttpsError(
+        'invalid-argument',
+        `${manualClassification.fileName || fileName}: file name is not supported. Use Staff Data, Orientee Data, Personnel Files, Admin, CC, GC, or Ambulatory schedule files.`
+      );
+    }
+
+    const uploadedByName = String(
+      uploader.data.fullName ||
+      uploader.data.employeeName ||
+      uploader.data.name ||
+      uploader.data.email ||
+      uploader.id ||
+      'Manual Upload'
+    ).trim();
+    const uploadedByEmployeeId = String(uploader.data.employeeId || uploader.id || '').trim();
+    const eventRef = db.collection('oneDriveScheduleSyncEvents').doc();
+
+    try {
+      await eventRef.set({
+        fileName,
+        rosterType: manualRosterType,
+        source: 'manual_upload',
+        status: 'queued',
+        message: 'Manual upload received. Import is queued.',
+        uploadedByName,
+        uploadedByEmployeeId,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+
+      await eventRef.set({
+        status: 'importing',
+        message: 'Manual upload is importing.',
+        startedAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+
+      const result = await importOneDriveSupportedFile({
+        fileName,
+        fileContentBase64,
+        rosterType: manualRosterType || rosterTypeHint,
+        source: 'manual_upload',
+        uploadedByName,
+        uploadedByEmployeeId,
+      });
+
+      await eventRef.set({
+        rosterType: normalizeRosterTypeKey(result?.rosterType || manualRosterType || rosterTypeHint || ''),
+        status: 'done',
+        message: String(result?.message || 'Import completed.'),
+        result,
+        importedAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+
+      return {
+        ok: true,
+        result,
+      };
+    } catch (error) {
+      await eventRef.set({
+        rosterType: manualRosterType,
+        status: 'failed',
+        message: normalizeSyncFailureMessage(error),
+        failedAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+      console.log('importScheduleManually error:', error?.message || error);
+      throw new functions.https.HttpsError(
+        'internal',
+        normalizeSyncFailureMessage(error)
+      );
+    }
+  });
+
+function pickOneDriveFileName(body) {
+  const files = Array.isArray(body?.files) ? body.files : [];
+  return String(
+    body?.fileName ||
+    body?.name ||
+    body?.file?.name ||
+    body?.file?.fileName ||
+    body?.filePath ||
+    body?.path ||
+    body?.["{FilenameWithExtension}"] ||
+    body?.["File name with extension"] ||
+    (typeof body?.file === "string" ? body.file : "") ||
+    (files[0] && (files[0].fileName || files[0].name || files[0].path)) ||
+    ""
+  ).trim();
+}
+
+function pickOneDriveFileContent(body) {
+  const files = Array.isArray(body?.files) ? body.files : [];
+  return (
+    body?.fileContentBase64 ||
+    body?.contentBase64 ||
+    body?.base64 ||
+    body?.fileContent ||
+    body?.content ||
+    body?.file?.fileContentBase64 ||
+    body?.file?.contentBase64 ||
+    (files[0] && (files[0].fileContentBase64 || files[0].contentBase64 || files[0].content)) ||
+    ""
+  );
+}
+
+function extractOneDrivePayloadFiles(body) {
+  const files = Array.isArray(body?.files) ? body.files : [];
+  const candidates = files.map((file) => ({
+    fileName: String(file?.fileName || file?.name || file?.path || file?.["{FilenameWithExtension}"] || "").trim(),
+    fileContentBase64: file?.fileContentBase64 || file?.contentBase64 || file?.base64 || file?.fileContent || file?.content || "",
+    fileHash: String(file?.fileHash || file?.hash || "").trim(),
+    rosterType: String(file?.rosterType || file?.scheduleType || file?.type || "").trim(),
+  })).filter((file) => file.fileName || file.fileContentBase64);
+
+  const singleName = pickOneDriveFileName(body);
+  const singleContent = pickOneDriveFileContent(body);
+  if (singleName || singleContent) {
+    candidates.unshift({
+      fileName: singleName,
+      fileContentBase64: singleContent,
+      fileHash: String(body?.fileHash || body?.hash || "").trim(),
+      rosterType: String(body?.rosterType || body?.scheduleType || body?.type || "").trim(),
+    });
+  }
+
+  const seen = new Set();
+  return candidates.filter((file) => {
+    const key = `${file.fileName}|${String(file.fileContentBase64 || "").slice(0, 24)}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function pickOneDrivePayloadFile(body) {
+  const candidates = extractOneDrivePayloadFiles(body);
+  if (!candidates.length) return { fileName: "", fileContentBase64: "", fileHash: "" };
+  const personnel = candidates.find((file) => isPersonnelFileName(file.fileName) && String(file.fileContentBase64 || "").trim());
+  return personnel || candidates[0];
+}
+
+function resolveOneDrivePayloadRosterType(payloadFile, fallbackRosterType) {
+  return classifyOneDriveFile({
+    fileName: payloadFile?.fileName || payloadFile?.name || "",
+    rosterTypeHint: payloadFile?.rosterType || payloadFile?.scheduleType || payloadFile?.type || fallbackRosterType || "",
+  }).rosterType;
+}
+
+function isOneDriveHealthCheckPayload(body, fileName, fileContentBase64) {
+  const content = String(fileContentBase64 || "").trim();
+  if (content) return false;
+  const name = String(fileName || "").trim().toLowerCase();
+  const marker = String(body?.event || body?.eventType || body?.type || "").trim().toLowerCase();
+  const explicitFlag = body?.healthCheck === true || body?.isHealthCheck === true;
+  return explicitFlag ||
+    marker.includes("health") ||
+    marker.includes("heartbeat") ||
+    name.includes("health") ||
+    name.includes("heartbeat") ||
+    name.includes("ping");
+}
+
+function normalizeSyncFailureMessage(error) {
+  if (error?.publicMessage) return String(error.publicMessage).slice(0, 300);
+  const raw = String(error?.message || "Could not process OneDrive webhook");
+  const lower = raw.toLowerCase();
+  if (
+    lower.includes("invalid-personnel-file") ||
+    lower.includes("personnel file import failed") ||
+    lower.includes("diagnostics:") ||
+    lower.includes("normalizedheaders") ||
+    lower.includes("first5rowspreview") ||
+    lower.includes("detectedcolumns") ||
+    lower.includes("could not find kfmc id") ||
+    lower.includes("expiry date headers")
+  ) {
+    return PERSONNEL_FILE_INVALID_MESSAGE;
+  }
+  if (lower.includes("deadline_exceeded") || lower.includes("deadline exceeded")) {
+    return "Sync timed out while processing a large schedule. DutySync will retry on the next cycle. If this repeats, use per-roster sync (CC/GC/Ambulatory/Admin) instead of full sync.";
+  }
+  return raw.slice(0, 900);
+}
+
+function fallbackWebhookFileName(fileName, rosterType) {
+  const clean = String(fileName || "").trim();
+  if (clean) return clean;
+  if (normalizeRosterTypeKey(rosterType) === "personnel_file") return "Personnel File.xlsx";
+  if (normalizeRosterTypeKey(rosterType) === STAFF_DATA_ROSTER_TYPE) return "Staff Data.xlsx";
+  if (normalizeRosterTypeKey(rosterType) === ORIENTEE_DATA_ROSTER_TYPE) return "Orientee Data.xlsx";
+  const type = String(rosterType || "unknown").toUpperCase();
+  return `${type}-schedule.xlsx`;
+}
+
+function isImportLockActive(settings) {
+  const lock = settings?.importLockUntil;
+  const lockDate = typeof lock?.toDate === "function"
+    ? lock.toDate()
+    : lock instanceof Date
+      ? lock
+      : null;
+  if (!lockDate || Number.isNaN(lockDate.getTime())) return false;
+  return lockDate.getTime() > Date.now();
+}
+
+exports.syncDashboardRequestsSummaryOnRequestWrite = functionsV1.firestore
+  .document('requests/{requestId}')
+  .onWrite(async (change) => {
+    await ensureDashboardRequestsSnapshotInitialized();
+    const beforeSummary = change.before.exists ? summarizeRequestDoc(change.before.data() || {}) : emptyDashboardRequestsSnapshot();
+    const afterSummary = change.after.exists ? summarizeRequestDoc(change.after.data() || {}) : emptyDashboardRequestsSnapshot();
+    const delta = subtractDashboardSnapshots(afterSummary, beforeSummary);
+    await applyDashboardRequestsSnapshotDelta(delta);
+    return null;
+  });
+
+exports.syncDashboardRequestsSummaryOnSwapWrite = functionsV1.firestore
+  .document('swaps/{swapId}')
+  .onWrite(async (change) => {
+    await ensureDashboardRequestsSnapshotInitialized();
+    const beforeSummary = change.before.exists ? summarizeSwapDoc(change.before.data() || {}) : emptyDashboardRequestsSnapshot();
+    const afterSummary = change.after.exists ? summarizeSwapDoc(change.after.data() || {}) : emptyDashboardRequestsSnapshot();
+    const delta = subtractDashboardSnapshots(afterSummary, beforeSummary);
+    await applyDashboardRequestsSnapshotDelta(delta);
+    return null;
+  });
+
+exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512MiB" }, async (req, res) => {
+  if (req.method !== "POST") {
+    res.status(405).json({ ok: false, error: "POST required" });
+    return;
+  }
+
+  let syncOwnerId = "";
+
+  try {
+    const { ref, data: settings } = await getOneDriveSyncSettings();
+    syncOwnerId = String(settings.updatedBy || settings.lastRequestedBy || "").trim();
+    const expectedSecret = String(settings.webhookSecret || "").trim();
+    const suppliedSecret = getSyncSecretFromRequest(req);
+
+    if (!expectedSecret || suppliedSecret !== expectedSecret) {
+      res.status(403).json({ ok: false, error: "Invalid secret" });
+      return;
+    }
+
+    if (settings.enabled !== true) {
+      await ref.set({
+        lastStatus: "Paused",
+        lastMessage: "Webhook received, but OneDrive sync is paused.",
+        lastWebhookAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+      res.status(409).json({ ok: false, error: "Sync paused" });
+      return;
+    }
+
+    const body = req.body || {};
+    const payloadFiles = extractOneDrivePayloadFiles(body);
+    if (Array.isArray(body.files) && body.files.length > 1 && payloadFiles.length > 1) {
+      const forceSync = settings.forceSyncPending === true || String(body.forceSync || "").toLowerCase() === "true";
+      const forcedRosterTypes = normalizeRosterTypeList(settings.forceSyncRosterTypes);
+      const hashByType = (settings.lastFileHashByRosterType && typeof settings.lastFileHashByRosterType === "object")
+        ? settings.lastFileHashByRosterType
+        : {};
+      const seenAttempts = new Set();
+      const queuedJobs = [];
+      const skippedFiles = [];
+
+      for (const payload of payloadFiles) {
+        const rawFileName = String(payload.fileName || "").trim();
+        const fileContentBase64 = payload.fileContentBase64 || "";
+        const classification = classifyOneDriveFile({
+          fileName: rawFileName,
+          rosterTypeHint: payload.rosterType || body.rosterType || "",
+        });
+        logOneDriveClassification('webhook_multiple', classification);
+        const rosterType = classification.rosterType;
+        const fileName = classification.fileName || rawFileName || "Unknown file";
+
+        if (isOneDriveHealthCheckPayload(body, rawFileName, fileContentBase64)) {
+          skippedFiles.push({ fileName, rosterType, reason: "healthcheck" });
+          continue;
+        }
+
+        if (!rawFileName) {
+          skippedFiles.push({ fileName: "Unknown file", rosterType: "", reason: "missing_file_name" });
+          continue;
+        }
+
+        if (!rosterType || !isSupportedOneDriveRosterType(rosterType)) {
+          skippedFiles.push({ fileName, rosterType: "", reason: "unsupported_file" });
+          continue;
+        }
+
+        const fileHash = String(payload.fileHash || hashBase64Content(fileContentBase64)).trim();
+        const attemptKey = `${rosterType}|${fileName}|${fileHash}`;
+        if (seenAttempts.has(attemptKey)) {
+          skippedFiles.push({ fileName, rosterType, reason: "duplicate_in_payload" });
+          continue;
+        }
+        seenAttempts.add(attemptKey);
+
+        const isForceForThisRoster = forceSync && (!forcedRosterTypes.length || forcedRosterTypes.includes(rosterType));
+        const isTypedDirectoryOrPersonnel = isPersonnelRosterType(rosterType) || isDirectoryDataRosterType(rosterType);
+        const lastProcessedHash = String(hashByType[rosterType] || (isTypedDirectoryOrPersonnel ? "" : settings.lastFileHash) || "").trim();
+        const isDuplicateFile = Boolean(fileContentBase64 && fileHash && lastProcessedHash && fileHash === lastProcessedHash);
+
+        const typedSkip = getOneDrivePersonnelSkip(settings, rosterType, fileHash, isForceForThisRoster)
+          || getOneDriveDirectoryDataSkip(settings, rosterType, fileHash, isForceForThisRoster);
+        if (typedSkip) {
+          skippedFiles.push({
+            fileName,
+            rosterType,
+            reason: typedSkip.reason,
+            status: typedSkip.status,
+            statusLabel: typedSkip.statusLabel,
+            message: typedSkip.message,
+          });
+          continue;
+        }
+
+        if (isDuplicateFile && !isForceForThisRoster) {
+          skippedFiles.push({ fileName, rosterType, reason: "unchanged" });
+          continue;
+        }
+
+        if (fileContentBase64 && fileHash && !isForceForThisRoster) {
+          const queuedMatch = await findExistingQueuedOneDriveJob(fileHash);
+          if (queuedMatch) {
+            skippedFiles.push({ fileName, rosterType, reason: "already_queued", queueJobId: queuedMatch.id });
+            continue;
+          }
+        }
+
+        const eventRef = await db.collection("oneDriveScheduleSyncEvents").add({
+          fileName,
+          originalFileName: rawFileName || fileName,
+          rosterType,
+          fileHash,
+          fileCount: payloadFiles.length,
+          source: "power_automate",
+          status: fileContentBase64 ? "received" : "received_without_content",
+          message: fileContentBase64
+            ? "File content received. Added to DutySync import queue."
+            : "Webhook received. Send fileContentBase64 from Power Automate to enable automatic import.",
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+        if (!fileContentBase64) {
+          skippedFiles.push({ fileName, rosterType, reason: "missing_content", eventId: eventRef.id });
+          continue;
+        }
+
+        const storagePath = await uploadOneDrivePayloadToStorage({
+          fileName,
+          rosterType,
+          fileHash,
+          fileContentBase64,
+        });
+
+        const queueRef = await getOneDriveQueueCollection().add({
+          eventId: eventRef.id,
+          fileName,
+          originalFileName: rawFileName || fileName,
+          rosterType,
+          fileHash,
+          storagePath,
+          status: "queued",
+          attempts: 0,
+          source: "power_automate",
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+        await eventRef.set({
+          status: "queued",
+          queueJobId: queueRef.id,
+          message: "File content received. Added to DutySync import queue.",
+          forceSync: isForceForThisRoster,
+        }, { merge: true });
+
+        queuedJobs.push({ eventId: eventRef.id, queueJobId: queueRef.id, fileName, rosterType });
+      }
+
+      const latestSkippedWithMessage = [...skippedFiles].reverse().find((item) => item && item.message);
+
+      await ref.set({
+        lastStatus: queuedJobs.length ? "Queued" : (latestSkippedWithMessage?.statusLabel || "No changes"),
+        lastMessage: queuedJobs.length
+          ? `${queuedJobs.length} file(s) added to the DutySync import queue.`
+          : (latestSkippedWithMessage?.message || "Webhook received, but no supported changed files needed import."),
+        lastFileName: queuedJobs[queuedJobs.length - 1]?.fileName || skippedFiles[skippedFiles.length - 1]?.fileName || "",
+        lastWebhookAt: admin.firestore.FieldValue.serverTimestamp(),
+        lastWebhookEventId: queuedJobs[queuedJobs.length - 1]?.eventId || "",
+        currentFileName: queuedJobs[queuedJobs.length - 1]?.fileName || "",
+        currentRosterType: queuedJobs[queuedJobs.length - 1]?.rosterType || "",
+        pendingRosterTypes: queuedJobs.map((job) => job.rosterType),
+        forceSyncPending: forceSync ? false : settings.forceSyncPending === true,
+        forceSyncRequestedAt: forceSync ? null : (settings.forceSyncRequestedAt || null),
+        forceSyncRequestedBy: forceSync ? "" : String(settings.forceSyncRequestedBy || ""),
+        forceSyncRequestedByName: forceSync ? "" : String(settings.forceSyncRequestedByName || ""),
+        forceSyncRosterTypes: forceSync ? [] : normalizeRosterTypeList(settings.forceSyncRosterTypes),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+
+      res.json({
+        ok: true,
+        status: queuedJobs.length ? "queued_multiple" : "skipped_multiple",
+        queuedCount: queuedJobs.length,
+        queuedJobs,
+        skippedFiles,
+      });
+      return;
+    }
+
+    const payloadFile = pickOneDrivePayloadFile(body);
+    const rawFileName = payloadFile.fileName || pickOneDriveFileName(body);
+    const fileContentBase64 = payloadFile.fileContentBase64 || pickOneDriveFileContent(body);
+    const classification = classifyOneDriveFile({
+      fileName: rawFileName,
+      rosterTypeHint: payloadFile.rosterType || body.rosterType || "",
+    });
+    logOneDriveClassification('webhook_single', classification);
+    const rosterType = classification.rosterType;
+    const fileName = classification.fileName || rawFileName || "Unknown file";
+    if (isOneDriveHealthCheckPayload(body, rawFileName, fileContentBase64)) {
+      await ref.set({
+        lastStatus: "Ready",
+        lastMessage: "Connection heartbeat received.",
+        lastWebhookAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+      res.json({ ok: true, status: "healthcheck_skipped" });
+      return;
+    }
+
+    if (!rawFileName) {
+      await ref.set({
+        lastStatus: "Missing file name",
+        lastMessage: "Webhook received file content without a file name. Update Power Automate to send fileName / FilenameWithExtension.",
+        lastFileName: "Unknown file",
+        lastWebhookAt: admin.firestore.FieldValue.serverTimestamp(),
+        lastWebhookEventId: "",
+        currentFileName: "",
+        currentRosterType: "",
+        pendingRosterTypes: [],
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+      res.json({ ok: true, status: "missing_file_name", skippedFiles: [{ fileName: "Unknown file", reason: "missing_file_name" }] });
+      return;
+    }
+
+    if (!rosterType || !isSupportedOneDriveRosterType(rosterType)) {
+      await ref.set({
+        lastStatus: "Unsupported file",
+        lastMessage: "Webhook received, but the file name is not supported by DutySync OneDrive sync.",
+        lastFileName: fileName,
+        lastWebhookAt: admin.firestore.FieldValue.serverTimestamp(),
+        lastWebhookEventId: "",
+        currentFileName: "",
+        currentRosterType: "",
+        pendingRosterTypes: [],
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+      res.json({ ok: true, status: "unsupported_file", skippedFiles: [{ fileName, reason: "unsupported_file" }] });
+      return;
+    }
+    const fileHash = String(payloadFile.fileHash || body.fileHash || body.hash || hashBase64Content(fileContentBase64)).trim();
+    const files = Array.isArray(body.files) ? body.files : [];
+    const forceSync = settings.forceSyncPending === true || String(body.forceSync || "").toLowerCase() === "true";
+    const forcedRosterTypes = normalizeRosterTypeList(settings.forceSyncRosterTypes);
+    const isForceForThisRoster = forceSync && (!forcedRosterTypes.length || (rosterType && forcedRosterTypes.includes(rosterType)));
+    const hashByType = (settings.lastFileHashByRosterType && typeof settings.lastFileHashByRosterType === "object")
+      ? settings.lastFileHashByRosterType
+      : {};
+    const processedAtByType = (settings.lastProcessedAtByRosterType && typeof settings.lastProcessedAtByRosterType === "object")
+      ? settings.lastProcessedAtByRosterType
+      : {};
+    const cooldownKey = rosterType || "unknown";
+    const isTypedDirectoryOrPersonnel = isPersonnelRosterType(rosterType) || isDirectoryDataRosterType(rosterType);
+    const lastProcessedHash = String(hashByType[cooldownKey] || (isTypedDirectoryOrPersonnel ? "" : settings.lastFileHash) || "").trim();
+    const lastGlobalHash = String(settings.lastFileHash || "").trim();
+    const lastProcessedAtForType = processedAtByType[cooldownKey] || settings.lastProcessedAt || null;
+    const isDuplicateFileForType = Boolean(fileContentBase64 && fileHash && lastProcessedHash && fileHash === lastProcessedHash);
+    const isDuplicateFileGlobally = Boolean(fileContentBase64 && fileHash && lastGlobalHash && fileHash === lastGlobalHash);
+    const isDuplicateFile = isTypedDirectoryOrPersonnel ? isDuplicateFileForType : (isDuplicateFileForType || isDuplicateFileGlobally);
+
+    const typedSkip = getOneDrivePersonnelSkip(settings, rosterType, fileHash, isForceForThisRoster)
+      || getOneDriveDirectoryDataSkip(settings, rosterType, fileHash, isForceForThisRoster);
+    if (fileContentBase64 && typedSkip) {
+      await ref.set({
+        lastStatus: typedSkip.statusLabel,
+        lastMessage: typedSkip.message,
+        lastFileName: fileName,
+        lastFileHash: fileHash,
+        lastWebhookAt: admin.firestore.FieldValue.serverTimestamp(),
+        lastWebhookEventId: "",
+        forceSyncPending: isForceForThisRoster ? false : settings.forceSyncPending === true,
+        forceSyncRequestedAt: isForceForThisRoster ? null : (settings.forceSyncRequestedAt || null),
+        forceSyncRequestedBy: isForceForThisRoster ? "" : String(settings.forceSyncRequestedBy || ""),
+        forceSyncRequestedByName: isForceForThisRoster ? "" : String(settings.forceSyncRequestedByName || ""),
+        forceSyncRosterTypes: isForceForThisRoster ? [] : normalizeRosterTypeList(settings.forceSyncRosterTypes),
+        pendingRosterTypes: isForceForThisRoster ? [] : normalizeRosterTypeList(settings.pendingRosterTypes),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+      res.json({
+        ok: true,
+        status: typedSkip.status,
+        forced: isForceForThisRoster,
+      });
+      return;
+    }
+
+    if (fileContentBase64 && fileHash && isDuplicateFile) {
+      await ref.set({
+        lastStatus: "No changes",
+        lastMessage: isForceForThisRoster
+          ? "Sync Now checked the latest file. It matches the last processed version, so DutySync skipped duplicate writes."
+          : "The incoming file matches the last processed version. Skipping duplicate writes.",
+        lastFileName: fileName,
+        lastFileHash: fileHash,
+        lastWebhookAt: admin.firestore.FieldValue.serverTimestamp(),
+        lastWebhookEventId: "",
+        forceSyncPending: isForceForThisRoster ? false : settings.forceSyncPending === true,
+        forceSyncRequestedAt: isForceForThisRoster ? null : (settings.forceSyncRequestedAt || null),
+        forceSyncRequestedBy: isForceForThisRoster ? "" : String(settings.forceSyncRequestedBy || ""),
+        forceSyncRequestedByName: isForceForThisRoster ? "" : String(settings.forceSyncRequestedByName || ""),
+        forceSyncRosterTypes: isForceForThisRoster ? [] : normalizeRosterTypeList(settings.forceSyncRosterTypes),
+        pendingRosterTypes: isForceForThisRoster ? [] : normalizeRosterTypeList(settings.pendingRosterTypes),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+      res.json({
+        ok: true,
+        status: isForceForThisRoster ? "force_unchanged_skipped" : "unchanged_skipped",
+        forced: isForceForThisRoster,
+      });
+      return;
+    }
+
+    if (fileContentBase64 && fileHash && !isForceForThisRoster) {
+      const queuedMatch = await findExistingQueuedOneDriveJob(fileHash);
+      if (queuedMatch) {
+        await ref.set({
+          lastStatus: "Queued",
+          lastMessage: "This file is already waiting in the DutySync import queue.",
+          lastFileName: fileName,
+          lastFileHash: fileHash,
+          lastWebhookAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true });
+        res.json({ ok: true, status: "already_queued", queueJobId: queuedMatch.id });
+        return;
+      }
+    }
+
+    if (!fileContentBase64 && !isForceForThisRoster && isWithinHours(lastProcessedAtForType, 2)) {
+      await ref.set({
+        lastStatus: "Cooldown skipped",
+        lastMessage: "A schedule sync was already processed recently. Skipping this webhook to reduce duplicate writes.",
+        lastFileName: fileName,
+        lastFileHash: fileHash,
+        lastWebhookAt: admin.firestore.FieldValue.serverTimestamp(),
+        lastWebhookEventId: "",
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+      res.json({ ok: true, status: "cooldown_skipped" });
+      return;
+    }
+
+    const eventRef = await db.collection("oneDriveScheduleSyncEvents").add({
+      fileName,
+      originalFileName: rawFileName || fileName,
+      rosterType,
+      fileHash,
+      fileCount: files.length,
+      source: "power_automate",
+      status: fileContentBase64 ? "received" : "received_without_content",
+      message: fileContentBase64
+        ? "File content received. Added to DutySync import queue."
+        : "Webhook received. Send fileContentBase64 from Power Automate to enable automatic import.",
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    await ref.set({
+      lastStatus: fileContentBase64 ? "Queued" : "Webhook received",
+      lastMessage: fileContentBase64
+        ? "File received. DutySync will import it from the queue."
+        : "OneDrive webhook is connected. Configure Power Automate to send file content.",
+      lastFileName: fileName,
+      lastSyncAt: admin.firestore.FieldValue.serverTimestamp(),
+      lastWebhookEventId: eventRef.id,
+      currentFileName: fileContentBase64 ? fileName : "",
+      currentRosterType: fileContentBase64 ? (rosterType || "") : "",
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+
+    if (!fileContentBase64) {
+      await ref.set({
+        lastStatus: "Webhook received",
+        lastMessage: "OneDrive webhook is connected. Configure Power Automate to send file content.",
+        lastFileName: fileName,
+        lastSyncAt: admin.firestore.FieldValue.serverTimestamp(),
+        lastWebhookEventId: eventRef.id,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+
+      res.json({ ok: true, eventId: eventRef.id, status: "received_without_content" });
+      return;
+    }
+
+    const storagePath = await uploadOneDrivePayloadToStorage({
+      fileName,
+      rosterType,
+      fileHash,
+      fileContentBase64,
+    });
+
+    const queueRef = await getOneDriveQueueCollection().add({
+      eventId: eventRef.id,
+      fileName,
+      originalFileName: rawFileName || fileName,
+      rosterType,
+      fileHash,
+      storagePath,
+      status: "queued",
+      attempts: 0,
+      source: "power_automate",
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    await eventRef.set({
+      status: "queued",
+      queueJobId: queueRef.id,
+      message: isForceForThisRoster
+        ? "Sync Now file received. DutySync is importing it immediately."
+        : "File content received. Added to DutySync import queue.",
+      forceSync: isForceForThisRoster,
+    }, { merge: true });
+
+    if (isForceForThisRoster) {
+      await ref.set({
+        lastStatus: "Importing",
+        lastMessage: "Sync Now file received. Importing immediately.",
+        currentFileName: fileName,
+        currentRosterType: rosterType || "",
+        lastWebhookEventId: eventRef.id,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+
+      const directResult = await processOneDriveQueueJob(queueRef, {
+        eventId: eventRef.id,
+        fileName,
+        originalFileName: rawFileName || fileName,
+        rosterType,
+        fileHash,
+        storagePath,
+        status: "queued",
+        attempts: 0,
+        source: "power_automate",
+      });
+
+      if (directResult.processed) {
+        res.json({
+          ok: true,
+          eventId: eventRef.id,
+          queueJobId: queueRef.id,
+          status: directResult.status === "done" ? "processed_now" : directResult.status,
+          forced: true,
+        });
+        return;
+      }
+
+      await ref.set({
+        lastStatus: "Queued",
+        lastMessage: "Sync Now file was received, but another import is active. DutySync will process it from the queue.",
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+
+      res.json({
+        ok: true,
+        eventId: eventRef.id,
+        queueJobId: queueRef.id,
+        status: "queued_after_force",
+        reason: directResult.reason || "not_processed",
+        forced: true,
+      });
+      return;
+    }
+
+    res.json({ ok: true, eventId: eventRef.id, queueJobId: queueRef.id, status: "queued" });
+    return;
+  } catch (error) {
+    console.log("oneDriveScheduleWebhook error:", error);
+    try {
+      const { ref } = await getOneDriveSyncSettings();
+      await ref.set({
+        lastStatus: "Import failed",
+        lastMessage: normalizeSyncFailureMessage(error),
+        lastSyncAt: admin.firestore.FieldValue.serverTimestamp(),
+        lastProcessedAt: admin.firestore.FieldValue.serverTimestamp(),
+        forceSyncPending: false,
+        forceSyncRequestedAt: null,
+        forceSyncRequestedBy: "",
+        forceSyncRequestedByName: "",
+        forceSyncRosterTypes: [],
+        pendingRosterTypes: [],
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+      await createNotificationForUserIfNotRecentDuplicate(
+        syncOwnerId,
+        "Schedule sync failed",
+        normalizeSyncFailureMessage(error).slice(0, 300),
+        {
+          type: "schedule_sync",
+          targetType: "schedule_sync",
+          targetId: "",
+        }
+      );
+    } catch (statusError) {
+      console.log("oneDriveScheduleWebhook status update error:", statusError);
+    }
+    res.status(500).json({ ok: false, error: "Could not process OneDrive webhook" });
+  }
+});
+
+async function failStaleOneDriveImportingJobs() {
+  const staleAfterMs = 8 * 60 * 1000;
+  const now = Date.now();
+
+  const snap = await getOneDriveQueueCollection()
+    .where("status", "==", "importing")
+    .limit(50)
+    .get();
+
+  if (snap.empty) return 0;
+
+  const batch = db.batch();
+  const settingsRef = db.collection("settings").doc("oneDriveScheduleSync");
+  let failedCount = 0;
+  let latestFileName = "";
+  let latestRosterType = "";
+
+  snap.docs.forEach((doc) => {
+    const data = doc.data() || {};
+    const startedAt = typeof data.startedAt?.toMillis === "function"
+      ? data.startedAt.toMillis()
+      : typeof data.updatedAt?.toMillis === "function"
+        ? data.updatedAt.toMillis()
+        : typeof data.createdAt?.toMillis === "function"
+          ? data.createdAt.toMillis()
+          : 0;
+
+    if (!startedAt || now - startedAt < staleAfterMs) return;
+
+    const fileName = String(data.fileName || "");
+    const rosterType = String(data.rosterType || "");
+    const eventId = String(data.eventId || "");
+    const message = "Import timed out or got stuck. DutySync marked it as failed automatically. Please retry this roster sync.";
+
+    latestFileName = fileName;
+    latestRosterType = rosterType;
+    failedCount += 1;
+
+    batch.set(doc.ref, {
+      status: "failed",
+      error: message,
+      lastError: message,
+      failedAt: admin.firestore.FieldValue.serverTimestamp(),
+      finishedAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+
+    if (eventId) {
+      batch.set(db.collection("oneDriveScheduleSyncEvents").doc(eventId), {
+        status: "failed",
+        message,
+        failedAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+    }
+  });
+
+  if (!failedCount) return 0;
+
+  batch.set(settingsRef, {
+    lastStatus: "Import failed",
+    lastMessage: latestFileName
+      ? `${latestFileName}: import timed out or got stuck. Please retry this roster sync.`
+      : "A schedule import timed out or got stuck. Please retry the sync.",
+    lastFileName: latestFileName,
+    currentFileName: "",
+    currentRosterType: latestRosterType,
+    importLockJobId: "",
+    importLockUntil: null,
+    forceSyncPending: false,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    lastSyncAt: admin.firestore.FieldValue.serverTimestamp(),
+    lastProcessedAt: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
+
+  await batch.commit();
+  console.log(`Marked ${failedCount} stale OneDrive importing job(s) as failed.`);
+  return failedCount;
+}
+exports.processOneDriveScheduleSyncQueue = functionsV1
+  .runWith({ timeoutSeconds: 300, memory: "1GB" })
+  .pubsub
+  .schedule('0 8-16/2 * * *').timeZone('Asia/Riyadh')
+  .onRun(async () => {
+    await failStaleOneDriveImportingJobs();
+    const snap = await getOneDriveQueueCollection()
+      .where("status", "==", "queued")
+      .limit(12)
+      .get();
+
+    if (snap.empty) return null;
+
+    const jobs = snap.docs
+      .map((docSnap) => ({ ref: docSnap.ref, data: docSnap.data() || {} }))
+      .sort((a, b) => {
+        const aMs = typeof a.data.createdAt?.toDate === "function" ? a.data.createdAt.toDate().getTime() : 0;
+        const bMs = typeof b.data.createdAt?.toDate === "function" ? b.data.createdAt.toDate().getTime() : 0;
+        return aMs - bMs;
+      });
+
+    let processed = 0;
+    for (const job of jobs) {
+      const result = await processOneDriveQueueJob(job.ref, job.data);
+      if (result.processed) processed += 1;
+      if (processed >= 4) break;
+    }
+
+    return null;
+  });

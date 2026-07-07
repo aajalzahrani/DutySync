@@ -13,3 +13,10 @@ release.keystore.jks
 local.properties
 .env
 .env.*
+
+backup-before-*/
+*.zip
+*.mp4
+*.mov
+DutySync-*.zip
+

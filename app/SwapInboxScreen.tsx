@@ -13,8 +13,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import {
   addDoc,
+  arrayUnion,
   collection,
   doc,
+  getDoc,
   getDocs,
   limit,
   query,
@@ -25,7 +27,10 @@ import {
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { EmptyBox, PremiumCard, StatusBadge, formatHumanDate, ui } from './DutySyncUI';
+import { EmptyBox, PremiumCard, StatusBadge, formatDateTime, formatHumanDate, ui } from './DutySyncUI';
+import { makeTimelineEvent } from './requestTimeline';
+import { getDemoSwaps, isDemoUser } from './demoData';
+import DutySyncAdBanner from './DutySyncAdBanner';
 
 type SwapRow = {
   id: string;
@@ -43,7 +48,10 @@ type SwapRow = {
   operationDecision?: string;
   createdAt?: any;
   updatedAt?: any;
+  timeline?: any[];
 };
+
+type SwapTab = 'all' | 'action' | 'waiting' | 'done';
 
 function normalizeSwap(id: string, raw: any): SwapRow {
   return {
@@ -62,6 +70,7 @@ function normalizeSwap(id: string, raw: any): SwapRow {
     operationDecision: String(raw?.operationDecision || ''),
     createdAt: raw?.createdAt || null,
     updatedAt: raw?.updatedAt || null,
+    timeline: Array.isArray(raw?.timeline) ? raw.timeline : [],
   };
 }
 
@@ -73,13 +82,37 @@ function sortableTime(item: SwapRow) {
   return Number.isNaN(date.getTime()) ? 0 : date.getTime();
 }
 
-function displayStatus(status: string) {
-  if (status === 'pending_b') return 'Pending Your Response';
+function displayStatus(status: string, isReceiver = true) {
+  if (status === 'pending_b') return isReceiver ? 'Pending Your Response' : 'Pending Employee Response';
   if (status === 'pending_supervisor') return 'Pending Approval';
   if (status === 'rejected_by_b') return 'Rejected by Employee';
   if (status === 'rejected_by_supervisor') return 'Rejected by Operation';
   if (status === 'approved') return 'Approved';
   return status || 'Pending';
+}
+
+function isReceiver(item: SwapRow, employeeId: string) {
+  return String(item.toUserId || '').trim() === employeeId;
+}
+
+function isDoneStatus(status: string) {
+  return status === 'approved' || status === 'rejected_by_b' || status === 'rejected_by_supervisor';
+}
+
+function matchesTab(item: SwapRow, tab: SwapTab, employeeId: string) {
+  const receiver = isReceiver(item, employeeId);
+  if (tab === 'all') return true;
+  if (tab === 'action') return item.status === 'pending_b' && receiver;
+  if (tab === 'waiting') return item.status === 'pending_supervisor' || (item.status === 'pending_b' && !receiver);
+  if (tab === 'done') return isDoneStatus(item.status);
+  return true;
+}
+
+function emptyCopy(tab: SwapTab) {
+  if (tab === 'action') return { title: 'No action needed', subtitle: 'Swap requests waiting for your response will appear here.' };
+  if (tab === 'waiting') return { title: 'No waiting swaps', subtitle: 'Requests you sent or accepted requests pending Operation will appear here.' };
+  if (tab === 'done') return { title: 'No completed swaps', subtitle: 'Approved and rejected swaps will appear here.' };
+  return { title: 'No swap requests', subtitle: 'Sent and received swap requests will appear here.' };
 }
 
 async function addNotification(userId: string, data: any) {
@@ -88,10 +121,105 @@ async function addNotification(userId: string, data: any) {
     userId,
     employeeId: userId,
     type: 'swap',
+    targetType: 'swap',
     isRead: false,
     createdAt: serverTimestamp(),
     ...data,
   });
+}
+
+function todayIso() {
+  return toIsoDate(new Date());
+}
+
+function toIsoDate(date: Date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function addDaysIso(date: string, days: number) {
+  const value = new Date(`${date}T00:00:00`);
+  value.setDate(value.getDate() + days);
+  return toIsoDate(value);
+}
+
+function isWeekendOrSunday(date: string) {
+  const day = new Date(`${date}T00:00:00`).getDay();
+  return day === 5 || day === 6 || day === 0;
+}
+
+function isOnCallEligibleSwap(item: SwapRow) {
+  const today = todayIso();
+  const tomorrow = addDaysIso(today, 1);
+  const swapDates = [item.yourShiftDate, item.colleagueShiftDate].filter(Boolean);
+  if (swapDates.some((date) => date === today || date === tomorrow)) return true;
+
+  const todayDay = new Date(`${today}T00:00:00`).getDay();
+  if (![5, 6].includes(todayDay)) return false;
+
+  const weekendDates = [today];
+  if (todayDay === 5) weekendDates.push(addDaysIso(today, 1), addDaysIso(today, 2));
+  if (todayDay === 6) weekendDates.push(addDaysIso(today, 1));
+
+  return swapDates.some((date) => weekendDates.includes(date) && isWeekendOrSunday(date));
+}
+
+function normalizeName(value: any) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function nameTokens(value: any) {
+  return normalizeName(value).split(' ').map((x) => x.trim()).filter((x) => x.length >= 2);
+}
+
+function compactName(value: any) {
+  return nameTokens(value).join('');
+}
+
+function employeeId(value: any) {
+  return String(value || '').replace(/[^\d]/g, '').replace(/^0+/, '').trim();
+}
+
+function fuzzyOnCallMatchesEmployee(onCallName: string, employee: any) {
+  const onCallId = employeeId(onCallName);
+  const currentId = employeeId(employee?.employeeId || employee?.id);
+  if (onCallId && currentId && onCallId === currentId) return true;
+
+  const employeeName = employee?.fullName || employee?.name || employee?.employeeName || employee?.displayName || '';
+  const onCallTokens = nameTokens(onCallName);
+  const employeeTokens = nameTokens(employeeName);
+  if (!onCallTokens.length || !employeeTokens.length) return false;
+
+  const onCallCompact = compactName(onCallName);
+  const employeeCompact = compactName(employeeName);
+  if (onCallCompact.length >= 5 && employeeCompact.includes(onCallCompact)) return true;
+  if (employeeCompact.length >= 5 && onCallCompact.includes(employeeCompact)) return true;
+
+  const matched = onCallTokens.filter((token) =>
+    employeeTokens.some((candidate) => candidate === token || candidate.startsWith(token) || token.startsWith(candidate))
+  );
+
+  return matched.length >= Math.min(2, onCallTokens.length);
+}
+
+async function loadTodayOnCallEmployee() {
+  const onCallSnap = await getDoc(doc(db, 'onCallDaily', todayIso()));
+  const onCallName = onCallSnap.exists() ? String((onCallSnap.data() as any)?.onCallName || '') : '';
+  if (!onCallName) return null;
+
+  const employeesSnap = await getDocs(query(collection(db, 'employees'), limit(500)));
+  const matched = employeesSnap.docs
+    .map((d) => ({ id: d.id, ...d.data() }))
+    .find((employee: any) => fuzzyOnCallMatchesEmployee(onCallName, employee));
+
+  return matched ? { ...matched, onCallName } : null;
 }
 
 async function loadOperationRecipients() {
@@ -116,6 +244,17 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [swaps, setSwaps] = useState<SwapRow[]>([]);
+  const [tab, setTab] = useState<SwapTab>('all');
+  const employeeId = String(user?.employeeId || '').trim();
+
+  const tabCounts = useMemo(() => ({
+    all: swaps.length,
+    action: swaps.filter((item) => matchesTab(item, 'action', employeeId)).length,
+    waiting: swaps.filter((item) => matchesTab(item, 'waiting', employeeId)).length,
+    done: swaps.filter((item) => matchesTab(item, 'done', employeeId)).length,
+  }), [employeeId, swaps]);
+
+  const visibleSwaps = useMemo(() => swaps.filter((item) => matchesTab(item, tab, employeeId)), [employeeId, swaps, tab]);
 
   useEffect(() => {
     loadSwaps();
@@ -126,14 +265,24 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
 
-      const employeeId = String(user?.employeeId || '').trim();
       if (!employeeId) {
         setSwaps([]);
         return;
       }
 
-      const snap = await getDocs(query(collection(db, 'swaps'), where('toUserId', '==', employeeId), limit(50)));
-      const list = snap.docs.map((d) => normalizeSwap(d.id, d.data())).sort((a, b) => sortableTime(b) - sortableTime(a));
+      if (isDemoUser(user)) {
+        setSwaps(getDemoSwaps().map((item: any) => normalizeSwap(item.id, item)).sort((a, b) => sortableTime(b) - sortableTime(a)));
+        return;
+      }
+
+      const [receivedSnap, sentSnap] = await Promise.all([
+        getDocs(query(collection(db, 'swaps'), where('toUserId', '==', employeeId), limit(50))),
+        getDocs(query(collection(db, 'swaps'), where('fromUserId', '==', employeeId), limit(50))),
+      ]);
+      const byId = new Map<string, SwapRow>();
+      receivedSnap.docs.forEach((d) => byId.set(d.id, normalizeSwap(d.id, d.data())));
+      sentSnap.docs.forEach((d) => byId.set(d.id, normalizeSwap(d.id, d.data())));
+      const list = Array.from(byId.values()).sort((a, b) => sortableTime(b) - sortableTime(a));
 
       if (focusSwapId) {
         list.sort((a, b) => (a.id === focusSwapId ? -1 : b.id === focusSwapId ? 1 : 0));
@@ -150,6 +299,10 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
   }
 
   async function acceptSwap(item: SwapRow) {
+    if (isDemoUser(user)) {
+      Alert.alert('Demo mode', 'This is sample data. Sign in with your account to take action.');
+      return;
+    }
     Alert.alert('Accept swap?', 'This will send the swap request to Operation for final approval.', [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -161,23 +314,24 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
               employeeBResponse: 'Accepted',
               respondedByBAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
-            });
-
-            await addNotification(item.fromUserId, {
-              title: 'Swap Accepted by Employee',
-              message: `${user?.fullName || item.toUserName || 'Employee B'} accepted your swap. It is now pending Operation approval.`,
-              relatedId: item.id,
-              requestId: item.id,
-              status: 'pending_supervisor',
+              timeline: arrayUnion(makeTimelineEvent('employee_accepted', 'Employee Accepted', user?.fullName || user?.employeeId || item.toUserName || '')),
             });
 
             const operations = await loadOperationRecipients();
+            const onCallEmployee = isOnCallEligibleSwap(item) ? await loadTodayOnCallEmployee().catch(() => null) : null;
             await Promise.all(
-              operations.map((op: any) => addNotification(String(op.employeeId || op.id || ''), {
+              [
+                ...operations.map((op: any) => ({ employee: op, onCall: false })),
+                ...(onCallEmployee ? [{ employee: onCallEmployee, onCall: true }] : []),
+              ].map(({ employee, onCall }: any) => addNotification(String(employee.employeeId || employee.id || ''), {
                 title: 'Swap Pending Operation Approval',
-                message: `${item.fromUserName} and ${item.toUserName || user?.fullName || 'Employee B'} accepted a swap request.`,
+                message: onCall
+                  ? `${item.fromUserName} and ${item.toUserName || user?.fullName || 'Employee B'} accepted a swap request eligible for On-call approval.`
+                  : `${item.fromUserName} and ${item.toUserName || user?.fullName || 'Employee B'} accepted a swap request.`,
                 relatedId: item.id,
                 requestId: item.id,
+                swapId: item.id,
+                targetId: item.id,
                 status: 'pending_supervisor',
               }))
             );
@@ -194,6 +348,10 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
   }
 
   async function rejectSwap(item: SwapRow) {
+    if (isDemoUser(user)) {
+      Alert.alert('Demo mode', 'This is sample data. Sign in with your account to take action.');
+      return;
+    }
     Alert.alert('Reject swap?', '', [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -206,17 +364,10 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
               employeeBResponse: 'Rejected',
               respondedByBAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
+              timeline: arrayUnion(makeTimelineEvent('employee_rejected', 'Employee Rejected', user?.fullName || user?.employeeId || item.toUserName || '')),
             });
 
-            await addNotification(item.fromUserId, {
-              title: 'Swap Rejected by Employee',
-              message: `${user?.fullName || item.toUserName || 'Employee B'} rejected your swap request.`,
-              relatedId: item.id,
-              requestId: item.id,
-              status: 'rejected_by_b',
-            });
-
-            Alert.alert('Rejected', 'The requester has been notified.');
+            Alert.alert('Rejected', 'The request status was updated. The requester can track it from Shift Swap Inbox.');
             loadSwaps(true);
           } catch (error) {
             console.log('Reject swap error:', error);
@@ -228,7 +379,7 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
   }
 
   return (
-    <SafeAreaView style={ui.screen} edges={['top']}>
+    <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
       <ScrollView
         contentContainerStyle={ui.scroll}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadSwaps(true)} />}
@@ -240,17 +391,35 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
             <Text style={s.title}>Shift Swap Inbox</Text>
-            <Text style={s.sub}>Accept or reject swap requests sent to you</Text>
+            <Text style={s.sub}>Track sent swaps and respond to requests</Text>
           </View>
+          <TouchableOpacity style={s.newBtn} onPress={() => navigation.navigate('SwapRequest', { user })} activeOpacity={0.85}>
+            <Ionicons name="add" size={20} color="#fff" />
+          </TouchableOpacity>
+        </View>
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipsScroll} contentContainerStyle={s.chipsContent}>
+          <TabChip label="All" count={tabCounts.all} active={tab === 'all'} onPress={() => setTab('all')} />
+          <TabChip label="With you" count={tabCounts.action} active={tab === 'action'} onPress={() => setTab('action')} />
+          <TabChip label="Waiting" count={tabCounts.waiting} active={tab === 'waiting'} onPress={() => setTab('waiting')} />
+          <TabChip label="Done" count={tabCounts.done} active={tab === 'done'} onPress={() => setTab('done')} />
+        </ScrollView>
+
+        <View style={s.centerSummary}>
+          <CenterMetric label="Needs action" value={tabCounts.action} tone="coral" />
+          <CenterMetric label="Waiting" value={tabCounts.waiting} tone="purple" />
+          <CenterMetric label="Closed" value={tabCounts.done} tone="sage" />
         </View>
 
         {loading ? (
           <ActivityIndicator color={colors.coral} style={{ marginTop: 50 }} />
-        ) : swaps.length === 0 ? (
-          <EmptyBox title="No swap requests" subtitle="Requests sent to you will appear here." />
+        ) : visibleSwaps.length === 0 ? (
+          <EmptyBox title={emptyCopy(tab).title} subtitle={emptyCopy(tab).subtitle} />
         ) : (
-          swaps.map((item) => {
+          visibleSwaps.map((item) => {
+            const isReceiver = String(item.toUserId || '').trim() === employeeId;
             const pending = item.status === 'pending_b';
+            const canRespond = pending && isReceiver;
             return (
               <PremiumCard key={item.id} style={focusSwapId === item.id ? s.focusedCard : undefined}>
                 <View style={s.cardHead}>
@@ -259,9 +428,9 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={s.cardTitle}>Swap Request</Text>
-                    <Text style={s.cardSub}>Requested by {item.fromUserName || item.fromUserId}</Text>
+                    <Text style={s.cardSub}>{isReceiver ? `Requested by ${item.fromUserName || item.fromUserId}` : `Sent to ${item.toUserName || item.toUserId}`}</Text>
                   </View>
-                  <StatusBadge status={displayStatus(item.status)} />
+                  <StatusBadge status={displayStatus(item.status, isReceiver)} />
                 </View>
 
                 <View style={s.detailBox}>
@@ -272,8 +441,9 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
                 </View>
 
                 {!!item.note && <Text style={s.note}>Note: {item.note}</Text>}
+                <TimelineLog timeline={item.timeline || []} />
 
-                {pending ? (
+                {canRespond ? (
                   <View style={s.actions}>
                     <TouchableOpacity style={[s.primaryBtn, { backgroundColor: colors.sage }]} onPress={() => acceptSwap(item)}>
                       <Text style={s.primaryText}>Accept</Text>
@@ -284,23 +454,73 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
                   </View>
                 ) : (
                   <View style={s.infoPill}>
-                    <Text style={s.infoText}>{displayStatus(item.status)}</Text>
+                    <Text style={s.infoText}>{displayStatus(item.status, isReceiver)}</Text>
                   </View>
                 )}
               </PremiumCard>
             );
           })
         )}
+
+        <DutySyncAdBanner placement="swapInbox" />
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+function TabChip({ label, count = 0, active, onPress }: { label: string; count?: number; active: boolean; onPress: () => void }) {
+  return (
+    <TouchableOpacity style={[s.chip, active && s.chipActive]} onPress={onPress} activeOpacity={0.85}>
+      <Text numberOfLines={1} style={[s.chipText, active && s.chipTextActive]}>{label}{count ? ` ${count}` : ''}</Text>
+    </TouchableOpacity>
+  );
+}
+
+function CenterMetric({ label, value, tone }: { label: string; value: number; tone: 'coral' | 'purple' | 'sage' }) {
+  const bg = tone === 'coral' ? colors.coralSoft : tone === 'purple' ? colors.purpleSoft : colors.sageSoft;
+  const fg = tone === 'coral' ? colors.coral : tone === 'purple' ? colors.purple : colors.sage;
+  return (
+    <View style={s.metricBox}>
+      <Text style={[s.metricValue, { color: fg }]}>{value}</Text>
+      <Text style={s.metricLabel}>{label}</Text>
+      <View style={[s.metricLine, { backgroundColor: bg }]} />
+    </View>
+  );
+}
+
+function TimelineLog({ timeline }: { timeline: any[] }) {
+  if (!timeline.length) return null;
+  return (
+    <View style={s.timelineBox}>
+      <Text style={s.timelineHeader}>Timeline</Text>
+      {timeline.map((event, index) => (
+        <View key={`${event.step || event.label}_${index}`} style={s.timelineRow}>
+          <Text style={s.timelineTitle}>{event.label || event.step || 'Updated'}</Text>
+          <Text style={s.timelineMeta}>{formatDateTime(event.at)}{event.by ? `  By ${event.by}` : ''}</Text>
+          {!!event.note && <Text style={s.timelineNote}>{event.note}</Text>}
+        </View>
+      ))}
+    </View>
   );
 }
 
 const s = StyleSheet.create({
   header: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 18 },
   backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
+  newBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center', ...shadow.soft },
   title: { color: colors.text, fontSize: 26, fontWeight: '900' },
   sub: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 2 },
+  chipsScroll: { marginBottom: 14, marginHorizontal: -18 },
+  chipsContent: { paddingHorizontal: 18, gap: 9, paddingRight: 30 },
+  centerSummary: { flexDirection: 'row', gap: 10, marginBottom: 14 },
+  metricBox: { flex: 1, minHeight: 82, borderRadius: 20, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, padding: 12, overflow: 'hidden', ...shadow.soft },
+  metricValue: { fontSize: 24, fontWeight: '900' },
+  metricLabel: { color: colors.mutedText, fontSize: 11, fontWeight: '900', marginTop: 3 },
+  metricLine: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 5 },
+  chip: { minWidth: 40, paddingHorizontal: 15, paddingVertical: 10, borderRadius: 999, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: '#fff', ...shadow.soft },
+  chipActive: { backgroundColor: colors.navy, borderColor: colors.navy },
+  chipText: { color: colors.text, fontSize: 13, fontWeight: '900' },
+  chipTextActive: { color: '#fff' },
   focusedCard: { borderColor: colors.coral, borderWidth: 2 },
   cardHead: { flexDirection: 'row', gap: 12, alignItems: 'center' },
   iconBox: { width: 46, height: 46, borderRadius: 18, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center' },
@@ -310,6 +530,12 @@ const s = StyleSheet.create({
   detailTitle: { color: colors.mutedText, fontSize: 12, fontWeight: '900', textTransform: 'uppercase' },
   detailText: { color: colors.text, fontSize: 15, fontWeight: '900', marginTop: 4 },
   note: { color: colors.mutedText, fontSize: 13, fontWeight: '800', lineHeight: 19, marginTop: 12 },
+  timelineBox: { marginTop: 14, borderTopWidth: 1, borderTopColor: 'rgba(16,33,61,0.08)', paddingTop: 12, gap: 8 },
+  timelineHeader: { color: colors.text, fontSize: 13, fontWeight: '900' },
+  timelineRow: { backgroundColor: colors.cream2, borderRadius: 14, padding: 10 },
+  timelineTitle: { color: colors.text, fontSize: 12, fontWeight: '900' },
+  timelineMeta: { color: colors.mutedText, fontSize: 11, fontWeight: '800', marginTop: 3 },
+  timelineNote: { color: colors.mutedText, fontSize: 11, fontWeight: '700', marginTop: 3, lineHeight: 15 },
   actions: { flexDirection: 'row', gap: 10, marginTop: 14 },
   primaryBtn: { flex: 1, borderRadius: 16, paddingVertical: 13, alignItems: 'center' },
   primaryText: { color: '#fff', fontSize: 14, fontWeight: '900' },

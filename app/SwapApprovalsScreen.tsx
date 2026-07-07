@@ -12,9 +12,10 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import {
-  addDoc,
+  arrayUnion,
   collection,
   doc,
+  getDoc,
   getDocs,
   limit,
   query,
@@ -25,7 +26,9 @@ import {
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { EmptyBox, PremiumCard, StatusBadge, formatHumanDate, ui } from './DutySyncUI';
+import { EmptyBox, PremiumCard, StatusBadge, formatDateTime, formatHumanDate, ui } from './DutySyncUI';
+import { makeTimelineEvent } from './requestTimeline';
+import { applyApprovedSwapToSchedule } from './swapSchedule';
 
 type SwapRow = {
   id: string;
@@ -41,6 +44,7 @@ type SwapRow = {
   status: string;
   createdAt?: any;
   updatedAt?: any;
+  timeline?: any[];
 };
 
 function normalizeSwap(id: string, raw: any): SwapRow {
@@ -58,6 +62,7 @@ function normalizeSwap(id: string, raw: any): SwapRow {
     status: String(raw?.status || 'pending_supervisor'),
     createdAt: raw?.createdAt || null,
     updatedAt: raw?.updatedAt || null,
+    timeline: Array.isArray(raw?.timeline) ? raw.timeline : [],
   };
 }
 
@@ -69,24 +74,14 @@ function sortableTime(item: SwapRow) {
   return Number.isNaN(date.getTime()) ? 0 : date.getTime();
 }
 
-async function addNotification(userId: string, data: any) {
-  if (!userId) return;
-  await addDoc(collection(db, 'notifications'), {
-    userId,
-    employeeId: userId,
-    type: 'swap',
-    isRead: false,
-    createdAt: serverTimestamp(),
-    ...data,
-  });
-}
-
 export default function SwapApprovalsScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
   const focusSwapId = route?.params?.swapId || route?.params?.relatedId || '';
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [swaps, setSwaps] = useState<SwapRow[]>([]);
+  const [approvalMode, setApprovalMode] = useState<'operation' | 'on_call' | 'none'>('none');
+  const [onCallLabel, setOnCallLabel] = useState('');
 
   useEffect(() => {
     loadSwaps();
@@ -97,7 +92,18 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
       const snap = await getDocs(query(collection(db, 'swaps'), where('status', '==', 'pending_supervisor'), limit(50)));
-      const list = snap.docs.map((d) => normalizeSwap(d.id, d.data())).sort((a, b) => sortableTime(b) - sortableTime(a));
+      const rawList = snap.docs.map((d) => normalizeSwap(d.id, d.data())).sort((a, b) => sortableTime(b) - sortableTime(a));
+      const role = normalizeRole(user?.role);
+      const operationMode = role === 'owner' || role === 'operation';
+      const onCallCheck = operationMode ? { allowed: false, label: '' } : await isCurrentOnCallUser(user);
+      const list = operationMode
+        ? rawList
+        : onCallCheck.allowed
+          ? rawList.filter((item) => isOnCallEligibleSwap(item))
+          : [];
+
+      setApprovalMode(operationMode ? 'operation' : onCallCheck.allowed ? 'on_call' : 'none');
+      setOnCallLabel(onCallCheck.label || '');
       if (focusSwapId) list.sort((a, b) => (a.id === focusSwapId ? -1 : b.id === focusSwapId ? 1 : 0));
       setSwaps(list);
     } catch (error) {
@@ -111,39 +117,31 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
 
   async function decide(item: SwapRow, decision: 'approved' | 'rejected_by_supervisor') {
     const approved = decision === 'approved';
-    Alert.alert(approved ? 'Approve swap?' : 'Reject swap?', approved ? 'Both employees will be notified.' : 'Both employees will be notified that Operation rejected the swap.', [
+    const byOnCall = approvalMode === 'on_call';
+    Alert.alert(approved ? 'Approve swap?' : 'Reject swap?', approved ? 'Both employees will be notified.' : `Both employees will be notified that ${byOnCall ? 'On-call' : 'Operation'} rejected the swap.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: approved ? 'Approve' : 'Reject',
         style: approved ? 'default' : 'destructive',
         onPress: async () => {
           try {
+            if (approved) await applyApprovedSwapToSchedule(item, user);
             await updateDoc(doc(db, 'swaps', item.id), {
               status: decision,
               operationDecision: approved ? 'Approved' : 'Rejected',
-              decisionBy: user?.fullName || user?.employeeId || 'Operation',
+              decisionBy: user?.fullName || user?.employeeId || (byOnCall ? 'On-call' : 'Operation'),
+              decisionByRole: byOnCall ? 'on_call' : 'operation',
               supervisorDecisionAt: serverTimestamp(),
+              ...(byOnCall ? { onCallDecisionAt: serverTimestamp(), onCallName: onCallLabel } : {}),
               updatedAt: serverTimestamp(),
+              timeline: arrayUnion(makeTimelineEvent(
+                approved ? (byOnCall ? 'on_call_approved' : 'operation_approved') : (byOnCall ? 'on_call_rejected' : 'operation_rejected'),
+                approved ? (byOnCall ? 'On-call Approved' : 'Operation Approved') : (byOnCall ? 'On-call Rejected' : 'Operation Rejected'),
+                user?.fullName || user?.employeeId || (byOnCall ? 'On-call' : 'Operation')
+              )),
             });
 
-            await Promise.all([
-              addNotification(item.fromUserId, {
-                title: approved ? 'Swap Approved by Operation' : 'Swap Rejected by Operation',
-                message: approved ? `Your swap with ${item.toUserName} was approved.` : `Your swap with ${item.toUserName} was rejected by Operation.`,
-                relatedId: item.id,
-                requestId: item.id,
-                status: decision,
-              }),
-              addNotification(item.toUserId, {
-                title: approved ? 'Swap Approved' : 'Swap Rejected',
-                message: approved ? `Your swap with ${item.fromUserName} was approved.` : `Your swap with ${item.fromUserName} was rejected by Operation.`,
-                relatedId: item.id,
-                requestId: item.id,
-                status: decision,
-              }),
-            ]);
-
-            Alert.alert(approved ? 'Approved' : 'Rejected', 'Both employees have been notified.');
+            Alert.alert(approved ? 'Approved' : 'Rejected', 'The request status was updated. Both employees can track it from Shift Swap Inbox.');
             loadSwaps(true);
           } catch (error) {
             console.log('Swap decision error:', error);
@@ -155,7 +153,7 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
   }
 
   return (
-    <SafeAreaView style={ui.screen} edges={['top']}>
+    <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
       <ScrollView
         contentContainerStyle={ui.scroll}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadSwaps(true)} />}
@@ -167,14 +165,14 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
             <Text style={s.title}>Swap Approvals</Text>
-            
+            <Text style={s.sub}>{approvalMode === 'on_call' ? `On-call: ${onCallLabel || 'Today'}` : approvalMode === 'operation' ? 'Operation review' : 'No approval access for today'}</Text>
           </View>
         </View>
 
         {loading ? (
           <ActivityIndicator color={colors.coral} style={{ marginTop: 50 }} />
         ) : swaps.length === 0 ? (
-          <EmptyBox title="No pending swap approvals" subtitle="Accepted swaps will appear here for Operation review." />
+          <EmptyBox title="No pending swap approvals" subtitle={approvalMode === 'on_call' ? 'Only accepted swaps for today, tomorrow, or weekend/Sunday coverage appear here.' : 'Accepted swaps will appear here for Operation review.'} />
         ) : (
           swaps.map((item) => (
             <PremiumCard key={item.id} style={focusSwapId === item.id ? s.focusedCard : undefined}>
@@ -186,7 +184,7 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
                   <Text style={s.cardTitle}>{item.fromUserName}  {item.toUserName}</Text>
                   
                 </View>
-                <StatusBadge status="Pending Operation Approval" />
+                <StatusBadge status={approvalMode === 'on_call' ? 'Pending On-call Approval' : 'Pending Operation Approval'} />
               </View>
 
               <View style={s.detailBox}>
@@ -197,6 +195,7 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
               </View>
 
               {!!item.note && <Text style={s.note}>Note: {item.note}</Text>}
+              <TimelineLog timeline={item.timeline || []} />
 
               <View style={s.actions}>
                 <TouchableOpacity style={[s.primaryBtn, { backgroundColor: colors.sage }]} onPress={() => decide(item, 'approved')}>
@@ -214,6 +213,124 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
   );
 }
 
+function normalizeRole(value: any) {
+  return String(value || '').toLowerCase().replace(/[\s-]+/g, '_').trim();
+}
+
+function todayIso() {
+  return toIsoDate(new Date());
+}
+
+function toIsoDate(date: Date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function addDaysIso(date: string, days: number) {
+  const value = new Date(`${date}T00:00:00`);
+  value.setDate(value.getDate() + days);
+  return toIsoDate(value);
+}
+
+function isWeekendOrSunday(date: string) {
+  const day = new Date(`${date}T00:00:00`).getDay();
+  return day === 5 || day === 6 || day === 0;
+}
+
+function isOnCallEligibleSwap(item: SwapRow) {
+  const today = todayIso();
+  const tomorrow = addDaysIso(today, 1);
+  const swapDates = [item.yourShiftDate, item.colleagueShiftDate].filter(Boolean);
+  if (swapDates.some((date) => date === today || date === tomorrow)) return true;
+
+  const todayDay = new Date(`${today}T00:00:00`).getDay();
+  if (![5, 6].includes(todayDay)) return false;
+
+  const weekendDates = [today];
+  if (todayDay === 5) weekendDates.push(addDaysIso(today, 1), addDaysIso(today, 2));
+  if (todayDay === 6) weekendDates.push(addDaysIso(today, 1));
+
+  return swapDates.some((date) => weekendDates.includes(date) && isWeekendOrSunday(date));
+}
+
+function normalizeName(value: any) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function nameTokens(value: any) {
+  return normalizeName(value)
+    .split(' ')
+    .map((x) => x.trim())
+    .filter((x) => x.length >= 2);
+}
+
+function compactName(value: any) {
+  return nameTokens(value).join('');
+}
+
+function employeeId(value: any) {
+  return String(value || '').replace(/[^\d]/g, '').replace(/^0+/, '').trim();
+}
+
+function fuzzyOnCallMatchesUser(onCallName: string, user: any) {
+  const onCallId = employeeId(onCallName);
+  const userId = employeeId(user?.employeeId || user?.id);
+  if (onCallId && userId && onCallId === userId) return true;
+
+  const onCallTokens = nameTokens(onCallName);
+  const userTokens = nameTokens(user?.fullName || user?.name || user?.employeeName || user?.displayName);
+  if (!onCallTokens.length || !userTokens.length) return false;
+
+  const onCallCompact = compactName(onCallName);
+  const userCompact = compactName(user?.fullName || user?.name || user?.employeeName || user?.displayName);
+  if (onCallCompact.length >= 5 && userCompact.includes(onCallCompact)) return true;
+  if (userCompact.length >= 5 && onCallCompact.includes(userCompact)) return true;
+
+  const matched = onCallTokens.filter((token) =>
+    userTokens.some((candidate) => candidate === token || candidate.startsWith(token) || token.startsWith(candidate))
+  );
+
+  return matched.length >= Math.min(2, onCallTokens.length);
+}
+
+async function isCurrentOnCallUser(user: any) {
+  try {
+    const today = todayIso();
+    const snap = await getDoc(doc(db, 'onCallDaily', today));
+    const onCallName = snap.exists() ? String((snap.data() as any)?.onCallName || '') : '';
+    return {
+      allowed: !!onCallName && fuzzyOnCallMatchesUser(onCallName, user),
+      label: onCallName,
+    };
+  } catch (error) {
+    console.log('On-call check error:', error);
+    return { allowed: false, label: '' };
+  }
+}
+
+function TimelineLog({ timeline }: { timeline: any[] }) {
+  if (!timeline.length) return null;
+  return (
+    <View style={s.timelineBox}>
+      <Text style={s.timelineHeader}>Timeline</Text>
+      {timeline.map((event, index) => (
+        <View key={`${event.step || event.label}_${index}`} style={s.timelineRow}>
+          <Text style={s.timelineTitle}>{event.label || event.step || 'Updated'}</Text>
+          <Text style={s.timelineMeta}>{formatDateTime(event.at)}{event.by ? `  By ${event.by}` : ''}</Text>
+          {!!event.note && <Text style={s.timelineNote}>{event.note}</Text>}
+        </View>
+      ))}
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
   header: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 18 },
   backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
@@ -228,6 +345,12 @@ const s = StyleSheet.create({
   detailTitle: { color: colors.mutedText, fontSize: 12, fontWeight: '900', textTransform: 'uppercase' },
   detailText: { color: colors.text, fontSize: 15, fontWeight: '900', marginTop: 4 },
   note: { color: colors.mutedText, fontSize: 13, fontWeight: '800', lineHeight: 19, marginTop: 12 },
+  timelineBox: { marginTop: 14, borderTopWidth: 1, borderTopColor: 'rgba(16,33,61,0.08)', paddingTop: 12, gap: 8 },
+  timelineHeader: { color: colors.text, fontSize: 13, fontWeight: '900' },
+  timelineRow: { backgroundColor: colors.cream2, borderRadius: 14, padding: 10 },
+  timelineTitle: { color: colors.text, fontSize: 12, fontWeight: '900' },
+  timelineMeta: { color: colors.mutedText, fontSize: 11, fontWeight: '800', marginTop: 3 },
+  timelineNote: { color: colors.mutedText, fontSize: 11, fontWeight: '700', marginTop: 3, lineHeight: 15 },
   actions: { flexDirection: 'row', gap: 10, marginTop: 14 },
   primaryBtn: { flex: 1, borderRadius: 16, paddingVertical: 13, alignItems: 'center' },
   primaryText: { color: '#fff', fontSize: 14, fontWeight: '900' },

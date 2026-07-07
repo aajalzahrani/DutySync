@@ -20,11 +20,60 @@ import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { AppHeader, FieldRow, PremiumCard, formatHumanDate, ui } from './DutySyncUI';
 import { getPeriodForDate } from './usePeriodCalculation';
+import { makeTimelineEvent } from './requestTimeline';
+import { isDemoUser } from './demoData';
+import { checkPersonnelFileRequestAllowed } from './personnelFileService';
+import DutySyncAdBanner from './DutySyncAdBanner';
 
 function daysBetween(start: Date, end: Date) {
   return Math.max(0, Math.floor((end.getTime() - start.getTime()) / 86400000) + 1);
 }
-function isoDate(d: Date) { return d.toISOString().slice(0, 10); }
+function isoDate(d: Date) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+function addDays(date: Date, days: number) {
+  const next = new Date(date);
+  next.setHours(12, 0, 0, 0);
+  next.setDate(next.getDate() + days);
+  return next;
+}
+function adjustVacationStartToSunday(date: Date) {
+  const d = new Date(date);
+  d.setHours(12, 0, 0, 0);
+  const day = d.getDay();
+  return day <= 2 ? addDays(d, -day) : addDays(d, 7 - day);
+}
+function adjustVacationEndToThursday(date: Date) {
+  const d = new Date(date);
+  d.setHours(12, 0, 0, 0);
+  const day = d.getDay();
+  return day <= 2 ? addDays(d, -(day + 3)) : addDays(d, 4 - day);
+}
+function endOfOperationalWeek(start: Date) {
+  return addDays(adjustVacationStartToSunday(start), 4);
+}
+function sameDate(a: Date | null, b: Date | null) {
+  if (!a || !b) return false;
+  return isoDate(a) === isoDate(b);
+}
+function isCloseDateReached(value?: string | null) {
+  if (!value) return false;
+  const d = new Date(`${value}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return false;
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return today.getTime() >= d.getTime();
+}
+
+function isRequestTypeOpen(manualClosed: any, closeDate: any, legacyEnabled: boolean) {
+  if (manualClosed === true) return false;
+  if (isCloseDateReached(closeDate)) return false;
+  return legacyEnabled !== false;
+}
+
 function requestLabel(type: string) { return type === 'days_off' ? 'Days OFF Request' : 'Vacation Request'; }
 
 export default function NewRequestScreen({ navigation, route }: any) {
@@ -32,6 +81,8 @@ export default function NewRequestScreen({ navigation, route }: any) {
   const requestType = route?.params?.requestType === 'days_off' ? 'days_off' : 'vacation';
   const [startDate, setStartDate] = useState<Date | null>(null);
   const [endDate, setEndDate] = useState<Date | null>(null);
+  const [requestedStartDate, setRequestedStartDate] = useState<Date | null>(null);
+  const [requestedEndDate, setRequestedEndDate] = useState<Date | null>(null);
   const [showStart, setShowStart] = useState(false);
   const [showEnd, setShowEnd] = useState(false);
   const [notes, setNotes] = useState('');
@@ -44,6 +95,10 @@ export default function NewRequestScreen({ navigation, route }: any) {
   async function loadPolicy() {
     try {
       setLoadingPolicy(true);
+      if (isDemoUser(user)) {
+        setPolicy(null);
+        return;
+      }
       const snap = await getDoc(doc(db, 'settings', 'requestPolicy'));
       setPolicy(snap.exists() ? snap.data() : null);
     } catch (error) {
@@ -56,18 +111,74 @@ export default function NewRequestScreen({ navigation, route }: any) {
 
   const totalDays = useMemo(() => (startDate && endDate ? daysBetween(startDate, endDate) : 0), [startDate, endDate]);
   const periodInfo = useMemo(() => (startDate ? getPeriodForDate(startDate) : null), [startDate]);
+  const activePeriodPolicy = useMemo(() => {
+    if (!periodInfo) return null;
+    const keys = [
+      `P${periodInfo.period}_${periodInfo.year}`,
+      `${periodInfo.year}_P${periodInfo.period}`,
+      `period${periodInfo.period}_${periodInfo.year}`,
+      `period${periodInfo.period}`,
+      periodInfo.label,
+    ];
+    for (const key of keys) {
+      const value = policy?.periods?.[key] || policy?.periodSettings?.[key];
+      if (value) return value;
+    }
+    return null;
+  }, [periodInfo, policy]);
+
   const enabled = useMemo(() => {
-    if (!periodInfo) return true;
-    const key = `P${periodInfo.period}_${periodInfo.year}`;
-    const periodPolicy = policy?.periods?.[key] || policy?.periods?.[`period${periodInfo.period}`] || null;
-    if (!periodPolicy) return true;
+    if (!activePeriodPolicy) return true;
     return requestType === 'days_off'
-      ? periodPolicy.daysOffRequestsEnabled !== false
-      : periodPolicy.vacationRequestsEnabled !== false;
-  }, [periodInfo, policy, requestType]);
-  const daysOffLimit = Number(policy?.daysOffDurationLimit || policy?.daysOffLimit || 0);
+      ? isRequestTypeOpen(
+          activePeriodPolicy.daysOffManualClosed,
+          activePeriodPolicy.daysOffCloseDate,
+          activePeriodPolicy.daysOffRequestsEnabled !== false && activePeriodPolicy.daysOffEnabled !== false,
+        )
+      : isRequestTypeOpen(
+          activePeriodPolicy.vacationManualClosed,
+          activePeriodPolicy.vacationCloseDate,
+          activePeriodPolicy.vacationRequestsEnabled !== false && activePeriodPolicy.vacationEnabled !== false,
+        );
+  }, [activePeriodPolicy, requestType]);
+  const daysOffLimit = Number(activePeriodPolicy?.daysOffDurationLimit || activePeriodPolicy?.daysOffLimit || policy?.daysOffDurationLimit || policy?.daysOffLimit || 0);
+
+  function applyStartDate(date: Date) {
+    const requested = new Date(date);
+    requested.setHours(12, 0, 0, 0);
+    setRequestedStartDate(requested);
+
+    const adjusted = requestType === 'vacation' ? adjustVacationStartToSunday(requested) : requested;
+    setStartDate(adjusted);
+
+    if (requestType === 'vacation') {
+      setEndDate((prev) => {
+        if (!prev || prev < adjusted) return endOfOperationalWeek(adjusted);
+        return prev;
+      });
+    } else if (endDate && endDate < adjusted) {
+      setEndDate(null);
+    }
+  }
+
+  function applyEndDate(date: Date) {
+    const requested = new Date(date);
+    requested.setHours(12, 0, 0, 0);
+    setRequestedEndDate(requested);
+
+    const adjusted = requestType === 'vacation' ? adjustVacationEndToThursday(requested) : requested;
+    if (requestType === 'vacation' && startDate && adjusted < startDate) {
+      setEndDate(endOfOperationalWeek(startDate));
+      return;
+    }
+    setEndDate(adjusted);
+  }
 
   async function submit() {
+    if (isDemoUser(user)) {
+      Alert.alert('Demo mode', 'This is sample data. Sign in with your account to submit real requests.');
+      return;
+    }
     if (!startDate || !endDate) {
       Alert.alert('Missing dates', 'Please select From and To dates.');
       return;
@@ -84,9 +195,18 @@ export default function NewRequestScreen({ navigation, route }: any) {
       Alert.alert('Duration limit', `Days OFF requests are limited to ${daysOffLimit} day${daysOffLimit > 1 ? 's' : ''}.`);
       return;
     }
+    if (requestType === 'days_off') {
+      const personnelAllowed = await checkPersonnelFileRequestAllowed(user, 'days_off');
+      if (!personnelAllowed.allowed) {
+        Alert.alert('Personnel File', personnelAllowed.message);
+        return;
+      }
+    }
 
     try {
       setSaving(true);
+      const now = Timestamp.now();
+      const submittedBy = user?.fullName || user?.name || user?.employeeId || '';
       const ref = await addDoc(collection(db, 'requests'), {
         requestType: requestLabel(requestType),
         type: requestType === 'days_off' ? 'Days OFF Request' : 'Vacation Request',
@@ -95,6 +215,9 @@ export default function NewRequestScreen({ navigation, route }: any) {
         lineManagerId: user?.lineManagerId || '',
         startDate: isoDate(startDate),
         endDate: isoDate(endDate),
+        requestedStartDate: requestedStartDate ? isoDate(requestedStartDate) : isoDate(startDate),
+        requestedEndDate: requestedEndDate ? isoDate(requestedEndDate) : isoDate(endDate),
+        adjustedToOperationalWeek: requestType === 'vacation',
         from: isoDate(startDate),
         to: isoDate(endDate),
         totalDays,
@@ -103,8 +226,9 @@ export default function NewRequestScreen({ navigation, route }: any) {
         period: periodInfo?.period || null,
         periodYear: periodInfo?.year || null,
         periodLabel: periodInfo?.label || null,
-        createdAt: Timestamp.now(),
-        updatedAt: Timestamp.now(),
+        createdAt: now,
+        updatedAt: now,
+        timeline: [makeTimelineEvent('submitted', 'Submitted', submittedBy)],
       });
 
       // Vacation Request submission does not trigger push or alert notification.
@@ -131,7 +255,7 @@ export default function NewRequestScreen({ navigation, route }: any) {
           </View>
 
           <PremiumCard>
-            <Text style={s.sectionTitle}>Vacation Request Dates</Text>
+            <Text style={s.sectionTitle}>{requestLabel(requestType)} Dates</Text>
             <TouchableOpacity style={s.dateBtn} onPress={() => setShowStart(true)}>
               <View><Text style={s.dateLabel}>From</Text><Text style={s.dateValue}>{startDate ? formatHumanDate(startDate, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : 'Select start date'}</Text></View>
               <Ionicons name="calendar-outline" size={22} color={colors.coral} />
@@ -140,21 +264,38 @@ export default function NewRequestScreen({ navigation, route }: any) {
               <View><Text style={s.dateLabel}>To</Text><Text style={s.dateValue}>{endDate ? formatHumanDate(endDate, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : 'Select end date'}</Text></View>
               <Ionicons name="calendar-outline" size={22} color={colors.coral} />
             </TouchableOpacity>
-            {showStart && <DateTimePicker value={startDate || new Date()} mode="date" display={Platform.OS === 'ios' ? 'inline' : 'default'} onChange={(_, d) => { if (Platform.OS !== 'ios') setShowStart(false); if (d) { setStartDate(d); if (endDate && endDate < d) setEndDate(null); } }} />}
-            {showEnd && <DateTimePicker value={endDate || startDate || new Date()} mode="date" display={Platform.OS === 'ios' ? 'inline' : 'default'} onChange={(_, d) => { if (Platform.OS !== 'ios') setShowEnd(false); if (d) setEndDate(d); }} />}
+            {showStart && <DateTimePicker value={requestedStartDate || startDate || new Date()} mode="date" display={Platform.OS === 'ios' ? 'inline' : 'default'} onChange={(_, d) => { if (Platform.OS !== 'ios') setShowStart(false); if (d) applyStartDate(d); }} />}
+            {showEnd && <DateTimePicker value={requestedEndDate || endDate || startDate || new Date()} mode="date" display={Platform.OS === 'ios' ? 'inline' : 'default'} onChange={(_, d) => { if (Platform.OS !== 'ios') setShowEnd(false); if (d) applyEndDate(d); }} />}
             <View style={s.summaryBox}>
               <FieldRow label="Period" value={periodInfo?.label || 'Select start date'} />
               <FieldRow label="Total Days" value={totalDays || 'Not set'} />
+              {requestType === 'vacation' && requestedStartDate && startDate && !sameDate(requestedStartDate, startDate) && <FieldRow label="Requested From" value={formatHumanDate(requestedStartDate, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })} />}
+              {requestType === 'vacation' && requestedEndDate && endDate && !sameDate(requestedEndDate, endDate) && <FieldRow label="Requested To" value={formatHumanDate(requestedEndDate, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })} />}
+              {requestType === 'vacation' && <FieldRow label="Operational Week" value="Vacation requests are adjusted to Sunday - Thursday" />}
               {requestType === 'days_off' && <FieldRow label="Days OFF Limit" value={daysOffLimit ? `${daysOffLimit} days` : 'Not configured'} />}
               <FieldRow label="Status" value={enabled ? 'Open for this period' : 'Closed for this period'} />
             </View>
           </PremiumCard>
 
-          
+          <PremiumCard>
+            <Text style={s.sectionTitle}>Reason / Notes</Text>
+            <TextInput
+              value={notes}
+              onChangeText={setNotes}
+              placeholder="Add a short reason or note"
+              placeholderTextColor={colors.mutedText}
+              style={s.notesInput}
+              multiline
+              textAlignVertical="top"
+              returnKeyType="done"
+            />
+          </PremiumCard>
 
           <TouchableOpacity style={[s.submitBtn, (saving || loadingPolicy) && { opacity: 0.65 }]} onPress={submit} disabled={saving || loadingPolicy}>
             {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.submitText}>Submit Request</Text>}
           </TouchableOpacity>
+
+          <DutySyncAdBanner placement="requestForm" />
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>

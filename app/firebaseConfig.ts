@@ -2,9 +2,10 @@
 import { initializeApp } from 'firebase/app';
 import { initializeAuth, getAuth } from 'firebase/auth';
 import * as FirebaseAuth from 'firebase/auth';
-import { createAsyncStorage } from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getFunctions } from 'firebase/functions';
 import { getFirestore } from 'firebase/firestore';
+import { Platform } from 'react-native';
 
 const firebaseConfig = {
   apiKey: "AIzaSyD5Jcxvf1SmeWNUiE7NkWsNzbC2pwqeD1s",
@@ -21,9 +22,14 @@ export const db = getFirestore(app);
 let authInstance;
 try {
   const getReactNativePersistence = (FirebaseAuth as any).getReactNativePersistence;
-  if (typeof getReactNativePersistence === 'function') {
+  const browserLocalPersistence = (FirebaseAuth as any).browserLocalPersistence;
+  if (Platform.OS === 'web' && browserLocalPersistence) {
     authInstance = initializeAuth(app, {
-      persistence: getReactNativePersistence(createAsyncStorage('dutysync')), 
+      persistence: browserLocalPersistence,
+    });
+  } else if (typeof getReactNativePersistence === 'function') {
+    authInstance = initializeAuth(app, {
+      persistence: getReactNativePersistence(AsyncStorage),
     });
   } else {
     authInstance = initializeAuth(app);

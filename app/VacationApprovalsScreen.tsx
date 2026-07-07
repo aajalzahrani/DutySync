@@ -7,7 +7,7 @@ import { PremiumCard, ui } from './DutySyncUI';
 
 export default function VacationApprovalsScreen({ navigation }: any) {
   return (
-    <SafeAreaView style={ui.screen} edges={["top"]}>
+<SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
       <ScrollView contentContainerStyle={ui.scroll}>
         <View style={s.header}>
           <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()}><Ionicons name="arrow-back" size={22} color={colors.text} /></TouchableOpacity>

@@ -66,7 +66,7 @@ export default function ActivateAccountScreen({ navigation }: any) {
 
       await registerForPushNotifications(employee.employeeId || employee.id);
       await AsyncStorage.setItem('currentUser', JSON.stringify(employee));
-      navigation.reset({ index: 0, routes: [{ name: 'MainTabs', params: { user: employee } }] });
+      navigation.reset({ index: 0, routes: [{ name: 'PolicyScreen', params: { user: employee, requireAccept: true } }] });
     } catch (error: any) {
       console.log('Activate account error:', error);
       const message = error?.message || 'Could not activate the account.';
@@ -77,7 +77,7 @@ export default function ActivateAccountScreen({ navigation }: any) {
   }
 
   return (
-    <SafeAreaView style={ui.screen} edges={["top"]}>
+    <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 80 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={s.header}>
@@ -92,7 +92,7 @@ export default function ActivateAccountScreen({ navigation }: any) {
           <PremiumCard>
             <Text style={s.cardTitle}>First Time Login</Text>
             <Text style={s.helper}>If your employee ID and email match the imported list, you can create your own password here.</Text>
-            <TextInput value={employeeId} onChangeText={setEmployeeId} placeholder="Employee ID" placeholderTextColor={colors.mutedText} style={s.input} autoCapitalize="none" keyboardType="number-pad" />
+            <TextInput value={employeeId} onChangeText={setEmployeeId} placeholder="Employee ID" placeholderTextColor={colors.mutedText} style={s.input} autoCapitalize="none" keyboardType="default" />
             <TextInput value={email} onChangeText={setEmail} placeholder="Work Email" placeholderTextColor={colors.mutedText} style={s.input} autoCapitalize="none" keyboardType="email-address" />
             <TextInput value={password} onChangeText={setPassword} placeholder="New Password" placeholderTextColor={colors.mutedText} style={s.input} secureTextEntry />
             <TextInput value={confirm} onChangeText={setConfirm} placeholder="Confirm New Password" placeholderTextColor={colors.mutedText} style={s.input} secureTextEntry />

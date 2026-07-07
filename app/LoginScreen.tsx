@@ -15,13 +15,65 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
-import { signInWithEmailAndPassword } from 'firebase/auth';
+import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 
 import { auth, db } from './firebaseConfig';
 import { registerForPushNotifications } from './usePushNotifications';
 import { colors, shadow } from './theme';
+import { hasAcceptedCurrentPolicy } from './policy';
+import { DEMO_USER } from './demoData';
+
+const DEFAULT_EMAIL_DOMAIN = 'kfmc.med.sa';
+
+function normalizeLoginEmail(value: string) {
+  const trimmed = value.trim().toLowerCase();
+  if (!trimmed) return '';
+  return trimmed.includes('@') ? trimmed : `${trimmed}@${DEFAULT_EMAIL_DOMAIN}`;
+}
+
+function getPostLoginDestination(user: any) {
+  const role = String(user?.role || '').trim().toLowerCase();
+  if (Platform.OS === 'web' && ['owner', 'operation'].includes(role)) {
+    return { name: 'OperationsPortal', params: { user } };
+  }
+  return { name: 'MainTabs', params: { user, screen: 'HomeTab' } };
+}
+
+async function waitForAuthSessionReady(timeoutMs = 4000) {
+  if (auth.currentUser) {
+    try {
+      await auth.currentUser.getIdToken();
+    } catch {}
+    return auth.currentUser;
+  }
+
+  return await new Promise<any>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      unsubscribe();
+      reject(new Error('Timed out while preparing the web session.'));
+    }, timeoutMs);
+
+    const unsubscribe = onAuthStateChanged(
+      auth,
+      async (firebaseUser) => {
+        if (!firebaseUser) return;
+        clearTimeout(timeout);
+        unsubscribe();
+        try {
+          await firebaseUser.getIdToken();
+        } catch {}
+        resolve(firebaseUser);
+      },
+      (error) => {
+        clearTimeout(timeout);
+        unsubscribe();
+        reject(error);
+      }
+    );
+  });
+}
 
 export default function LoginScreen({ navigation }: any) {
   const [email, setEmail] = useState('');
@@ -36,7 +88,7 @@ export default function LoginScreen({ navigation }: any) {
   }
 
   async function handleLogin() {
-    const workEmail = email.trim().toLowerCase();
+    const workEmail = normalizeLoginEmail(email);
     if (!workEmail || !password.trim()) {
       Alert.alert('Missing information', 'Please enter email and password.');
       return;
@@ -45,14 +97,20 @@ export default function LoginScreen({ navigation }: any) {
     try {
       setLoading(true);
       await signInWithEmailAndPassword(auth, workEmail, password.trim());
+      if (Platform.OS === 'web') {
+        await waitForAuthSessionReady();
+      }
       const user = await loadEmployeeByEmail(workEmail);
 
       if (!user) {
         Alert.alert('Login failed', 'Your email is not linked to an employee record. Please contact RCA Operation.');
         return;
       }
-      if (user.isActive === false) {
-        Alert.alert('Account disabled', 'This account is inactive.');
+      if (user.isActive === false || user.accessApproved === false || user.staffActive === false) {
+        try {
+          await signOut(auth);
+        } catch {}
+        Alert.alert('Account inactive', 'Your account is inactive. Please contact your supervisor or administrator.');
         return;
       }
 
@@ -64,13 +122,24 @@ export default function LoginScreen({ navigation }: any) {
         return;
       }
 
-      navigation.reset({ index: 0, routes: [{ name: 'MainTabs', params: { user } }] });
+      if (!hasAcceptedCurrentPolicy(user)) {
+        navigation.reset({ index: 0, routes: [{ name: 'PolicyScreen', params: { user, requireAccept: true } }] });
+        return;
+      }
+
+      const next = getPostLoginDestination(user);
+      navigation.reset({ index: 0, routes: [next] });
     } catch (error: any) {
       console.log('Login error:', error);
       Alert.alert('Login failed', getLoginError(error));
     } finally {
       setLoading(false);
     }
+  }
+
+  async function handleDemo() {
+    await AsyncStorage.setItem('currentUser', JSON.stringify(DEMO_USER));
+    navigation.reset({ index: 0, routes: [{ name: 'MainTabs', params: { user: DEMO_USER, screen: 'HomeTab' } }] });
   }
 
   const loginAppVersionText = `${Application.nativeApplicationVersion || '1.0.0'} (${Application.nativeBuildVersion || '1'})`;
@@ -89,15 +158,23 @@ export default function LoginScreen({ navigation }: any) {
 
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Sign In</Text>
-            <Text style={styles.cardSub}>Use the work email</Text>
-            <TextInput value={email} onChangeText={setEmail} placeholder="Work Email" placeholderTextColor={colors.mutedText} style={styles.input} autoCapitalize="none" keyboardType="email-address" returnKeyType="next" />
+            <Text style={styles.cardSub}>Use the username or work email</Text>
+            <TextInput value={email} onChangeText={setEmail} placeholder="Username or Work Email" placeholderTextColor={colors.mutedText} style={styles.input} autoCapitalize="none" keyboardType="email-address" returnKeyType="next" />
             <TextInput value={password} onChangeText={setPassword} placeholder="Password" placeholderTextColor={colors.mutedText} style={styles.input} secureTextEntry returnKeyType="done" onSubmitEditing={handleLogin} />
             <TouchableOpacity style={styles.button} onPress={handleLogin} disabled={loading} activeOpacity={0.88}>
               {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Sign In</Text>}
             </TouchableOpacity>
 
             <View style={styles.helpColumn}>
-              <TouchableOpacity style={styles.helpBtn} onPress={() => Alert.alert('Forgot password?', 'Please contact the RCA Operation to reset your password.')}>
+              <TouchableOpacity style={styles.demoBtn} onPress={handleDemo}>
+                <Ionicons name="sparkles-outline" size={17} color={colors.navy} />
+                <Text style={styles.demoText}>Explore Demo</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.helpBtn} onPress={() => navigation.navigate('RequestAccess')}>
+                <Ionicons name="person-add-outline" size={17} color={colors.coral} />
+                <Text style={styles.helpText}>Request Access</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.helpBtn} onPress={() => navigation.navigate('ResetPassword', { email })}>
                 <Ionicons name="help-circle-outline" size={17} color={colors.coral} />
                 <Text style={styles.helpText}>Forgot password?</Text>
               </TouchableOpacity>
@@ -105,7 +182,6 @@ export default function LoginScreen({ navigation }: any) {
                 <Ionicons name="person-add-outline" size={17} color={colors.coral} />
                 <Text style={styles.helpText}>First time login?</Text>
               </TouchableOpacity>
-              
             </View>
           </View>
           <Text style={styles.footer}>v{loginAppVersionText}</Text>
@@ -138,6 +214,8 @@ const styles = StyleSheet.create({
   button: { backgroundColor: colors.coral, borderRadius: 18, minHeight: 54, alignItems: 'center', justifyContent: 'center', marginTop: 4, ...shadow.soft },
   buttonText: { color: '#FFFFFF', fontWeight: '900', fontSize: 15 },
   helpColumn: { gap: 10, marginTop: 14 },
+  demoBtn: { minHeight: 44, borderRadius: 16, backgroundColor: colors.blueSoft, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, paddingHorizontal: 8 },
+  demoText: { color: colors.navy, fontWeight: '900', fontSize: 13, textAlign: 'center' },
   helpBtn: { minHeight: 44, borderRadius: 16, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, paddingHorizontal: 8 },
   helpText: { color: colors.coral, fontWeight: '900', fontSize: 13, textAlign: 'center' },
   infoCard: { marginTop: 14, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 22, padding: 16, flexDirection: 'row', gap: 12, alignItems: 'center', ...shadow.soft },

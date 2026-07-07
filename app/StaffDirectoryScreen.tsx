@@ -14,6 +14,18 @@ import {
 } from './staffDirectoryService';
 
 const HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 };
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatIsoDateForDisplay(value: any) {
+  if (!value) return '';
+  const text = String(value).trim();
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return text;
+  const monthIndex = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  if (monthIndex < 0 || monthIndex > 11 || !day) return text;
+  return `${MONTHS[monthIndex]} ${day}, ${match[1]}`;
+}
 
 export default function StaffDirectoryScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
@@ -132,8 +144,8 @@ function StaffDetails({ record }: { record: StaffDirectoryRecord }) {
         <Info label="Second Line Manager" value={profile.lineManager2} />
         <Info label="Working Areas" value={profile.workingAreas} />
         <Info label="Religion" value={profile.religion} />
-        <Info label="Hiring Date" value={profile.hiringDate} />
-        <Info label="Last Working Date" value={profile.lastWorkingDate} />
+        <Info label="Hiring Date" value={formatIsoDateForDisplay(profile.hiringDate)} />
+        <Info label="Last Working Date" value={formatIsoDateForDisplay(profile.lastWorkingDate)} />
         <Info label="Status" value={profile.status} />
       </View>
 

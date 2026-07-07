@@ -1,85 +1,11 @@
-import { sendPushNotificationToEmployee } from './usePushNotifications';
+// Notifications are now centralized through Firestore `notifications` documents.
+// Cloud Function `sendPushOnNotificationCreated` is the single sender for Expo Push
+// and the single updater for notification summaries. These helpers remain as no-op
+// compatibility shims so older imports do not accidentally send duplicate pushes.
 
-export async function notifyRequestApproved(request: any) {
-  if (!request?.employeeDocId) return;
-
-  await sendPushNotificationToEmployee({
-    employeeDocId: String(request.employeeDocId),
-    title: 'Request Approved',
-    body: 'Your request has been approved.',
-    eventType: 'approval',
-    data: {
-      requestId: String(request.id || ''),
-    },
-  });
-}
-
-export async function notifyRequestRejected(request: any) {
-  if (!request?.employeeDocId) return;
-
-  await sendPushNotificationToEmployee({
-    employeeDocId: String(request.employeeDocId),
-    title: 'Request Rejected',
-    body: 'Your request has been rejected.',
-    eventType: 'rejection',
-    data: {
-      requestId: String(request.id || ''),
-    },
-  });
-}
-
-export async function notifySwapRequest(targetEmployeeDocId: string, requestId: string) {
-  if (!targetEmployeeDocId) return;
-
-  await sendPushNotificationToEmployee({
-    employeeDocId: String(targetEmployeeDocId),
-    title: 'Swap Request',
-    body: 'You have a new swap request.',
-    eventType: 'swap',
-    data: {
-      requestId: String(requestId || ''),
-    },
-  });
-}
-
-export async function notifySwapApproved(request: any) {
-  if (!request?.employeeDocId) return;
-
-  await sendPushNotificationToEmployee({
-    employeeDocId: String(request.employeeDocId),
-    title: 'Swap Approved',
-    body: 'Your swap request has been approved.',
-    eventType: 'swap',
-    data: {
-      requestId: String(request.id || ''),
-    },
-  });
-}
-
-export async function notifySwapRejected(request: any) {
-  if (!request?.employeeDocId) return;
-
-  await sendPushNotificationToEmployee({
-    employeeDocId: String(request.employeeDocId),
-    title: 'Swap Rejected',
-    body: 'Your swap request has been rejected.',
-    eventType: 'swap',
-    data: {
-      requestId: String(request.id || ''),
-    },
-  });
-}
-
-export async function notifyNewBooking(approverDocId: string, bookingId: string) {
-  if (!approverDocId) return;
-
-  await sendPushNotificationToEmployee({
-    employeeDocId: String(approverDocId),
-    title: 'New Booking Request',
-    body: 'A new vacation booking requires approval.',
-    eventType: 'booking',
-    data: {
-      bookingId: String(bookingId || ''),
-    },
-  });
-}
+export async function notifyRequestApproved(_request: any) { return; }
+export async function notifyRequestRejected(_request: any) { return; }
+export async function notifySwapRequest(_targetEmployeeDocId: string, _requestId: string) { return; }
+export async function notifySwapApproved(_request: any) { return; }
+export async function notifySwapRejected(_request: any) { return; }
+export async function notifyNewBooking(_approverDocId: string, _bookingId: string) { return; }

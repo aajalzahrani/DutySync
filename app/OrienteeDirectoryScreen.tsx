@@ -14,6 +14,18 @@ import {
 import { colors, shadow } from './theme';
 
 const HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 };
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatIsoDateForDisplay(value: any) {
+  if (!value) return '';
+  const text = String(value).trim();
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return text;
+  const monthIndex = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  if (monthIndex < 0 || monthIndex > 11 || !day) return text;
+  return `${MONTHS[monthIndex]} ${day}, ${match[1]}`;
+}
 
 export default function OrienteeDirectoryScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
@@ -125,8 +137,8 @@ function OrienteeDetails({ record }: { record: OrienteeDirectoryRecord }) {
       <View style={s.infoGrid}>
         <Info label="Gender" value={record.gender || profile.gender} />
         <Info label="Level" value={record.level || profile.level} />
-        <Info label="Start Date" value={record.startDate || profile.startDate} />
-        <Info label="Finish Date" value={record.finishDate || profile.finishDate} />
+        <Info label="Start Date" value={formatIsoDateForDisplay(record.startDate || profile.startDate)} />
+        <Info label="Finish Date" value={formatIsoDateForDisplay(record.finishDate || profile.finishDate)} />
         <Info label="KFMC Email" value={record.kfmcEmail || profile.kfmcEmail || profile.email} />
       </View>
 

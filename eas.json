@@ -1,10 +1,12 @@
 {
   "cli": {
     "version": ">= 12.8.2",
-    "appVersionSource": "remote"
+    "appVersionSource": "local"
   },
   "build": {
     "development": {
+      "node": "20.19.4",
+      "channel": "development",
       "developmentClient": true,
       "distribution": "internal",
       "android": {
@@ -12,19 +14,31 @@
       }
     },
     "preview": {
+      "node": "20.19.4",
+      "channel": "preview",
       "developmentClient": false,
       "distribution": "internal",
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "EAS_BUILD_DISABLE_NPM_CACHE": "1",
+        "NPM_CONFIG_LEGACY_PEER_DEPS": "true"
       }
     },
     "production": {
+      "node": "20.19.4",
+      "channel": "production",
       "android": {
         "buildType": "app-bundle"
       },
       "ios": {
         "simulator": false,
-        "image": "latest"
+        "image": "macos-sequoia-15.6-xcode-26.2"
+      },
+      "env": {
+        "EAS_BUILD_DISABLE_NPM_CACHE": "1",
+        "NPM_CONFIG_LEGACY_PEER_DEPS": "true"
       }
     }
   }

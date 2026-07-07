@@ -1,13 +1,16 @@
 // App.tsx
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Linking, Platform, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, I18nManager, Image, Linking, Platform, Text, TouchableOpacity, View } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { StatusBar } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { httpsCallable } from 'firebase/functions';
-import { doc, getDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
 import * as Application from 'expo-application';
 
 import { useNotifications } from './app/useNotifications';
@@ -32,6 +35,7 @@ import RequestsScreen           from './app/RequestsScreen';
 import AlertsScreen             from './app/AlertsScreen';
 import NewRequestScreen         from './app/NewRequestScreen';
 import ProfileScreen            from './app/ProfileScreen';
+import ProfileGroupDetailScreen from './app/ProfileGroupDetailScreen';
 import ReportsScreen            from './app/ReportsScreen';
 import CalendarScreen           from './app/CalendarScreen';
 import ResourceTableScreen      from './app/ResourceTableScreen';
@@ -50,6 +54,13 @@ import OwnerPasswordResetScreen from './app/OwnerPasswordResetScreen';
 import AccessRequestsScreen     from './app/AccessRequestsScreen';
 import OperationsPortalScreen   from './app/OperationsPortalScreen';
 import EventsScreen             from './app/EventsScreen';
+import PersonnelFileScreen      from './app/PersonnelFileScreen';
+import StaffScheduleLookupScreen from './app/StaffScheduleLookupScreen';
+import StaffPersonnelFileLookupScreen from './app/StaffPersonnelFileLookupScreen';
+import StaffDirectoryScreen from './app/StaffDirectoryScreen';
+import OrienteeDirectoryScreen from './app/OrienteeDirectoryScreen';
+import RespiratoryEquipmentScreen from './app/RespiratoryEquipmentScreen';
+import RespiratoryEquipmentAdminScreen from './app/RespiratoryEquipmentAdminScreen';
 
 const Stack = createStackNavigator();
 const Tab   = createBottomTabNavigator();
@@ -75,11 +86,15 @@ function MainTabs({ route, navigation }: any) {
   const orientee = normalizedRole === 'orientee';
   const management = !orientee && (demo || isManagementRole(role));
   const dashboardAccess = !orientee && (demo || canUseDashboard(role));
-  const bookingsAccess = !orientee && (demo || ['owner', 'operation', 'line_manager', 'supervisor'].includes(normalizedRole));
+  const bookingsAccess = !orientee && (demo || ['owner', 'operation', 'line_manager', 'supervisor', 'employee'].includes(normalizedRole));
   const eventsAccess = !orientee && (demo || ['owner', 'operation', 'line_manager', 'supervisor'].includes(normalizedRole));
-  const { unreadCount } = useNotifications(orientee ? '' : (user?.employeeId || ''));
+  const notificationsDisabled = orientee || demo;
+  const { unreadCount } = useNotifications(
+    notificationsDisabled ? '' : (user?.employeeId || ''),
+    notificationsDisabled ? '' : (user?.id || ''),
+  );
 
-  useNotificationListener(navigation, orientee ? { ...user, role: 'orientee', notificationsDisabled: true } : user);
+  useNotificationListener(navigation, notificationsDisabled ? { ...user, role: orientee ? 'orientee' : user?.role, notificationsDisabled: true } : user);
 
   useEffect(() => {
     let mounted = true;
@@ -311,6 +326,101 @@ async function loadForceUpdateState() {
   } as ForceUpdateState;
 }
 
+
+function normalizeEmployeeIdForLookup(value: any) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  const digitsOnly = raw.replace(/[^0-9]/g, '');
+  return digitsOnly || raw;
+}
+
+function stripLeadingZeros(value: any) {
+  const normalized = normalizeEmployeeIdForLookup(value);
+  if (!normalized) return '';
+  const stripped = normalized.replace(/^0+/, '');
+  return stripped || normalized;
+}
+
+function normalizeEmailForLookup(value: any) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function isExplicitInactiveEmployee(user: any) {
+  return user?.isActive === false || user?.accessApproved === false || user?.staffActive === false;
+}
+
+async function getEmployeeDocById(candidate: any) {
+  const id = String(candidate || '').trim();
+  if (!id) return null;
+  const snap = await getDoc(doc(db, 'employees', id));
+  if (!snap.exists()) return null;
+  return { id: snap.id, ...snap.data() } as any;
+}
+
+async function getEmployeeByEmail(email: any) {
+  const normalizedEmail = normalizeEmailForLookup(email);
+  if (!normalizedEmail) return null;
+
+  const directSnap = await getDocs(query(collection(db, 'employees'), where('email', '==', normalizedEmail), limit(1)));
+  if (!directSnap.empty) {
+    const employeeDoc = directSnap.docs[0];
+    return { id: employeeDoc.id, ...employeeDoc.data() } as any;
+  }
+
+  const profileSnap = await getDocs(query(collection(db, 'employees'), where('staffProfile.email', '==', normalizedEmail), limit(1)));
+  if (!profileSnap.empty) {
+    const employeeDoc = profileSnap.docs[0];
+    return { id: employeeDoc.id, ...employeeDoc.data() } as any;
+  }
+
+  return null;
+}
+
+async function findLatestCachedEmployee(cachedUser: any) {
+  const candidates = [
+    cachedUser?.id,
+    cachedUser?.employeeId,
+    cachedUser?.staffProfile?.employeeId,
+    stripLeadingZeros(cachedUser?.id),
+    stripLeadingZeros(cachedUser?.employeeId),
+    stripLeadingZeros(cachedUser?.staffProfile?.employeeId),
+  ];
+
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    const id = String(candidate || '').trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const user = await getEmployeeDocById(id);
+    if (user) return user;
+  }
+
+  return await getEmployeeByEmail(cachedUser?.email || cachedUser?.workEmail || cachedUser?.staffProfile?.email);
+}
+
+async function revalidateCachedUser(cachedUser: any) {
+  if (!cachedUser) return { user: null, revoked: false };
+  if (isDemoUser(cachedUser)) return { user: cachedUser, revoked: false };
+
+  const latestUser = await findLatestCachedEmployee(cachedUser);
+  if (!latestUser || isExplicitInactiveEmployee(latestUser)) {
+    return { user: null, revoked: true };
+  }
+
+  return {
+    user: {
+      ...cachedUser,
+      ...latestUser,
+      employeeId: String(latestUser?.employeeId || cachedUser?.employeeId || latestUser?.staffProfile?.employeeId || latestUser?.id || '').trim(),
+      staffProfile: {
+        ...(cachedUser?.staffProfile || {}),
+        ...(latestUser?.staffProfile || {}),
+      },
+    },
+    revoked: false,
+  };
+}
+
 function ForceUpdateScreen({ state, onRetry }: { state: ForceUpdateState; onRetry: () => void }) {
   async function openStore() {
     if (!state.storeUrl) return;
@@ -368,11 +478,35 @@ export default function App() {
         if (stored) {
           try {
             parsedUser = JSON.parse(stored);
-            setInitialUser(parsedUser);
           } catch {
             parsedUser = null;
-            setInitialUser(null);
+            await AsyncStorage.removeItem('currentUser').catch(() => null);
           }
+        }
+
+        if (parsedUser) {
+          if (isDemoUser(parsedUser)) {
+            setInitialUser(parsedUser);
+          } else {
+            try {
+              const { user: refreshedUser, revoked } = await revalidateCachedUser(parsedUser);
+              if (!mounted) return;
+
+              if (revoked || !refreshedUser) {
+                await AsyncStorage.removeItem('currentUser').catch(() => null);
+                setInitialUser(null);
+              } else {
+                parsedUser = refreshedUser;
+                await AsyncStorage.setItem('currentUser', JSON.stringify(refreshedUser));
+                setInitialUser(refreshedUser);
+              }
+            } catch (error) {
+              console.log('Cached user revalidation warning:', error);
+              if (mounted) setInitialUser(parsedUser);
+            }
+          }
+        } else {
+          setInitialUser(null);
         }
 
         if (parsedUser && !isDemoUser(parsedUser)) {
@@ -450,9 +584,21 @@ export default function App() {
     : (initialNeedsOnboarding ? "Onboarding" : "Login");
 
   return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+    <SafeAreaProvider>
+    <StatusBar style="dark" translucent={false} backgroundColor={colors.cream} />
     <AppAlertProvider>
     <NavigationContainer>
-      <Stack.Navigator initialRouteName={initialRouteName} screenOptions={{ headerShown: false, cardStyle: { backgroundColor: colors.cream } }}>
+      <Stack.Navigator
+        initialRouteName={initialRouteName}
+        screenOptions={{
+          headerShown: false,
+          cardStyle: { backgroundColor: colors.cream },
+          gestureEnabled: true,
+          gestureDirection: I18nManager.isRTL ? 'horizontal-inverted' : 'horizontal',
+          gestureResponseDistance: 90,
+        }}
+      >
         <Stack.Screen name="Login" component={LoginScreen} />
         <Stack.Screen name="ActivateAccount" component={ActivateAccountScreen} />
         <Stack.Screen name="PolicyScreen" component={PolicyScreenWrapper} initialParams={initialNeedsPolicy ? { user: initialUser, requireAccept: true } : undefined} />
@@ -476,9 +622,17 @@ export default function App() {
         <Stack.Screen name="Calendar" component={CalendarScreen} />
         <Stack.Screen name="ResourceTable" component={ResourceTableScreen} />
         <Stack.Screen name="HelpfulTools" component={HelpfulToolsScreen} />
+        <Stack.Screen name="ProfileGroupDetail" component={ProfileGroupDetailScreen} />
         <Stack.Screen name="Bookings" component={BookingsScreen} />
         <Stack.Screen name="Events" component={EventsScreen} />
         <Stack.Screen name="Dashboard" component={OperationsDashboardScreen} />
+        <Stack.Screen name="PersonnelFile" component={PersonnelFileScreen} />
+        <Stack.Screen name="StaffScheduleLookup" component={StaffScheduleLookupScreen} />
+        <Stack.Screen name="StaffPersonnelFileLookupScreen" component={StaffPersonnelFileLookupScreen} />
+        <Stack.Screen name="StaffDirectory" component={StaffDirectoryScreen} />
+        <Stack.Screen name="OrienteeDirectory" component={OrienteeDirectoryScreen} />
+        <Stack.Screen name="RespiratoryEquipment" component={RespiratoryEquipmentScreen} />
+        <Stack.Screen name="RespiratoryEquipmentAdmin" component={RespiratoryEquipmentAdminScreen} />
 
         <Stack.Screen name="SwapRequest" component={SwapRequestScreen} />
         <Stack.Screen name="SwapInbox" component={SwapInboxScreen} />
@@ -486,6 +640,8 @@ export default function App() {
       </Stack.Navigator>
     </NavigationContainer>
     </AppAlertProvider>
+    </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
 

@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, shadow } from '../theme';
 
 type PickerProps = {
@@ -49,6 +50,7 @@ function initialOf(name: string) {
 }
 
 export default function EmployeeSearchPicker(props: PickerProps) {
+  const insets = useSafeAreaInsets();
   const controlled = typeof props.visible === 'boolean';
   const [internalVisible, setInternalVisible] = useState(false);
   const [query, setQuery] = useState('');
@@ -107,8 +109,8 @@ export default function EmployeeSearchPicker(props: PickerProps) {
       {trigger}
       <Modal visible={visible} transparent animationType="slide" onRequestClose={close}>
         <Pressable style={s.backdrop} onPress={close} />
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={s.sheetWrap}>
-          <View style={s.sheet}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[s.sheetWrap, { paddingTop: insets.top + 8 }]}>
+          <View style={[s.sheet, { paddingBottom: Math.max(16, insets.bottom + 14) }]}>
             <View style={s.handle} />
             <View style={s.head}>
               <View>

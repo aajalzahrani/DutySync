@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -14,7 +14,7 @@ import {
   View,
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import {
   Timestamp,
@@ -36,19 +36,24 @@ import { chunkIds, loadManagedEmployeeIds } from './managerScope';
 import { isDemoUser } from './demoData';
 
 type ShiftKey = 'day' | 'night';
-type AreaKey = 'cc' | 'gc' | 'er' | 'ambulatory';
+type AreaKey = 'all' | 'cc' | 'gc' | 'er' | 'ambulatory' | 'admin' | 'education' | 'other';
 
 type EventStatus =
   | 'pending_operation_review'
-  | 'rejected_by_operation'
   | 'approved_schedule_pending_update'
+  | 'rejected_schedule_pending_update'
+  | 'pending_line_manager_approval'
+  | 'line_manager_approved'
+  | 'line_manager_rejected'
+  | 'rejected_by_operation'
   | 'schedule_updated_pending_line_manager_followup'
   | 'schedule_updated_pending_operation_closure'
   | 'schedule_updated_pending_line_manager_closure'
   | 'line_manager_followup_completed'
   | 'operation_closed'
   | 'line_manager_closed'
-  | 'cancelled';
+  | 'cancelled'
+  | 'canceled';
 
 type ShiftEvent = {
   id: string;
@@ -98,6 +103,8 @@ type EmployeeOption = {
   lineManagerName?: string;
   shiftCode?: string;
   area?: string;
+  scheduleAssignment?: string;
+  sourceRosterType?: string;
   sourceDate?: string;
   sourceShift?: ShiftKey;
   sourceLabel?: string;
@@ -119,31 +126,127 @@ const EVENT_TYPES = [
 ] as const;
 
 const STATUS_FILTERS = [
-  { key: 'pending_operation_review', label: 'Pending' },
-  { key: 'approved_schedule_pending_update', label: 'Approved' },
-  { key: 'rejected_by_operation', label: 'Rejected' },
-  { key: 'schedule_updated_pending_line_manager_followup', label: 'LM Follow-up' },
-  { key: 'schedule_updated_pending_operation_closure', label: 'Operation Closure' },
-  { key: 'schedule_updated_pending_line_manager_closure', label: 'LM Closure' },
-  { key: 'line_manager_followup_completed', label: 'Follow-up Done' },
-  { key: 'operation_closed', label: 'Operation Closed' },
-  { key: 'line_manager_closed', label: 'LM Closed' },
-  { key: 'cancelled', label: 'Cancelled' },
   { key: 'all', label: 'All' },
+  { key: 'active', label: 'Active' },
+  { key: 'pending_review', label: 'Pending Review' },
+  { key: 'approved', label: 'Approved' },
+  { key: 'line_manager', label: 'Line Manager' },
+  { key: 'rejected', label: 'Rejected' },
+  { key: 'cancelled', label: 'Cancelled' },
 ] as const;
 
-const ACTIVE_OPERATION_STATUSES: EventStatus[] = ['pending_operation_review', 'approved_schedule_pending_update'];
-const HR_FOLLOW_UP_TYPES = new Set(['sick_leave', 'emergency_leave', 'annual_leave', 'accompany_leave', 'death_leave', 'absence']);
+const ACTIVE_OPERATION_STATUSES: EventStatus[] = ['pending_operation_review'];
+const ACTIVE_EVENT_IMPACT_STATUSES = new Set([
+  'pending_operation_review',
+  'approved_schedule_pending_update',
+  'pending_line_manager_approval',
+  'line_manager_approved',
+  'schedule_updated_pending_line_manager_followup',
+  'schedule_updated_pending_operation_closure',
+  'schedule_updated_pending_line_manager_closure',
+  'line_manager_followup_completed',
+  'operation_closed',
+  'line_manager_closed',
+]);
+const LEAVE_EVENT_TYPES = new Set(['sick_leave', 'emergency_leave', 'annual_leave', 'accompany_leave', 'death_leave']);
+const APPROVED_EVENT_STATUSES = new Set([
+  'approved_schedule_pending_update',
+  'line_manager_approved',
+  'schedule_updated_pending_operation_closure',
+  'schedule_updated_pending_line_manager_closure',
+  'line_manager_followup_completed',
+  'operation_closed',
+  'line_manager_closed',
+]);
+const LINE_MANAGER_EVENT_STATUSES = new Set([
+  'pending_line_manager_approval',
+  'line_manager_approved',
+  'line_manager_rejected',
+  'schedule_updated_pending_line_manager_followup',
+]);
+const REJECTED_EVENT_STATUSES = new Set(['rejected_schedule_pending_update', 'rejected_by_operation', 'line_manager_rejected']);
+const CANCELLED_EVENT_STATUSES = new Set(['cancelled', 'canceled']);
 const SINGLE_SHIFT_TYPES = new Set(['absence', 'early_leave', 'late_coming', 'code_change']);
 const SUPPORT_EVENT_TYPES = new Set(['overtime', 'time_owing']);
 const AREA_OPTIONS: { key: AreaKey; label: string }[] = [
+  { key: 'all', label: 'All' },
   { key: 'cc', label: 'CC' },
   { key: 'gc', label: 'GC' },
+  { key: 'ambulatory', label: 'AMB' },
   { key: 'er', label: 'ER' },
-  { key: 'ambulatory', label: 'Ambulatory' },
+  { key: 'admin', label: 'Admin' },
+  { key: 'education', label: 'Education' },
+  { key: 'other', label: 'Other' },
 ];
 
 const DATE_FORMAT: Intl.DateTimeFormatOptions = { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' };
+const HIT_SLOP_10 = { top: 10, bottom: 10, left: 10, right: 10 };
+const HIT_SLOP_8 = { top: 8, bottom: 8, left: 8, right: 8 };
+
+function cleanStatus(value: any) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function isOwnerOrOperation(role: string) {
+  return role === 'owner' || role === 'operation';
+}
+
+function isLeaveEvent(item: ShiftEvent) {
+  return LEAVE_EVENT_TYPES.has(String(item.eventType || '').trim().toLowerCase());
+}
+
+function isAbsenceEvent(item: ShiftEvent) {
+  return String(item.eventType || '').trim().toLowerCase() === 'absence';
+}
+
+function isCancelledEvent(item: ShiftEvent) {
+  return CANCELLED_EVENT_STATUSES.has(cleanStatus(item.status));
+}
+
+function canOperationReviewEvent(item: ShiftEvent | null, role: string) {
+  if (!item || !isOwnerOrOperation(role)) return false;
+  if (isAbsenceEvent(item)) return false;
+  return cleanStatus(item.status) === 'pending_operation_review';
+}
+
+function canLineManagerReviewEvent(item: ShiftEvent | null, role: string) {
+  if (!item || role !== 'line_manager') return false;
+  const status = cleanStatus(item.status);
+  return (isLeaveEvent(item) && status === 'pending_line_manager_approval') || (isAbsenceEvent(item) && status === 'pending_operation_review');
+}
+
+function canCancelEvent(item: ShiftEvent | null, role: string) {
+  return !!item && isOwnerOrOperation(role) && !isCancelledEvent(item);
+}
+
+function nextApproveStatus(item: ShiftEvent, role: string): EventStatus {
+  if (role === 'line_manager') {
+    return isAbsenceEvent(item) ? 'approved_schedule_pending_update' : 'line_manager_approved';
+  }
+  return isLeaveEvent(item) ? 'pending_line_manager_approval' : 'approved_schedule_pending_update';
+}
+
+function nextRejectStatus(role: string): EventStatus {
+  return role === 'line_manager' ? 'line_manager_rejected' : 'rejected_schedule_pending_update';
+}
+
+function statusMatchesFilter(item: ShiftEvent, filter: string, viewMode: string, role: string) {
+  const status = cleanStatus(item.status);
+  const filterKey = filter || 'all';
+
+  if (filterKey === 'all') {
+    if (viewMode === 'inbox' && isOwnerOrOperation(role)) return status === 'pending_operation_review';
+    if (viewMode === 'inbox' && role === 'line_manager') return canLineManagerReviewEvent(item, role);
+    return true;
+  }
+  if (filterKey === 'active') return ACTIVE_EVENT_IMPACT_STATUSES.has(status);
+  if (filterKey === 'pending_review') return status === 'pending_operation_review';
+  if (filterKey === 'approved') return APPROVED_EVENT_STATUSES.has(status);
+  if (filterKey === 'line_manager') return LINE_MANAGER_EVENT_STATUSES.has(status) || canLineManagerReviewEvent(item, 'line_manager');
+  if (filterKey === 'rejected') return REJECTED_EVENT_STATUSES.has(status);
+  if (filterKey === 'cancelled') return CANCELLED_EVENT_STATUSES.has(status);
+  return status === filterKey;
+}
 
 export default function EventsScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
@@ -151,8 +254,10 @@ export default function EventsScreen({ navigation, route }: any) {
   const demo = isDemoUser(user);
   const canOpenEvents = demo || ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
   const canCreateEvent = demo || ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
-  const canReviewEvent = !demo && ['owner', 'operation'].includes(currentRole);
+  const canReviewByRole = !demo && ['owner', 'operation', 'line_manager'].includes(currentRole);
   const defaultView = ['owner', 'operation', 'line_manager'].includes(currentRole) ? 'inbox' : 'created';
+  const eventPrefill = route?.params?.eventPrefill || null;
+  const openedPrefillKey = useRef('');
 
   const [events, setEvents] = useState<ShiftEvent[]>([]);
   const [loading, setLoading] = useState(true);
@@ -160,10 +265,11 @@ export default function EventsScreen({ navigation, route }: any) {
   const [error, setError] = useState('');
   const [date, setDate] = useState(new Date());
   const [showDatePicker, setShowDatePicker] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<string>(defaultView === 'inbox' ? 'pending_operation_review' : 'all');
+  const [statusFilter, setStatusFilter] = useState<string>(defaultView === 'inbox' ? (currentRole === 'line_manager' ? 'line_manager' : 'pending_review') : 'all');
   const [typeFilter, setTypeFilter] = useState('all');
   const [viewMode, setViewMode] = useState(defaultView);
   const [newVisible, setNewVisible] = useState(false);
+  const [newEventSessionKey, setNewEventSessionKey] = useState(0);
   const [selectedEvent, setSelectedEvent] = useState<ShiftEvent | null>(null);
 
   const selectedDateIso = toIsoDate(date);
@@ -172,6 +278,35 @@ export default function EventsScreen({ navigation, route }: any) {
   useEffect(() => {
     loadEvents(false);
   }, [selectedDateIso, statusFilter, typeFilter, viewMode, currentRole, user?.employeeId]);
+
+  useEffect(() => {
+    if (!canCreateEvent || !eventPrefill) return;
+    const key = makeEventPrefillKey(eventPrefill);
+    if (openedPrefillKey.current === key) return;
+    openedPrefillKey.current = key;
+    setNewEventSessionKey((value) => value + 1);
+    setNewVisible(true);
+  }, [canCreateEvent, eventPrefill]);
+
+  useEffect(() => {
+    if (!eventPrefill) openedPrefillKey.current = '';
+  }, [eventPrefill]);
+
+  function openNewEventModal() {
+    openedPrefillKey.current = '';
+    if (route?.params?.eventPrefill) {
+      navigation?.setParams?.({ eventPrefill: undefined });
+    }
+    setNewEventSessionKey((value) => value + 1);
+    setNewVisible(true);
+  }
+
+  function closeNewEventModal() {
+    setNewVisible(false);
+    if (route?.params?.eventPrefill) {
+      navigation?.setParams?.({ eventPrefill: undefined });
+    }
+  }
 
   async function loadEvents(asRefresh = false) {
     if (!canOpenEvents) {
@@ -214,8 +349,18 @@ export default function EventsScreen({ navigation, route }: any) {
       Alert.alert('Demo mode', 'This is sample data. Sign in with your account to take action.');
       return;
     }
-    if (!canReviewEvent) {
-      Alert.alert('Not allowed', 'Only Operation and Owner can update event status in this phase.');
+
+    const isCancel = nextStatus === 'cancelled';
+    const allowed =
+      (isCancel && canCancelEvent(item, currentRole)) ||
+      (nextStatus === 'pending_line_manager_approval' && canOperationReviewEvent(item, currentRole)) ||
+      (nextStatus === 'approved_schedule_pending_update' && (canOperationReviewEvent(item, currentRole) || (currentRole === 'line_manager' && isAbsenceEvent(item)))) ||
+      (nextStatus === 'rejected_schedule_pending_update' && canOperationReviewEvent(item, currentRole)) ||
+      (nextStatus === 'line_manager_approved' && canLineManagerReviewEvent(item, currentRole)) ||
+      (nextStatus === 'line_manager_rejected' && canLineManagerReviewEvent(item, currentRole));
+
+    if (!allowed) {
+      Alert.alert('Not allowed', 'You do not have permission to update this event.');
       return;
     }
 
@@ -227,12 +372,25 @@ export default function EventsScreen({ navigation, route }: any) {
         updatedBy: user?.employeeId || '',
         updatedByName: user?.fullName || user?.employeeName || '',
       };
-      if (nextStatus === 'approved_schedule_pending_update') {
+      if (nextStatus === 'approved_schedule_pending_update' || nextStatus === 'pending_line_manager_approval') {
         statusMeta.approvedAt = now;
         statusMeta.approvedBy = user?.employeeId || '';
         statusMeta.approvedByName = user?.fullName || user?.employeeName || '';
       }
-      if (nextStatus === 'rejected_by_operation') {
+      if (nextStatus === 'rejected_schedule_pending_update') {
+        statusMeta.rejectedAt = now;
+        statusMeta.rejectedBy = user?.employeeId || '';
+        statusMeta.rejectedByName = user?.fullName || user?.employeeName || '';
+      }
+      if (nextStatus === 'line_manager_approved') {
+        statusMeta.lineManagerApprovedAt = now;
+        statusMeta.lineManagerApprovedBy = user?.employeeId || '';
+        statusMeta.lineManagerApprovedByName = user?.fullName || user?.employeeName || '';
+      }
+      if (nextStatus === 'line_manager_rejected') {
+        statusMeta.lineManagerRejectedAt = now;
+        statusMeta.lineManagerRejectedBy = user?.employeeId || '';
+        statusMeta.lineManagerRejectedByName = user?.fullName || user?.employeeName || '';
         statusMeta.rejectedAt = now;
         statusMeta.rejectedBy = user?.employeeId || '';
         statusMeta.rejectedByName = user?.fullName || user?.employeeName || '';
@@ -273,12 +431,12 @@ export default function EventsScreen({ navigation, route }: any) {
           <>
             <PremiumCard>
               <View style={s.filterHead}>
-                <TouchableOpacity style={s.dateButton} onPress={() => setShowDatePicker(true)} activeOpacity={0.88}>
+                <TouchableOpacity style={s.dateButton} onPress={() => setShowDatePicker(true)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
                   <Ionicons name="calendar-outline" size={18} color={colors.coral} />
                   <Text style={s.dateButtonText}>{formatHumanDate(selectedDateIso, DATE_FORMAT)}</Text>
                 </TouchableOpacity>
                 {canCreateEvent && (
-                  <TouchableOpacity style={s.newButton} onPress={() => setNewVisible(true)} activeOpacity={0.88}>
+                  <TouchableOpacity style={s.newButton} onPress={openNewEventModal} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
                     <Ionicons name="add" size={18} color="#fff" />
                     <Text style={s.newButtonText}>New Event</Text>
                   </TouchableOpacity>
@@ -308,7 +466,7 @@ export default function EventsScreen({ navigation, route }: any) {
                     }}
                   />
                   {Platform.OS === 'ios' && (
-                    <TouchableOpacity style={s.doneButton} onPress={() => setShowDatePicker(false)}>
+                    <TouchableOpacity style={s.doneButton} onPress={() => setShowDatePicker(false)} hitSlop={HIT_SLOP_10}>
                       <Text style={s.doneButtonText}>Done</Text>
                     </TouchableOpacity>
                   )}
@@ -356,9 +514,11 @@ export default function EventsScreen({ navigation, route }: any) {
         visible={newVisible}
         user={user}
         demo={demo}
-        onClose={() => setNewVisible(false)}
+        prefill={eventPrefill}
+        sessionKey={newEventSessionKey}
+        onClose={closeNewEventModal}
         onSaved={() => {
-          setNewVisible(false);
+          closeNewEventModal();
           loadEvents(true);
         }}
       />
@@ -366,30 +526,34 @@ export default function EventsScreen({ navigation, route }: any) {
       <EventDetailsModal
         visible={!!selectedEvent}
         item={selectedEvent}
-        canReview={canReviewEvent}
+        canReview={canReviewByRole && (canOperationReviewEvent(selectedEvent, currentRole) || canLineManagerReviewEvent(selectedEvent, currentRole))}
+        canCancel={canCancelEvent(selectedEvent, currentRole)}
         onClose={() => setSelectedEvent(null)}
-        onApprove={(item) => updateEventStatus(item, 'approved_schedule_pending_update')}
-        onReject={(item) => updateEventStatus(item, 'rejected_by_operation')}
+        onApprove={(item) => updateEventStatus(item, nextApproveStatus(item, currentRole))}
+        onReject={(item) => updateEventStatus(item, nextRejectStatus(currentRole))}
         onCancel={(item) => updateEventStatus(item, 'cancelled')}
+        reviewMode={currentRole === 'line_manager' ? 'line_manager' : 'operation'}
       />
     </SafeAreaView>
   );
 }
 
-function NewEventModal({ visible, user, demo, onClose, onSaved }: any) {
+function NewEventModal({ visible, user, demo, prefill, sessionKey, onClose, onSaved }: any) {
+  const insets = useSafeAreaInsets();
   const [step, setStep] = useState(0);
   const [eventType, setEventType] = useState('sick_leave');
   const [startDate, setStartDate] = useState(new Date());
   const [showStartPicker, setShowStartPicker] = useState(false);
   const [durationDays, setDurationDays] = useState('1');
   const [shift, setShift] = useState<ShiftKey>('day');
-  const [area, setArea] = useState<AreaKey>('cc');
+  const [area, setArea] = useState<AreaKey>('all');
   const [suggestions, setSuggestions] = useState<EmployeeOption[]>([]);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [selectedEmployee, setSelectedEmployee] = useState<EmployeeOption | null>(null);
   const [employeeLookup, setEmployeeLookup] = useState('');
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupWarning, setLookupWarning] = useState('');
+  const [showEmployeeSearch, setShowEmployeeSearch] = useState(true);
   const [originalShiftCode, setOriginalShiftCode] = useState('');
   const [newShiftCode, setNewShiftCode] = useState('');
   const [code, setCode] = useState('');
@@ -397,6 +561,7 @@ function NewEventModal({ visible, user, demo, onClose, onSaved }: any) {
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const appliedPrefillKey = useRef('');
 
   const selectedType = EVENT_TYPES.find((item) => item.key === eventType) || EVENT_TYPES[0];
   const startIso = toIsoDate(startDate);
@@ -407,13 +572,55 @@ function NewEventModal({ visible, user, demo, onClose, onSaved }: any) {
   const showShift = true;
 
   useEffect(() => {
+    if (!visible) {
+      appliedPrefillKey.current = '';
+      return;
+    }
+    resetForm();
+    appliedPrefillKey.current = '';
+  }, [visible, sessionKey]);
+
+  useEffect(() => {
+    if (!visible || !prefill) return;
+    const key = makeEventPrefillKey(prefill);
+    if (!key || appliedPrefillKey.current === key) return;
+    appliedPrefillKey.current = key;
+
+    const prefillDate = parseIsoDate(String(prefill.date || ''));
+    const prefillShift = normalizeShiftKey(prefill.shift);
+    const prefillArea = normalizeEventAreaKey(prefill.area);
+    const prefillEmployeeId = String(prefill.employeeId || '').trim();
+    const prefillEmployeeName = String(prefill.employeeName || prefillEmployeeId || 'Employee').trim();
+    const prefillCode = String(prefill.code || '').trim();
+
+    setStep(0);
+    setStartDate(prefillDate);
+    setDurationDays('1');
+    setShift(prefillShift);
+    setArea(prefillArea);
+    setSelectedEmployee({
+      employeeId: prefillEmployeeId,
+      employeeName: prefillEmployeeName,
+      shiftCode: prefillCode,
+      area: prefillArea,
+      sourceDate: toIsoDate(prefillDate),
+      sourceShift: prefillShift,
+      sourceLabel: 'Dashboard',
+      scheduleAssignment: String(prefill.scheduleAssignment || prefillCode || '').trim(),
+    });
+    setEmployeeLookup('');
+    setShowEmployeeSearch(false);
+    setOriginalShiftCode(prefillCode);
+    setLookupWarning('');
+  }, [visible, prefill, sessionKey]);
+
+  useEffect(() => {
     if (eventType === 'death_leave') setDurationDays('5');
     if (eventType !== 'code_change') setNewShiftCode('');
     if (!SUPPORT_EVENT_TYPES.has(eventType)) {
       setCode('');
       setHours('');
     }
-    setSelectedEmployee(null);
   }, [eventType]);
 
   useEffect(() => {
@@ -459,10 +666,14 @@ function NewEventModal({ visible, user, demo, onClose, onSaved }: any) {
         return;
       }
       const alreadySuggested = suggestions.some((item) => normalizeEmployeeId(item.employeeId) === normalizeEmployeeId(found.employeeId));
+      const foundArea = normalizeEventAreaKey(found.area);
       setSelectedEmployee({
         ...found,
+        area: foundArea,
         warning: alreadySuggested ? '' : 'Not in the selected shift list. Review before saving.',
       });
+      setShowEmployeeSearch(false);
+      if (foundArea !== 'all') setArea(foundArea);
     } catch (err) {
       console.log('Event employee lookup error:', err);
       setLookupWarning('Could not check this employee.');
@@ -494,6 +705,7 @@ function NewEventModal({ visible, user, demo, onClose, onSaved }: any) {
       const now = Timestamp.now();
       const closure = closureForEventType(eventType);
       const employeeName = selectedEmployee.employeeName || selectedEmployee.employeeId;
+      const eventArea = area === 'all' ? normalizeEventAreaKey(selectedEmployee?.area || 'other') : area;
       const payload = {
         employeeId: selectedEmployee.employeeId,
         employeeIdNormalized: normalizeEmployeeId(selectedEmployee.employeeId),
@@ -509,7 +721,7 @@ function NewEventModal({ visible, user, demo, onClose, onSaved }: any) {
         affectedDates,
         durationDays: daysNumber,
         shift,
-        area,
+        area: eventArea,
         originalShiftCode: originalShiftCode.trim() || selectedEmployee.shiftCode || '',
         newShiftCode: newShiftCode.trim(),
         code: code.trim(),
@@ -548,11 +760,12 @@ function NewEventModal({ visible, user, demo, onClose, onSaved }: any) {
     setStartDate(new Date());
     setDurationDays('1');
     setShift('day');
-    setArea('cc');
+    setArea('all');
     setSuggestions([]);
     setSelectedEmployee(null);
     setEmployeeLookup('');
     setLookupWarning('');
+    setShowEmployeeSearch(true);
     setOriginalShiftCode('');
     setNewShiftCode('');
     setCode('');
@@ -561,35 +774,41 @@ function NewEventModal({ visible, user, demo, onClose, onSaved }: any) {
     setNotes('');
   }
 
+  function handleClose() {
+    resetForm();
+    appliedPrefillKey.current = '';
+    onClose?.();
+  }
+
   const steps = ['Type', 'Date', 'Employee', 'Details', 'Review'];
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={handleClose}>
       <KeyboardAvoidingView style={s.modalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View style={s.sheet}>
+        <View style={[s.sheet, { paddingTop: Math.max(18, insets.top + 8), paddingBottom: Math.max(18, insets.bottom + 12) }]}>
           <View style={s.sheetHeader}>
             <View>
               <Text style={s.sheetTitle}>New Shift Event</Text>
-              <Text style={s.sheetSub}>Create an event for Operation review</Text>
+              <Text style={s.sheetSub}>Create a shift event</Text>
             </View>
-            <TouchableOpacity style={s.closeButton} onPress={onClose} activeOpacity={0.86}>
+            <TouchableOpacity style={s.closeButton} onPress={handleClose} activeOpacity={0.86} hitSlop={HIT_SLOP_10}>
               <Ionicons name="close" size={24} color={colors.text} />
             </TouchableOpacity>
           </View>
 
           <View style={s.stepRow}>
             {steps.map((label, index) => (
-              <TouchableOpacity key={label} style={[s.stepDot, step === index && s.stepDotActive]} onPress={() => setStep(index)} activeOpacity={0.86}>
+              <TouchableOpacity key={label} style={[s.stepDot, step === index && s.stepDotActive]} onPress={() => setStep(index)} activeOpacity={0.86} hitSlop={HIT_SLOP_8}>
                 <Text style={[s.stepText, step === index && s.stepTextActive]}>{label}</Text>
               </TouchableOpacity>
             ))}
           </View>
 
-          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 18 }}>
+          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: Math.max(18, insets.bottom + 12) }}>
             {step === 0 && (
               <View style={s.optionGrid}>
                 {EVENT_TYPES.map((item) => (
-                  <TouchableOpacity key={item.key} style={[s.typeTile, eventType === item.key && s.typeTileActive]} onPress={() => setEventType(item.key)} activeOpacity={0.88}>
+                  <TouchableOpacity key={item.key} style={[s.typeTile, eventType === item.key && s.typeTileActive]} onPress={() => setEventType(item.key)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
                     <Ionicons name={item.icon as any} size={22} color={eventType === item.key ? colors.coral : colors.mutedText} />
                     <Text style={s.typeTileText}>{item.label}</Text>
                   </TouchableOpacity>
@@ -599,7 +818,7 @@ function NewEventModal({ visible, user, demo, onClose, onSaved }: any) {
 
             {step === 1 && (
               <>
-                <TouchableOpacity style={s.dateWideButton} onPress={() => setShowStartPicker(true)} activeOpacity={0.88}>
+                <TouchableOpacity style={s.dateWideButton} onPress={() => setShowStartPicker(true)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
                   <Ionicons name="calendar-outline" size={20} color={colors.coral} />
                   <View>
                     <Text style={s.fieldMiniLabel}>Start date</Text>
@@ -617,7 +836,7 @@ function NewEventModal({ visible, user, demo, onClose, onSaved }: any) {
                         if (picked) setStartDate(picked);
                       }}
                     />
-                    {Platform.OS === 'ios' && <TouchableOpacity style={s.doneButton} onPress={() => setShowStartPicker(false)}><Text style={s.doneButtonText}>Done</Text></TouchableOpacity>}
+                    {Platform.OS === 'ios' && <TouchableOpacity style={s.doneButton} onPress={() => setShowStartPicker(false)} hitSlop={HIT_SLOP_10}><Text style={s.doneButtonText}>Done</Text></TouchableOpacity>}
                   </>
                 )}
 
@@ -648,47 +867,73 @@ function NewEventModal({ visible, user, demo, onClose, onSaved }: any) {
 
             {step === 2 && (
               <>
-                <PremiumCard style={s.lookupCard}>
-                  <Text style={s.cardMiniTitle}>Targeted lookup</Text>
-                  <TextInput
-                    style={s.input}
-                    value={employeeLookup}
-                    onChangeText={setEmployeeLookup}
-                    placeholder="Employee ID"
-                    placeholderTextColor={colors.mutedText}
-                    keyboardType="default"
-                  />
-                  <TouchableOpacity style={s.secondaryButton} onPress={lookupEmployee} disabled={lookupLoading} activeOpacity={0.88}>
-                    {lookupLoading ? <ActivityIndicator color={colors.navy} /> : <Text style={s.secondaryButtonText}>Find Employee</Text>}
-                  </TouchableOpacity>
-                  {!!lookupWarning && <Text style={s.warningText}>{lookupWarning}</Text>}
-                </PremiumCard>
-
-                <View style={s.suggestionHead}>
-                  <Text style={s.cardMiniTitle}>Suggested employees</Text>
-                  {loadingSuggestions && <ActivityIndicator color={colors.coral} size="small" />}
-                </View>
-                {suggestions.length === 0 && !loadingSuggestions ? (
-                  <EmptyBox title="No suggestions" subtitle={isSupportEvent ? 'Use targeted lookup for this event.' : 'Try another date, shift, or area.'} />
-                ) : (
-                  suggestions.map((item) => (
-                    <EmployeeOptionRow key={`${item.employeeId}-${item.sourceDate}-${item.sourceShift}-${item.shiftCode}`} item={item} active={selectedEmployee?.employeeId === item.employeeId} onPress={() => setSelectedEmployee(item)} />
-                  ))
-                )}
-                {!!selectedEmployee && (
-                  <PremiumCard>
-                    <Text style={s.cardMiniTitle}>Selected</Text>
-                    <FieldRow label="Employee" value={`${selectedEmployee.employeeName} (${selectedEmployee.employeeId})`} />
-                    <FieldRow label="Shift code" value={selectedEmployee.shiftCode || 'Not available'} />
+                {!!selectedEmployee && !showEmployeeSearch && (
+                  <PremiumCard style={s.selectedEmployeeCard}>
+                    <Text style={s.fieldMiniLabel}>Selected employee</Text>
+                    <Text style={s.selectedEmployeeName}>{selectedEmployee.employeeName}</Text>
+                    <Text style={s.selectedEmployeeMeta}>
+                      {selectedEmployee.employeeId} · {originalShiftCode || selectedEmployee.shiftCode || 'No duty code'} · {formatArea(area === 'all' ? selectedEmployee.area : area)} {capitalize(shift)}
+                    </Text>
                     {!!selectedEmployee.warning && <Text style={s.warningText}>{selectedEmployee.warning}</Text>}
+                    <TouchableOpacity
+                      style={[s.secondaryButton, s.changeEmployeeButton]}
+                      onPress={() => setShowEmployeeSearch(true)}
+                      activeOpacity={0.88}
+                      hitSlop={HIT_SLOP_8}
+                    >
+                      <Text style={s.secondaryButtonText}>Change employee</Text>
+                    </TouchableOpacity>
                   </PremiumCard>
+                )}
+
+                {showEmployeeSearch && (
+                  <>
+                    <PremiumCard style={s.lookupCard}>
+                      <Text style={s.cardMiniTitle}>Find employee</Text>
+                      <TextInput
+                        style={s.input}
+                        value={employeeLookup}
+                        onChangeText={setEmployeeLookup}
+                        placeholder="Employee ID"
+                        placeholderTextColor={colors.mutedText}
+                        keyboardType="default"
+                      />
+                      <TouchableOpacity style={s.secondaryButton} onPress={lookupEmployee} disabled={lookupLoading} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+                        {lookupLoading ? <ActivityIndicator color={colors.navy} /> : <Text style={s.secondaryButtonText}>Find Employee</Text>}
+                      </TouchableOpacity>
+                      {!!lookupWarning && <Text style={s.warningText}>{lookupWarning}</Text>}
+                    </PremiumCard>
+
+                    <View style={s.suggestionHead}>
+                      <Text style={s.cardMiniTitle}>Suggested employees</Text>
+                      {loadingSuggestions && <ActivityIndicator color={colors.coral} size="small" />}
+                    </View>
+                    {suggestions.length === 0 && !loadingSuggestions ? (
+                      <EmptyBox title="No suggestions" subtitle={isSupportEvent ? 'Use employee search for this event.' : 'Try another date, shift, or area.'} />
+                    ) : (
+                      suggestions.map((item) => (
+                        <EmployeeOptionRow
+                          key={`${item.employeeId}-${item.sourceDate}-${item.sourceShift}-${item.shiftCode}`}
+                          item={item}
+                          active={selectedEmployee?.employeeId === item.employeeId}
+                          onPress={() => {
+                            setSelectedEmployee(item);
+                            const itemArea = normalizeEventAreaKey(item.area);
+                            if (itemArea !== 'all') setArea(itemArea);
+                            setOriginalShiftCode(item.shiftCode || '');
+                            setShowEmployeeSearch(false);
+                          }}
+                        />
+                      ))
+                    )}
+                  </>
                 )}
               </>
             )}
 
             {step === 3 && (
               <>
-                <Text style={s.inputLabel}>Original shift code</Text>
+                <Text style={s.inputLabel}>Current shift</Text>
                 <TextInput style={s.input} value={originalShiftCode} onChangeText={setOriginalShiftCode} placeholder={selectedEmployee?.shiftCode || 'Optional'} placeholderTextColor={colors.mutedText} />
                 {eventType === 'code_change' && (
                   <>
@@ -718,24 +963,24 @@ function NewEventModal({ visible, user, demo, onClose, onSaved }: any) {
                 <FieldRow label="Employee" value={selectedEmployee ? `${selectedEmployee.employeeName} (${selectedEmployee.employeeId})` : 'Not selected'} />
                 <FieldRow label="Date" value={`${formatHumanDate(startIso)} - ${formatHumanDate(endIso)}`} />
                 <FieldRow label="Shift" value={capitalize(shift)} />
-                <FieldRow label="Area" value={formatArea(area)} />
-                <FieldRow label="Operation review" value="Pending" />
-                <Text style={s.reviewNote}>This event will be sent to Operation for review.</Text>
+                <FieldRow label="Area" value={formatArea(area === 'all' ? selectedEmployee?.area : area)} />
+                <FieldRow label="Status after submit" value="Under Review" />
+                <Text style={s.reviewNote}>This event will be reflected in the schedule after you submit it.</Text>
               </PremiumCard>
             )}
           </ScrollView>
 
           <View style={s.sheetActions}>
-            <TouchableOpacity style={s.secondaryButton} onPress={() => setStep(Math.max(0, step - 1))} activeOpacity={0.88}>
+            <TouchableOpacity style={s.secondaryButton} onPress={() => setStep(Math.max(0, step - 1))} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
               <Text style={s.secondaryButtonText}>Back</Text>
             </TouchableOpacity>
             {step < 4 ? (
-              <TouchableOpacity style={s.primaryButton} onPress={() => setStep(Math.min(4, step + 1))} activeOpacity={0.88}>
+              <TouchableOpacity style={s.primaryButton} onPress={() => setStep(Math.min(4, step + 1))} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
                 <Text style={s.primaryButtonText}>Next</Text>
               </TouchableOpacity>
             ) : (
-              <TouchableOpacity style={s.primaryButton} onPress={saveEvent} disabled={saving} activeOpacity={0.88}>
-                {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.primaryButtonText}>Save Event</Text>}
+              <TouchableOpacity style={s.primaryButton} onPress={saveEvent} disabled={saving} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+                {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.primaryButtonText}>Submit Event</Text>}
               </TouchableOpacity>
             )}
           </View>
@@ -745,25 +990,26 @@ function NewEventModal({ visible, user, demo, onClose, onSaved }: any) {
   );
 }
 
-function EventDetailsModal({ visible, item, canReview, onClose, onApprove, onReject, onCancel }: any) {
+function EventDetailsModal({ visible, item, canReview, canCancel, onClose, onApprove, onReject, onCancel, reviewMode }: any) {
+  const insets = useSafeAreaInsets();
   if (!item) return null;
-  const pending = item.status === 'pending_operation_review';
-  const canCancel = canReview && !['operation_closed', 'line_manager_closed', 'cancelled'].includes(String(item.status));
+  const approveLabel = reviewMode === 'line_manager' ? 'LM Approve' : 'Approve';
+  const rejectLabel = reviewMode === 'line_manager' ? 'LM Reject' : 'Reject';
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={s.modalOverlay}>
-        <View style={s.sheet}>
+        <View style={[s.sheet, { paddingTop: Math.max(18, insets.top + 8), paddingBottom: Math.max(18, insets.bottom + 12) }]}>
           <View style={s.sheetHeader}>
             <View>
               <Text style={s.sheetTitle}>{item.eventTypeLabel || 'Shift Event'}</Text>
               <Text style={s.sheetSub}>{item.employeeName}</Text>
             </View>
-            <TouchableOpacity style={s.closeButton} onPress={onClose} activeOpacity={0.86}>
+            <TouchableOpacity style={s.closeButton} onPress={onClose} activeOpacity={0.86} hitSlop={HIT_SLOP_10}>
               <Ionicons name="close" size={24} color={colors.text} />
             </TouchableOpacity>
           </View>
 
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 18 }}>
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: Math.max(18, insets.bottom + 12) }}>
             <PremiumCard>
               <View style={s.detailsHead}>
                 <StatusBadge status={formatStatus(item.status)} />
@@ -773,7 +1019,7 @@ function EventDetailsModal({ visible, item, canReview, onClose, onApprove, onRej
               <FieldRow label="Duration" value={`${item.durationDays || 1} day(s)`} />
               <FieldRow label="Shift" value={item.shift ? capitalize(item.shift) : 'Not required'} />
               <FieldRow label="Area" value={formatArea(item.area)} />
-              <FieldRow label="Original code" value={item.originalShiftCode || 'Not available'} />
+              <FieldRow label="Current shift" value={item.originalShiftCode || 'Not available'} />
               <FieldRow label="New code" value={item.newShiftCode || 'Not available'} />
               <FieldRow label="Hours" value={item.hours ? String(item.hours) : 'Not required'} />
               <FieldRow label="Reason" value={item.reason || 'Not available'} />
@@ -791,21 +1037,19 @@ function EventDetailsModal({ visible, item, canReview, onClose, onApprove, onRej
 
           {canReview && (
             <View style={s.sheetActions}>
-              {pending && (
-                <>
-                  <TouchableOpacity style={[s.secondaryButton, s.rejectButton]} onPress={() => onReject(item)} activeOpacity={0.88}>
-                    <Text style={s.rejectButtonText}>Reject</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={s.primaryButton} onPress={() => onApprove(item)} activeOpacity={0.88}>
-                    <Text style={s.primaryButtonText}>Approve</Text>
-                  </TouchableOpacity>
-                </>
-              )}
-              {canCancel && !pending && (
-                <TouchableOpacity style={[s.secondaryButton, s.rejectButton]} onPress={() => onCancel(item)} activeOpacity={0.88}>
-                  <Text style={s.rejectButtonText}>Cancel Event</Text>
-                </TouchableOpacity>
-              )}
+              <TouchableOpacity style={[s.secondaryButton, s.rejectButton]} onPress={() => onReject(item)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+                <Text style={s.rejectButtonText}>{rejectLabel}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={s.primaryButton} onPress={() => onApprove(item)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+                <Text style={s.primaryButtonText}>{approveLabel}</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+          {canCancel && (
+            <View style={s.sheetActions}>
+              <TouchableOpacity style={[s.secondaryButton, s.rejectButton]} onPress={() => onCancel(item)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+                <Text style={s.rejectButtonText}>Cancel Event</Text>
+              </TouchableOpacity>
             </View>
           )}
         </View>
@@ -816,17 +1060,19 @@ function EventDetailsModal({ visible, item, canReview, onClose, onApprove, onRej
 
 function EventCard({ item, onPress }: { item: ShiftEvent; onPress: () => void }) {
   return (
-    <TouchableOpacity activeOpacity={0.88} onPress={onPress}>
+    <TouchableOpacity activeOpacity={0.88} onPress={onPress} hitSlop={HIT_SLOP_8}>
       <PremiumCard>
         <View style={s.eventHead}>
           <View style={s.eventIcon}>
             <Ionicons name={iconForEvent(item.eventType) as any} size={22} color={colors.coral} />
           </View>
-          <View style={{ flex: 1 }}>
-            <Text style={s.eventTitle}>{item.eventTypeLabel || 'Shift Event'}</Text>
-            <Text style={s.eventSub}>{item.employeeName}</Text>
+          <View style={s.eventTextColumn}>
+            <Text style={s.eventTitle} numberOfLines={2}>{item.eventTypeLabel || 'Shift Event'}</Text>
+            <Text style={s.eventSub} numberOfLines={2}>{item.employeeName}</Text>
           </View>
-          <StatusBadge status={formatStatus(item.status)} />
+          <View style={s.eventBadgeWrap}>
+            <StatusBadge status={formatStatus(item.status)} />
+          </View>
         </View>
         <View style={s.eventMeta}>
           <Text style={s.eventMetaText}>{formatHumanDate(item.startDate)}</Text>
@@ -840,7 +1086,7 @@ function EventCard({ item, onPress }: { item: ShiftEvent; onPress: () => void })
 
 function EmployeeOptionRow({ item, active, onPress }: { item: EmployeeOption; active: boolean; onPress: () => void }) {
   return (
-    <TouchableOpacity style={[s.employeeRow, active && s.employeeRowActive]} onPress={onPress} activeOpacity={0.88}>
+    <TouchableOpacity style={[s.employeeRow, active && s.employeeRowActive]} onPress={onPress} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
       <View style={{ flex: 1 }}>
         <Text style={s.employeeName}>{item.employeeName}</Text>
         <Text style={s.employeeMeta}>{item.employeeId}  |  {item.shiftCode || 'No code'}  |  {item.sourceLabel || formatArea(item.area)}</Text>
@@ -853,7 +1099,7 @@ function EmployeeOptionRow({ item, active, onPress }: { item: EmployeeOption; ac
 
 function FilterChip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
   return (
-    <TouchableOpacity style={[s.chip, active && s.chipActive]} onPress={onPress} activeOpacity={0.86}>
+    <TouchableOpacity style={[s.chip, active && s.chipActive]} onPress={onPress} activeOpacity={0.86} hitSlop={HIT_SLOP_8}>
       <Text style={[s.chipText, active && s.chipTextActive]}>{label}</Text>
     </TouchableOpacity>
   );
@@ -861,7 +1107,7 @@ function FilterChip({ label, active, onPress }: { label: string; active: boolean
 
 function SegmentButton({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
   return (
-    <TouchableOpacity style={[s.segmentButton, active && s.segmentButtonActive]} onPress={onPress} activeOpacity={0.88}>
+    <TouchableOpacity style={[s.segmentButton, active && s.segmentButtonActive]} onPress={onPress} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
       <Text style={[s.segmentButtonText, active && s.segmentButtonTextActive]}>{label}</Text>
     </TouchableOpacity>
   );
@@ -871,8 +1117,9 @@ async function loadScopedEvents({ user, role, selectedDate, statusFilter, typeFi
   const constraints: any[] = [where('startDate', '==', selectedDate)];
 
   function withStatus(base: any[]) {
-    if (statusFilter && statusFilter !== 'all') return [...base, where('status', '==', statusFilter)];
-    if (viewMode === 'inbox' && ['owner', 'operation'].includes(role)) return [...base, where('status', 'in', ACTIVE_OPERATION_STATUSES)];
+    if (viewMode === 'inbox' && ['owner', 'operation'].includes(role) && (!statusFilter || statusFilter === 'all' || statusFilter === 'pending_review')) {
+      return [...base, where('status', 'in', ACTIVE_OPERATION_STATUSES)];
+    }
     return base;
   }
 
@@ -891,33 +1138,29 @@ async function loadScopedEvents({ user, role, selectedDate, statusFilter, typeFi
       chunks.map((ids) => getDocs(query(collection(db, 'shiftEvents'), where('employeeId', 'in', ids), where('startDate', '==', selectedDate), limit(50))))
     );
     rows = snaps.flatMap((snap) => snap.docs.map((d) => normalizeEvent(d.id, d.data())));
-    if (statusFilter && statusFilter !== 'all') rows = rows.filter((item) => item.status === statusFilter);
-    else if (viewMode === 'inbox') rows = rows.filter((item) => ACTIVE_OPERATION_STATUSES.includes(item.status as EventStatus));
   } else if (role === 'supervisor') {
     const ownId = String(user?.employeeId || '').trim();
     rows = ownId ? await readWith(withStatus([...constraints, where('createdBy', '==', ownId)])) : [];
   }
 
+  rows = rows.filter((item) => statusMatchesFilter(item, statusFilter, viewMode, role));
   if (typeFilter && typeFilter !== 'all') rows = rows.filter((item) => item.eventType === typeFilter);
   return dedupeEvents(rows).sort((a, b) => sortableTime(b.createdAt) - sortableTime(a.createdAt));
 }
 
 async function loadScopedEmployeeSuggestions({ eventType, startDate, shift, area }: { eventType: string; startDate: string; shift: ShiftKey; area: AreaKey }) {
   const targetSlots = [{ date: startDate, shift, sourceLabel: 'Selected shift' }];
-  if (!SINGLE_SHIFT_TYPES.has(eventType)) {
-    const next = nextShiftSlot(startDate, shift);
-    targetSlots.push({ ...next, sourceLabel: 'Next shift' });
-  }
 
   const rows: EmployeeOption[] = [];
   for (const slot of targetSlots) {
     const docs = await Promise.all(rosterTypesForArea(area).map((rosterType) => getCoverageDoc(slot.date, rosterType)));
     docs.forEach((coverage: any) => {
-      const staff = slot.shift === 'night' ? coverage?.onDutyStaffNight || [] : coverage?.onDutyStaffDay || [];
+      const sourceRosterType = String(coverage?.rosterType || '').trim().toLowerCase();
+      const staff = getCoverageStaffForSlot(coverage, slot.shift);
       staff.forEach((member: any) => {
         const shiftCode = String(member?.shiftCode || '').trim();
         if (isOrienteeCode(shiftCode)) return;
-        if (!memberMatchesArea(member, area)) return;
+        if (!memberMatchesArea(member, area, sourceRosterType)) return;
         rows.push({
           employeeId: String(member.employeeId || member.employeeIdNormalized || '').trim(),
           employeeName: String(member.employeeName || 'Employee').trim(),
@@ -925,7 +1168,9 @@ async function loadScopedEmployeeSuggestions({ eventType, startDate, shift, area
           lineManagerId: String(member.lineManagerId || '').trim(),
           lineManagerName: String(member.lineManagerName || '').trim(),
           shiftCode,
-          area: String(member.area || area).toLowerCase(),
+          area: resolveMemberArea(member, area, sourceRosterType),
+          scheduleAssignment: String(member.scheduleAssignment || member.shiftLabel || member.assignmentLabel || shiftCode || '').trim(),
+          sourceRosterType,
           sourceDate: slot.date,
           sourceShift: slot.shift,
           sourceLabel: slot.sourceLabel,
@@ -1010,7 +1255,7 @@ function normalizeEvent(id: string, raw: any): ShiftEvent {
 }
 
 function closureForEventType(eventType: string) {
-  if (HR_FOLLOW_UP_TYPES.has(eventType)) {
+  if (LEAVE_EVENT_TYPES.has(eventType) || eventType === 'absence') {
     return { requiresHrEntry: true, closurePath: 'line_manager_rms_mawared_followup' };
   }
   if (eventType === 'code_change') return { requiresHrEntry: false, closurePath: 'operation_closure' };
@@ -1019,19 +1264,127 @@ function closureForEventType(eventType: string) {
   return { requiresHrEntry: false, closurePath: 'operation_closure' };
 }
 
+const COVERAGE_ROSTER_TYPES = ['admin', 'cc', 'gc', 'ambulatory', 'er', 'education'];
+const KNOWN_EVENT_AREAS = ['cc', 'gc', 'er', 'ambulatory', 'admin', 'education', 'other'];
+
 function rosterTypesForArea(area: AreaKey) {
-  if (area === 'er') return ['cc', 'gc'];
+  if (area === 'all') return COVERAGE_ROSTER_TYPES;
+  if (area === 'cc') return ['cc'];
+  if (area === 'gc') return ['gc'];
   if (area === 'ambulatory') return ['ambulatory'];
-  return [area];
+  if (area === 'education') return ['education'];
+  if (area === 'admin') return ['admin'];
+  if (area === 'er') return ['er', 'cc'];
+  return [];
 }
 
-function memberMatchesArea(member: any, area: AreaKey) {
-  const value = String(member?.area || '').trim().toLowerCase();
-  if (area === 'cc') return value === 'cc';
-  if (area === 'gc') return value === 'gc';
-  if (area === 'er') return value === 'er';
-  if (area === 'ambulatory') return value === 'ambulatory' || value === 'amb';
-  return false;
+function getCoverageStaffForSlot(coverage: any, shift: ShiftKey) {
+  if (!coverage) return [];
+  const primary = shift === 'night' ? coverage?.onDutyStaffNight || [] : coverage?.onDutyStaffDay || [];
+  const support = Array.isArray(coverage?.coverageStaff) ? coverage.coverageStaff.filter((member: any) => memberMatchesShift(member, shift)) : [];
+  const seen = new Set<string>();
+  return [...primary, ...support].filter((member: any) => {
+    const key = [
+      normalizeEmployeeId(member?.employeeId || member?.employeeIdNormalized),
+      String(member?.employeeName || '').trim().toLowerCase(),
+      String(member?.shiftCode || '').trim().toUpperCase(),
+    ].join('|');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function memberMatchesShift(member: any, shift: ShiftKey) {
+  const explicit = String(member?.shift || member?.sourceShift || member?.shiftType || '').trim().toLowerCase();
+  if (explicit === 'day' || explicit === 'night') return explicit === shift;
+  const code = String(member?.shiftCode || member?.code || '').trim().toUpperCase();
+  if (/^N/.test(code)) return shift === 'night';
+  if (/^D/.test(code) || /^9/.test(code) || /^6/.test(code) || code === 'ED') return shift === 'day';
+  return shift === 'day';
+}
+
+function memberMatchesArea(member: any, area: AreaKey, sourceRosterType = '') {
+  if (area === 'all') return true;
+  const resolved = resolveMemberArea(member, 'other', sourceRosterType);
+  return resolved === area;
+}
+
+function resolveMemberArea(member: any, fallback: AreaKey, sourceRosterType = '') {
+  const source = normalizeAreaSignal(
+    sourceRosterType ||
+    member?.sourceRosterType ||
+    member?.rosterType ||
+    member?.coverageType ||
+    member?.scheduleGroup ||
+    member?.scheduleArea,
+  );
+  if (source && KNOWN_EVENT_AREAS.includes(source)) return source;
+
+  const explicit = normalizeAreaSignal(
+    member?.normalizedArea ||
+    member?.area ||
+    member?.coverageArea ||
+    member?.unit ||
+    member?.unitName ||
+    member?.department ||
+    member?.category ||
+    member?.categoryLabel ||
+    member?.group ||
+    member?.groupLabel ||
+    member?.areaLabel,
+  );
+  const inferred = inferMemberAreaFromCode(member?.shiftCode || member?.code);
+  if (explicit && KNOWN_EVENT_AREAS.includes(explicit)) return explicit;
+  if (inferred && KNOWN_EVENT_AREAS.includes(inferred)) return inferred;
+  return normalizeEventAreaKey(fallback);
+}
+
+function normalizeAreaSignal(value: any) {
+  const text = String(value || '').trim().toLowerCase();
+  if (!text) return '';
+  if (text === 'critical_care' || text === 'critical care' || text === 'cc') return 'cc';
+  if (text === 'general_care' || text === 'general care' || text === 'gc') return 'gc';
+  if (text === 'ambulatory' || text === 'amb' || text === 'clinic' || text === 'clinics' || text === 'pft' || text === 'pr' || text === 'bronch' || text === 'bronchoscopy') return 'ambulatory';
+  if (text === 'er' || text === 'emergency' || text === 'emergency room') return 'er';
+  if (text === 'admin' || text === 'administration' || text === 'admin-on call' || text === 'admin on call') return 'admin';
+  if (text === 'education' || text === 'educator' || text === 'educator9d' || text === '9d') return 'education';
+  return text;
+}
+
+function inferMemberAreaFromCode(value: any) {
+  const code = String(value || '').trim().toUpperCase();
+  const number = Number((code.match(/\d+/) || [''])[0]);
+  if (Number.isFinite(number) && number >= 40 && number <= 45) return 'er';
+  if (/^9D\d+/.test(code) || code === 'ED') return 'education';
+  if (/^[96]/.test(code)) return 'admin';
+  if (/^CC|^DC|^NC/.test(code)) return 'cc';
+  if (/^GC|^DG|^NG/.test(code)) return 'gc';
+  if (code.includes('AMB') || /^P\d+/.test(code) || /^RH\d*/.test(code) || /^BR\d*/.test(code) || /^C\d+/.test(code)) return 'ambulatory';
+  return '';
+}
+
+function normalizeEventAreaKey(value: any): AreaKey {
+  const normalized = normalizeAreaSignal(value);
+  if (KNOWN_EVENT_AREAS.includes(normalized)) return normalized as AreaKey;
+  if (String(value || '').trim().toLowerCase() === 'all') return 'all';
+  return 'other';
+}
+
+function normalizeShiftKey(value: any): ShiftKey {
+  return String(value || '').trim().toLowerCase() === 'night' ? 'night' : 'day';
+}
+
+function makeEventPrefillKey(prefill: any) {
+  if (!prefill) return '';
+  return [
+    prefill.source || '',
+    prefill.employeeId || '',
+    prefill.date || '',
+    prefill.shift || '',
+    prefill.code || '',
+    prefill.area || '',
+  ].join('|');
 }
 
 function nextShiftSlot(date: string, shift: ShiftKey) {
@@ -1068,6 +1421,84 @@ function makeDemoEvents(date: string): ShiftEvent[] {
       createdAt: new Date().toISOString(),
       createdByName: 'Demo Supervisor',
     }),
+    normalizeEvent('demo-event-2', {
+      employeeId: '999002',
+      employeeName: 'Sarah Demo',
+      eventType: 'absence',
+      eventTypeLabel: 'Absence',
+      status: 'approved_schedule_pending_update',
+      startDate: date,
+      endDate: date,
+      durationDays: 1,
+      shift: 'night',
+      area: 'gc',
+      originalShiftCode: 'N7',
+      createdAt: new Date(Date.now() - 1800000).toISOString(),
+      createdByName: 'Line Manager Demo',
+    }),
+    normalizeEvent('demo-event-3', {
+      employeeId: '999003',
+      employeeName: 'Fahad Demo',
+      eventType: 'code_change',
+      eventTypeLabel: 'Code Change',
+      status: 'operation_closed',
+      startDate: date,
+      endDate: date,
+      durationDays: 1,
+      shift: 'day',
+      area: 'cc',
+      originalShiftCode: 'D12',
+      newShiftCode: 'D18',
+      createdAt: new Date(Date.now() - 3600000).toISOString(),
+      createdByName: 'Operation Demo',
+    }),
+    normalizeEvent('demo-event-4', {
+      employeeId: '999004',
+      employeeName: 'Mona Demo',
+      eventType: 'overtime',
+      eventTypeLabel: 'Overtime',
+      status: 'operation_closed',
+      startDate: date,
+      endDate: date,
+      durationDays: 1,
+      shift: 'day',
+      area: 'er',
+      code: 'D40',
+      hours: 12,
+      createdAt: new Date(Date.now() - 5400000).toISOString(),
+      createdByName: 'Operation Demo',
+    }),
+    normalizeEvent('demo-event-5', {
+      employeeId: '999005',
+      employeeName: 'Noura Demo',
+      eventType: 'time_owing',
+      eventTypeLabel: 'Time Owing',
+      status: 'operation_closed',
+      startDate: date,
+      endDate: date,
+      durationDays: 1,
+      shift: 'night',
+      area: 'cc',
+      code: 'N14',
+      hours: 12,
+      createdAt: new Date(Date.now() - 7200000).toISOString(),
+      createdByName: 'Operation Demo',
+    }),
+    normalizeEvent('demo-event-6', {
+      employeeId: '999006',
+      employeeName: 'Hala Demo',
+      eventType: 'annual_leave',
+      eventTypeLabel: 'Annual Leave',
+      status: 'cancelled',
+      startDate: date,
+      endDate: date,
+      durationDays: 1,
+      shift: 'day',
+      area: 'ambulatory',
+      originalShiftCode: 'P1',
+      createdAt: new Date(Date.now() - 9000000).toISOString(),
+      createdByName: 'Supervisor Demo',
+    }),
   ];
 }
 
@@ -1091,7 +1522,16 @@ function dedupeEmployees(rows: EmployeeOption[]) {
 }
 
 function formatStatus(value: any) {
-  const raw = String(value || '').replace(/_/g, ' ').trim();
+  const status = cleanStatus(value);
+  if (status === 'pending_operation_review') return 'Under Review';
+  if (status === 'approved_schedule_pending_update') return 'Approved';
+  if (status === 'rejected_schedule_pending_update' || status === 'rejected_by_operation') return 'Rejected';
+  if (status === 'pending_line_manager_approval' || status === 'schedule_updated_pending_line_manager_followup') return 'Waiting Line Manager';
+  if (status === 'line_manager_approved') return 'Line Manager Approved';
+  if (status === 'line_manager_rejected') return 'Line Manager Rejected';
+  if (CANCELLED_EVENT_STATUSES.has(status)) return 'Cancelled';
+  if (APPROVED_EVENT_STATUSES.has(status)) return 'Approved';
+  const raw = status.replace(/_/g, ' ').trim();
   if (!raw) return 'Pending';
   return raw.replace(/\b\w/g, (char) => char.toUpperCase());
 }
@@ -1108,10 +1548,14 @@ function iconForEvent(value: any) {
 
 function formatArea(value: any) {
   const raw = String(value || '').trim().toLowerCase();
-  if (raw === 'cc') return 'CC';
-  if (raw === 'gc') return 'GC';
+  if (raw === 'all') return 'All';
+  if (raw === 'cc') return 'Critical Care';
+  if (raw === 'gc') return 'General Care';
   if (raw === 'er') return 'ER';
-  if (raw === 'ambulatory' || raw === 'amb') return 'Ambulatory';
+  if (raw === 'ambulatory' || raw === 'amb') return 'Ambulatory / ED / Tech';
+  if (raw === 'admin') return 'Admin / On Call';
+  if (raw === 'education' || raw === 'educator9d') return 'Education';
+  if (raw === 'other') return 'Other';
   return raw ? capitalize(raw) : 'Not available';
 }
 
@@ -1173,17 +1617,19 @@ const s = StyleSheet.create({
   operationalKey: { color: colors.mutedText, fontSize: 11, fontWeight: '900', textTransform: 'uppercase' },
   operationalValue: { color: colors.text, fontSize: 13, fontWeight: '900', marginTop: 4 },
   operationalDivider: { width: 1, backgroundColor: colors.lightBorder, marginHorizontal: 10 },
-  chipRow: { gap: 8, paddingVertical: 5 },
-  chip: { paddingHorizontal: 13, paddingVertical: 10, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder },
+  chipRow: { gap: 8, paddingVertical: 5, paddingRight: 18 },
+  chip: { flexShrink: 0, paddingHorizontal: 13, paddingVertical: 10, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder },
   chipActive: { backgroundColor: colors.navy, borderColor: colors.navy },
   chipText: { color: colors.mutedText, fontSize: 12, fontWeight: '900' },
   chipTextActive: { color: '#fff' },
   doneButton: { alignSelf: 'flex-end', paddingHorizontal: 16, paddingVertical: 10 },
   doneButtonText: { color: colors.coral, fontSize: 13, fontWeight: '900' },
-  eventHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  eventIcon: { width: 48, height: 48, borderRadius: 18, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
-  eventTitle: { color: colors.text, fontSize: 18, fontWeight: '900' },
-  eventSub: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 2 },
+  eventHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  eventIcon: { width: 48, height: 48, borderRadius: 18, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  eventTextColumn: { flex: 1, minWidth: 0, alignSelf: 'stretch' },
+  eventTitle: { color: colors.text, fontSize: 18, lineHeight: 22, fontWeight: '900', flexShrink: 1, flexWrap: 'wrap' },
+  eventSub: { color: colors.mutedText, fontSize: 13, lineHeight: 18, fontWeight: '800', marginTop: 2, flexShrink: 1, flexWrap: 'wrap' },
+  eventBadgeWrap: { flexShrink: 0, maxWidth: 132, alignItems: 'flex-end' },
   eventMeta: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
   eventMetaText: { color: colors.mutedText, backgroundColor: colors.cream2, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, fontSize: 12, fontWeight: '900' },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(7,20,38,0.42)', justifyContent: 'flex-end' },
@@ -1214,9 +1660,13 @@ const s = StyleSheet.create({
   segmentButtonText: { color: colors.mutedText, fontSize: 13, fontWeight: '900' },
   segmentButtonTextActive: { color: '#fff' },
   lookupCard: { padding: 14 },
+  selectedEmployeeCard: { padding: 16, marginBottom: 12 },
+  selectedEmployeeName: { color: colors.text, fontSize: 22, fontWeight: '900', marginTop: 6 },
+  selectedEmployeeMeta: { color: colors.mutedText, fontSize: 13, fontWeight: '900', lineHeight: 20, marginTop: 4 },
+  changeEmployeeButton: { marginTop: 12, flex: 0 },
   cardMiniTitle: { color: colors.text, fontSize: 16, fontWeight: '900', marginBottom: 10 },
   suggestionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2, marginBottom: 8 },
-  employeeRow: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 20, padding: 14, marginBottom: 10 },
+  employeeRow: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 20, padding: 14, marginBottom: 10 },
   employeeRowActive: { borderColor: colors.sage, backgroundColor: colors.sageSoft },
   employeeName: { color: colors.text, fontSize: 15, fontWeight: '900' },
   employeeMeta: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 4 },

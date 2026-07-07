@@ -1,11 +1,14 @@
 // app/useEmployees.ts
 import { useEffect, useState, useMemo } from 'react';
 import {
-  collection, onSnapshot, query, where,
+  collection, getDocs, limit, onSnapshot, query, where,
   addDoc, updateDoc, deleteDoc, doc, Timestamp,
+  getDoc,
 } from 'firebase/firestore';
 import { db } from './firebaseConfig';
 import { UserRole } from './theme';
+import { getCurrentRosterUploadKeys, loadCurrentRosterUploads } from './currentRosterUploads';
+import { getPeriodForDate } from './usePeriodCalculation';
 
 export interface Employee {
   id: string;
@@ -23,6 +26,131 @@ export interface Employee {
   lineManagerName?: string;
 }
 
+type RosterEmployeeCandidate = {
+  id?: string;
+  employeeId?: string;
+  employeeIdNormalized?: string;
+  employeeName?: string;
+  fullName?: string;
+  department?: string;
+  rosterType?: string;
+};
+
+function sortEmployees(rows: Employee[]) {
+  return [...rows].sort((a, b) =>
+    String(a.fullName || a.employeeName || '').localeCompare(String(b.fullName || b.employeeName || ''), 'en')
+  );
+}
+
+function normalizeEmployeeSearchId(value: any) {
+  const digits = String(value || '').replace(/\D/g, '');
+  return digits.replace(/^0+/, '') || digits;
+}
+
+function normalizeEmployeeName(value: any) {
+  return String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function mergeEmployeeCandidates(rows: Array<Partial<Employee>>) {
+  const byKey = new Map<string, Employee>();
+
+  rows.forEach((row, index) => {
+    const employeeId = String(row.employeeId || '').trim();
+    const normalizedId = normalizeEmployeeSearchId(employeeId);
+    const fullName = String(row.fullName || row.employeeName || '').trim();
+    const nameKey = normalizeEmployeeName(fullName);
+    const dedupeKey = normalizedId ? `id:${normalizedId}` : (nameKey ? `name:${nameKey}` : `row:${index}`);
+    const existing = byKey.get(dedupeKey);
+    const candidate: Employee = {
+      id: String(row.id || normalizedId || nameKey || `candidate_${index}`),
+      employeeId,
+      fullName,
+      employeeName: String(row.employeeName || fullName || '').trim(),
+      fullNameKey: nameKey,
+      role: (row.role as UserRole) || 'employee',
+      email: row.email,
+      department: row.department,
+      phone: row.phone,
+      isActive: typeof row.isActive === 'boolean' ? row.isActive : true,
+      lineManagerEmployeeId: row.lineManagerEmployeeId,
+      lineManagerId: row.lineManagerId,
+      lineManagerName: row.lineManagerName,
+    };
+
+    if (!existing) {
+      byKey.set(dedupeKey, candidate);
+      return;
+    }
+
+    byKey.set(dedupeKey, {
+      ...existing,
+      ...candidate,
+      id: existing.id || candidate.id,
+      employeeId: existing.employeeId || candidate.employeeId,
+      fullName: existing.fullName || candidate.fullName,
+      employeeName: existing.employeeName || candidate.employeeName,
+      department: existing.department || candidate.department,
+      email: existing.email || candidate.email,
+      isActive: existing.isActive || candidate.isActive,
+    });
+  });
+
+  return sortEmployees(Array.from(byKey.values()));
+}
+
+export async function loadEmployeesOnce(activeOnly = true, maxResults = 500) {
+  const safeLimit = Math.min(Math.max(Number(maxResults) || 500, 1), 500);
+  const q = activeOnly
+    ? query(collection(db, 'employees'), where('isActive', '==', true), limit(safeLimit))
+    : query(collection(db, 'employees'), limit(safeLimit));
+  const snap = await getDocs(q);
+  return sortEmployees(snap.docs.map(d => ({ id: d.id, ...d.data() } as Employee)));
+}
+
+export async function loadScheduleLookupEmployeesOnce(maxEmployeeResults = 500, maxRosterResultsPerYear = 1200) {
+  const safeEmployeeLimit = Math.min(Math.max(Number(maxEmployeeResults) || 500, 1), 500);
+  const safeRosterLimit = Math.min(Math.max(Number(maxRosterResultsPerYear) || 1200, 200), 2000);
+  const employeePromise = loadEmployeesOnce(true, safeEmployeeLimit).catch(() => [] as Employee[]);
+  const currentUploads = await loadCurrentRosterUploads();
+  const currentUploadKeys = getCurrentRosterUploadKeys(currentUploads);
+  const today = new Date();
+  const currentPeriod = getPeriodForDate(today);
+  const nextPeriod = getPeriodForDate(new Date(currentPeriod.endDate.getTime() + 24 * 60 * 60 * 1000));
+  const nextUploadDocs = await Promise.all(
+    ['admin', 'cc', 'gc', 'ambulatory'].map((rosterType) =>
+      getDoc(doc(db, 'rosterUploads', `${rosterType}_${nextPeriod.year}_p${nextPeriod.period}`)),
+    ),
+  );
+  const relevantUploadKeys = Array.from(new Set([
+    ...currentUploadKeys,
+    ...nextUploadDocs
+      .filter((snap) => snap.exists())
+      .map((snap) => String(snap.data()?.uploadKey || snap.id || '').trim())
+      .filter(Boolean),
+  ]));
+  const rosterPromise = relevantUploadKeys.length
+    ? getDocs(query(collection(db, 'employeeRosters'), where('uploadKey', 'in', relevantUploadKeys), limit(safeRosterLimit)))
+    : Promise.resolve({ docs: [] } as any);
+
+  const [employeeRows, rosterSnap] = await Promise.all([employeePromise, rosterPromise]);
+  const rosterRows: Partial<Employee>[] = rosterSnap.docs.map((docSnap: any) => {
+      const data = docSnap.data() as RosterEmployeeCandidate;
+      const employeeId = String(data.employeeId || data.employeeIdNormalized || '').trim();
+      const fullName = String(data.employeeName || data.fullName || '').trim();
+      return {
+        id: String(data.id || docSnap.id),
+        employeeId,
+        fullName,
+        employeeName: fullName,
+        department: data.department || String(data.rosterType || '').toUpperCase(),
+        role: 'employee' as UserRole,
+        isActive: true,
+      };
+    });
+
+  return mergeEmployeeCandidates([...(employeeRows || []), ...rosterRows]);
+}
+
 export function useEmployees(activeOnly = true) {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(true);
@@ -33,11 +161,7 @@ export function useEmployees(activeOnly = true) {
       : query(collection(db, 'employees'));
 
     const unsub = onSnapshot(q, snap => {
-      setEmployees(
-        snap.docs
-          .map(d => ({ id: d.id, ...d.data() } as Employee))
-          .sort((a, b) => String(a.fullName || a.employeeName || '').localeCompare(String(b.fullName || b.employeeName || ''), 'en'))
-      );
+      setEmployees(sortEmployees(snap.docs.map(d => ({ id: d.id, ...d.data() } as Employee))));
       setLoading(false);
     }, () => setLoading(false));
 
@@ -85,12 +209,16 @@ export function useEmployeeSearch(
 ) {
   return useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const qId = normalizeEmployeeSearchId(searchQuery);
     return employees.filter(e => {
       if (excludeId && e.employeeId === excludeId) return false;
       if (!q) return true;
+      const employeeIdText = String(e.employeeId || '').toLowerCase();
+      const employeeIdNormalized = normalizeEmployeeSearchId(e.employeeId);
       return (
         String(e.fullName || e.employeeName || '').toLowerCase().includes(q) ||
-        String(e.employeeId || '').toLowerCase().includes(q) ||
+        employeeIdText.includes(q) ||
+        (!!qId && employeeIdNormalized.includes(qId)) ||
         String(e.email || '').toLowerCase().includes(q) ||
         String(e.department || '').toLowerCase().includes(q) ||
         String(e.lineManagerName || '').toLowerCase().includes(q)

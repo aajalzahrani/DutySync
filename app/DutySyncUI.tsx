@@ -12,6 +12,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { colors, radius, shadow } from './theme';
 
+const TAP_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 } as const;
+
 export function getInitials(name?: string) {
   const value = String(name || 'DutySync').trim();
   const parts = value.split(/\s+/).filter(Boolean);
@@ -44,9 +46,11 @@ export function roleKey(role?: string) {
   const raw = String(role || 'employee').trim().toLowerCase();
   const value = raw.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 
-  if (['owner', 'own'].includes(value)) return 'owner';
+  if (['owner', 'own', 'admin'].includes(value)) return 'owner';
   if (['operation', 'operations', 'ops', 'operator'].includes(value)) return 'operation';
   if (['line_manager', 'linemanager', 'line_manger', 'lm', 'manager'].includes(value)) return 'line_manager';
+  if (['supervisor', 'sup', 'shift_supervisor'].includes(value)) return 'supervisor';
+  if (['orientee', 'orientees', 'trainee', 'trainees', 'student'].includes(value)) return 'orientee';
   if (['employee', 'emp', 'staff', 'user'].includes(value)) return 'employee';
 
   return 'employee';
@@ -54,6 +58,10 @@ export function roleKey(role?: string) {
 
 export function isManagementRole(role?: string) {
   return ['owner', 'line_manager', 'operation'].includes(roleKey(role));
+}
+
+export function canUseDashboard(role?: string) {
+  return ['owner', 'line_manager', 'operation', 'supervisor'].includes(roleKey(role));
 }
 
 export function AppHeader({ title, subtitle, user, onBell, unreadCount = 0 }: any) {
@@ -70,7 +78,7 @@ export function AppHeader({ title, subtitle, user, onBell, unreadCount = 0 }: an
         </View>
       </View>
       {!!onBell && (
-        <TouchableOpacity style={ui.bell} onPress={onBell} activeOpacity={0.85}>
+        <TouchableOpacity style={ui.bell} onPress={onBell} activeOpacity={0.85} delayPressIn={0} hitSlop={TAP_HIT_SLOP}>
           <Ionicons name="notifications-outline" size={22} color={colors.text} />
           {unreadCount > 0 && (
             <View style={ui.badge}><Text style={ui.badgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text></View>
@@ -89,7 +97,11 @@ export function SectionTitle({ title, action, onPress }: any) {
   return (
     <View style={ui.sectionTitleRow}>
       <Text style={ui.sectionTitle}>{title}</Text>
-      {!!action && <TouchableOpacity onPress={onPress}><Text style={ui.sectionAction}>{action}</Text></TouchableOpacity>}
+      {!!action && (
+        <TouchableOpacity onPress={onPress} activeOpacity={0.85} delayPressIn={0} hitSlop={TAP_HIT_SLOP}>
+          <Text style={ui.sectionAction}>{action}</Text>
+        </TouchableOpacity>
+      )}
     </View>
   );
 }
@@ -122,7 +134,7 @@ export function ActionTile({ icon, title, subtitle, onPress, tone = 'coral' }: a
   };
   const t = toneMap[tone] || toneMap.coral;
   return (
-    <TouchableOpacity style={ui.actionTile} onPress={onPress} activeOpacity={0.85}>
+    <TouchableOpacity style={ui.actionTile} onPress={onPress} activeOpacity={0.85} delayPressIn={0}>
       <View style={[ui.actionIcon, { backgroundColor: t.bg }]}>
         <Ionicons name={icon} size={22} color={t.fg} />
       </View>
@@ -143,8 +155,8 @@ export function EmptyBox({ title, subtitle }: { title: string; subtitle?: string
 }
 
 export const ui = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.cream },
-  scroll: { paddingHorizontal: 18, paddingTop: Platform.OS === 'ios' ? 10 : 16, paddingBottom: 120 },
+  screen: { flex: 1, backgroundColor: colors.cream, paddingTop: Platform.OS === 'ios' ? 12 : 0 },
+  scroll: { paddingHorizontal: 18, paddingTop: Platform.OS === 'ios' ? 14 : 16, paddingBottom: 120 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, gap: 12 },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 },
   logo: { width: 52, height: 52, borderRadius: 20, alignItems: 'center', justifyContent: 'center', ...shadow.soft },

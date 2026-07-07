@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
+import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
+import Constants from 'expo-constants';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from './firebaseConfig';
 
@@ -16,7 +18,6 @@ type PushEventType =
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
-    shouldShowAlert: true,
     shouldPlaySound: true,
     shouldSetBadge: false,
     shouldShowBanner: true,
@@ -39,7 +40,12 @@ export async function registerForPushNotifications(employeeDocId: string) {
 
     if (finalStatus !== 'granted') return null;
 
-    const tokenResult = await Notifications.getExpoPushTokenAsync();
+    const projectId =
+      Constants.expoConfig?.extra?.eas?.projectId ||
+      (Constants as any).easConfig?.projectId;
+    const tokenResult = projectId
+      ? await Notifications.getExpoPushTokenAsync({ projectId })
+      : await Notifications.getExpoPushTokenAsync();
     const pushToken = tokenResult.data;
 
     if (!pushToken) return null;
@@ -72,86 +78,55 @@ export async function sendPushNotificationToEmployee(params: {
   eventType: PushEventType;
   data?: Record<string, string | number | boolean | null>;
 }) {
-  try {
-    const { employeeDocId, title, body, eventType, data } = params;
+  // Push delivery is centralized in the notifications/{id} Cloud Function.
+  // Screens should create a notification document only; keeping this no-op
+  // prevents duplicate pushes and avoids extra client-side Firestore reads.
+  void params;
+}
 
-    if (!employeeDocId) return;
+export function useNotificationListener(navigation: any, user?: any) {
+  const notificationListener = useRef<any>(null);
+  const responseListener = useRef<any>(null);
+  const handledResponseId = useRef<string>('');
 
-    if (eventType === 'annual_leave' || eventType === 'leave_request') {
+  useEffect(() => {
+    const role = String(user?.role || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    if (Platform.OS === 'web' || role === 'orientee' || role === 'trainee' || user?.notificationsDisabled === true) {
       return;
     }
 
-    const snap = await getDoc(doc(db, 'employees', employeeDocId));
-    if (!snap.exists()) return;
+    function openAlertFromResponse(response: any) {
+      const request = response?.notification?.request;
+      const responseKey = String(request?.identifier || request?.content?.data?.notificationId || request?.content?.data?.id || response?.notification?.date || '');
+      if (responseKey && handledResponseId.current === responseKey) return;
+      handledResponseId.current = responseKey;
 
-    const user = snap.data();
+      const data = request?.content?.data || {};
+      const eventType = String(data.eventType || data.type || '');
+      const alertId = data.notificationId ? String(data.notificationId) : '';
+      const requestId = data.requestId ? String(data.requestId) : '';
+      const bookingId = data.bookingId ? String(data.bookingId) : '';
+      const swapId = data.swapId || data.targetId ? String(data.swapId || data.targetId) : '';
 
-    if (user.notificationsEnabled === false) return;
-    if (!user.pushToken) return;
+      const parent = navigation.getParent?.();
+      const target = parent || navigation;
+      target.navigate('Alerts', { user, alertId, notificationId: alertId, requestId, bookingId, swapId, type: eventType });
+      (Notifications as any).clearLastNotificationResponseAsync?.().catch?.(() => {});
+    }
 
-    const safeData: Record<string, string | number | boolean | null> = {
-      eventType,
-      ...(data || {}),
-    };
-
-    await fetch('https://exp.host/--/api/v2/push/send', {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Accept-Encoding': 'gzip, deflate',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        to: String(user.pushToken),
-        sound: 'default',
-        title: String(title),
-        body: String(body),
-        data: safeData,
-      }),
-    });
-  } catch (error) {
-    console.log('sendPushNotificationToEmployee error:', error);
-  }
-}
-
-export function useNotificationListener(navigation: any) {
-  const notificationListener = useRef<any>(null);
-  const responseListener = useRef<any>(null);
-
-  useEffect(() => {
     notificationListener.current = Notifications.addNotificationReceivedListener(() => {});
 
     responseListener.current =
-      Notifications.addNotificationResponseReceivedListener((response) => {
-        const data = response?.notification?.request?.content?.data || {};
-
-        const eventType = String(data.eventType || '');
-        const requestId = data.requestId ? String(data.requestId) : '';
-        const bookingId = data.bookingId ? String(data.bookingId) : '';
-
-        if (eventType === 'booking' || bookingId) {
-          navigation.navigate('VacationApprovals', { bookingId });
-          return;
-        }
-
-        if (eventType === 'swap') {
-          navigation.navigate('SwapInbox');
-          return;
-        }
-
-        if (requestId) {
-          navigation.navigate('RequestDetails', { requestId });
-        }
-      });
+      Notifications.addNotificationResponseReceivedListener(openAlertFromResponse);
 
     return () => {
       if (notificationListener.current) {
-        Notifications.removeNotificationSubscription(notificationListener.current);
+        notificationListener.current.remove();
       }
 
       if (responseListener.current) {
-        Notifications.removeNotificationSubscription(responseListener.current);
+        responseListener.current.remove();
       }
     };
-  }, [navigation]);
+  }, [navigation, user?.employeeId, user?.role]);
 }

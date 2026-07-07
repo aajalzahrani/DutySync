@@ -1,0 +1,814 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Application from 'expo-application';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
+
+import { EmptyBox, FieldRow, PremiumCard, canUseDashboard, roleKey, ui } from './DutySyncUI';
+import { auth, cloudFunctions, db } from './firebaseConfig';
+import { colors, shadow } from './theme';
+import RosterImport from './components/RosterImport';
+import {
+  PERSONNEL_BLOCKING_CERTIFICATE_DEFAULTS,
+  PERSONNEL_BLOCKING_CERTIFICATE_LABELS,
+  canViewStaffPersonnelFiles,
+} from './personnelFileService';
+import { isDemoUser } from './demoData';
+import { registerForPushNotifications } from './usePushNotifications';
+
+type GroupKey =
+  | 'myProfile'
+  | 'notifications'
+  | 'communicationDirectory'
+  | 'myTools'
+  | 'management'
+  | 'operation'
+  | 'owner'
+  | 'policies'
+  | 'about'
+  | 'broadcastNotification'
+  | 'personnelFileControls';
+
+const TAP_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 } as const;
+
+function normalizeRole(role: any) {
+  return roleKey(role);
+}
+
+function GroupActionRow({ icon, title, subtitle, onPress, tone = colors.coral }: any) {
+  return (
+    <TouchableOpacity style={s.actionRow} onPress={onPress} activeOpacity={0.88} delayPressIn={0} hitSlop={TAP_HIT_SLOP}>
+      <View style={s.actionIconWrap}>
+        <Ionicons name={icon} size={21} color={tone} />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={s.actionTitle}>{title}</Text>
+        {!!subtitle && <Text style={s.actionSubtitle}>{subtitle}</Text>}
+      </View>
+      <Ionicons name="chevron-forward" size={20} color={colors.mutedText} />
+    </TouchableOpacity>
+  );
+}
+
+function SettingRow({ label, value, onValueChange, disabled }: any) {
+  return (
+    <View style={s.settingRow}>
+      <Text style={s.settingLabel}>{label}</Text>
+      <Switch value={!!value} onValueChange={onValueChange} disabled={disabled} trackColor={{ false: colors.border, true: colors.sage }} thumbColor="#fff" />
+    </View>
+  );
+}
+
+export default function ProfileGroupDetailScreen({ navigation, route }: any) {
+  const user = route?.params?.user || {};
+  const groupKey = (route?.params?.groupKey || 'myProfile') as GroupKey;
+  const insets = useSafeAreaInsets();
+  const demo = isDemoUser(user);
+  const normalizedRole = normalizeRole(user?.role);
+  const ownerOnly = normalizedRole === 'owner';
+  const ownerOrOperation = ['owner', 'operation'].includes(normalizedRole);
+  const canViewManagement = ownerOrOperation || canViewStaffPersonnelFiles(user?.role);
+  const canViewStaffAndOrienteeDirectories = ['owner', 'operation', 'line_manager', 'supervisor', 'admin', 'management'].includes(normalizedRole);
+  const employeeDocId = String(user?.id || user?.employeeId || '').trim();
+
+  const [notificationsEnabled, setNotificationsEnabled] = useState(user?.notificationsEnabled !== false);
+  const [loadingNotificationsSetting, setLoadingNotificationsSetting] = useState(false);
+  const [savingNotificationsSetting, setSavingNotificationsSetting] = useState(false);
+  const [rosterModal, setRosterModal] = useState(false);
+  const [broadcasting, setBroadcasting] = useState(false);
+  const [broadcastTitle, setBroadcastTitle] = useState('');
+  const [broadcastBody, setBroadcastBody] = useState('');
+  const [broadcastTargetScope, setBroadcastTargetScope] = useState<'all' | 'supervisor' | 'line_manager' | 'operation'>('all');
+  const [loadingPersonnelFileControls, setLoadingPersonnelFileControls] = useState(false);
+  const [savingPersonnelFileControls, setSavingPersonnelFileControls] = useState(false);
+  const [personnelFileControls, setPersonnelFileControls] = useState({
+    blockSwap: true,
+    blockDaysOff: true,
+    blockBooking: false,
+    blockingCertificateKeys: { ...PERSONNEL_BLOCKING_CERTIFICATE_DEFAULTS },
+  });
+
+  useEffect(() => {
+    let mounted = true;
+
+    async function loadNotificationSetting() {
+      if (groupKey !== 'notifications' || demo || !employeeDocId) return;
+      try {
+        setLoadingNotificationsSetting(true);
+        const snap = await getDoc(doc(db, 'employees', employeeDocId));
+        if (!mounted) return;
+        const nextEnabled = snap.exists() ? (snap.data() as any)?.notificationsEnabled !== false : user?.notificationsEnabled !== false;
+        setNotificationsEnabled(nextEnabled);
+      } catch (error) {
+        console.log('Notification setting load error:', error);
+      } finally {
+        if (mounted) setLoadingNotificationsSetting(false);
+      }
+    }
+
+    async function loadPersonnelFileControls() {
+      if (groupKey !== 'personnelFileControls' || !ownerOnly || demo) return;
+      try {
+        setLoadingPersonnelFileControls(true);
+        const snap = await getDoc(doc(db, 'settings', 'personnelFile'));
+        const data: any = snap.exists() ? snap.data() : {};
+        if (!mounted) return;
+        setPersonnelFileControls({
+          blockSwap: data?.enforcement?.blockSwap !== false,
+          blockDaysOff: data?.enforcement?.blockDaysOff !== false,
+          blockBooking: data?.enforcement?.blockBooking === true,
+          blockingCertificateKeys: {
+            ...PERSONNEL_BLOCKING_CERTIFICATE_DEFAULTS,
+            ...(data?.blockingCertificateKeys || {}),
+          },
+        });
+      } catch (error) {
+        console.log('Personnel file controls load error:', error);
+      } finally {
+        if (mounted) setLoadingPersonnelFileControls(false);
+      }
+    }
+
+    void loadNotificationSetting();
+    void loadPersonnelFileControls();
+
+    return () => {
+      mounted = false;
+    };
+  }, [demo, employeeDocId, groupKey, ownerOnly, user?.notificationsEnabled]);
+
+  const groupMeta = useMemo(() => {
+    const map: Record<GroupKey, { title: string; subtitle: string }> = {
+      myProfile: { title: 'My Profile', subtitle: 'Employee details and app information.' },
+      notifications: { title: 'Notifications', subtitle: 'Turn push notifications on or off for this device.' },
+      communicationDirectory: { title: 'Communication Directory', subtitle: 'Reach the right RCA contact quickly.' },
+      myTools: { title: 'My Tools', subtitle: 'Personal tools and quick references.' },
+      management: { title: 'Management Tools', subtitle: 'Management tools for schedule review and Personnel Files.' },
+      operation: { title: 'Operation', subtitle: 'Operational controls, settings, and reports.' },
+      owner: { title: 'Owner', subtitle: 'Owner-only actions and protection controls.' },
+      policies: { title: 'Policies', subtitle: 'Privacy Policy and User Policy.' },
+      about: { title: 'About', subtitle: 'App details and support contact.' },
+      broadcastNotification: { title: 'Broadcast Notification', subtitle: 'Send one title and body to the selected employee group.' },
+      personnelFileControls: { title: 'Personnel File Controls', subtitle: 'Control blocking rules for Swap and Days Off.' },
+    };
+    return map[groupKey] || map.myProfile;
+  }, [groupKey]);
+
+  async function updateNotificationsEnabled(nextEnabled: boolean) {
+    const previousEnabled = notificationsEnabled;
+    const safeNextEnabled = !!nextEnabled;
+
+    try {
+      setSavingNotificationsSetting(true);
+      setNotificationsEnabled(safeNextEnabled);
+
+      const updatedUser = { ...user, notificationsEnabled: safeNextEnabled };
+
+      if (employeeDocId && !demo) {
+        await setDoc(doc(db, 'employees', employeeDocId), {
+          notificationsEnabled: safeNextEnabled,
+          notificationsUpdatedAt: serverTimestamp(),
+          notificationsUpdatedBy: user?.employeeId || user?.email || '',
+        }, { merge: true });
+      }
+
+      await AsyncStorage.setItem('currentUser', JSON.stringify(updatedUser));
+
+      if (safeNextEnabled && employeeDocId && !demo) {
+        try {
+          await registerForPushNotifications(employeeDocId);
+        } catch (pushError) {
+          console.log('Notification re-register error:', pushError);
+        }
+      }
+    } catch (error) {
+      console.log('Notification setting save error:', error);
+      setNotificationsEnabled(previousEnabled);
+      Alert.alert('Could not update notifications', 'Please check your connection and try again.');
+    } finally {
+      setSavingNotificationsSetting(false);
+    }
+  }
+
+  async function savePersonnelFileControls(nextPatch: Partial<typeof personnelFileControls>) {
+    const previous = personnelFileControls;
+    const next = {
+      ...personnelFileControls,
+      ...nextPatch,
+      blockingCertificateKeys: {
+        ...personnelFileControls.blockingCertificateKeys,
+        ...(nextPatch.blockingCertificateKeys || {}),
+      },
+    };
+    setPersonnelFileControls(next);
+
+    try {
+      setSavingPersonnelFileControls(true);
+      const enforcementEnabled = !!(next.blockSwap || next.blockDaysOff);
+      await setDoc(doc(db, 'settings', 'personnelFile'), {
+        enabled: true,
+        employeeHomeCardEnabled: true,
+        enforcement: {
+          enabled: enforcementEnabled,
+          blockSwap: !!next.blockSwap,
+          blockDaysOff: !!next.blockDaysOff,
+          blockBooking: !!next.blockBooking,
+        },
+        blockingCertificateKeys: next.blockingCertificateKeys,
+        updatedAt: serverTimestamp(),
+        updatedBy: user?.employeeId || user?.email || 'owner-profile',
+      }, { merge: true });
+    } catch (error) {
+      console.log('Personnel file controls save error:', error);
+      setPersonnelFileControls(previous);
+      Alert.alert('Could not save Personnel File controls', 'Please check your connection and try again.');
+    } finally {
+      setSavingPersonnelFileControls(false);
+    }
+  }
+
+  async function sendBroadcast() {
+    if (!ownerOnly || broadcasting) return;
+    const title = broadcastTitle.trim();
+    const body = broadcastBody.trim();
+    if (!title || !body) {
+      Alert.alert('Missing details', 'Please enter both title and message.');
+      return;
+    }
+
+    try {
+      setBroadcasting(true);
+      const currentAuthUser = auth.currentUser;
+      if (!currentAuthUser) {
+        throw new Error('Please sign in again before sending a broadcast.');
+      }
+      const idToken = await currentAuthUser.getIdToken(true);
+      const callable = httpsCallable(cloudFunctions, 'sendBroadcastNotification');
+      await callable({ title, body, idToken, targetScope: broadcastTargetScope });
+      setBroadcastTitle('');
+      setBroadcastBody('');
+      Alert.alert('Sent', 'Broadcast notification sent successfully.');
+      navigation.goBack();
+    } catch (error) {
+      console.log('Broadcast send error:', error);
+      Alert.alert('Send failed', 'Authentication is required. Please sign out and sign in again.');
+    } finally {
+      setBroadcasting(false);
+    }
+  }
+
+  function renderRowList(items: Array<{ key: string; title: string; subtitle: string; icon: keyof typeof Ionicons.glyphMap; onPress: () => void }>) {
+    return (
+      <PremiumCard>
+        {items.map((item, index) => (
+          <View key={item.key}>
+            <GroupActionRow {...item} />
+            {index < items.length - 1 && <View style={s.divider} />}
+          </View>
+        ))}
+      </PremiumCard>
+    );
+  }
+
+  function renderGroupContent() {
+    switch (groupKey) {
+      case 'myProfile':
+        return (
+          <PremiumCard>
+            <FieldRow label="Employee ID" value={user?.employeeId || 'Not available'} />
+            <FieldRow label="Line Manager" value={user?.lineManagerName || user?.lineManagerEmployeeId || 'Not available'} />
+            <FieldRow label="App Version" value={`${Application.nativeApplicationVersion || 'App'} (${Application.nativeBuildVersion || 'Build'})`} />
+          </PremiumCard>
+        );
+      case 'notifications':
+        return (
+          <PremiumCard>
+            {loadingNotificationsSetting ? (
+              <ActivityIndicator color={colors.coral} style={{ marginVertical: 18 }} />
+            ) : (
+              <>
+                <Text style={s.blockTitle}>Push Notifications</Text>
+                <Text style={s.blockSubtitle}>Enabled on this device.</Text>
+                <View style={s.settingRow}>
+                  <Text style={s.settingLabel}>Device push alerts</Text>
+                  <Switch
+                    value={!!notificationsEnabled}
+                    onValueChange={updateNotificationsEnabled}
+                    disabled={savingNotificationsSetting || demo}
+                    trackColor={{ false: colors.border, true: colors.sage }}
+                    thumbColor="#fff"
+                  />
+                </View>
+                {!!demo && <Text style={s.helperText}>Demo mode does not save notification preferences.</Text>}
+              </>
+            )}
+          </PremiumCard>
+        );
+      case 'communicationDirectory':
+        return renderRowList([
+          ...(canViewStaffAndOrienteeDirectories ? [
+            {
+              key: 'staff-directory',
+              title: 'Staff Directory',
+              subtitle: 'Search staff contact and work profile details.',
+              icon: 'people-circle-outline' as keyof typeof Ionicons.glyphMap,
+              onPress: () => navigation.navigate('StaffDirectory', { user }),
+            },
+            {
+              key: 'orientee-directory',
+              title: 'Orientee Directory',
+              subtitle: 'Search orientee contact and training profile details.',
+              icon: 'school-outline' as keyof typeof Ionicons.glyphMap,
+              onPress: () => navigation.navigate('OrienteeDirectory', { user }),
+            },
+          ] : []),
+          {
+            key: 'rca-directory',
+            title: 'RCA Directory',
+            subtitle: 'Phones and contacts across RCA.',
+            icon: 'call-outline',
+            onPress: () => navigation.navigate('ResourceTable', { user, documentId: 'rcaDirectory' }),
+          },
+          {
+            key: 'leave-communication',
+            title: 'Leave Communication',
+            subtitle: 'Who to contact during and after working hours.',
+            icon: 'chatbubbles-outline',
+            onPress: () => navigation.navigate('ResourceTable', { user, documentId: 'leaveCommunication' }),
+          },
+        ]);
+      case 'myTools':
+        return renderRowList([
+          {
+            key: 'helpful-tools',
+            title: 'Helpful Tools',
+            subtitle: 'Open calculators and quick utility tools.',
+            icon: 'construct-outline',
+            onPress: () => navigation.navigate('HelpfulTools', { user }),
+          },
+          {
+            key: 'app-tour',
+            title: 'App Tour',
+            subtitle: 'Replay the DutySync introduction screens.',
+            icon: 'play-circle-outline',
+            onPress: () => navigation.navigate('Onboarding', { user }),
+          },
+        ]);
+      case 'management':
+        if (!canViewManagement) return <EmptyBox title="Access restricted" subtitle="This section is available to Line Manager, Operation, and Owner roles." />;
+        return renderRowList([
+          {
+            key: 'employee-management',
+            title: 'Employee Management',
+            subtitle: 'Manage employees and access active staff tools.',
+            icon: 'people-outline',
+            onPress: () => navigation.navigate('EmployeeManagement', { user }),
+          },
+          {
+            key: 'staff-schedule-lookup',
+            title: 'Staff Schedule Lookup',
+            subtitle: 'Search and review employee schedule details.',
+            icon: 'calendar-outline',
+            onPress: () => navigation.navigate('StaffScheduleLookup', { user }),
+          },
+          {
+            key: 'staff-personnel-files',
+            title: 'Staff Personnel Files',
+            subtitle: 'Search and view employee Personnel File status.',
+            icon: 'folder-open-outline',
+            onPress: () => navigation.navigate('StaffPersonnelFileLookupScreen', { user }),
+          },
+        ]);
+      case 'operation':
+        if (!ownerOrOperation) return <EmptyBox title="Access restricted" subtitle="This section is available to Operation and Owner roles." />;
+        return (
+          <>
+            {renderRowList([
+              {
+                key: 'operations-portal',
+                title: 'Operational Portal',
+                subtitle: 'Open the desktop-style operational workspace.',
+                icon: 'desktop-outline',
+                onPress: () => navigation.navigate('OperationsPortal', { user }),
+              },
+              {
+                key: 'upload-schedule',
+                title: 'Upload Schedule',
+                subtitle: 'Import schedule files manually.',
+                icon: 'cloud-upload-outline',
+                onPress: () => setRosterModal(true),
+              },
+              {
+                key: 'respiratory-equipment',
+                title: 'Respiratory Equipment',
+                subtitle: 'Manage devices, lists, and equipment imports.',
+                icon: 'barcode-outline',
+                onPress: () => navigation.navigate('RespiratoryEquipmentAdmin', { user }),
+              },
+              {
+                key: 'coverage-settings',
+                title: 'Coverage Settings',
+                subtitle: 'Manage ideal hours and minimum coverage.',
+                icon: 'options-outline',
+                onPress: () => navigation.navigate('IdealSettings', { user }),
+              },
+              {
+                key: 'request-settings',
+                title: 'Request Settings',
+                subtitle: 'Control request submission windows and rules.',
+                icon: 'settings-outline',
+                onPress: () => navigation.navigate('RequestSettings', { user }),
+              },
+              {
+                key: 'reports',
+                title: 'Reports',
+                subtitle: 'Open reporting and export tools.',
+                icon: 'stats-chart-outline',
+                onPress: () => navigation.navigate('Reports', { user }),
+              },
+            ])}
+            <RosterImport visible={rosterModal} user={user} onClose={() => setRosterModal(false)} />
+          </>
+        );
+      case 'owner':
+        if (!ownerOnly) return <EmptyBox title="Access restricted" subtitle="This section is available to the Owner role only." />;
+        return renderRowList([
+          {
+            key: 'broadcast',
+            title: 'Broadcast Notification',
+            subtitle: 'Send one title and body to a selected employee group.',
+            icon: 'megaphone-outline',
+            onPress: () => navigation.navigate('ProfileGroupDetail', { groupKey: 'broadcastNotification', user }),
+          },
+          {
+            key: 'access-requests',
+            title: 'Access Requests',
+            subtitle: 'Review account requests waiting for approval.',
+            icon: 'person-add-outline',
+            onPress: () => navigation.navigate('AccessRequests', { user }),
+          },
+          {
+            key: 'reset-password',
+            title: 'Reset Employee Password',
+            subtitle: 'Issue a temporary password for one employee.',
+            icon: 'key-outline',
+            onPress: () => navigation.navigate('OwnerPasswordReset', { user }),
+          },
+          {
+            key: 'personnel-controls',
+            title: 'Personnel File Controls',
+            subtitle: 'Choose what blocks Swap and Days Off.',
+            icon: 'shield-checkmark-outline',
+            onPress: () => navigation.navigate('ProfileGroupDetail', { groupKey: 'personnelFileControls', user }),
+          },
+        ]);
+      case 'policies':
+        return renderRowList([
+          {
+            key: 'privacy-policy',
+            title: 'Privacy Policy',
+            subtitle: 'Open the DutySync Privacy Policy.',
+            icon: 'lock-closed-outline',
+            onPress: () => navigation.navigate('PolicyScreen', { user, requireAccept: false }),
+          },
+          {
+            key: 'user-policy',
+            title: 'User Policy',
+            subtitle: 'Open the DutySync User Policy.',
+            icon: 'document-text-outline',
+            onPress: () => navigation.navigate('PolicyScreen', { user, requireAccept: false }),
+          },
+        ]);
+      case 'about':
+        return (
+          <>
+            <PremiumCard>
+              <FieldRow label="App" value="DutySync" />
+              <FieldRow label="Version" value={`${Application.nativeApplicationVersion || 'App'} (${Application.nativeBuildVersion || 'Build'})`} />
+              <FieldRow label="Role Access" value={canUseDashboard(user?.role) ? 'Dashboard enabled' : 'Standard employee access'} />
+            </PremiumCard>
+            {renderRowList([
+              {
+                key: 'about-resource',
+                title: 'About DutySync',
+                subtitle: 'Support contact and product details.',
+                icon: 'information-circle-outline',
+                onPress: () => navigation.navigate('ResourceTable', { user, documentId: 'about' }),
+              },
+            ])}
+          </>
+        );
+      case 'broadcastNotification':
+        if (!ownerOnly) return <EmptyBox title="Access restricted" subtitle="This section is available to the Owner role only." />;
+        return (
+          <PremiumCard>
+            <Text style={s.blockTitle}>Broadcast Notification</Text>
+            <Text style={s.blockSubtitle}>Send one title and body to all active employees or a selected management group.</Text>
+            <TextInput
+              value={broadcastTitle}
+              onChangeText={setBroadcastTitle}
+              placeholder="Title"
+              placeholderTextColor={colors.mutedText}
+              style={s.input}
+            />
+            <TextInput
+              value={broadcastBody}
+              onChangeText={setBroadcastBody}
+              placeholder="Message"
+              placeholderTextColor={colors.mutedText}
+              multiline
+              style={[s.input, s.textarea]}
+            />
+            <View style={s.scopeWrap}>
+              {[
+                { key: 'all', label: 'All' },
+                { key: 'supervisor', label: 'Supervisor' },
+                { key: 'line_manager', label: 'Line Manager' },
+                { key: 'operation', label: 'Operation' },
+              ].map((item) => (
+                <TouchableOpacity
+                  key={item.key}
+                  style={[s.scopeChip, broadcastTargetScope === item.key && s.scopeChipActive]}
+                  onPress={() => setBroadcastTargetScope(item.key as any)}
+                  activeOpacity={0.88}
+                >
+                  <Text style={[s.scopeChipText, broadcastTargetScope === item.key && s.scopeChipTextActive]}>{item.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <TouchableOpacity style={[s.primaryBtn, broadcasting && { opacity: 0.65 }]} onPress={sendBroadcast} disabled={broadcasting} activeOpacity={0.88}>
+              {broadcasting ? <ActivityIndicator color="#fff" /> : <Text style={s.primaryBtnText}>Send to Selected Group</Text>}
+            </TouchableOpacity>
+          </PremiumCard>
+        );
+      case 'personnelFileControls':
+        if (!ownerOnly) return <EmptyBox title="Access restricted" subtitle="This section is available to the Owner role only." />;
+        return (
+          <PremiumCard>
+            {loadingPersonnelFileControls ? (
+              <ActivityIndicator color={colors.coral} style={{ marginVertical: 18 }} />
+            ) : (
+              <>
+                <Text style={s.blockTitle}>Link Personnel File with Requests</Text>
+                <Text style={s.blockSubtitle}>Choose which actions are blocked when a required blocking certificate is missing or expired.</Text>
+                <SettingRow
+                  label="Link Personnel File with Swap"
+                  value={personnelFileControls.blockSwap}
+                  disabled={savingPersonnelFileControls}
+                  onValueChange={(value: boolean) => savePersonnelFileControls({ blockSwap: value })}
+                />
+                <SettingRow
+                  label="Link Personnel File with Days Off"
+                  value={personnelFileControls.blockDaysOff}
+                  disabled={savingPersonnelFileControls}
+                  onValueChange={(value: boolean) => savePersonnelFileControls({ blockDaysOff: value })}
+                />
+
+                <View style={s.subsection}>
+                  <Text style={s.subsectionTitle}>Blocking Certificates</Text>
+                  <Text style={s.helperText}>Expired or missing records below can block Swap or Days Off when enabled.</Text>
+                  {Object.entries(PERSONNEL_BLOCKING_CERTIFICATE_LABELS).map(([key, label]) => (
+                    <SettingRow
+                      key={key}
+                      label={label}
+                      value={personnelFileControls.blockingCertificateKeys[key] !== false}
+                      disabled={savingPersonnelFileControls}
+                      onValueChange={(value: boolean) =>
+                        savePersonnelFileControls({
+                          blockingCertificateKeys: {
+                            [key]: value,
+                          },
+                        })
+                      }
+                    />
+                  ))}
+                </View>
+              </>
+            )}
+          </PremiumCard>
+        );
+      default:
+        return <EmptyBox title="Not available" subtitle="This section is not ready yet." />;
+    }
+  }
+
+  return (
+    <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 12 : 0}
+      >
+        <ScrollView
+          contentContainerStyle={[ui.scroll, { paddingBottom: Math.max(insets.bottom + 96, 120) }]}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        >
+          <View style={s.headerRow}>
+            <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()} activeOpacity={0.86} hitSlop={TAP_HIT_SLOP}>
+              <Ionicons name="arrow-back" size={24} color={colors.text} />
+            </TouchableOpacity>
+            <View style={{ flex: 1 }}>
+              <Text style={s.kicker}>DutySync</Text>
+              <Text style={s.title}>{groupMeta.title}</Text>
+              <Text style={s.subtitle}>{groupMeta.subtitle}</Text>
+            </View>
+          </View>
+
+          {renderGroupContent()}
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const s = StyleSheet.create({
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    marginBottom: 18,
+  },
+  backBtn: {
+    width: 56,
+    height: 56,
+    borderRadius: 20,
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.lightBorder,
+    ...shadow.soft,
+  },
+  kicker: {
+    color: colors.coral,
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  title: {
+    color: colors.text,
+    fontSize: 30,
+    fontWeight: '900',
+    letterSpacing: -0.4,
+  },
+  subtitle: {
+    color: colors.mutedText,
+    fontSize: 13,
+    fontWeight: '800',
+    marginTop: 3,
+    lineHeight: 18,
+  },
+  actionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    minHeight: 64,
+    paddingVertical: 8,
+  },
+  actionIconWrap: {
+    width: 46,
+    height: 46,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.coralSoft,
+  },
+  actionTitle: {
+    color: colors.text,
+    fontSize: 17,
+    fontWeight: '900',
+  },
+  actionSubtitle: {
+    color: colors.mutedText,
+    fontSize: 12,
+    fontWeight: '700',
+    marginTop: 4,
+    lineHeight: 17,
+  },
+  divider: {
+    height: 1,
+    backgroundColor: 'rgba(16,33,61,0.07)',
+    marginVertical: 4,
+  },
+  blockTitle: {
+    color: colors.text,
+    fontSize: 18,
+    fontWeight: '900',
+    marginBottom: 6,
+  },
+  blockSubtitle: {
+    color: colors.mutedText,
+    fontSize: 13,
+    fontWeight: '700',
+    lineHeight: 18,
+    marginBottom: 14,
+  },
+  settingRow: {
+    minHeight: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(16,33,61,0.07)',
+    paddingVertical: 10,
+  },
+  settingLabel: {
+    flex: 1,
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: '800',
+    lineHeight: 19,
+  },
+  helperText: {
+    color: colors.mutedText,
+    fontSize: 12,
+    fontWeight: '700',
+    lineHeight: 17,
+    marginTop: 8,
+  },
+  input: {
+    minHeight: 56,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: colors.lightBorder,
+    backgroundColor: colors.cream,
+    paddingHorizontal: 16,
+    color: colors.text,
+    fontSize: 15,
+    fontWeight: '800',
+    marginBottom: 12,
+  },
+  textarea: {
+    minHeight: 120,
+    paddingTop: 16,
+    textAlignVertical: 'top',
+  },
+  scopeWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginBottom: 14,
+  },
+  scopeChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 16,
+    backgroundColor: colors.cream,
+    borderWidth: 1,
+    borderColor: colors.lightBorder,
+  },
+  scopeChipActive: {
+    backgroundColor: colors.navy,
+    borderColor: colors.navy,
+  },
+  scopeChipText: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '900',
+  },
+  scopeChipTextActive: {
+    color: '#fff',
+  },
+  primaryBtn: {
+    minHeight: 56,
+    borderRadius: 20,
+    backgroundColor: colors.navy,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 4,
+  },
+  primaryBtnText: {
+    color: '#fff',
+    fontSize: 15,
+    fontWeight: '900',
+  },
+  subsection: {
+    marginTop: 18,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(16,33,61,0.08)',
+    paddingTop: 16,
+  },
+  subsectionTitle: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: '900',
+    marginBottom: 6,
+  },
+});

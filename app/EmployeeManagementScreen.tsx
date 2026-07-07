@@ -15,6 +15,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
+import * as MailComposer from 'expo-mail-composer';
+import * as Sharing from 'expo-sharing';
 import * as XLSX from 'xlsx';
 import { httpsCallable } from 'firebase/functions';
 import {
@@ -33,14 +35,18 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 
-import { cloudFunctions, db } from './firebaseConfig';
+import { auth, cloudFunctions, db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { FieldRow, PremiumCard, roleKey, ui } from './DutySyncUI';
 
 const REQUIRED_HEADERS = ['Employee ID', 'Employee Name', 'Line Manager Employee ID', 'Role', 'Email'];
-const VALID_ROLES = ['employee', 'owner', 'line_manager', 'operation'];
+const VALID_ROLES = ['employee', 'orientee', 'supervisor', 'owner', 'line_manager', 'operation'];
+const DEFAULT_EMAIL_DOMAIN = 'kfmc.med.sa';
+const PRIMARY_OWNER_EMPLOYEE_ID = '7838';
 const ROLE_LABELS: Record<string, string> = {
   employee: 'Employee',
+  orientee: 'Orientee',
+  supervisor: 'Supervisor',
   owner: 'Owner',
   line_manager: 'Line Manager',
   operation: 'Operation',
@@ -89,6 +95,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
   const currentRole = roleKey(user?.role);
   const isOwner = currentRole === 'owner';
+  const isPrimaryOwner = normalizeEmployeeIdForSafety(user?.employeeId || user?.id) === PRIMARY_OWNER_EMPLOYEE_ID;
   const canManage = isOwner || currentRole === 'operation';
 
   const [busy, setBusy] = useState(false);
@@ -100,12 +107,14 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
   const [edit, setEdit] = useState<EditForm | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const roleNote = useMemo(() => {
+    if (isOwner && !isPrimaryOwner) return 'Only the primary Owner can change Owner or Operation roles.';
     if (isOwner) return '';
     if (currentRole === 'operation') return 'Operation can import and update employee details, but cannot change roles or delete employees.';
     return 'This page is available only to Owner and Operation.';
-  }, [currentRole, isOwner]);
+  }, [currentRole, isOwner, isPrimaryOwner]);
 
   function openEmployee(record: EmployeeRecord) {
     const normalizedRole = normalizeRole(record.role || 'employee');
@@ -116,6 +125,17 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
       email: String(record.email || '').toLowerCase(),
       lineManagerEmployeeId: record.lineManagerEmployeeId || record.lineManagerId || '',
       role: normalizedRole,
+    });
+  }
+
+  function startAddEmployee() {
+    setSelected(null);
+    setEdit({
+      employeeId: '',
+      fullName: '',
+      email: '',
+      lineManagerEmployeeId: '',
+      role: 'employee',
     });
   }
 
@@ -217,7 +237,14 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
         const existingRole = normalizeRole(existing?.role || 'employee');
         let nextRole = normalizeRole(row.role || 'employee');
 
-        if (!isOwner) {
+        if (isProtectedEmployeeId(row.employeeId)) {
+          nextRole = existingRole;
+          if (!existing || nextRole !== normalizeRole(row.role || 'employee')) resultSummary.roleIgnored += 1;
+        } else if (!isPrimaryOwner && isProtectedRole(nextRole)) {
+          if (existing && nextRole !== existingRole) resultSummary.roleIgnored += 1;
+          if (!existing && nextRole !== 'employee') resultSummary.roleIgnored += 1;
+          nextRole = existing ? existingRole : 'employee';
+        } else if (!isOwner) {
           if (existing && nextRole !== existingRole) resultSummary.roleIgnored += 1;
           if (!existing && nextRole !== 'employee') resultSummary.roleIgnored += 1;
           nextRole = existing ? existingRole : 'employee';
@@ -310,19 +337,29 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
   }
 
   async function saveEmployeeEdits() {
-    if (!canManage || !selected || !edit) return;
+    if (!canManage || !edit) return;
     const employeeId = edit.employeeId.trim();
     const fullName = edit.fullName.trim();
-    const email = edit.email.trim().toLowerCase();
+    const email = normalizeWorkEmail(edit.email);
     const lineManagerEmployeeId = edit.lineManagerEmployeeId.trim();
-    const role = isOwner ? normalizeRole(edit.role) : normalizeRole(selected.role || 'employee');
+    const requestedRole = normalizeRole(edit.role);
+    const existingRole = normalizeRole(selected?.role || 'employee');
+    const role = isOwner ? requestedRole : existingRole;
 
     if (!employeeId || !fullName || !email.includes('@')) {
       Alert.alert('Missing information', 'Employee name and valid email are required.');
       return;
     }
     if (!VALID_ROLES.includes(role)) {
-      Alert.alert('Invalid role', 'Use employee, operation, line_manager, or owner.');
+      Alert.alert('Invalid role', 'Use employee, orientee, supervisor, operation, line_manager, or owner.');
+      return;
+    }
+    if (isProtectedEmployeeId(employeeId) && !isPrimaryOwner) {
+      Alert.alert('Not allowed', 'You do not have permission to perform this action.');
+      return;
+    }
+    if (!isPrimaryOwner && (isProtectedRole(requestedRole) || isProtectedRole(existingRole))) {
+      Alert.alert('Not allowed', 'You do not have permission to perform this action.');
       return;
     }
 
@@ -338,11 +375,19 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
         role,
         updatedBy: user?.employeeId || user?.id || 'system',
       });
-      await setDoc(doc(db, 'employees', selected._docId || employeeId), payload, { merge: true });
-      const updated = { ...selected, ...payload, _docId: selected._docId || employeeId } as EmployeeRecord;
+      const isNew = !selected;
+      const docId = selected?._docId || employeeId;
+      await setDoc(doc(db, 'employees', docId), {
+        ...payload,
+        ...(isNew ? { accountStatus: 'not_activated', mustChangePassword: false, createdAt: serverTimestamp(), createdBy: user?.employeeId || user?.id || 'system' } : {}),
+      }, { merge: true });
+      const updated = { ...(selected || {}), ...payload, _docId: docId } as EmployeeRecord;
       setSelected(updated);
-      setResults((prev) => prev.map((r) => (r._docId === updated._docId ? updated : r)));
-      Alert.alert('Saved', 'Employee data updated.');
+      setResults((prev) => {
+        const exists = prev.some((r) => r._docId === updated._docId);
+        return exists ? prev.map((r) => (r._docId === updated._docId ? updated : r)) : [updated, ...prev];
+      });
+      Alert.alert('Saved', isNew ? 'Employee was added. They can activate their account from Activate Account.' : 'Employee data updated.');
     } catch (error) {
       console.log('Save employee error:', error);
       Alert.alert('Save failed', 'Could not update employee.');
@@ -357,6 +402,10 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
       return;
     }
     const employeeId = selected.employeeId || selected._docId;
+    if (isProtectedEmployeeId(employeeId) || (!isPrimaryOwner && isProtectedRole(selected.role))) {
+      Alert.alert('Not allowed', 'You do not have permission to perform this action.');
+      return;
+    }
     Alert.alert('Delete Employee', `Delete ${selected.fullName || employeeId}?`, [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -365,8 +414,14 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
         onPress: async () => {
           try {
             setDeleting(true);
+            const currentAuthUser = auth.currentUser;
+            if (!currentAuthUser) {
+              Alert.alert('Sign in required', 'Please sign out and sign in again before deleting employees.');
+              return;
+            }
+            const idToken = await currentAuthUser.getIdToken(true);
             const fn = httpsCallable(cloudFunctions, 'deleteEmployeeAccount');
-            await fn({ employeeId });
+            await fn({ employeeId, idToken });
             setResults((prev) => prev.filter((r) => r._docId !== selected._docId));
             setSelected(null);
             setEdit(null);
@@ -382,8 +437,76 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
     ]);
   }
 
+  async function exportActiveEmployees() {
+    if (!canManage) {
+      Alert.alert('Not allowed', '');
+      return;
+    }
+
+    try {
+      setExporting(true);
+      const snap = await getDocs(query(collection(db, 'employees'), where('isActive', '==', true)));
+      const employees = snap.docs
+        .map((d) => exportEmployeeRow(d.id, d.data()))
+        .filter(Boolean)
+        .sort((a: any, b: any) => String(a['Full Name'] || '').localeCompare(String(b['Full Name'] || ''), 'en')) as Record<string, any>[];
+
+      if (!employees.length) {
+        Alert.alert('No active employees', 'No active employees were found to export.');
+        return;
+      }
+
+      const generatedAt = new Date();
+      const generatedBy = user?.fullName || user?.employeeName || user?.email || user?.employeeId || 'DutySync user';
+      const dateKey = toIsoDate(generatedAt);
+      const filename = `Active_Employees_${dateKey}.xlsx`;
+      const uri = `${FileSystem.documentDirectory}${filename}`;
+      const wsData = [
+        ['Active Employee List'],
+        ['Generated by DutySync'],
+        ['Generated At', formatDateTime(generatedAt)],
+        ['Generated By', generatedBy],
+        [],
+        ACTIVE_EMPLOYEE_EXPORT_COLUMNS,
+        ...employees.map((row) => ACTIVE_EMPLOYEE_EXPORT_COLUMNS.map((column) => row[column] ?? '')),
+      ];
+      const ws = XLSX.utils.aoa_to_sheet(wsData);
+      ws['!freeze'] = { xSplit: 0, ySplit: 6 };
+      ws['!cols'] = ACTIVE_EMPLOYEE_EXPORT_COLUMNS.map((column) => ({
+        wch: Math.max(column.length + 4, ...employees.slice(0, 100).map((row) => String(row[column] ?? '').length + 2)),
+      }));
+      ws['A1'] = { ...(ws['A1'] || {}), s: { font: { bold: true, sz: 16 } } };
+      ACTIVE_EMPLOYEE_EXPORT_COLUMNS.forEach((_, index) => {
+        const cell = XLSX.utils.encode_cell({ r: 5, c: index });
+        ws[cell] = {
+          ...(ws[cell] || {}),
+          s: {
+            font: { bold: true, color: { rgb: 'FFFFFF' } },
+            fill: { fgColor: { rgb: '10213D' } },
+          },
+        };
+      });
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Active Employees');
+      const base64 = XLSX.write(wb, { type: 'base64', bookType: 'xlsx' });
+      await FileSystem.writeAsStringAsync(uri, base64, { encoding: FileSystem.EncodingType.Base64 });
+
+      Alert.alert('Export ready', `${employees.length} active employee(s) exported.`, [
+        { text: 'OK', style: 'cancel' },
+        { text: 'Share', onPress: () => shareEmployeeExport(uri) },
+        { text: 'Email', onPress: () => emailEmployeeExport(uri, dateKey, generatedAt, generatedBy) },
+      ]);
+    } catch (error) {
+      console.log('Active employee export error:', error);
+      Alert.alert('Export failed', 'Could not export active employees.');
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
-    <SafeAreaView style={ui.screen} edges={["top"]}>
+    <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 150 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={s.header}>
@@ -399,6 +522,10 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
           <PremiumCard>
             <Text style={s.cardTitle}>Search Employee</Text>
             <Text style={s.helper}>Search by employee ID.</Text>
+            <TouchableOpacity style={s.secondaryButton} onPress={startAddEmployee} disabled={!canManage} activeOpacity={0.86}>
+              <Ionicons name="person-add-outline" size={18} color={colors.coral} />
+              <Text style={s.secondaryText}>Add Employee Manually</Text>
+            </TouchableOpacity>
             <View style={s.searchRow}>
               <TextInput value={search} onChangeText={setSearch} placeholder="Employee ID" placeholderTextColor={colors.mutedText} style={s.searchInput} autoCapitalize="none" returnKeyType="search" onSubmitEditing={searchEmployees} />
               <TouchableOpacity style={s.searchBtn} onPress={searchEmployees} disabled={searching}>
@@ -417,19 +544,19 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
             ))}
           </PremiumCard>
 
-          {edit && selected && (
+          {edit && (
             <PremiumCard>
-              <Text style={s.cardTitle}>Edit Employee</Text>
-              <Text style={s.helper}>Employee ID is the primary key and cannot be changed.</Text>
-              <LabelInput label="Employee ID" value={edit.employeeId} onChangeText={() => {}} editable={false} />
+              <Text style={s.cardTitle}>{selected ? 'Edit Employee' : 'Add Employee'}</Text>
+              <Text style={s.helper}>{selected ? 'Employee ID is the primary key and cannot be changed.' : 'New employees can activate their account from Activate Account.'}</Text>
+              <LabelInput label="Employee ID" value={edit.employeeId} onChangeText={(v: string) => setEdit((p) => p ? { ...p, employeeId: v.trim().toUpperCase() } : p)} editable={!selected} autoCapitalize="characters" />
               <LabelInput label="Employee Name" value={edit.fullName} onChangeText={(v: string) => setEdit((p) => p ? { ...p, fullName: v } : p)} />
-              <LabelInput label="Email" value={edit.email} onChangeText={(v: string) => setEdit((p) => p ? { ...p, email: v } : p)} keyboardType="email-address" autoCapitalize="none" />
+              <LabelInput label="Username or Email" value={edit.email} onChangeText={(v: string) => setEdit((p) => p ? { ...p, email: v } : p)} keyboardType="email-address" autoCapitalize="none" />
               <LabelInput label="Line Manager Employee ID" value={edit.lineManagerEmployeeId} onChangeText={(v: string) => setEdit((p) => p ? { ...p, lineManagerEmployeeId: v } : p)} autoCapitalize="none" />
 
               <Text style={s.fieldLabel}>Role</Text>
               <View style={s.roleGrid}>
                 {VALID_ROLES.map((role) => {
-                  const disabled = !isOwner;
+                  const disabled = !isOwner || (!isPrimaryOwner && isProtectedRole(role));
                   const active = edit.role === role;
                   return (
                     <TouchableOpacity key={role} style={[s.roleChip, active && s.roleChipOn, disabled && { opacity: 0.55 }]} disabled={disabled} onPress={() => setEdit((p) => p ? { ...p, role } : p)}>
@@ -444,7 +571,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
                 {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>Save Employee Changes</Text>}
               </TouchableOpacity>
 
-              {isOwner && (
+              {isOwner && selected && (
                 <TouchableOpacity style={[s.deleteButton, deleting && { opacity: 0.6 }]} onPress={deleteSelectedEmployee} disabled={deleting} activeOpacity={0.88}>
                   {deleting ? <ActivityIndicator color="#fff" /> : <Text style={s.deleteText}>Delete This Employee</Text>}
                 </TouchableOpacity>
@@ -461,9 +588,20 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
             </TouchableOpacity>
           </PremiumCard>
 
+          {canManage && (
+            <PremiumCard>
+              <Text style={s.cardTitle}>Export Active Employees</Text>
+              <Text style={s.helper}>Create a clean Excel list for active employees only. Sensitive account fields are excluded.</Text>
+              <TouchableOpacity style={[s.secondaryButton, exporting && { opacity: 0.65 }]} onPress={exportActiveEmployees} disabled={exporting} activeOpacity={0.86}>
+                {exporting ? <ActivityIndicator color={colors.coral} /> : <Ionicons name="document-attach-outline" size={18} color={colors.coral} />}
+                <Text style={s.secondaryText}>Export Active Employees</Text>
+              </TouchableOpacity>
+            </PremiumCard>
+          )}
+
           <PremiumCard>
             <Text style={s.cardTitle}>Import / Update Employee List</Text>
-            <Text style={s.helper}>Role text accepts close formats like Employee, employee, Line Manager, line_manager, Operation, operations.</Text>
+            <Text style={s.helper}>Role text accepts close formats like Employee, Supervisor, Line Manager, line_manager, Operation, operations.</Text>
             <Text style={s.helper}>The app compares by Employee ID, updates only changed records, skips unchanged records, and never deletes employees from file upload.</Text>
             <TouchableOpacity style={s.button} onPress={importOrUpdateEmployees} disabled={busy || !canManage} activeOpacity={0.88}>
               {busy ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>Import / Update Employee List</Text>}
@@ -535,8 +673,29 @@ function normalizeRole(value: any) {
   if (['line_manager', 'linemanager', 'line_manger', 'lm', 'manager'].includes(raw)) return 'line_manager';
   if (['operation', 'operations', 'ops', 'operator'].includes(raw)) return 'operation';
   if (['owner', 'own'].includes(raw)) return 'owner';
+  if (['supervisor', 'sup', 'shift_supervisor'].includes(raw)) return 'supervisor';
+  if (['orientee', 'orientees', 'trainee', 'trainees', 'student'].includes(raw)) return 'orientee';
   if (['employee', 'emp', 'staff', 'user'].includes(raw)) return 'employee';
   return raw || 'employee';
+}
+
+function normalizeEmployeeIdForSafety(value: any) {
+  return String(value || '').trim().replace(/^0+(?=\d)/, '');
+}
+
+function isProtectedEmployeeId(value: any) {
+  return normalizeEmployeeIdForSafety(value) === PRIMARY_OWNER_EMPLOYEE_ID;
+}
+
+function isProtectedRole(value: any) {
+  const role = normalizeRole(value);
+  return role === 'owner' || role === 'operation';
+}
+
+function normalizeWorkEmail(value: any) {
+  const trimmed = String(value || '').trim().toLowerCase();
+  if (!trimmed) return '';
+  return trimmed.includes('@') ? trimmed : `${trimmed}@${DEFAULT_EMAIL_DOMAIN}`;
 }
 
 function nameKey(value: any) {
@@ -596,6 +755,100 @@ function addResult(map: Map<string, EmployeeRecord>, docId: string, data: any) {
     lineManagerName: String(data.lineManagerName || ''),
     isActive: data.isActive !== false,
   });
+}
+
+const ACTIVE_EMPLOYEE_EXPORT_COLUMNS = [
+  'Employee ID',
+  'Full Name',
+  'Display Name',
+  'Role',
+  'Type',
+  'Area / Unit',
+  'Line Manager',
+  'Email',
+  'Phone',
+  'Status',
+  'Active',
+  'Created At',
+  'Updated At',
+];
+
+function exportEmployeeRow(docId: string, data: any) {
+  const employeeId = String(data.employeeId || docId || '').trim();
+  if (!employeeId) return null;
+  return {
+    'Employee ID': employeeId,
+    'Full Name': String(data.fullName || data.employeeName || '').trim(),
+    'Display Name': String(data.employeeName || data.displayName || data.fullName || '').trim(),
+    Role: ROLE_LABELS[normalizeRole(data.role)] || 'Employee',
+    Type: String(data.type || data.employeeType || data.staffType || '').trim(),
+    'Area / Unit': String(data.area || data.unit || data.department || '').trim(),
+    'Line Manager': String(data.lineManagerName || data.lineManagerEmployeeId || data.lineManagerId || '').trim(),
+    Email: String(data.email || '').trim().toLowerCase(),
+    Phone: String(data.phone || data.mobile || data.mobileNumber || '').trim(),
+    Status: String(data.accountStatus || '').trim(),
+    Active: data.isActive === false ? 'No' : 'Yes',
+    'Created At': formatFirestoreDate(data.createdAt),
+    'Updated At': formatFirestoreDate(data.updatedAt),
+  };
+}
+
+async function shareEmployeeExport(uri: string) {
+  try {
+    const available = await Sharing.isAvailableAsync();
+    if (!available) {
+      Alert.alert('Share unavailable', 'Sharing is not available on this device.');
+      return;
+    }
+    await Sharing.shareAsync(uri);
+  } catch (error) {
+    console.log('Share employee export error:', error);
+    Alert.alert('Share failed', 'Could not share the export file.');
+  }
+}
+
+async function emailEmployeeExport(uri: string, dateKey: string, generatedAt: Date, generatedBy: string) {
+  try {
+    const available = await MailComposer.isAvailableAsync();
+    if (!available) {
+      await shareEmployeeExport(uri);
+      return;
+    }
+    await MailComposer.composeAsync({
+      recipients: [],
+      subject: `Active Employee List - ${dateKey}`,
+      body: [
+        'Dear Team,',
+        '',
+        'Please find attached the active employee list generated from DutySync.',
+        '',
+        `Generated at: ${formatDateTime(generatedAt)}`,
+        `Generated by: ${generatedBy}`,
+        '',
+        'Regards,',
+      ].join('\n'),
+      attachments: [uri],
+    });
+  } catch (error) {
+    console.log('Email employee export error:', error);
+    Alert.alert('Email failed', 'Could not open the email composer.');
+  }
+}
+
+function toIsoDate(date: Date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function formatDateTime(date: Date) {
+  return date.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+function formatFirestoreDate(value: any) {
+  const date = value?.toDate ? value.toDate() : value instanceof Date ? value : null;
+  return date ? formatDateTime(date) : '';
 }
 
 function hasEmployeeChanged(existing: any, next: any, includeRole: boolean) {
