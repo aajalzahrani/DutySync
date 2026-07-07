@@ -4,6 +4,7 @@
   SCHEDULING_HOME_GROUPS,
 } from "./defaults";
 import type {
+  OrganizationProfile,
   ScheduleHomeGroup,
   ShiftName,
 } from "./types";
@@ -38,7 +39,7 @@ export interface SchedulingGroupSettings {
 }
 
 export interface SchedulingSettingsBundle {
-  organization: typeof RCA_DEFAULT_ORGANIZATION_PROFILE;
+  organization: OrganizationProfile;
   groups: SchedulingGroupSettings[];
   version: string;
   updatedAt: string | null;
@@ -329,3 +330,4 @@ export function patchScheduleGroupSettings(
     updatedBy,
   };
 }
+

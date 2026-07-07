@@ -159,20 +159,18 @@ export function mapWorkingAreasToSuggestedGroups(workingAreas: string[]): Schedu
 }
 
 export function isAdminLikeStaffMember(row: StaffDirectoryRow): boolean {
-  const combined = [
+  const strongFields = [
     row["Working Areas"],
     row.Position,
     row["Job Category/ Leadership Position"],
-    row.Department,
-    row.Section,
   ]
     .map((value) => (toOptionalString(value) ?? "").toLowerCase())
     .join(" ");
 
   return (
-    combined.includes("admin support") ||
-    combined.includes("rca management") ||
-    combined.includes("operation")
+    strongFields.includes("admin support") ||
+    strongFields.includes("rca management") ||
+    strongFields.includes("operation")
   );
 }
 
@@ -391,5 +389,6 @@ export function createInitialSchedulingProfileFromStaffDirectory(
     warnings,
   };
 }
+
 
 

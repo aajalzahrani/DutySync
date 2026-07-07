@@ -9,4 +9,6 @@ export * from "./profileStoreAdapter";
 export * from "./profileActions";
 export * from "./profileReviewExport";
 export * from "./settingsSchema";
+export * from "./profileRuntimeGuards";
+export * from "./smokeTestRunner";
 

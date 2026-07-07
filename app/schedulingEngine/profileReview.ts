@@ -6,7 +6,6 @@
 } from "./types";
 import {
   createInitialSchedulingProfileFromStaffDirectory,
-  normalizeEmployeeIdForSearch,
   type StaffDirectoryRow,
 } from "./staffDirectoryMapper";
 
@@ -85,9 +84,8 @@ export function findExistingSchedulingProfile(
 ): EmployeeSchedulingProfile | undefined {
   const rawEmployeeId = row["Employee ID"];
   const employeeId = rawEmployeeId === null || rawEmployeeId === undefined ? "" : String(rawEmployeeId).trim();
-  const employeeIdNormalized = normalizeEmployeeIdForSearch(employeeId);
 
-  return existingProfiles[employeeId] ?? existingProfiles[employeeIdNormalized];
+  return existingProfiles[employeeId];
 }
 
 export function buildSchedulingProfileReviewItem(
@@ -168,3 +166,4 @@ export function getProfilesReadyForFirstReview(result: ProfileReviewResult): Emp
 export function getReviewItemsNeedingAction(result: ProfileReviewResult): ProfileReviewItem[] {
   return result.items.filter((item) => item.reviewStatus !== "confirmed" || item.homeGroup === "UNASSIGNED");
 }
+

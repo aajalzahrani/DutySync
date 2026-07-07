@@ -107,10 +107,12 @@ export function setProfileHomeGroup(
   profile: EmployeeSchedulingProfile,
   homeGroup: SchedulingHomeGroupValue,
 ): ProfileActionResult {
+  const homeGroupChanged = profile.homeGroup !== homeGroup;
+
   const next: EmployeeSchedulingProfile = {
     ...profile,
     homeGroup,
-    reviewStatus: homeGroup === "UNASSIGNED" ? "needs_review" : profile.reviewStatus,
+    reviewStatus: homeGroup === "UNASSIGNED" || homeGroupChanged ? "needs_review" : profile.reviewStatus,
   };
 
   return validateResult(next);
@@ -253,3 +255,4 @@ export function bulkConfirmValidProfiles(
     rejected,
   };
 }
+
