@@ -18,4 +18,5 @@ export * from "./navigationGate";
 export * from "./smokeTestRegistry";
 export * from "./profileReviewController";
 export * from "./previewGate";
+export * from "./manualAccessNotes";
 
