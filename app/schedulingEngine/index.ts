@@ -93,4 +93,10 @@ export * from "./schedulingSafetyInvariantChecklist";
 export * from "./schedulingReleaseBlockerReport";
 export * from "./schedulingNextPhaseRoadmap";
 export * from "./schedulingFoundationCloseoutPreviewModel";
+export * from "./coverageTargetDraftModel";
+export * from "./coverageTargetDraftReducer";
+export * from "./coverageTargetEntryValidation";
+export * from "./coverageTargetEntryAudit";
+export * from "./coverageTargetEntryPreviewModel";
+export * from "./schedulingPreviewPanelRegistry";
 
