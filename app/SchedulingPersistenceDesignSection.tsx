@@ -27,12 +27,12 @@ export default function SchedulingPersistenceDesignSection() {
       <View style={styles.card}>
         <Line label="Design only" value="Yes" />
         <Line label="Firebase imports allowed" value="No" />
-        <Line label="Reads enabled" value="No" />
-        <Line label="Writes enabled" value="No" />
-        <Line label="Deletes enabled" value="No" />
-        <Line label="Owner approval enabled" value="No" />
-        <Line label="Assignments enabled" value="No" />
-        <Line label="Publish enabled" value="No" />
+        <Line label="Read path" value="Disabled" />
+        <Line label="Write path" value="Disabled" />
+        <Line label="Delete path" value="Disabled" />
+        <Line label="Approval path" value="Disabled" />
+        <Line label="Assignment path" value="Disabled" />
+        <Line label="Publish path" value="Disabled" />
         <Line label="Planned collections" value={model.collectionCount} />
       </View>
 
@@ -144,3 +144,4 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
 });
+

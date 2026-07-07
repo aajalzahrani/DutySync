@@ -32,11 +32,11 @@ export default function CoverageTargetUxCompletionSection() {
         <Line label="Optional total" value={model.optionalStaffTotal} />
         <Line label="Validation tone" value={model.validationTone} />
         <Line label="Workflow stage" value={model.workflowStage} />
-        <Line label="Can save" value="No" />
-        <Line label="Can approve" value="No" />
-        <Line label="Can assign" value="No" />
-        <Line label="Can publish" value="No" />
-        <Line label="Can write Firebase" value="No" />
+        <Line label="Save path" value="Disabled" />
+        <Line label="Approval path" value="Disabled" />
+        <Line label="Assignment path" value="Disabled" />
+        <Line label="Publish path" value="Disabled" />
+        <Line label="Firebase write path" value="Disabled" />
       </View>
 
       <View style={styles.card}>
@@ -147,3 +147,4 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
 });
+

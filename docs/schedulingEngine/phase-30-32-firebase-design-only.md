@@ -41,3 +41,14 @@ No publish path
 ## Important
 
 This is a design-only phase. The planned collection names are inert strings and must not be used for Firestore access yet.
+
+## Collection Name Runtime Boundary
+
+The planned collection names in this phase are inert design strings only.
+
+```text
+Do not use these collection names in runtime Firestore code yet.
+Do not import Firebase SDKs for these names yet.
+Do not create read/write/delete helpers for these names yet.
+Do not add save buttons for these names yet.
+```
