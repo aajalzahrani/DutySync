@@ -117,4 +117,9 @@ export * from "./coverageTargetPresetApplication";
 export * from "./coverageTargetValidationUxModel";
 export * from "./coverageTargetLocalReviewWorkflow";
 export * from "./coverageTargetLocalReadinessDashboard";
+export * from "./schedulingPersistenceSchema";
+export * from "./schedulingDraftStorageContract";
+export * from "./schedulingDraftStorageDisabledAdapter";
+export * from "./schedulingFirestoreSecurityPlan";
+export * from "./schedulingPersistenceDesignReviewModel";
 
