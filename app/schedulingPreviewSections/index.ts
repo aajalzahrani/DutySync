@@ -19,4 +19,5 @@ export { default as PersistenceReadinessPreflightSection } from "./PersistenceRe
 export { default as ControlledDraftPersistenceDesignSection } from "./ControlledDraftPersistenceDesignSection";
 export { default as LocalScheduleFinalReviewSection } from "./LocalScheduleFinalReviewSection";
 export { default as ControlledDraftSaveReadinessSection } from "./ControlledDraftSaveReadinessSection";
+export { default as HardGatedDraftWriteAndOwnerReviewSection } from "./HardGatedDraftWriteAndOwnerReviewSection";
 

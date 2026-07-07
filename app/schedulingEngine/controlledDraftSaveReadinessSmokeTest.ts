@@ -31,6 +31,7 @@ export function runControlledDraftSaveReadinessSmokeTest(): void {
   assert(!contract.firebaseWriteEnabled, "Firebase writes should be disabled.");
   assert(!contract.firebaseDeleteEnabled, "Firebase deletes should be disabled.");
   assert(String(contract.collectionNamePreview) !== "schedulingV1_employees", "Forbidden employee collection should not be used.");
+  assert(contract.collectionNamePreview === "schedulingV1_manualPlanningDrafts", "Draft contract should target the manual planning drafts collection preview.");
 
   const rules = buildFirestoreDraftRulesChecklist();
 
@@ -134,3 +135,4 @@ export function runControlledDraftSaveReadinessSmokeTest(): void {
   assert(!goal.readyForAssignments, "Goal 2 should not allow assignments.");
   assert(!goal.readyForPublish, "Goal 2 should not allow publish.");
 }
+

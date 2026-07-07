@@ -151,4 +151,6 @@ export * from "./persistenceReadinessPreflight";
 export * from "./controlledDraftPersistenceDesign";
 export * from "./localScheduleFinalization";
 export * from "./controlledDraftSaveReadiness";
+export * from "./hardGatedDraftWrite";
+export * from "./draftOwnerReviewReadiness";
 
