@@ -22,4 +22,7 @@ export * from "./manualAccessNotes";
 export * from "./profileImportDryRun";
 export * from "./readinessReport";
 export * from "./activationChecklist";
+export * from "./smokeTestCommandPlan";
+export * from "./implementationRunbook";
+export * from "./smokeTestCliHelper";
 
