@@ -1,4 +1,4 @@
-// App.tsx
+﻿// App.tsx
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, I18nManager, Image, Linking, Platform, Text, TouchableOpacity, View } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
@@ -61,6 +61,7 @@ import StaffDirectoryScreen from './app/StaffDirectoryScreen';
 import OrienteeDirectoryScreen from './app/OrienteeDirectoryScreen';
 import RespiratoryEquipmentScreen from './app/RespiratoryEquipmentScreen';
 import RespiratoryEquipmentAdminScreen from './app/RespiratoryEquipmentAdminScreen';
+import SchedulingProfileReviewPreviewScreen from './app/SchedulingProfileReviewPreviewScreen';
 
 const Stack = createStackNavigator();
 const Tab   = createBottomTabNavigator();
@@ -633,6 +634,14 @@ export default function App() {
         <Stack.Screen name="OrienteeDirectory" component={OrienteeDirectoryScreen} />
         <Stack.Screen name="RespiratoryEquipment" component={RespiratoryEquipmentScreen} />
         <Stack.Screen name="RespiratoryEquipmentAdmin" component={RespiratoryEquipmentAdminScreen} />
+        <Stack.Screen
+          name="SchedulingProfileReview"
+          component={SchedulingProfileReviewPreviewScreen}
+          options={{
+            title: 'Scheduling Profile Review',
+            headerShown: true,
+          }}
+        />
 
         <Stack.Screen name="SwapRequest" component={SwapRequestScreen} />
         <Stack.Screen name="SwapInbox" component={SwapInboxScreen} />
@@ -756,3 +765,4 @@ const onboarding = {
   button: { minHeight: 56, borderRadius: 20, backgroundColor: colors.navy, alignItems: 'center' as const, justifyContent: 'center' as const, flexDirection: 'row' as const, gap: 8 },
   buttonText: { color: '#fff', fontSize: 15, fontWeight: '900' as const },
 };
+
