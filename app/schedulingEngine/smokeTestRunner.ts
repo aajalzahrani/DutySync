@@ -1,13 +1,14 @@
-﻿import { runStaffDirectoryMapperSmokeTest } from "./staffDirectoryMapperSmokeTest";
-import { runProfileActionsSmokeTest } from "./profileActionsSmokeTest";
-import { runProfileReviewExportSmokeTest } from "./profileReviewExportSmokeTest";
-import { runSchedulingSettingsSmokeTest } from "./settingsSchemaSmokeTest";
-import { runProfileStoreAdapterSmokeTest } from "./profileStoreAdapterSmokeTest";
+﻿import {
+  assertSchedulingSmokeTestReportPassed,
+  runSchedulingEngineSmokeTestReport,
+  type SchedulingSmokeTestReport,
+} from "./smokeTestRegistry";
 
 export async function runSchedulingEngineSmokeTests(): Promise<void> {
-  runStaffDirectoryMapperSmokeTest();
-  await runProfileStoreAdapterSmokeTest();
-  runProfileActionsSmokeTest();
-  runProfileReviewExportSmokeTest();
-  runSchedulingSettingsSmokeTest();
+  const report = await runSchedulingEngineSmokeTestReport();
+  assertSchedulingSmokeTestReportPassed(report);
+}
+
+export async function getSchedulingEngineSmokeTestReport(): Promise<SchedulingSmokeTestReport> {
+  return runSchedulingEngineSmokeTestReport();
 }

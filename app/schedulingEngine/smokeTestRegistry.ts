@@ -1,0 +1,119 @@
+﻿import { runStaffDirectoryMapperSmokeTest } from "./staffDirectoryMapperSmokeTest";
+import { runProfileActionsSmokeTest } from "./profileActionsSmokeTest";
+import { runProfileReviewExportSmokeTest } from "./profileReviewExportSmokeTest";
+import { runProfileReviewViewModelSmokeTest } from "./profileReviewViewModelSmokeTest";
+import { runSchedulingSettingsSmokeTest } from "./settingsSchemaSmokeTest";
+import { runSchedulingNavigationGateSmokeTest } from "./navigationGateSmokeTest";
+import { runProfileStoreAdapterSmokeTest } from "./profileStoreAdapterSmokeTest";
+
+export type SchedulingSmokeTestStatus = "passed" | "failed";
+
+export interface SchedulingSmokeTestResult {
+  name: string;
+  status: SchedulingSmokeTestStatus;
+  errorMessage: string | null;
+}
+
+export interface SchedulingSmokeTestReport {
+  passed: boolean;
+  total: number;
+  passedCount: number;
+  failedCount: number;
+  results: SchedulingSmokeTestResult[];
+}
+
+export interface SchedulingSmokeTestDefinition {
+  name: string;
+  run: () => void | Promise<void>;
+}
+
+export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = [
+  {
+    name: "staffDirectoryMapper",
+    run: runStaffDirectoryMapperSmokeTest,
+  },
+  {
+    name: "profileStoreAdapter",
+    run: runProfileStoreAdapterSmokeTest,
+  },
+  {
+    name: "profileActions",
+    run: runProfileActionsSmokeTest,
+  },
+  {
+    name: "profileReviewExport",
+    run: runProfileReviewExportSmokeTest,
+  },
+  {
+    name: "profileReviewViewModel",
+    run: runProfileReviewViewModelSmokeTest,
+  },
+  {
+    name: "settingsSchema",
+    run: runSchedulingSettingsSmokeTest,
+  },
+  {
+    name: "navigationGate",
+    run: runSchedulingNavigationGateSmokeTest,
+  },
+] as const;
+
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+
+  return String(error);
+}
+
+export async function runSchedulingSmokeTestDefinition(
+  test: SchedulingSmokeTestDefinition,
+): Promise<SchedulingSmokeTestResult> {
+  try {
+    await test.run();
+
+    return {
+      name: test.name,
+      status: "passed",
+      errorMessage: null,
+    };
+  } catch (error) {
+    return {
+      name: test.name,
+      status: "failed",
+      errorMessage: getErrorMessage(error),
+    };
+  }
+}
+
+export async function runSchedulingEngineSmokeTestReport(): Promise<SchedulingSmokeTestReport> {
+  const results: SchedulingSmokeTestResult[] = [];
+
+  for (const test of SCHEDULING_SMOKE_TESTS) {
+    results.push(await runSchedulingSmokeTestDefinition(test));
+  }
+
+  const failedCount = results.filter((result) => result.status === "failed").length;
+  const passedCount = results.length - failedCount;
+
+  return {
+    passed: failedCount === 0,
+    total: results.length,
+    passedCount,
+    failedCount,
+    results,
+  };
+}
+
+export function assertSchedulingSmokeTestReportPassed(report: SchedulingSmokeTestReport): void {
+  if (report.passed) {
+    return;
+  }
+
+  const failed = report.results
+    .filter((result) => result.status === "failed")
+    .map((result) => `${result.name}: ${result.errorMessage ?? "unknown error"}`)
+    .join("\n");
+
+  throw new Error(`Scheduling engine smoke tests failed:\n${failed}`);
+}
