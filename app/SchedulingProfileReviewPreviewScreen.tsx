@@ -16,6 +16,7 @@ import { buildCoverageTargetPreviewModel } from "./schedulingEngine/coverageTarg
 import { buildCandidatePoolPreviewModel } from "./schedulingEngine/candidatePoolPreviewModel";
 import { buildManualPlanningWorkspacePreviewModel } from "./schedulingEngine/manualPlanningWorkspacePreviewModel";
 import { buildPlanningDecisionPreviewModel } from "./schedulingEngine/planningDecisionPreviewModel";
+import { buildPlanningGovernancePreviewModel } from "./schedulingEngine/planningGovernancePreviewModel";
 import {
   buildSchedulingRuleSummary,
   formatSchedulingRuleSummary,
@@ -83,6 +84,7 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
   const candidatePool = buildCandidatePoolPreviewModel();
   const manualWorkspace = buildManualPlanningWorkspacePreviewModel();
   const decisionPreview = buildPlanningDecisionPreviewModel();
+  const governancePreview = buildPlanningGovernancePreviewModel();
 
   return (
     <SafeAreaView style={s.screen} edges={["top", "bottom"]}>
@@ -305,6 +307,46 @@ export default function SchedulingProfileReviewPreviewScreen({ route }: any) {
             <Text key={line} style={s.mutedText}>- {line}</Text>
           ))}
         </SectionCard>
+
+        <SectionCard
+          title={governancePreview.title}
+          subtitle={governancePreview.subtitle}
+        >
+          <Line label="Local only" value="Yes" />
+          <Line label="Go/no-go decision" value={governancePreview.goNoGoDecision} />
+          <Line label="Quality score" value={governancePreview.qualityScore} />
+          <Line label="Quality grade" value={governancePreview.qualityGrade} />
+          <Line label="Approval gates" value={governancePreview.approvalTotal} />
+          <Line label="Blocked approval gates" value={governancePreview.approvalBlocked} />
+          <Line label="Ready-for-review gates" value={governancePreview.approvalReadyForReview} />
+          <Line label="Risk items" value={governancePreview.riskTotal} />
+          <Line label="High risks" value={governancePreview.highRisks} />
+          <Line label="Unmitigated risks" value={governancePreview.unmitigatedRisks} />
+          <Line label="Can proceed to assignments" value="No" />
+          <Line label="Can proceed to Firebase" value="No" />
+          <Line label="Can proceed to auto scheduling" value="No" />
+          <Line label="Can proceed to publish" value="No" />
+
+          <Text style={s.listTitle}>Owner Approval Gates</Text>
+          {governancePreview.approvalLines.map((line) => (
+            <Text key={line} style={s.mutedText}>- {line}</Text>
+          ))}
+
+          <Text style={s.listTitle}>Risk Register</Text>
+          {governancePreview.riskLines.map((line) => (
+            <Text key={line} style={s.mutedText}>- {line}</Text>
+          ))}
+
+          <Text style={s.listTitle}>NO-GO Reasons</Text>
+          {governancePreview.goNoGoReasons.map((line) => (
+            <Text key={line} style={s.warningText}>- {line}</Text>
+          ))}
+
+          <Text style={s.listTitle}>Governance Safety</Text>
+          {governancePreview.safetyLines.map((line) => (
+            <Text key={line} style={s.mutedText}>- {line}</Text>
+          ))}
+        </SectionCard>
       </ScrollView>
     </SafeAreaView>
   );
@@ -485,6 +527,7 @@ const s = StyleSheet.create({
     fontWeight: "700",
   },
 });
+
 
 
 

@@ -82,4 +82,10 @@ export * from "./candidateExplanationModel";
 export * from "./planningDecisionGuardrails";
 export * from "./planningDecisionAudit";
 export * from "./planningDecisionPreviewModel";
+export * from "./ownerApprovalGate";
+export * from "./planningQualityScorecard";
+export * from "./planningRiskRegister";
+export * from "./planningGoNoGoGate";
+export * from "./planningGovernanceAudit";
+export * from "./planningGovernancePreviewModel";
 
