@@ -145,4 +145,9 @@ export * from "./autoSchedulerDraftGeneratorBlocker";
 export * from "./autoSchedulerValidationGate";
 export * from "./autoSchedulerOwnerReviewRequirements";
 export * from "./autoSchedulerDryRunReadinessModel";
+export * from "./schedulingPhaseCatalog";
+export * from "./schedulingPhaseSafetyMatrix";
+export * from "./schedulingPhaseReviewGate";
+export * from "./schedulingPhaseConsolidationPlan";
+export * from "./schedulingPhaseBatchCloseoutModel";
 
