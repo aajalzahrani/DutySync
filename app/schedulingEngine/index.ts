@@ -198,4 +198,5 @@ export * from './schedulingRunPackage';
 export * from './schedulingRunPreviewViewModel';
 export * from './schedulingRunPreviewScreenContractSmokeTest';
 export * from './schedulingWorkbenchPreviewRouteGate';
+export * from './schedulingWorkbenchPreviewButtonIntegrationSmokeTest';
 

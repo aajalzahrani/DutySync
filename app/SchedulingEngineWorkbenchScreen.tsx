@@ -11,6 +11,7 @@ import {
   type RealWorkbenchStatus,
 } from './schedulingEngine/realWorkbenchWorkflow';
 import { canOwnerPreviewSchedulingEngine } from './schedulingEngine/features';
+import { buildSchedulingWorkbenchPreviewEntry } from './schedulingEngine/schedulingWorkbenchPreviewRouteGate';
 import { colors, shadow } from './theme';
 
 function getStatusTone(status: RealWorkbenchStatus) {
@@ -34,6 +35,20 @@ export default function SchedulingEngineWorkbenchScreen({ navigation, route }: a
   const insets = useSafeAreaInsets();
   const isOwner = roleKey(user?.role) === 'owner';
   const allowed = canOwnerPreviewSchedulingEngine(isOwner);
+  const previewEntry = buildSchedulingWorkbenchPreviewEntry({
+    isOwner,
+    isReadOnlyPreviewEnabled: true,
+    hasPreviewScreen: true,
+  });
+
+  function openSchedulingPreview() {
+    if (!previewEntry.action) return;
+
+    navigation.navigate(previewEntry.action.routeName, {
+      ...previewEntry.action.params,
+      user,
+    });
+  }
 
   function openCard(card: RealWorkbenchCard) {
     if (!isWorkbenchCardOpen(card)) return;
@@ -133,6 +148,26 @@ export default function SchedulingEngineWorkbenchScreen({ navigation, route }: a
           </View>
         </View>
 
+        {previewEntry.isVisible ? (
+          <TouchableOpacity
+            activeOpacity={0.9}
+            disabled={!previewEntry.isEnabled}
+            onPress={openSchedulingPreview}
+            style={[s.previewEntryCard, !previewEntry.isEnabled && s.previewEntryCardDisabled]}
+          >
+            <View style={s.previewEntryIcon}>
+              <Ionicons name="eye-outline" size={22} color="#fff" />
+            </View>
+            <View style={s.previewEntryCopy}>
+              <Text style={s.previewEntryTitle}>{previewEntry.title}</Text>
+              <Text style={s.previewEntrySubtitle}>{previewEntry.subtitle}</Text>
+            </View>
+            <View style={s.previewEntryBadge}>
+              <Text style={s.previewEntryBadgeText}>{previewEntry.badgeLabel}</Text>
+            </View>
+          </TouchableOpacity>
+        ) : null}
+
         <Text style={s.sectionLabel}>Workflow</Text>
         {REAL_WORKBENCH_CARDS.map(renderCard)}
       </ScrollView>
@@ -207,6 +242,54 @@ const s = StyleSheet.create({
     marginBottom: 8,
     marginLeft: 4,
     textTransform: 'uppercase',
+  },
+  previewEntryCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 14,
+    marginBottom: 16,
+    borderRadius: 20,
+    backgroundColor: colors.navy,
+    ...shadow.soft,
+  },
+  previewEntryCardDisabled: {
+    opacity: 0.58,
+  },
+  previewEntryIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.15)',
+  },
+  previewEntryCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  previewEntryTitle: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '900',
+    marginBottom: 3,
+  },
+  previewEntrySubtitle: {
+    color: 'rgba(255,255,255,0.76)',
+    fontSize: 12,
+    fontWeight: '800',
+    lineHeight: 17,
+  },
+  previewEntryBadge: {
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  previewEntryBadgeText: {
+    color: '#fff',
+    fontSize: 11,
+    fontWeight: '900',
   },
   card: {
     padding: 14,
@@ -320,4 +403,5 @@ const s = StyleSheet.create({
     fontWeight: '900',
   },
 });
+
 

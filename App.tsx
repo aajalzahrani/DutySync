@@ -1,4 +1,4 @@
-﻿// App.tsx
+// App.tsx
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, I18nManager, Image, Linking, Platform, Text, TouchableOpacity, View } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
@@ -63,6 +63,7 @@ import RespiratoryEquipmentScreen from './app/RespiratoryEquipmentScreen';
 import RespiratoryEquipmentAdminScreen from './app/RespiratoryEquipmentAdminScreen';
 import SchedulingProfileReviewPreviewScreen from './app/SchedulingProfileReviewPreviewScreen';
 import SchedulingEngineWorkbenchScreen from './app/SchedulingEngineWorkbenchScreen';
+import SchedulingRunPreviewScreen from './app/SchedulingRunPreviewScreen';
 import SchedulingEmployeeProfilesReadinessScreen from './app/SchedulingEmployeeProfilesReadinessScreen';
 
 const Stack = createStackNavigator();
@@ -637,6 +638,7 @@ export default function App() {
         <Stack.Screen name="RespiratoryEquipment" component={RespiratoryEquipmentScreen} />
         <Stack.Screen name="RespiratoryEquipmentAdmin" component={RespiratoryEquipmentAdminScreen} />
         <Stack.Screen name="SchedulingEngineWorkbench" component={SchedulingEngineWorkbenchScreen} />
+        <Stack.Screen name="SchedulingRunPreview" component={SchedulingRunPreviewScreen} />
         <Stack.Screen name="SchedulingEmployeeProfilesReadiness" component={SchedulingEmployeeProfilesReadinessScreen} />
         <Stack.Screen
           name="SchedulingProfileReview"
@@ -769,4 +771,5 @@ const onboarding = {
   button: { minHeight: 56, borderRadius: 20, backgroundColor: colors.navy, alignItems: 'center' as const, justifyContent: 'center' as const, flexDirection: 'row' as const, gap: 8 },
   buttonText: { color: '#fff', fontSize: 15, fontWeight: '900' as const },
 };
+
 
