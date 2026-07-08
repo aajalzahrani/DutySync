@@ -1,4 +1,4 @@
-﻿import { runRealisticOwnerTrialModeSmokeTest } from "./realisticOwnerTrialModeSmokeTest";
+import { runRealisticOwnerTrialModeSmokeTest } from "./realisticOwnerTrialModeSmokeTest";
 import { runEmulatorIoProductionDesignSmokeTest } from "./emulatorIoProductionDesignSmokeTest";
 import { runIsolatedEmulatorDraftAdapterSmokeTest } from "./isolatedEmulatorDraftAdapterSmokeTest";
 import { runPublishReadinessAndControlledExecutionSmokeTest } from "./publishReadinessAndControlledExecutionSmokeTest";
@@ -52,6 +52,7 @@ import { runSchedulingSettingsSmokeTest } from "./settingsSchemaSmokeTest";
 import { runSchedulingNavigationGateSmokeTest } from "./navigationGateSmokeTest";
 import { runProfileStoreAdapterSmokeTest } from "./profileStoreAdapterSmokeTest";
 
+import { runEmployeeProfileDataQualitySmokeTest } from './employeeProfileDataQualitySmokeTest';
 export type SchedulingSmokeTestStatus = "passed" | "failed";
 
 export interface SchedulingSmokeTestResult {
@@ -74,6 +75,10 @@ export interface SchedulingSmokeTestDefinition {
 }
 
 export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = [
+  {
+    name: "employeeProfileDataQuality",
+    run: runEmployeeProfileDataQualitySmokeTest,
+  },
   {
     name: "staffDirectoryMapper",
     run: runStaffDirectoryMapperSmokeTest,
