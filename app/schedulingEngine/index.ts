@@ -204,4 +204,9 @@ export * from './schedulingOwnerTrialRunPreviewAdapter';
 export * from './schedulingLocalTrialRunExecution';
 export * from './schedulingRealDataBridge';
 export * from './schedulingRealAppReadSourcesAdapter';
+export * from './schedulingWorkbenchRealPreviewIntegration';
+export * from './schedulingOwnerTrialRunUxContract';
+export * from './schedulingDraftSaveReadinessGate';
+export * from './schedulingDraftPersistenceAdapter';
+export * from './schedulingDraftPersistenceDryRunAdapter';
 
