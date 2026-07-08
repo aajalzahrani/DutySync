@@ -165,3 +165,4 @@ export * from './employeeProfileDataQuality';
 export * from './employeeProfileDataQualityPreview';
 
 export * from './employeeProfileDataQualityAdapter';
+export * from './employeeProfileDataQualityRouteSource';

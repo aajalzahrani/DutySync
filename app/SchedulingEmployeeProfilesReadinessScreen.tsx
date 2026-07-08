@@ -6,7 +6,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
 import { canOwnerPreviewSchedulingEngine } from './schedulingEngine/features';
 import {
-  buildEmployeeProfileDataQualityPreview,
+  buildEmployeeProfileDataQualitySnapshotFromRouteParams,
   type EmployeeProfileQualityMetric,
   type EmployeeProfileQualityStatus,
 } from './schedulingEngine';
@@ -26,7 +26,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
   const user = route?.params?.user || {};
   const insets = useSafeAreaInsets();
   const allowed = canOwnerPreviewSchedulingEngine(roleKey(user?.role) === 'owner');
-  const preview = useMemo(() => buildEmployeeProfileDataQualityPreview(), []);
+  const preview = useMemo(() => buildEmployeeProfileDataQualitySnapshotFromRouteParams(route?.params), [route?.params]);
   const summary = preview.summary;
   const readinessWidth = (Math.max(0, Math.min(100, summary.readinessPercent)).toString() + '%') as DimensionValue;
 
@@ -417,4 +417,5 @@ const s = StyleSheet.create({
     marginBottom: 14,
   },
 });
+
 
