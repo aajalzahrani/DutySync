@@ -56,6 +56,7 @@ import { runEmployeeProfileDataQualitySmokeTest } from './employeeProfileDataQua
 import { runEmployeeProfileDataQualityPreviewSmokeTest } from './employeeProfileDataQualityPreviewSmokeTest';
 import { runEmployeeProfileDataQualityAdapterSmokeTest } from './employeeProfileDataQualityAdapterSmokeTest';
 import { runEmployeeProfileDataQualityRouteSourceSmokeTest } from './employeeProfileDataQualityRouteSourceSmokeTest';
+import { runProfileReviewReadinessHandoffSmokeTest } from './profileReviewReadinessHandoffSmokeTest';
 export type SchedulingSmokeTestStatus = "passed" | "failed";
 
 export interface SchedulingSmokeTestResult {
@@ -93,6 +94,10 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
   {
     name: "employeeProfileDataQualityRouteSource",
     run: runEmployeeProfileDataQualityRouteSourceSmokeTest,
+  },
+  {
+    name: "profileReviewReadinessHandoff",
+    run: runProfileReviewReadinessHandoffSmokeTest,
   },
   {
     name: "staffDirectoryMapper",
@@ -404,6 +409,7 @@ export function assertSchedulingSmokeTestReportPassed(report: SchedulingSmokeTes
 
   throw new Error(`Scheduling engine smoke tests failed:\n${failed}`);
 }
+
 
 
 
