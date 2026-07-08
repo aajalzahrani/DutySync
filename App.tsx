@@ -62,6 +62,7 @@ import OrienteeDirectoryScreen from './app/OrienteeDirectoryScreen';
 import RespiratoryEquipmentScreen from './app/RespiratoryEquipmentScreen';
 import RespiratoryEquipmentAdminScreen from './app/RespiratoryEquipmentAdminScreen';
 import SchedulingProfileReviewPreviewScreen from './app/SchedulingProfileReviewPreviewScreen';
+import SchedulingEngineWorkbenchScreen from './app/SchedulingEngineWorkbenchScreen';
 
 const Stack = createStackNavigator();
 const Tab   = createBottomTabNavigator();
@@ -634,6 +635,7 @@ export default function App() {
         <Stack.Screen name="OrienteeDirectory" component={OrienteeDirectoryScreen} />
         <Stack.Screen name="RespiratoryEquipment" component={RespiratoryEquipmentScreen} />
         <Stack.Screen name="RespiratoryEquipmentAdmin" component={RespiratoryEquipmentAdminScreen} />
+        <Stack.Screen name="SchedulingEngineWorkbench" component={SchedulingEngineWorkbenchScreen} />
         <Stack.Screen
           name="SchedulingProfileReview"
           component={SchedulingProfileReviewPreviewScreen}

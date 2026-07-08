@@ -1,4 +1,4 @@
-﻿import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Application from 'expo-application';
 import { signOut } from 'firebase/auth';
 import React, { useMemo } from 'react';
@@ -10,6 +10,7 @@ import { auth } from './firebaseConfig';
 import { AppHeader, PremiumCard, getInitials, roleKey, ui } from './DutySyncUI';
 import { colors, shadow } from './theme';
 import { canViewStaffPersonnelFiles } from './personnelFileService';
+import { canOwnerPreviewSchedulingEngine } from './schedulingEngine/features';
 
 type GroupRow = {
   key: string;
@@ -42,6 +43,7 @@ export default function ProfileScreen({ navigation, route }: any) {
   const insets = useSafeAreaInsets();
   const normalizedRole = roleKey(user?.role);
   const ownerOnly = normalizedRole === 'owner';
+  const showSchedulingEngine = canOwnerPreviewSchedulingEngine(ownerOnly);
   const ownerOrOperation = ['owner', 'operation'].includes(normalizedRole);
   const canViewManagement = ownerOrOperation || canViewStaffPersonnelFiles(user?.role);
 
@@ -92,9 +94,9 @@ export default function ProfileScreen({ navigation, route }: any) {
       {
         key: 'schedulingEngine',
         title: 'Scheduling Engine',
-        subtitle: 'Preview scheduling profiles and readiness.',
+        subtitle: 'Owner-only setup shell for the real scheduling workflow.',
         icon: 'calendar-outline',
-        visible: ownerOnly,
+        visible: showSchedulingEngine,
       },
       {
         key: 'owner',
@@ -152,7 +154,7 @@ export default function ProfileScreen({ navigation, route }: any) {
 
   function openGroup(group: GroupRow) {
     if (group.key === 'schedulingEngine') {
-      navigation.navigate('SchedulingProfileReview', { user });
+      navigation.navigate('SchedulingEngineWorkbench', { user });
       return;
     }
 
@@ -415,5 +417,6 @@ const s = StyleSheet.create({
     fontWeight: '900',
   },
 });
+
 
 
