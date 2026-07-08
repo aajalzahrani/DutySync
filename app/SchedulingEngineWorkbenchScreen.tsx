@@ -4,98 +4,29 @@ import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-nati
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
+import {
+  REAL_WORKBENCH_CARDS,
+  isWorkbenchCardOpen,
+  type RealWorkbenchCard,
+  type RealWorkbenchStatus,
+} from './schedulingEngine/realWorkbenchWorkflow';
 import { canOwnerPreviewSchedulingEngine } from './schedulingEngine/features';
 import { colors, shadow } from './theme';
 
-type WorkbenchStatus = 'Setup Needed' | 'Needs Review' | 'Planned' | 'Disabled' | 'Locked';
-
-type WorkbenchCard = {
-  key: string;
-  title: string;
-  subtitle: string;
-  status: WorkbenchStatus;
-  icon: keyof typeof Ionicons.glyphMap;
-};
-
-const WORKBENCH_CARDS: WorkbenchCard[] = [
-  {
-    key: 'settings',
-    title: 'Settings',
-    subtitle: 'Organization profile, schedule groups, code dictionary, and coverage rules.',
-    status: 'Setup Needed',
-    icon: 'settings-outline',
-  },
-  {
-    key: 'employeeProfiles',
-    title: 'Employee Profiles',
-    subtitle: 'Confirmed home group, role, schedule type, religion group, and warnings.',
-    status: 'Needs Review',
-    icon: 'people-outline',
-  },
-  {
-    key: 'availability',
-    title: 'Booking / Availability',
-    subtitle: 'Leaves, courses, manual unavailable periods, and scheduling blockers.',
-    status: 'Planned',
-    icon: 'ticket-outline',
-  },
-  {
-    key: 'exceptions',
-    title: 'Exceptions',
-    subtitle: 'Code exceptions and employee exceptions in one controlled area.',
-    status: 'Planned',
-    icon: 'shield-checkmark-outline',
-  },
-  {
-    key: 'demand',
-    title: 'Demand',
-    subtitle: 'Date, group, shift, code, minimum coverage, role, and gender requirements.',
-    status: 'Planned',
-    icon: 'bar-chart-outline',
-  },
-  {
-    key: 'periodOverrides',
-    title: 'Period Overrides',
-    subtitle: 'Ramadan, Eid, low census, and custom period rule overrides.',
-    status: 'Planned',
-    icon: 'calendar-number-outline',
-  },
-  {
-    key: 'analyzer',
-    title: 'Analyzer',
-    subtitle: 'Readiness checks before any draft schedule can be generated.',
-    status: 'Disabled',
-    icon: 'analytics-outline',
-  },
-  {
-    key: 'draftScheduler',
-    title: 'Draft Scheduler',
-    subtitle: 'Future draft-only schedule generation. No production schedule replacement.',
-    status: 'Disabled',
-    icon: 'calendar-outline',
-  },
-  {
-    key: 'reviewDraft',
-    title: 'Review Draft',
-    subtitle: 'Future owner review board for conflicts, gaps, hours, and warnings.',
-    status: 'Disabled',
-    icon: 'clipboard-outline',
-  },
-  {
-    key: 'publish',
-    title: 'Publish',
-    subtitle: 'Locked until draft review, audit, rollback, and owner approval are complete.',
-    status: 'Locked',
-    icon: 'cloud-upload-outline',
-  },
-];
-
-function getStatusTone(status: WorkbenchStatus) {
+function getStatusTone(status: RealWorkbenchStatus) {
   if (status === 'Setup Needed') return { bg: colors.amberSoft, fg: colors.amber };
   if (status === 'Needs Review') return { bg: colors.purpleSoft, fg: colors.purple };
+  if (status === 'Ready') return { bg: colors.sageSoft, fg: colors.sage };
   if (status === 'Planned') return { bg: colors.blueSoft, fg: colors.blue };
   if (status === 'Locked') return { bg: colors.redSoft, fg: colors.red };
   return { bg: colors.lightBorder, fg: colors.mutedText };
+}
+
+function getAccessLabel(card: RealWorkbenchCard) {
+  if (card.access === 'enabled') return 'Open';
+  if (card.access === 'readinessOnly') return 'Readiness only';
+  if (card.access === 'locked') return 'Locked';
+  return 'Coming later';
 }
 
 export default function SchedulingEngineWorkbenchScreen({ navigation, route }: any) {
@@ -104,27 +35,45 @@ export default function SchedulingEngineWorkbenchScreen({ navigation, route }: a
   const isOwner = roleKey(user?.role) === 'owner';
   const allowed = canOwnerPreviewSchedulingEngine(isOwner);
 
-  function renderCard(card: WorkbenchCard) {
+  function openCard(card: RealWorkbenchCard) {
+    if (!isWorkbenchCardOpen(card)) return;
+
+    if (card.key === 'employeeProfiles') {
+      navigation.navigate('SchedulingEmployeeProfilesReadiness', { user });
+      return;
+    }
+  }
+
+  function renderCard(card: RealWorkbenchCard) {
     const tone = getStatusTone(card.status);
+    const open = isWorkbenchCardOpen(card);
 
     return (
-      <PremiumCard key={card.key} style={s.card}>
-        <View style={s.cardTop}>
-          <View style={s.iconWrap}>
-            <Ionicons name={card.icon} size={22} color={colors.coral} />
+      <TouchableOpacity
+        key={card.key}
+        activeOpacity={open ? 0.88 : 1}
+        disabled={!open}
+        onPress={() => openCard(card)}
+      >
+        <PremiumCard style={!open ? s.inactiveCard : s.card}>
+          <View style={s.cardTop}>
+            <View style={[s.iconWrap, open && s.iconWrapActive]}>
+              <Ionicons name={card.icon} size={22} color={open ? colors.coral : colors.mutedText} />
+            </View>
+            <View style={s.cardCopy}>
+              <Text style={s.cardTitle}>{card.title}</Text>
+              <Text style={s.cardSubtitle}>{card.subtitle}</Text>
+            </View>
+            {open ? <Ionicons name="chevron-forward" size={21} color={colors.mutedText} /> : null}
           </View>
-          <View style={s.cardCopy}>
-            <Text style={s.cardTitle}>{card.title}</Text>
-            <Text style={s.cardSubtitle}>{card.subtitle}</Text>
+          <View style={s.cardFooter}>
+            <View style={[s.statusBadge, { backgroundColor: tone.bg }]}> 
+              <Text style={[s.statusText, { color: tone.fg }]}>{card.status}</Text>
+            </View>
+            <Text style={open ? s.openAction : s.disabledAction}>{getAccessLabel(card)}</Text>
           </View>
-        </View>
-        <View style={s.cardFooter}>
-          <View style={[s.statusBadge, { backgroundColor: tone.bg }]}>
-            <Text style={[s.statusText, { color: tone.fg }]}>{card.status}</Text>
-          </View>
-          <Text style={s.disabledAction}>Shell only</Text>
-        </View>
-      </PremiumCard>
+        </PremiumCard>
+      </TouchableOpacity>
     );
   }
 
@@ -164,7 +113,7 @@ export default function SchedulingEngineWorkbenchScreen({ navigation, route }: a
           <View style={s.heroCopy}>
             <Text style={s.heroTitle}>Real Scheduling Workflow</Text>
             <Text style={s.heroText}>
-              This screen is a safe shell only. It does not generate schedules, write to Firebase, publish drafts, or change the current schedule.
+              This is the owner preview path for the real workflow. It does not generate schedules, write to Firebase, publish drafts, or change the current schedule.
             </Text>
           </View>
         </PremiumCard>
@@ -178,10 +127,14 @@ export default function SchedulingEngineWorkbenchScreen({ navigation, route }: a
             <Ionicons name="lock-closed-outline" size={15} color={colors.sage} />
             <Text style={s.safetyText}>Owner only</Text>
           </View>
+          <View style={s.safetyPill}>
+            <Ionicons name="construct-outline" size={15} color={colors.sage} />
+            <Text style={s.safetyText}>Step-by-step</Text>
+          </View>
         </View>
 
         <Text style={s.sectionLabel}>Workflow</Text>
-        {WORKBENCH_CARDS.map(renderCard)}
+        {REAL_WORKBENCH_CARDS.map(renderCard)}
       </ScrollView>
     </SafeAreaView>
   );
@@ -259,9 +212,12 @@ const s = StyleSheet.create({
     padding: 14,
     marginBottom: 10,
   },
+  inactiveCard: {
+    opacity: 0.72,
+  },
   cardTop: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     gap: 12,
   },
   iconWrap: {
@@ -270,6 +226,9 @@ const s = StyleSheet.create({
     borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: colors.cream2,
+  },
+  iconWrapActive: {
     backgroundColor: colors.coralSoft,
   },
   cardCopy: {
@@ -278,32 +237,35 @@ const s = StyleSheet.create({
   },
   cardTitle: {
     color: colors.text,
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '900',
     marginBottom: 4,
   },
   cardSubtitle: {
     color: colors.mutedText,
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '700',
     lineHeight: 17,
   },
   cardFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
     marginTop: 12,
-    paddingTop: 11,
-    borderTopWidth: 1,
-    borderTopColor: colors.lightBorder,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 10,
   },
   statusBadge: {
+    borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 999,
   },
   statusText: {
     fontSize: 11,
+    fontWeight: '900',
+  },
+  openAction: {
+    color: colors.coral,
+    fontSize: 12,
     fontWeight: '900',
   },
   disabledAction: {
@@ -313,43 +275,44 @@ const s = StyleSheet.create({
   },
   blockedWrap: {
     flex: 1,
-    justifyContent: 'center',
     padding: 18,
+    justifyContent: 'center',
   },
   blockedCard: {
     alignItems: 'center',
     padding: 22,
   },
   blockedIcon: {
-    width: 58,
-    height: 58,
-    borderRadius: 20,
+    width: 54,
+    height: 54,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.redSoft,
-    marginBottom: 12,
+    marginBottom: 10,
   },
   blockedTitle: {
     color: colors.text,
     fontSize: 20,
     fontWeight: '900',
-    marginBottom: 8,
+    marginBottom: 6,
   },
   blockedText: {
     color: colors.mutedText,
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '700',
     lineHeight: 19,
     textAlign: 'center',
-    marginBottom: 16,
+    marginBottom: 14,
   },
   backButton: {
+    minHeight: 44,
     minWidth: 120,
+    borderRadius: 15,
+    backgroundColor: colors.coral,
     alignItems: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 18,
-    borderRadius: 18,
-    backgroundColor: colors.navy,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
   },
   backButtonText: {
     color: '#fff',
@@ -357,3 +320,4 @@ const s = StyleSheet.create({
     fontWeight: '900',
   },
 });
+

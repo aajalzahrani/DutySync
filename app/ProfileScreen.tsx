@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+﻿import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Application from 'expo-application';
 import { signOut } from 'firebase/auth';
 import React, { useMemo } from 'react';
