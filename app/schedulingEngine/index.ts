@@ -171,3 +171,6 @@ export * from './availabilityBookingTypes';
 export * from './availabilityBlocksEvaluator';
 export * from './availabilityRangeEvaluator';
 export * from './availabilityRangeReadiness';
+export * from './schedulingExceptions';
+export * from './schedulingExceptionEvaluator';
+export * from './schedulingExceptionReadiness';
