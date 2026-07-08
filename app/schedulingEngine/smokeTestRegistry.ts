@@ -76,6 +76,7 @@ import { runSchedulingWorkbenchPreviewButtonIntegrationSmokeTest } from './sched
 import { runSchedulingOwnerTrialRunPreviewAdapterSmokeTest } from './schedulingOwnerTrialRunPreviewAdapterSmokeTest';
 import { runSchedulingLocalTrialRunExecutionSmokeTest } from './schedulingLocalTrialRunExecutionSmokeTest';
 import { runSchedulingRealDataBridgeSmokeTest } from './schedulingRealDataBridgeSmokeTest';
+import { runSchedulingRealAppReadSourcesAdapterSmokeTest } from './schedulingRealAppReadSourcesAdapterSmokeTest';
 export type SchedulingSmokeTestStatus = "passed" | "failed";
 
 export interface SchedulingSmokeTestResult {
@@ -191,6 +192,9 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
   },  {
     name: "schedulingRealDataBridge",
     run: runSchedulingRealDataBridgeSmokeTest,
+  },  {
+    name: "schedulingRealAppReadSourcesAdapter",
+    run: runSchedulingRealAppReadSourcesAdapterSmokeTest,
   },
   {
     name: "staffDirectoryMapper",
