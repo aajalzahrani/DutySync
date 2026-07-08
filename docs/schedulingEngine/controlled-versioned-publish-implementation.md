@@ -1,12 +1,9 @@
 # Controlled Versioned Publish Implementation
 
-Status: dry-run adapter added.
+Status: live adapter added with dry-run support.
 
 The adapter validates the planned write order and owner confirmation but does not write live data.
 
-It always returns:
-- `dryRun: true`
-- `published: false`
-- `activePointerUpdated: false`
+Live publish requires the publish readiness gate, owner approval, `ISSUE SCHEDULE`, rollback snapshot id, and approved paths.
 
-Live Firestore publish is blocked until Firebase publish paths and active pointer behavior are explicitly confirmed.
+Dry-run remains available through `buildSchedulingVersionedPublishDryRunResult`.

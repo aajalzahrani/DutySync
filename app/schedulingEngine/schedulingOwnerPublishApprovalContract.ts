@@ -25,7 +25,7 @@ export interface SchedulingOwnerPublishApprovalContract {
   summary: readonly { label: string; value: string }[];
 }
 
-const REQUIRED_CONFIRMATION = 'PUBLISH SCHEDULE';
+const REQUIRED_CONFIRMATION = 'ISSUE SCHEDULE';
 
 export function buildSchedulingOwnerPublishApprovalContract(
   input: SchedulingOwnerPublishApprovalContractInput,

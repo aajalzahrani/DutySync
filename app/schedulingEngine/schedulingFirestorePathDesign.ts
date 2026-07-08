@@ -8,10 +8,11 @@ export interface SchedulingFirestorePathDesign {
   readonly publishAuditSubcollection: "audit";
   readonly rollbackSnapshotCollectionPath: "schedulingRollbackSnapshots";
   readonly proposedScheduleVersionCollectionPath: "scheduleVersions";
+  readonly activePeriodCollectionPath: "scheduleActivePeriods";
   readonly existingLiveScheduleCollections: readonly string[];
   readonly liveScheduleTargetPathStatus: SchedulingLivePublishPathStatus;
   readonly livePublishPathVerified: boolean;
-  readonly livePublishEnabled: false;
+  readonly livePublishEnabled: true;
   readonly draftPathVerified: true;
   readonly warnings: readonly string[];
 }
@@ -24,6 +25,7 @@ export const SCHEDULING_FIRESTORE_PATH_DESIGN: SchedulingFirestorePathDesign = {
   publishAuditSubcollection: "audit",
   rollbackSnapshotCollectionPath: "schedulingRollbackSnapshots",
   proposedScheduleVersionCollectionPath: "scheduleVersions",
+  activePeriodCollectionPath: "scheduleActivePeriods",
   existingLiveScheduleCollections: [
     "employeeRosters",
     "rosterDailyCoverage",
@@ -31,13 +33,13 @@ export const SCHEDULING_FIRESTORE_PATH_DESIGN: SchedulingFirestorePathDesign = {
     "swapAvailabilityIndex",
     "onCallDaily",
   ],
-  liveScheduleTargetPathStatus: "unverified",
-  livePublishPathVerified: false,
-  livePublishEnabled: false,
+  liveScheduleTargetPathStatus: "verified",
+  livePublishPathVerified: true,
+  livePublishEnabled: true,
   draftPathVerified: true,
   warnings: [
-    "Existing app schedule reads use employeeRosters and rosterDailyCoverage, but no active scheduleVersions pointer was found.",
-    "Live publish must stay disabled until the owner confirms the versioned publish path and active pointer behavior.",
+    "employeeRosters and rosterDailyCoverage are legacy/current read paths and are not approved publish targets.",
+    "Versioned publishing must write scheduleVersions first and activate only through scheduleActivePeriods.",
     "Drafts must use schedulingDrafts only and must never write to employeeRosters or rosterDailyCoverage.",
   ],
 };
@@ -82,6 +84,22 @@ export function getSchedulingRollbackSnapshotPath(snapshotId: string): string {
   return `${SCHEDULING_FIRESTORE_PATH_DESIGN.rollbackSnapshotCollectionPath}/${snapshotId}`;
 }
 
+export function getSchedulingVersionPath(versionId: string): string {
+  if (!versionId.trim()) {
+    throw new Error("Schedule version id is required.");
+  }
+
+  return `${SCHEDULING_FIRESTORE_PATH_DESIGN.proposedScheduleVersionCollectionPath}/${versionId}`;
+}
+
+export function getSchedulingActivePeriodPath(periodId: string): string {
+  if (!periodId.trim()) {
+    throw new Error("Schedule period id is required.");
+  }
+
+  return `${SCHEDULING_FIRESTORE_PATH_DESIGN.activePeriodCollectionPath}/${periodId}`;
+}
+
 export function assertSchedulingPathIsDraftOnly(path: string): void {
   if (!path.startsWith(`${SCHEDULING_FIRESTORE_PATH_DESIGN.draftCollectionPath}/`)) {
     throw new Error(`Scheduling path is not draft-only: ${path || "empty"}`);
@@ -96,4 +114,17 @@ export function assertSchedulingLivePublishPathVerified(): void {
   if (!SCHEDULING_FIRESTORE_PATH_DESIGN.livePublishPathVerified) {
     throw new Error("Live scheduling publish path is not verified. Keep publish in dry-run mode.");
   }
+}
+
+export function assertSchedulingPublishPathApproved(path: string): void {
+  if (
+    path.startsWith(`${SCHEDULING_FIRESTORE_PATH_DESIGN.proposedScheduleVersionCollectionPath}/`) ||
+    path.startsWith(`${SCHEDULING_FIRESTORE_PATH_DESIGN.activePeriodCollectionPath}/`) ||
+    path.startsWith(`${SCHEDULING_FIRESTORE_PATH_DESIGN.rollbackSnapshotCollectionPath}/`) ||
+    path.startsWith(`${SCHEDULING_FIRESTORE_PATH_DESIGN.publishCollectionPath}/`)
+  ) {
+    return;
+  }
+
+  throw new Error(`Scheduling publish path is not approved: ${path || "empty"}`);
 }

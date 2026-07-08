@@ -24,6 +24,16 @@ function buildSavedDraft(payload: SchedulingDraftPersistencePayload): Scheduling
   };
 }
 
+function assertLiveDraftPayload(payload: SchedulingDraftPersistencePayload): void {
+  if (!payload.audit.periodId?.trim()) {
+    throw new Error("Scheduling live draft save requires periodId.");
+  }
+
+  if (!payload.audit.dateRange.startDate || !payload.audit.dateRange.endDate) {
+    throw new Error("Scheduling live draft save requires period start and end.");
+  }
+}
+
 function toSavedDraft(value: unknown): SchedulingDraftPersistenceSavedDraft | null {
   if (!value || typeof value !== "object") {
     return null;
@@ -51,28 +61,51 @@ export class SchedulingDraftFirestorePersistenceAdapter implements SchedulingDra
 
   async saveDraft(payload: SchedulingDraftPersistencePayload): Promise<SchedulingDraftPersistenceSavedDraft> {
     assertSchedulingDraftCanBePersisted(payload);
+    assertLiveDraftPayload(payload);
 
     const draftPath = getSchedulingDraftDocumentPath(payload.draftId);
     assertSchedulingPathIsDraftOnly(draftPath);
 
     const savedDraft = buildSavedDraft(payload);
+    const auditId = `audit-v${payload.audit.version}`;
     await this.store.setDocument(draftPath, {
       ...savedDraft,
-      status: "saved_draft",
+      periodId: payload.audit.periodId,
+      periodStart: payload.audit.dateRange.startDate,
+      periodEnd: payload.audit.dateRange.endDate,
+      sourceRunId: payload.audit.runId,
+      status: "draft",
       safetyStatus: payload.readiness.safetyStatus,
       dateRange: payload.audit.dateRange,
       createdBy: payload.audit.createdBy,
       createdAt: payload.audit.createdAt,
       runId: payload.audit.runId,
+      version: payload.audit.version,
+      assignments: payload.assignments,
+      demandSummary: payload.demandSummary ?? null,
+      coverageSummary: payload.coverageSummary ?? null,
+      conflictSummary: payload.conflictSummary ?? null,
+      workloadSummary: payload.workloadSummary ?? null,
+      readinessSummary: {
+        canSaveDraft: payload.readiness.canSaveDraft,
+        blockers: payload.readiness.blockers,
+        warnings: payload.readiness.warnings,
+        requiredAcknowledgements: payload.readiness.requiredAcknowledgements,
+      },
+      acknowledgements: payload.acknowledgements ?? payload.audit.acknowledgedWarnings,
+      publishStatus: "not_published",
       payload,
     });
 
-    await this.store.setDocument(getSchedulingDraftAuditPath(payload.draftId, `audit-v${payload.audit.version}`), {
+    await this.store.setDocument(getSchedulingDraftAuditPath(payload.draftId, auditId), {
+      auditId,
       draftId: payload.draftId,
+      periodId: payload.audit.periodId,
       version: payload.audit.version,
-      action: "save_draft",
+      action: "draft_saved",
       createdBy: payload.audit.createdBy,
       createdAt: payload.audit.createdAt,
+      sourceRunId: payload.audit.runId,
       safetyStatus: payload.readiness.safetyStatus,
       blockers: payload.readiness.blockers,
       warnings: payload.readiness.warnings,

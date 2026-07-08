@@ -1,6 +1,6 @@
 # Isolated Firestore Draft Save
 
-Status: adapter added, disabled unless explicitly injected and gated.
+Status: live isolated adapter added, dependency-injected and gated.
 
 The draft adapter only writes to:
 - `schedulingDrafts/{draftId}`

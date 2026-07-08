@@ -1,6 +1,6 @@
 # Scheduling Rollback Flow
 
-Status: dry-run rollback flow added.
+Status: live rollback adapter added with approval contract.
 
 Rollback requires:
 - Owner role.
@@ -9,4 +9,8 @@ Rollback requires:
 - Audit record.
 - Typed confirmation: `ROLLBACK SCHEDULE`.
 
-The current flow is dry-run only and does not mutate live schedule data.
+Rollback updates only:
+- `scheduleActivePeriods/{periodId}`
+- `scheduleActivePeriods/{periodId}/audit/{rollbackAuditId}`
+
+It does not delete `scheduleVersions` and does not write legacy schedule paths.

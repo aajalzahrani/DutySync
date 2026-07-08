@@ -1,6 +1,6 @@
 # Firebase Scheduling Path Design
 
-Status: design locked, live publish unverified.
+Status: owner-approved design locked. Live publish paths are verified behind safety gates.
 
 Discovered live schedule paths currently used by DutySync:
 - `employeeRosters`
@@ -16,7 +16,8 @@ Safe isolated scheduling paths:
 - Publish audit: `schedulingPublishes/{publishId}`
 - Rollback snapshots: `schedulingRollbackSnapshots/{snapshotId}`
 
-Proposed versioned publish path:
+Approved versioned publish paths:
 - `scheduleVersions/{versionId}`
+- `scheduleActivePeriods/{periodId}`
 
-Live issue is intentionally blocked because the current app does not have a verified active schedule version pointer. Drafts must never write to `employeeRosters` or `rosterDailyCoverage`.
+Drafts must never write to `employeeRosters` or `rosterDailyCoverage`. Publish must write a schedule version first, then activate it through `scheduleActivePeriods/{periodId}` only after rollback snapshot and audit records are prepared.

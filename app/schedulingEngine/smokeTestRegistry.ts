@@ -95,6 +95,11 @@ import { runSchedulingVersionedPublishAdapterSmokeTest } from './schedulingVersi
 import { runSchedulingRollbackFlowSmokeTest } from './schedulingRollbackFlowSmokeTest';
 import { runSchedulingPublishApprovalUiSmokeTest } from './schedulingPublishApprovalUiSmokeTest';
 import { runSchedulingFinalReleaseReadinessReportSmokeTest } from './schedulingFinalReleaseReadinessReportSmokeTest';
+import { runSchedulingSaveDraftUiContractSmokeTest } from './schedulingSaveDraftUiContractSmokeTest';
+import { runSchedulingDraftFirestoreReaderSmokeTest } from './schedulingDraftFirestoreReaderSmokeTest';
+import { runSchedulingRollbackLiveAdapterSmokeTest } from './schedulingRollbackLiveAdapterSmokeTest';
+import { runSchedulingRollbackApprovalUiSmokeTest } from './schedulingRollbackApprovalUiSmokeTest';
+import { runSchedulingActiveVersionReaderSmokeTest } from './schedulingActiveVersionReaderSmokeTest';
 export type SchedulingSmokeTestStatus = "passed" | "failed";
 
 export interface SchedulingSmokeTestResult {
@@ -277,6 +282,26 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
   {
     name: "schedulingFinalReleaseReadinessReport",
     run: runSchedulingFinalReleaseReadinessReportSmokeTest,
+  },
+  {
+    name: "schedulingSaveDraftUiContract",
+    run: runSchedulingSaveDraftUiContractSmokeTest,
+  },
+  {
+    name: "schedulingDraftFirestoreReader",
+    run: runSchedulingDraftFirestoreReaderSmokeTest,
+  },
+  {
+    name: "schedulingRollbackLiveAdapter",
+    run: runSchedulingRollbackLiveAdapterSmokeTest,
+  },
+  {
+    name: "schedulingRollbackApprovalUi",
+    run: runSchedulingRollbackApprovalUiSmokeTest,
+  },
+  {
+    name: "schedulingActiveVersionReader",
+    run: runSchedulingActiveVersionReaderSmokeTest,
   },
   {
     name: "staffDirectoryMapper",

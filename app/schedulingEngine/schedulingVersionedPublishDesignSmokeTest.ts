@@ -9,9 +9,9 @@ function assert(condition: boolean, message: string): void {
 export function runSchedulingVersionedPublishDesignSmokeTest(): void {
   const design = buildSchedulingVersionedPublishDesign();
   assert(design.versionCollectionPath === "scheduleVersions", "Versioned publish should propose scheduleVersions.");
-  assert(design.livePublishEnabled === false, "Live publish should stay disabled.");
-  assert(design.livePublishPathVerified === false, "Live publish path should remain unverified.");
+  assert(design.livePublishEnabled === false, "Design object itself should not execute publish.");
+  assert(design.livePublishPathVerified === true, "Approved live publish path should be verified.");
   assert(design.writeOrder[0] === "create rollback snapshot", "Rollback snapshot must be first.");
   assert(design.writeOrder.some((step) => step.includes("active pointer")), "Design should document active pointer decision.");
-  assert(design.blockers.length > 0, "Unverified publish path should produce blockers.");
+  assert(design.blockers.length === 0, "Approved publish design should have no path blockers.");
 }

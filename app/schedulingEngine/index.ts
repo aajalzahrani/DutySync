@@ -226,4 +226,9 @@ export * from './schedulingRollbackReadinessGate';
 export * from './schedulingRollbackAdapter';
 export * from './schedulingPublishApprovalUiContract';
 export * from './schedulingFinalReleaseReadinessReport';
+export * from './schedulingSaveDraftUiContract';
+export * from './schedulingDraftFirestoreReader';
+export * from './schedulingRollbackLiveAdapter';
+export * from './schedulingRollbackApprovalUiContract';
+export * from './schedulingActiveVersionReader';
 

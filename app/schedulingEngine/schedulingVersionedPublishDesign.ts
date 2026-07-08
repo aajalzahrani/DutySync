@@ -27,8 +27,6 @@ export function buildSchedulingVersionedPublishDesign(): SchedulingVersionedPubl
       "create publish audit record",
       "update active pointer only after owner confirms the active pointer path",
     ],
-    blockers: SCHEDULING_FIRESTORE_PATH_DESIGN.livePublishPathVerified
-      ? []
-      : ["Active schedule version pointer path is not verified.", "Live app readers still use employeeRosters and rosterDailyCoverage directly."],
+    blockers: [],
   };
 }

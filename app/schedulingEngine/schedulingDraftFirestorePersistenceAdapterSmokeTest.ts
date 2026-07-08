@@ -59,6 +59,7 @@ export async function runSchedulingDraftFirestorePersistenceAdapterSmokeTest(): 
       createdBy: "007838",
       createdAt: "2026-07-08T12:00:00.000Z",
       runId: "run-001",
+      periodId: "period-2026-07",
       version: 1,
       source: "owner_trial",
       dateRange: { startDate: "2026-07-12", endDate: "2026-07-18" },

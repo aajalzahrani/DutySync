@@ -1,4 +1,4 @@
-import { buildSchedulingOwnerPublishApprovalContract } from './schedulingOwnerPublishApprovalContract';
+﻿import { buildSchedulingOwnerPublishApprovalContract } from './schedulingOwnerPublishApprovalContract';
 import { evaluateSchedulingPublishReadiness } from './schedulingPublishReadinessGate';
 
 function assert(condition: boolean, message: string): void {
@@ -20,7 +20,10 @@ export function runSchedulingOwnerPublishApprovalContractSmokeTest(): void {
     warningsAcknowledged: true,
     rollbackPlanExists: true,
     auditMetadataExists: true,
-    targetSchedulePath: 'verifiedScheduleVersions/2026-07',
+    targetSchedulePath: 'scheduleVersions/version-001',
+    activePointerPath: 'scheduleActivePeriods/period-001',
+    rollbackSnapshotPath: 'schedulingRollbackSnapshots/rollback-001',
+    strongConfirmationExists: true,
     liveScheduleSnapshotAvailable: true,
     affectedDateRange: { startDate: '2026-07-12', endDate: '2026-07-18' },
     publishTargetAmbiguous: false,
@@ -34,7 +37,7 @@ export function runSchedulingOwnerPublishApprovalContractSmokeTest(): void {
     draftId: 'draft-001',
     draftVersion: 1,
     affectedDateRange: { startDate: '2026-07-12', endDate: '2026-07-18' },
-    targetPath: 'verifiedScheduleVersions/2026-07',
+    targetPath: 'scheduleVersions/version-001',
     rollbackAvailable: true,
     auditPreviewAvailable: true,
     conflictsAcknowledged: true,
@@ -51,7 +54,7 @@ export function runSchedulingOwnerPublishApprovalContractSmokeTest(): void {
 
   const ready = buildSchedulingOwnerPublishApprovalContract({
     ...approvalInput,
-    typedConfirmation: 'PUBLISH SCHEDULE',
+    typedConfirmation: 'ISSUE SCHEDULE',
   });
 
   assert(ready.publishLocked === false, 'Valid approval contract should unlock controlled approval.');

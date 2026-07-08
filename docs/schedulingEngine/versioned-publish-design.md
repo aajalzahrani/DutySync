@@ -1,6 +1,6 @@
 # Versioned Publish Design
 
-Status: dry-run design only.
+Status: approved versioned publish design.
 
 Planned order for future live publish:
 1. Create rollback snapshot.
@@ -8,8 +8,8 @@ Planned order for future live publish:
 3. Create publish audit record.
 4. Update active pointer only after owner confirms active pointer path.
 
-Current blocker:
-- No verified active schedule version pointer exists in the current app.
-- Current live readers still use `employeeRosters` and `rosterDailyCoverage` directly.
+Approved activation:
+- Write `scheduleVersions/{versionId}`.
+- Update `scheduleActivePeriods/{periodId}` last.
 
-Live publish remains disabled.
+Legacy readers still exist and are documented as legacy/current read paths. Future screens can move to the active version reader without changing import/sync.

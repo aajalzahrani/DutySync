@@ -5,7 +5,7 @@ export interface SchedulingPublishApprovalUiContract {
   dryRunOnly: boolean;
   primaryButtonLabel: string;
   warningText: string;
-  canExecuteLivePublish: false;
+  canExecuteLivePublish: boolean;
   summary: SchedulingOwnerPublishApprovalContract["summary"];
   blockers: readonly string[];
 }
@@ -13,10 +13,12 @@ export interface SchedulingPublishApprovalUiContract {
 export function buildSchedulingPublishApprovalUiContract(input: SchedulingOwnerPublishApprovalContract): SchedulingPublishApprovalUiContract {
   return {
     ownerOnly: true,
-    dryRunOnly: true,
-    primaryButtonLabel: input.canApprovePublish ? "Run publish dry-run" : "Publish locked",
-    warningText: "Publish is not live-enabled. Dry-run only until Firebase publish paths are confirmed.",
-    canExecuteLivePublish: false,
+    dryRunOnly: !input.canApprovePublish,
+    primaryButtonLabel: input.canApprovePublish ? "Issue Schedule" : "Publish locked",
+    warningText: input.canApprovePublish
+      ? "This will issue the schedule through the approved versioned publish path."
+      : "Publish remains locked until all owner approvals and safety gates pass.",
+    canExecuteLivePublish: input.canApprovePublish,
     summary: input.summary,
     blockers: input.blockers,
   };

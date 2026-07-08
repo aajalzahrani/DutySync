@@ -1,4 +1,4 @@
-import { evaluateSchedulingPublishReadiness } from './schedulingPublishReadinessGate';
+﻿import { evaluateSchedulingPublishReadiness } from './schedulingPublishReadinessGate';
 
 function assert(condition: boolean, message: string): void {
   if (!condition) {
@@ -18,7 +18,10 @@ const READY_INPUT = {
   warningsAcknowledged: true,
   rollbackPlanExists: true,
   auditMetadataExists: true,
-  targetSchedulePath: 'verifiedScheduleVersions/2026-07',
+  targetSchedulePath: 'scheduleVersions/version-001',
+    activePointerPath: 'scheduleActivePeriods/period-001',
+    rollbackSnapshotPath: 'schedulingRollbackSnapshots/rollback-001',
+    strongConfirmationExists: true,
   liveScheduleSnapshotAvailable: true,
   affectedDateRange: { startDate: '2026-07-12', endDate: '2026-07-18' },
   publishTargetAmbiguous: false,
@@ -47,5 +50,7 @@ export function runSchedulingPublishReadinessGateSmokeTest(): void {
   const ready = evaluateSchedulingPublishReadiness(READY_INPUT);
   assert(ready.canPublish === true, 'Fully safe input should allow controlled publish.');
   assert(ready.safetyStatus === 'ready_for_controlled_publish', 'Ready input should expose controlled publish status.');
-  assert(ready.targetPathPreview === 'verifiedScheduleVersions/2026-07', 'Target path should be visible.');
+  assert(ready.targetPathPreview === 'scheduleVersions/version-001', 'Target version path should be visible.');
+  assert(ready.activePointerPathPreview === 'scheduleActivePeriods/period-001', 'Active pointer path should be visible.');
+  assert(ready.rollbackSnapshotPathPreview === 'schedulingRollbackSnapshots/rollback-001', 'Rollback path should be visible.');
 }

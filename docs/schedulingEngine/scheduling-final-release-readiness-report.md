@@ -1,30 +1,28 @@
 # Scheduling Final Release Readiness Report
 
-Status: ready for internal QA and dry-run schedule review only.
+Status: ready for internal QA of the controlled live scheduling workflow.
 
 Current safe capabilities:
 - Select next-period setup through local contracts.
 - Run trial preview through existing scheduling preview architecture.
 - Review draft readiness.
-- Save isolated draft when the gated adapter is explicitly injected.
-- Run publish dry-run.
-- Preview rollback readiness.
+- Save isolated draft when the gated adapter is injected.
+- Publish approved versioned schedule through `scheduleVersions`.
+- Activate approved schedule through `scheduleActivePeriods`.
+- Roll back active pointer using rollback snapshot.
 
-Still blocked:
-- Live schedule issue.
-- Live active pointer update.
-- Live rollback.
+Still requires manual QA:
+- Owner route access.
+- Non-owner route blocking.
+- Safe next-period issue.
+- Rollback verification.
 
 Firebase paths:
 - Isolated draft path: `schedulingDrafts/{draftId}`
 - Isolated audit path: `schedulingDrafts/{draftId}/audit/{auditId}`
-- Proposed version path: `scheduleVersions/{versionId}`
+- Version path: `scheduleVersions/{versionId}`
+- Active pointer path: `scheduleActivePeriods/{periodId}`
 - Rollback path: `schedulingRollbackSnapshots/{snapshotId}`
-
-Paths requiring owner confirmation:
-- Active schedule pointer path.
-- Whether `scheduleVersions` becomes the production schedule source.
-- Rollback activation behavior.
 
 Current live behavior changed: no.
 Roster import/sync changed: no.
@@ -33,6 +31,6 @@ Firebase Functions deploy required: no.
 
 Recommendation:
 - Internal QA: yes.
-- Expo Update: only after QA and validation pass.
-- Production store update: no.
-- Live schedule issue: no, not until publish paths and owner approval are confirmed.
+- Expo Update: yes after manual QA if only JS changes are needed.
+- Production store update: not yet.
+- Live schedule issue: ready for internal QA only, not production use until manual QA passes.

@@ -8,6 +8,7 @@ export interface SchedulingFinalReleaseReadinessReportInput {
   publishStatus: "dry-run only" | "versioned Firestore enabled" | "blocked pending owner path decision";
   rollbackStatus: "dry-run only" | "live enabled" | "blocked pending owner path decision";
   livePublishPathVerified: boolean;
+  manualQaPassed?: boolean;
 }
 
 export interface SchedulingFinalReleaseReadinessReport {
@@ -20,7 +21,7 @@ export interface SchedulingFinalReleaseReadinessReport {
 
 export function buildSchedulingFinalReleaseReadinessReport(input: SchedulingFinalReleaseReadinessReportInput): SchedulingFinalReleaseReadinessReport {
   const validationPassed = input.typeScriptPassed && input.smokePassed && input.gitClean;
-  const canRecommendProductionBuild = validationPassed && input.livePublishPathVerified;
+  const canRecommendProductionBuild = validationPassed && input.livePublishPathVerified && input.manualQaPassed === true;
 
   return {
     canRecommendProductionBuild,
@@ -37,7 +38,9 @@ export function buildSchedulingFinalReleaseReadinessReport(input: SchedulingFina
       "Employee screens unchanged.",
     ],
     ownerDecisionsNeeded: input.livePublishPathVerified
-      ? ["Confirm production release timing after internal QA."]
+      ? input.manualQaPassed
+        ? ["Confirm production release timing after internal QA."]
+        : ["Complete manual QA before production store update."]
       : [
           "Confirm the versioned schedule publish path.",
           "Confirm active schedule pointer behavior.",

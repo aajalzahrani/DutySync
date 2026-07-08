@@ -1,4 +1,4 @@
-import { buildSchedulingOwnerPublishApprovalContract } from "./schedulingOwnerPublishApprovalContract";
+﻿import { buildSchedulingOwnerPublishApprovalContract } from "./schedulingOwnerPublishApprovalContract";
 import { buildSchedulingPublishApprovalUiContract } from "./schedulingPublishApprovalUiContract";
 import { evaluateSchedulingPublishReadiness } from "./schedulingPublishReadinessGate";
 
@@ -14,6 +14,7 @@ export function runSchedulingPublishApprovalUiSmokeTest(): void {
     savedDraftExists: true,
     selectedDraftVersionExists: true,
     ownerApprovalExists: true,
+    strongConfirmationExists: true,
     analyzerBlockingIssueCount: 0,
     demandValid: true,
     conflictsAcknowledged: true,
@@ -22,6 +23,8 @@ export function runSchedulingPublishApprovalUiSmokeTest(): void {
     rollbackPlanExists: true,
     auditMetadataExists: true,
     targetSchedulePath: "scheduleVersions/version-001",
+    activePointerPath: "scheduleActivePeriods/period-001",
+    rollbackSnapshotPath: "schedulingRollbackSnapshots/rollback-001",
     liveScheduleSnapshotAvailable: true,
     affectedDateRange: { startDate: "2026-07-12", endDate: "2026-07-18" },
     publishTargetAmbiguous: false,
@@ -40,12 +43,12 @@ export function runSchedulingPublishApprovalUiSmokeTest(): void {
     conflictsAcknowledged: true,
     warningsAcknowledged: true,
     missingCoverageAcknowledged: true,
-    typedConfirmation: "PUBLISH SCHEDULE",
+    typedConfirmation: "ISSUE SCHEDULE",
     readiness,
   });
   const ui = buildSchedulingPublishApprovalUiContract(approval);
   assert(ui.ownerOnly === true, "Publish approval UI should be owner-only.");
-  assert(ui.dryRunOnly === true, "Publish approval UI should be dry-run only.");
-  assert(ui.canExecuteLivePublish === false, "Publish approval UI should not execute live publish.");
-  assert(ui.warningText.includes("not live-enabled"), "Dry-run warning should be explicit.");
+  assert(ui.dryRunOnly === false, "Publish approval UI should become live-enabled when all gates pass.");
+  assert(ui.canExecuteLivePublish === true, "Publish approval UI should allow approved live publish.");
+  assert(ui.warningText.includes("issue the schedule"), "Live publish warning should be explicit.");
 }

@@ -1,4 +1,4 @@
-import { SchedulingPublishDryRunAdapter } from './schedulingPublishDryRunAdapter';
+﻿import { SchedulingPublishDryRunAdapter } from './schedulingPublishDryRunAdapter';
 import { evaluateSchedulingPublishReadiness } from './schedulingPublishReadinessGate';
 
 function assert(condition: boolean, message: string): void {
@@ -30,7 +30,10 @@ export async function runSchedulingPublishAdapterSmokeTest(): Promise<void> {
     warningsAcknowledged: true,
     rollbackPlanExists: true,
     auditMetadataExists: true,
-    targetSchedulePath: 'verifiedScheduleVersions/2026-07',
+    targetSchedulePath: 'scheduleVersions/version-001',
+    activePointerPath: 'scheduleActivePeriods/period-001',
+    rollbackSnapshotPath: 'schedulingRollbackSnapshots/rollback-001',
+    strongConfirmationExists: true,
     liveScheduleSnapshotAvailable: true,
     affectedDateRange: { startDate: '2026-07-12', endDate: '2026-07-18' },
     publishTargetAmbiguous: false,
@@ -49,7 +52,7 @@ export async function runSchedulingPublishAdapterSmokeTest(): Promise<void> {
     draftId: 'draft-001',
     draftVersion: 1,
     approvalToken: 'APPROVE-001',
-    targetPath: 'verifiedScheduleVersions/2026-07',
+    targetPath: 'scheduleVersions/version-001',
     rollbackSnapshotId: 'rollback-001',
     readiness,
     auditRecord: {

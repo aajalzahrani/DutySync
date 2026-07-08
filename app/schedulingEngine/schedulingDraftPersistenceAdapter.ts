@@ -4,6 +4,7 @@ export interface SchedulingDraftPersistenceAuditMetadata {
   createdBy: string;
   createdAt: string;
   runId: string;
+  periodId?: string;
   version: number;
   source: string;
   dateRange: {
@@ -22,6 +23,11 @@ export interface SchedulingDraftPersistencePayload {
   draftId: string;
   assignments: readonly unknown[];
   requirements: readonly unknown[];
+  demandSummary?: unknown;
+  coverageSummary?: unknown;
+  conflictSummary?: unknown;
+  workloadSummary?: unknown;
+  acknowledgements?: unknown;
   audit: SchedulingDraftPersistenceAuditMetadata;
   readiness: SchedulingDraftSaveReadinessResult;
 }
