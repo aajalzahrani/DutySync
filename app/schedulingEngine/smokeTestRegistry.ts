@@ -61,6 +61,7 @@ import { runAvailabilityBookingTypesSmokeTest } from './availabilityBookingTypes
 import { runAvailabilityBlocksEvaluatorSmokeTest } from './availabilityBlocksEvaluatorSmokeTest';
 import { runAvailabilityRangeReadinessSmokeTest } from './availabilityRangeReadinessSmokeTest';
 import { runSchedulingExceptionsSmokeTest } from './schedulingExceptionsSmokeTest';
+import { runSchedulingPeriodOverridesSmokeTest } from './schedulingPeriodOverridesSmokeTest';
 export type SchedulingSmokeTestStatus = "passed" | "failed";
 
 export interface SchedulingSmokeTestResult {
@@ -118,6 +119,10 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
   {
     name: "schedulingExceptions",
     run: runSchedulingExceptionsSmokeTest,
+  },
+  {
+    name: "schedulingPeriodOverrides",
+    run: runSchedulingPeriodOverridesSmokeTest,
   },
   {
     name: "staffDirectoryMapper",
@@ -429,6 +434,7 @@ export function assertSchedulingSmokeTestReportPassed(report: SchedulingSmokeTes
 
   throw new Error(`Scheduling engine smoke tests failed:\n${failed}`);
 }
+
 
 
 

@@ -174,3 +174,6 @@ export * from './availabilityRangeReadiness';
 export * from './schedulingExceptions';
 export * from './schedulingExceptionEvaluator';
 export * from './schedulingExceptionReadiness';
+export * from './schedulingPeriodOverrides';
+export * from './schedulingPeriodOverrideEvaluator';
+export * from './schedulingPeriodOverrideReadiness';
