@@ -1,4 +1,4 @@
-﻿import React, { useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   FlatList,
   Pressable,
@@ -11,6 +11,7 @@ import {
 
 import {
   buildProfileReviewControllerState,
+  buildProfileReviewReadinessNavigationAction,
   controllerBulkConfirmReadyProfiles,
   controllerConfirmProfile,
   controllerResetProfileToReview,
@@ -176,7 +177,7 @@ function ReviewRow({
   );
 }
 
-export default function SchedulingProfileReviewScreen() {
+export default function SchedulingProfileReviewScreen({ navigation, route }: any) {
   const [activeFilter, setActiveFilter] = useState<ProfileReviewFilter>("needs_action");
   const [searchText, setSearchText] = useState("");
   const [controllerState, setControllerState] = useState<ProfileReviewControllerState>(() =>
@@ -215,6 +216,24 @@ export default function SchedulingProfileReviewScreen() {
     applyControllerResult(controllerBulkConfirmReadyProfiles(controllerState));
   }
 
+  function handleOpenReadinessSummary() {
+    const action = buildProfileReviewReadinessNavigationAction({
+      user: route?.params?.user,
+      profileReview: controllerState.review,
+      sourceLabel: "Current Profile Review",
+    });
+
+    if (action.disabledReason || !action.params) {
+      setControllerState({
+        ...controllerState,
+        lastMessage: action.disabledReason ?? "Readiness summary is not available yet.",
+      });
+      return;
+    }
+
+    navigation.navigate(action.routeName, action.params);
+  }
+
   if (!featureGate.enabled) {
     return (
       <SafeAreaView style={styles.container}>
@@ -248,6 +267,11 @@ export default function SchedulingProfileReviewScreen() {
           label="Bulk Confirm Ready"
           disabled={viewModel.counts.readyToConfirm === 0}
           onPress={handleBulkConfirm}
+        />
+        <ActionButton
+          label="View Readiness Summary"
+          disabled={controllerState.review.items.length === 0}
+          onPress={handleOpenReadinessSummary}
         />
         {controllerState.lastMessage ? (
           <Text style={styles.messageText}>{controllerState.lastMessage}</Text>
@@ -502,4 +526,5 @@ const styles = StyleSheet.create({
     color: "#6B7280",
   },
 });
+
 
