@@ -11,7 +11,7 @@ export function runSchedulingRunPreviewNoSampleRuntimeSmokeTest(): void {
     runtimeSmokeCanRunInReactNativeBundle: true,
   };
 
-  assert(runtimeSafeContract.nodeFsImportedInRuntimeSmoke === false, "Runtime smoke must not import node:fs.");
-  assert(runtimeSafeContract.nodePathImportedInRuntimeSmoke === false, "Runtime smoke must not import node:path.");
+  assert(runtimeSafeContract.nodeFsImportedInRuntimeSmoke === false, "Runtime smoke must not import Node file-system modules.");
+  assert(runtimeSafeContract.nodePathImportedInRuntimeSmoke === false, "Runtime smoke must not import Node path modules.");
   assert(runtimeSafeContract.runtimeSmokeCanRunInReactNativeBundle === true, "Runtime smoke should be Metro-safe.");
 }
