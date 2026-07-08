@@ -164,3 +164,4 @@ export * from './realWorkbenchWorkflow';
 export * from './employeeProfileDataQuality';
 export * from './employeeProfileDataQualityPreview';
 
+export * from './employeeProfileDataQualityAdapter';
