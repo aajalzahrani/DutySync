@@ -182,3 +182,6 @@ export * from './schedulingDemandTemplates';
 export * from './schedulingDemandValidator';
 export * from './schedulingAnalyzerTypes';
 export * from './schedulingFeasibilityAnalyzer';
+export * from './schedulingDraftTypes';
+export * from './schedulingCandidatePool';
+export * from './schedulingDraftPreflight';
