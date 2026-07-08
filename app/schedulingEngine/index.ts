@@ -190,3 +190,6 @@ export * from './schedulingDraftReview';
 export * from './schedulingAutoFillDraft';
 export * from './schedulingDraftConflictDetector';
 export * from './schedulingDraftWorkloadSummary';
+export * from './schedulingDraftPersistenceContract';
+export * from './schedulingPublishPreflight';
+export * from './schedulingRollbackContract';
