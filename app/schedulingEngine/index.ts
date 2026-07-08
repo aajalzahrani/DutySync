@@ -185,3 +185,5 @@ export * from './schedulingFeasibilityAnalyzer';
 export * from './schedulingDraftTypes';
 export * from './schedulingCandidatePool';
 export * from './schedulingDraftPreflight';
+export * from './schedulingManualDraftBuilder';
+export * from './schedulingDraftReview';
