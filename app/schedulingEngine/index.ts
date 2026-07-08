@@ -200,3 +200,4 @@ export * from './schedulingRunPreviewScreenContractSmokeTest';
 export * from './schedulingWorkbenchPreviewRouteGate';
 export * from './schedulingWorkbenchPreviewButtonIntegrationSmokeTest';
 
+export * from './schedulingOwnerTrialRunPreviewAdapter';

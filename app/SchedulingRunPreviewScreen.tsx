@@ -1,45 +1,8 @@
 import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import type {
-  SchedulingRunPreviewSeverity,
-  SchedulingRunPreviewViewModel,
-} from './schedulingEngine/schedulingRunPreviewViewModel';
-
-function buildUnavailablePreviewModel(): SchedulingRunPreviewViewModel {
-  return {
-    title: 'Scheduling Preview',
-    subtitle: 'No scheduling run package is connected yet.',
-    isReadOnly: true,
-    canSaveDraft: false,
-    canPublish: false,
-    primaryStatusLabel: 'Preview only - locked',
-    primarySeverity: 'warning',
-    metrics: [
-      { id: 'draftSave', label: 'Draft Save', value: 'Locked', severity: 'info' },
-      { id: 'publish', label: 'Publish', value: 'Locked', severity: 'info' },
-      { id: 'source', label: 'Source', value: 'Preview', severity: 'warning' },
-    ],
-    sections: [
-      {
-        id: 'safePreviewMode',
-        title: 'Safe Preview Mode',
-        statusLabel: 'Locked',
-        severity: 'info',
-        items: [
-          { id: 'firebaseWrites', label: 'Firebase writes', value: 'Disabled', severity: 'info' },
-          { id: 'publishExecution', label: 'Publish execution', value: 'Disabled', severity: 'info' },
-          { id: 'scheduleBehavior', label: 'Current schedule behavior', value: 'Unchanged', severity: 'success' },
-        ],
-      },
-    ],
-    safetyNotes: [
-      'Connect a real scheduling run package before reviewing generated draft output.',
-      'This screen is read-only and does not write to Firebase.',
-      'Save and publish actions remain locked.',
-    ],
-  };
-}
+import { buildOwnerTrialRunPreviewViewModel } from './schedulingEngine/schedulingOwnerTrialRunPreviewAdapter';
+import type { SchedulingRunPreviewSeverity } from './schedulingEngine/schedulingRunPreviewViewModel';
 
 function getToneLabel(severity: SchedulingRunPreviewSeverity): string {
   if (severity === 'blocking') return 'Blocking';
@@ -49,7 +12,7 @@ function getToneLabel(severity: SchedulingRunPreviewSeverity): string {
 }
 
 export default function SchedulingRunPreviewScreen() {
-  const viewModel = buildUnavailablePreviewModel();
+  const viewModel = buildOwnerTrialRunPreviewViewModel();
 
   return (
     <ScrollView style={styles.root} contentContainerStyle={styles.content}>

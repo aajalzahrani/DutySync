@@ -73,6 +73,7 @@ import { runSchedulingRunPreviewViewModelSmokeTest } from './schedulingRunPrevie
 import { runSchedulingRunPreviewScreenContractSmokeTest } from './schedulingRunPreviewScreenContractSmokeTest';
 import { runSchedulingWorkbenchPreviewRouteGateSmokeTest } from './schedulingWorkbenchPreviewRouteGateSmokeTest';
 import { runSchedulingWorkbenchPreviewButtonIntegrationSmokeTest } from './schedulingWorkbenchPreviewButtonIntegrationSmokeTest';
+import { runSchedulingOwnerTrialRunPreviewAdapterSmokeTest } from './schedulingOwnerTrialRunPreviewAdapterSmokeTest';
 export type SchedulingSmokeTestStatus = "passed" | "failed";
 
 export interface SchedulingSmokeTestResult {
@@ -178,6 +179,10 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
   {
     name: "schedulingWorkbenchPreviewButtonIntegration",
     run: runSchedulingWorkbenchPreviewButtonIntegrationSmokeTest,
+  },
+  {
+    name: "schedulingOwnerTrialRunPreviewAdapter",
+    run: runSchedulingOwnerTrialRunPreviewAdapterSmokeTest,
   },
   {
     name: "staffDirectoryMapper",
@@ -489,6 +494,7 @@ export function assertSchedulingSmokeTestReportPassed(report: SchedulingSmokeTes
 
   throw new Error(`Scheduling engine smoke tests failed:\n${failed}`);
 }
+
 
 
 
