@@ -177,3 +177,6 @@ export * from './schedulingExceptionReadiness';
 export * from './schedulingPeriodOverrides';
 export * from './schedulingPeriodOverrideEvaluator';
 export * from './schedulingPeriodOverrideReadiness';
+export * from './schedulingDemandTypes';
+export * from './schedulingDemandTemplates';
+export * from './schedulingDemandValidator';
