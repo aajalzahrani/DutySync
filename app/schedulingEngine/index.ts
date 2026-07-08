@@ -195,3 +195,5 @@ export * from './schedulingPublishPreflight';
 export * from './schedulingRollbackContract';
 export * from './schedulingRunPackageTypes';
 export * from './schedulingRunPackage';
+export * from './schedulingRunPreviewViewModel';
+
