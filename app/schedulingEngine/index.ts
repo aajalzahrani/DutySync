@@ -169,3 +169,5 @@ export * from './employeeProfileDataQualityRouteSource';
 export * from './profileReviewReadinessHandoff';
 export * from './availabilityBookingTypes';
 export * from './availabilityBlocksEvaluator';
+export * from './availabilityRangeEvaluator';
+export * from './availabilityRangeReadiness';
