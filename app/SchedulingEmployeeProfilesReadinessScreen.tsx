@@ -86,8 +86,8 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
               This screen now uses the Sprint 3 quality model to show whether employee profiles are ready before Booking, Demand, Analyzer, or Draft Scheduler.
             </Text>
             <View style={s.sampleBadge}>
-              <Ionicons name="flask-outline" size={13} color="#fff" />
-              <Text style={s.sampleBadgeText}>{preview.sampleLabel} · read-only</Text>
+              <Ionicons name="person-add-outline" size={13} color="#fff" />
+              <Text style={s.sampleBadgeText}>Staff Directory connected</Text>
             </View>
           </View>
         </PremiumCard>
@@ -130,14 +130,24 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
           <Text style={s.workflowText}>
             Staff Directory remains the identity source. Scheduling Profile owns Home Group, role, schedule type, and review status. Unknown religion remains visible for Ramadan readiness.
           </Text>
-          <TouchableOpacity
-            style={s.primaryButton}
-            activeOpacity={0.88}
-            onPress={() => navigation.navigate('SchedulingProfileReview', { user })}
-          >
-            <Ionicons name="open-outline" size={18} color="#fff" />
-            <Text style={s.primaryButtonText}>Open current Profile Review</Text>
-          </TouchableOpacity>
+          <View style={s.workflowActions}>
+            <TouchableOpacity
+              style={s.primaryButton}
+              activeOpacity={0.88}
+              onPress={() => navigation.navigate('SchedulingEmployeeProfileEditor', { user })}
+            >
+              <Ionicons name="create-outline" size={18} color="#fff" />
+              <Text style={s.primaryButtonText}>Open Profile Editor</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={s.secondaryButton}
+              activeOpacity={0.88}
+              onPress={() => navigation.navigate('SchedulingProfileReview', { user })}
+            >
+              <Ionicons name="open-outline" size={18} color={colors.navy} />
+              <Text style={s.secondaryButtonText}>Preview Review</Text>
+            </TouchableOpacity>
+          </View>
         </PremiumCard>
 
         <Text style={s.sectionLabel}>Quality metrics</Text>
@@ -308,6 +318,9 @@ const s = StyleSheet.create({
     lineHeight: 19,
     marginBottom: 13,
   },
+  workflowActions: {
+    gap: 10,
+  },
   primaryButton: {
     minHeight: 46,
     borderRadius: 16,
@@ -320,6 +333,23 @@ const s = StyleSheet.create({
   },
   primaryButtonText: {
     color: '#fff',
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  secondaryButton: {
+    minHeight: 46,
+    borderRadius: 16,
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: colors.lightBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 14,
+  },
+  secondaryButtonText: {
+    color: colors.navy,
     fontSize: 14,
     fontWeight: '900',
   },
