@@ -201,3 +201,5 @@ export * from './schedulingWorkbenchPreviewRouteGate';
 export * from './schedulingWorkbenchPreviewButtonIntegrationSmokeTest';
 
 export * from './schedulingOwnerTrialRunPreviewAdapter';
+export * from './schedulingLocalTrialRunExecution';
+
