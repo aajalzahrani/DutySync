@@ -16,6 +16,7 @@ export type StaffDirectoryRecord = {
 };
 
 const SEARCH_LIMIT = 25;
+const SCHEDULING_PREVIEW_LIMIT = 500;
 
 export function normalizeDirectoryRole(role: any) {
   return String(role || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
@@ -86,6 +87,19 @@ export async function searchStaffDirectory(input: string, maxResults = SEARCH_LI
   }
 
   return dedupe(rows).slice(0, maxResults);
+}
+
+export async function loadStaffDirectoryForSchedulingPreview(maxResults = SCHEDULING_PREVIEW_LIMIT) {
+  const cappedLimit = Math.max(1, Math.min(maxResults, SCHEDULING_PREVIEW_LIMIT));
+  const snap = await getDocs(query(collection(db, 'employees'), where('staffActive', '==', true), limit(cappedLimit)));
+  const rows: StaffDirectoryRecord[] = [];
+
+  snap.docs.forEach((item) => {
+    const record = fromDoc(item);
+    if (record) rows.push(record);
+  });
+
+  return rows;
 }
 
 export function staffDisplayName(record: StaffDirectoryRecord) {

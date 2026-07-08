@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 
-export type RealWorkbenchStatus = 'Setup Needed' | 'Needs Review' | 'Ready' | 'Planned' | 'Disabled' | 'Locked';
-export type RealWorkbenchAccess = 'enabled' | 'readinessOnly' | 'disabled' | 'locked';
+export type RealWorkbenchStatus = 'Setup Needed' | 'Needs Review' | 'Ready' | 'Planned' | 'Locked';
+export type RealWorkbenchAccess = 'enabled' | 'readinessOnly' | 'locked';
 
 export type RealWorkbenchCard = {
   key:
@@ -51,7 +51,7 @@ export const REAL_WORKBENCH_CARDS: RealWorkbenchCard[] = [
     title: 'Booking / Availability',
     subtitle: 'Leaves, courses, manual unavailable periods, and scheduling blockers.',
     status: 'Planned',
-    access: 'disabled',
+    access: 'readinessOnly',
     icon: 'ticket-outline',
   },
   {
@@ -59,7 +59,7 @@ export const REAL_WORKBENCH_CARDS: RealWorkbenchCard[] = [
     title: 'Exceptions',
     subtitle: 'Code exceptions and employee exceptions in one controlled area.',
     status: 'Planned',
-    access: 'disabled',
+    access: 'readinessOnly',
     icon: 'shield-checkmark-outline',
   },
   {
@@ -67,7 +67,7 @@ export const REAL_WORKBENCH_CARDS: RealWorkbenchCard[] = [
     title: 'Demand',
     subtitle: 'Date, group, shift, code, minimum coverage, role, and gender requirements.',
     status: 'Planned',
-    access: 'disabled',
+    access: 'readinessOnly',
     icon: 'bar-chart-outline',
   },
   {
@@ -75,31 +75,31 @@ export const REAL_WORKBENCH_CARDS: RealWorkbenchCard[] = [
     title: 'Period Overrides',
     subtitle: 'Ramadan, Eid, low census, and custom period rule overrides.',
     status: 'Planned',
-    access: 'disabled',
+    access: 'readinessOnly',
     icon: 'calendar-number-outline',
   },
   {
     key: 'analyzer',
     title: 'Analyzer',
     subtitle: 'Readiness checks before any draft schedule can be generated.',
-    status: 'Disabled',
-    access: 'disabled',
+    status: 'Ready',
+    access: 'enabled',
     icon: 'analytics-outline',
   },
   {
     key: 'draftScheduler',
     title: 'Draft Scheduler',
     subtitle: 'Future draft-only schedule generation. No production schedule replacement.',
-    status: 'Disabled',
-    access: 'disabled',
+    status: 'Planned',
+    access: 'readinessOnly',
     icon: 'calendar-outline',
   },
   {
     key: 'reviewDraft',
     title: 'Review Draft',
     subtitle: 'Future owner review board for conflicts, gaps, hours, and warnings.',
-    status: 'Disabled',
-    access: 'disabled',
+    status: 'Planned',
+    access: 'readinessOnly',
     icon: 'clipboard-outline',
   },
   {

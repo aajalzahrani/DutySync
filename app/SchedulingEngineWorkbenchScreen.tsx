@@ -27,7 +27,7 @@ function getAccessLabel(card: RealWorkbenchCard) {
   if (card.access === 'enabled') return 'Open';
   if (card.access === 'readinessOnly') return 'Readiness only';
   if (card.access === 'locked') return 'Locked';
-  return 'Coming later';
+  return 'Locked';
 }
 
 export default function SchedulingEngineWorkbenchScreen({ navigation, route }: any) {
@@ -57,6 +57,8 @@ export default function SchedulingEngineWorkbenchScreen({ navigation, route }: a
       navigation.navigate('SchedulingEmployeeProfilesReadiness', { user });
       return;
     }
+
+    openSchedulingPreview();
   }
 
   function renderCard(card: RealWorkbenchCard) {

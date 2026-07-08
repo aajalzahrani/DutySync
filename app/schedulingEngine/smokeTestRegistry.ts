@@ -79,6 +79,8 @@ import { runSchedulingRealDataBridgeSmokeTest } from './schedulingRealDataBridge
 import { runSchedulingRealAppReadSourcesAdapterSmokeTest } from './schedulingRealAppReadSourcesAdapterSmokeTest';
 import { runSchedulingWorkbenchRealPreviewIntegrationSmokeTest } from './schedulingWorkbenchRealPreviewIntegrationSmokeTest';
 import { runSchedulingOwnerTrialRunUxContractSmokeTest } from './schedulingOwnerTrialRunUxContractSmokeTest';
+import { runSchedulingWorkbenchRealDataLoaderSmokeTest } from './schedulingWorkbenchRealDataLoaderSmokeTest';
+import { runSchedulingRunPreviewNoSampleRuntimeSmokeTest } from './schedulingRunPreviewNoSampleRuntimeSmokeTest';
 import { runSchedulingDraftSaveReadinessGateSmokeTest } from './schedulingDraftSaveReadinessGateSmokeTest';
 import { runSchedulingDraftPersistenceAdapterSmokeTest } from './schedulingDraftPersistenceAdapterSmokeTest';
 import { runSchedulingDraftReviewScreenContractSmokeTest } from './schedulingDraftReviewScreenContractSmokeTest';
@@ -221,6 +223,12 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
   },  {
     name: "schedulingWorkbenchRealPreviewIntegration",
     run: runSchedulingWorkbenchRealPreviewIntegrationSmokeTest,
+  },  {
+    name: "schedulingWorkbenchRealDataLoader",
+    run: runSchedulingWorkbenchRealDataLoaderSmokeTest,
+  },  {
+    name: "schedulingRunPreviewNoSampleRuntime",
+    run: runSchedulingRunPreviewNoSampleRuntimeSmokeTest,
   },  {
     name: "schedulingOwnerTrialRunUxContract",
     run: runSchedulingOwnerTrialRunUxContractSmokeTest,
