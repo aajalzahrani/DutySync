@@ -1,4 +1,5 @@
 import { runRealisticOwnerTrialModeSmokeTest } from "./realisticOwnerTrialModeSmokeTest";
+import { runSchedulingOwnerWorkflowContractSmokeTest } from "./schedulingOwnerWorkflowContractSmokeTest";
 import { runEmulatorIoProductionDesignSmokeTest } from "./emulatorIoProductionDesignSmokeTest";
 import { runIsolatedEmulatorDraftAdapterSmokeTest } from "./isolatedEmulatorDraftAdapterSmokeTest";
 import { runPublishReadinessAndControlledExecutionSmokeTest } from "./publishReadinessAndControlledExecutionSmokeTest";
@@ -559,6 +560,10 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
   {
     name: "realisticOwnerTrialMode",
     run: runRealisticOwnerTrialModeSmokeTest,
+  },
+  {
+    name: "schedulingOwnerWorkflowContract",
+    run: runSchedulingOwnerWorkflowContractSmokeTest,
   },
 ] as const;
 

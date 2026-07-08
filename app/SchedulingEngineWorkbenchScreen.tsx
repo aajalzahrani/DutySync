@@ -63,6 +63,22 @@ export default function SchedulingEngineWorkbenchScreen({ navigation, route }: a
       return;
     }
 
+    if (
+      card.key === 'availability' ||
+      card.key === 'exceptions' ||
+      card.key === 'periodOverrides' ||
+      card.key === 'demand' ||
+      card.key === 'analyzer' ||
+      card.key === 'draftScheduler' ||
+      card.key === 'reviewDraft' ||
+      card.key === 'publish' ||
+      card.key === 'activeSchedule' ||
+      card.key === 'rollback'
+    ) {
+      navigation.navigate('SchedulingOwnerWorkflow', { user, mode: card.key });
+      return;
+    }
+
     openSchedulingPreview();
   }
 

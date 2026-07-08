@@ -338,6 +338,7 @@ export function createInitialSchedulingProfileFromStaffDirectory(
     role,
     scheduleType,
     defaultShift: null,
+    religion: employee.religionGroup,
 
     quota: {
       targetMode: "default",

@@ -158,6 +158,7 @@ export interface EmployeeSchedulingProfile {
   role: EmployeeRole;
   scheduleType: ScheduleType;
   defaultShift: ShiftName | null;
+  religion?: ReligionGroup;
 
   quota: {
     targetMode: "default" | "custom";

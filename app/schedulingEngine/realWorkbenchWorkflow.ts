@@ -14,7 +14,9 @@ export type RealWorkbenchCard = {
     | 'analyzer'
     | 'draftScheduler'
     | 'reviewDraft'
-    | 'publish';
+    | 'publish'
+    | 'activeSchedule'
+    | 'rollback';
   title: string;
   subtitle: string;
   status: RealWorkbenchStatus;
@@ -35,7 +37,7 @@ export const REAL_WORKBENCH_CARDS: RealWorkbenchCard[] = [
     title: 'Settings',
     subtitle: 'Organization profile, schedule groups, code dictionary, and coverage rules.',
     status: 'Setup Needed',
-    access: 'readinessOnly',
+    access: 'enabled',
     icon: 'settings-outline',
   },
   {
@@ -50,32 +52,32 @@ export const REAL_WORKBENCH_CARDS: RealWorkbenchCard[] = [
     key: 'availability',
     title: 'Booking / Availability',
     subtitle: 'Leaves, courses, manual unavailable periods, and scheduling blockers.',
-    status: 'Planned',
-    access: 'readinessOnly',
+    status: 'Needs Review',
+    access: 'enabled',
     icon: 'ticket-outline',
   },
   {
     key: 'exceptions',
     title: 'Exceptions',
     subtitle: 'Code exceptions and employee exceptions in one controlled area.',
-    status: 'Planned',
-    access: 'readinessOnly',
+    status: 'Needs Review',
+    access: 'enabled',
     icon: 'shield-checkmark-outline',
   },
   {
     key: 'demand',
     title: 'Demand',
     subtitle: 'Date, group, shift, code, minimum coverage, role, and gender requirements.',
-    status: 'Planned',
-    access: 'readinessOnly',
+    status: 'Setup Needed',
+    access: 'enabled',
     icon: 'bar-chart-outline',
   },
   {
     key: 'periodOverrides',
     title: 'Period Overrides',
     subtitle: 'Ramadan, Eid, low census, and custom period rule overrides.',
-    status: 'Planned',
-    access: 'readinessOnly',
+    status: 'Needs Review',
+    access: 'enabled',
     icon: 'calendar-number-outline',
   },
   {
@@ -90,25 +92,41 @@ export const REAL_WORKBENCH_CARDS: RealWorkbenchCard[] = [
     key: 'draftScheduler',
     title: 'Draft Scheduler',
     subtitle: 'Future draft-only schedule generation. No production schedule replacement.',
-    status: 'Planned',
-    access: 'readinessOnly',
+    status: 'Ready',
+    access: 'enabled',
     icon: 'calendar-outline',
   },
   {
     key: 'reviewDraft',
     title: 'Review Draft',
     subtitle: 'Future owner review board for conflicts, gaps, hours, and warnings.',
-    status: 'Planned',
-    access: 'readinessOnly',
+    status: 'Ready',
+    access: 'enabled',
     icon: 'clipboard-outline',
   },
   {
     key: 'publish',
     title: 'Publish',
     subtitle: 'Locked until draft review, audit, rollback, and owner approval are complete.',
-    status: 'Locked',
-    access: 'locked',
+    status: 'Needs Review',
+    access: 'enabled',
     icon: 'cloud-upload-outline',
+  },
+  {
+    key: 'activeSchedule',
+    title: 'Active Schedule',
+    subtitle: 'View the active versioned schedule for a published period.',
+    status: 'Ready',
+    access: 'enabled',
+    icon: 'eye-outline',
+  },
+  {
+    key: 'rollback',
+    title: 'Rollback / Safety',
+    subtitle: 'Restore the previous active version with typed owner confirmation.',
+    status: 'Needs Review',
+    access: 'enabled',
+    icon: 'return-up-back-outline',
   },
 ];
 

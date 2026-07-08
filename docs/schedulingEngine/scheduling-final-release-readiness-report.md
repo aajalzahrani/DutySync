@@ -1,36 +1,36 @@
 # Scheduling Final Release Readiness Report
 
-Status: ready for internal QA of the controlled live scheduling workflow.
+## Status
 
-Current safe capabilities:
-- Select next-period setup through local contracts.
-- Run trial preview through existing scheduling preview architecture.
-- Review draft readiness.
-- Save isolated draft when the gated adapter is injected.
-- Publish approved versioned schedule through `scheduleVersions`.
-- Activate approved schedule through `scheduleActivePeriods`.
-- Roll back active pointer using rollback snapshot.
+Scheduling Engine owner workflow is wired for a controlled internal QA run.
 
-Still requires manual QA:
-- Owner route access.
-- Non-owner route blocking.
-- Safe next-period issue.
-- Rollback verification.
+## Implemented
 
-Firebase paths:
-- Isolated draft path: `schedulingDrafts/{draftId}`
-- Isolated audit path: `schedulingDrafts/{draftId}/audit/{auditId}`
-- Version path: `scheduleVersions/{versionId}`
-- Active pointer path: `scheduleActivePeriods/{periodId}`
-- Rollback path: `schedulingRollbackSnapshots/{snapshotId}`
+- Master data setup
+- Staff Directory connected Scheduling Profile editor
+- Demand plan save
+- Manual availability hard blocks
+- Employee/code exceptions
+- Ramadan period override
+- Analyzer
+- Draft generation
+- Draft review and save
+- Versioned publish
+- Active schedule pointer viewer
+- Rollback
+- Owner-only workflow access
+- Smoke contract for approved write paths and forbidden legacy paths
 
-Current live behavior changed: no.
-Roster import/sync changed: no.
-Employee screens changed: no.
-Firebase Functions deploy required: no.
+## Required Before Production Use
 
-Recommendation:
-- Internal QA: yes.
-- Expo Update: yes after manual QA if only JS changes are needed.
-- Production store update: not yet.
-- Live schedule issue: ready for internal QA only, not production use until manual QA passes.
+- Manual QA on a safe future period
+- Confirm Firestore security rules enforce Owner-only writes
+- Confirm desired operational demand templates are entered
+- Confirm Ramadan religion data completeness
+
+## Build Recommendation
+
+- Internal QA build: yes
+- Expo Update preview: yes if current binary supports this JS bundle
+- Production store update: no until manual QA passes
+- Firebase Functions deploy: not required for this workflow unless unrelated backend changes are made

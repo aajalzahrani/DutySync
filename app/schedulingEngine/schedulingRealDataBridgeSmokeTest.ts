@@ -2,8 +2,8 @@ import {
   assertSchedulingRealDataBridgePackageIsSafe,
   buildSchedulingLocalTrialRunInputFromRealDataBridge,
   buildSchedulingRealDataBridgePreviewViewModel,
-  buildSchedulingRealDataBridgeSampleInput,
   executeSchedulingRealDataBridgeTrialRun,
+  type SchedulingRealDataBridgeInput,
 } from './schedulingRealDataBridge';
 
 function assert(condition: boolean, message: string): void {
@@ -12,8 +12,30 @@ function assert(condition: boolean, message: string): void {
   }
 }
 
+function buildSchedulingRealDataBridgeSmokeInput(): SchedulingRealDataBridgeInput {
+  return {
+    runId: 'real-bridge-preview-001',
+    generatedAt: '2026-07-08T12:00:00.000Z',
+    employeeRecords: [
+      { employeeId: '001', displayName: 'Employee 001', status: 'active', skillIds: ['respiratory'], maxAssignments: 2 },
+      { employeeId: '002', displayName: 'Employee 002', status: 'active', skillIds: ['respiratory'], maxAssignments: 2 },
+      { employeeId: '003', displayName: 'Employee 003', status: 'active', skillIds: ['respiratory'], maxAssignments: 2 },
+    ],
+    demandRecords: [
+      { id: 'bridge-day-1', date: '2026-07-12', shiftCode: 'D', requiredCount: 2, requiredSkillIds: ['respiratory'] },
+      { id: 'bridge-night-1', date: '2026-07-12', shiftCode: 'N', requiredCount: 2, requiredSkillIds: ['respiratory'] },
+    ],
+    availabilityRecords: [
+      { employeeId: '003', date: '2026-07-12', shiftCode: 'D', reason: 'Approved unavailable block.' },
+    ],
+    exceptionRecords: [
+      { employeeId: '003', date: '2026-07-12', shiftCode: 'N', severity: 'warning', reason: 'Prefer not to assign night shift.' },
+    ],
+  };
+}
+
 export function runSchedulingRealDataBridgeSmokeTest(): void {
-  const bridgeInput = buildSchedulingRealDataBridgeSampleInput();
+  const bridgeInput = buildSchedulingRealDataBridgeSmokeInput();
   const localInput = buildSchedulingLocalTrialRunInputFromRealDataBridge(bridgeInput);
 
   assert(localInput.employees.length === 3, 'Bridge should map employee records.');
