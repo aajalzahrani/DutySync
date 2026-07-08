@@ -53,6 +53,11 @@ export default function SchedulingEngineWorkbenchScreen({ navigation, route }: a
   function openCard(card: RealWorkbenchCard) {
     if (!isWorkbenchCardOpen(card)) return;
 
+    if (card.key === 'settings') {
+      navigation.navigate('SchedulingMasterData', { user });
+      return;
+    }
+
     if (card.key === 'employeeProfiles') {
       navigation.navigate('SchedulingEmployeeProfilesReadiness', { user });
       return;

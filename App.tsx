@@ -65,6 +65,7 @@ import SchedulingProfileReviewPreviewScreen from './app/SchedulingProfileReviewP
 import SchedulingEngineWorkbenchScreen from './app/SchedulingEngineWorkbenchScreen';
 import SchedulingRunPreviewScreen from './app/SchedulingRunPreviewScreen';
 import SchedulingEmployeeProfilesReadinessScreen from './app/SchedulingEmployeeProfilesReadinessScreen';
+import SchedulingMasterDataScreen from './app/SchedulingMasterDataScreen';
 
 const Stack = createStackNavigator();
 const Tab   = createBottomTabNavigator();
@@ -638,6 +639,7 @@ export default function App() {
         <Stack.Screen name="RespiratoryEquipment" component={RespiratoryEquipmentScreen} />
         <Stack.Screen name="RespiratoryEquipmentAdmin" component={RespiratoryEquipmentAdminScreen} />
         <Stack.Screen name="SchedulingEngineWorkbench" component={SchedulingEngineWorkbenchScreen} />
+        <Stack.Screen name="SchedulingMasterData" component={SchedulingMasterDataScreen} />
         <Stack.Screen name="SchedulingRunPreview" component={SchedulingRunPreviewScreen} />
         <Stack.Screen name="SchedulingEmployeeProfilesReadiness" component={SchedulingEmployeeProfilesReadinessScreen} />
         <Stack.Screen
