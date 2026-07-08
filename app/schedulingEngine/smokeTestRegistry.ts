@@ -53,6 +53,7 @@ import { runSchedulingNavigationGateSmokeTest } from "./navigationGateSmokeTest"
 import { runProfileStoreAdapterSmokeTest } from "./profileStoreAdapterSmokeTest";
 
 import { runEmployeeProfileDataQualitySmokeTest } from './employeeProfileDataQualitySmokeTest';
+import { runEmployeeProfileDataQualityPreviewSmokeTest } from './employeeProfileDataQualityPreviewSmokeTest';
 export type SchedulingSmokeTestStatus = "passed" | "failed";
 
 export interface SchedulingSmokeTestResult {
@@ -78,6 +79,10 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
   {
     name: "employeeProfileDataQuality",
     run: runEmployeeProfileDataQualitySmokeTest,
+  },
+  {
+    name: "employeeProfileDataQualityPreview",
+    run: runEmployeeProfileDataQualityPreviewSmokeTest,
   },
   {
     name: "staffDirectoryMapper",
@@ -389,6 +394,8 @@ export function assertSchedulingSmokeTestReportPassed(report: SchedulingSmokeTes
 
   throw new Error(`Scheduling engine smoke tests failed:\n${failed}`);
 }
+
+
 
 
 
