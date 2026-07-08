@@ -85,6 +85,16 @@ import { runSchedulingDraftReviewScreenContractSmokeTest } from './schedulingDra
 import { runSchedulingPublishReadinessGateSmokeTest } from './schedulingPublishReadinessGateSmokeTest';
 import { runSchedulingPublishAdapterSmokeTest } from './schedulingPublishAdapterSmokeTest';
 import { runSchedulingOwnerPublishApprovalContractSmokeTest } from './schedulingOwnerPublishApprovalContractSmokeTest';
+import { runSchedulingFirestorePathDesignSmokeTest } from './schedulingFirestorePathDesignSmokeTest';
+import { runSchedulingDraftFirestorePersistenceAdapterSmokeTest } from './schedulingDraftFirestorePersistenceAdapterSmokeTest';
+import { runSchedulingDraftReviewUiSmokeTest } from './schedulingDraftReviewUiSmokeTest';
+import { runSchedulingNextPeriodSetupSmokeTest } from './schedulingNextPeriodSetupSmokeTest';
+import { runSchedulingDraftAcknowledgementSmokeTest } from './schedulingDraftAcknowledgementSmokeTest';
+import { runSchedulingVersionedPublishDesignSmokeTest } from './schedulingVersionedPublishDesignSmokeTest';
+import { runSchedulingVersionedPublishAdapterSmokeTest } from './schedulingVersionedPublishAdapterSmokeTest';
+import { runSchedulingRollbackFlowSmokeTest } from './schedulingRollbackFlowSmokeTest';
+import { runSchedulingPublishApprovalUiSmokeTest } from './schedulingPublishApprovalUiSmokeTest';
+import { runSchedulingFinalReleaseReadinessReportSmokeTest } from './schedulingFinalReleaseReadinessReportSmokeTest';
 export type SchedulingSmokeTestStatus = "passed" | "failed";
 
 export interface SchedulingSmokeTestResult {
@@ -227,6 +237,46 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
   },  {
     name: "schedulingOwnerPublishApprovalContract",
     run: runSchedulingOwnerPublishApprovalContractSmokeTest,
+  },
+  {
+    name: "schedulingFirestorePathDesign",
+    run: runSchedulingFirestorePathDesignSmokeTest,
+  },
+  {
+    name: "schedulingDraftFirestorePersistenceAdapter",
+    run: runSchedulingDraftFirestorePersistenceAdapterSmokeTest,
+  },
+  {
+    name: "schedulingDraftReviewUi",
+    run: runSchedulingDraftReviewUiSmokeTest,
+  },
+  {
+    name: "schedulingNextPeriodSetup",
+    run: runSchedulingNextPeriodSetupSmokeTest,
+  },
+  {
+    name: "schedulingDraftAcknowledgement",
+    run: runSchedulingDraftAcknowledgementSmokeTest,
+  },
+  {
+    name: "schedulingVersionedPublishDesign",
+    run: runSchedulingVersionedPublishDesignSmokeTest,
+  },
+  {
+    name: "schedulingVersionedPublishAdapter",
+    run: runSchedulingVersionedPublishAdapterSmokeTest,
+  },
+  {
+    name: "schedulingRollbackFlow",
+    run: runSchedulingRollbackFlowSmokeTest,
+  },
+  {
+    name: "schedulingPublishApprovalUi",
+    run: runSchedulingPublishApprovalUiSmokeTest,
+  },
+  {
+    name: "schedulingFinalReleaseReadinessReport",
+    run: runSchedulingFinalReleaseReadinessReportSmokeTest,
   },
   {
     name: "staffDirectoryMapper",
