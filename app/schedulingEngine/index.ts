@@ -167,3 +167,4 @@ export * from './employeeProfileDataQualityPreview';
 export * from './employeeProfileDataQualityAdapter';
 export * from './employeeProfileDataQualityRouteSource';
 export * from './profileReviewReadinessHandoff';
+export * from './availabilityBookingTypes';
