@@ -1,7 +1,7 @@
 import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { buildOwnerTrialRunPreviewViewModel } from './schedulingEngine/schedulingOwnerTrialRunPreviewAdapter';
+import { buildSchedulingRealDataBridgeSamplePreviewViewModel } from './schedulingEngine/schedulingRealDataBridge';
 import type { SchedulingRunPreviewSeverity } from './schedulingEngine/schedulingRunPreviewViewModel';
 
 function getToneLabel(severity: SchedulingRunPreviewSeverity): string {
@@ -12,7 +12,7 @@ function getToneLabel(severity: SchedulingRunPreviewSeverity): string {
 }
 
 export default function SchedulingRunPreviewScreen() {
-  const viewModel = buildOwnerTrialRunPreviewViewModel();
+  const viewModel = buildSchedulingRealDataBridgeSamplePreviewViewModel();
 
   return (
     <ScrollView style={styles.root} contentContainerStyle={styles.content}>
@@ -104,3 +104,4 @@ const styles = StyleSheet.create({
   rowValue: { color: '#101828', fontWeight: '700', textAlign: 'right', flex: 1 },
   noteText: { color: '#475467', lineHeight: 20 },
 });
+

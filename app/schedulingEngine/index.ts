@@ -202,4 +202,5 @@ export * from './schedulingWorkbenchPreviewButtonIntegrationSmokeTest';
 
 export * from './schedulingOwnerTrialRunPreviewAdapter';
 export * from './schedulingLocalTrialRunExecution';
+export * from './schedulingRealDataBridge';
 
