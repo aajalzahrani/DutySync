@@ -187,3 +187,6 @@ export * from './schedulingCandidatePool';
 export * from './schedulingDraftPreflight';
 export * from './schedulingManualDraftBuilder';
 export * from './schedulingDraftReview';
+export * from './schedulingAutoFillDraft';
+export * from './schedulingDraftConflictDetector';
+export * from './schedulingDraftWorkloadSummary';
