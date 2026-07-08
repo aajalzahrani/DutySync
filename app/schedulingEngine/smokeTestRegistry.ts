@@ -81,6 +81,10 @@ import { runSchedulingWorkbenchRealPreviewIntegrationSmokeTest } from './schedul
 import { runSchedulingOwnerTrialRunUxContractSmokeTest } from './schedulingOwnerTrialRunUxContractSmokeTest';
 import { runSchedulingDraftSaveReadinessGateSmokeTest } from './schedulingDraftSaveReadinessGateSmokeTest';
 import { runSchedulingDraftPersistenceAdapterSmokeTest } from './schedulingDraftPersistenceAdapterSmokeTest';
+import { runSchedulingDraftReviewScreenContractSmokeTest } from './schedulingDraftReviewScreenContractSmokeTest';
+import { runSchedulingPublishReadinessGateSmokeTest } from './schedulingPublishReadinessGateSmokeTest';
+import { runSchedulingPublishAdapterSmokeTest } from './schedulingPublishAdapterSmokeTest';
+import { runSchedulingOwnerPublishApprovalContractSmokeTest } from './schedulingOwnerPublishApprovalContractSmokeTest';
 export type SchedulingSmokeTestStatus = "passed" | "failed";
 
 export interface SchedulingSmokeTestResult {
@@ -211,6 +215,18 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
   },  {
     name: "schedulingDraftPersistenceAdapter",
     run: runSchedulingDraftPersistenceAdapterSmokeTest,
+  },  {
+    name: "schedulingDraftReviewScreenContract",
+    run: runSchedulingDraftReviewScreenContractSmokeTest,
+  },  {
+    name: "schedulingPublishReadinessGate",
+    run: runSchedulingPublishReadinessGateSmokeTest,
+  },  {
+    name: "schedulingPublishAdapter",
+    run: runSchedulingPublishAdapterSmokeTest,
+  },  {
+    name: "schedulingOwnerPublishApprovalContract",
+    run: runSchedulingOwnerPublishApprovalContractSmokeTest,
   },
   {
     name: "staffDirectoryMapper",
