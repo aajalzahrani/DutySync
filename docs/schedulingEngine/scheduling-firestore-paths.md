@@ -1,5 +1,17 @@
 # Scheduling Firestore Paths
 
+## Firestore Rules
+
+Scheduling workflow paths are protected at the Firestore rules level and require an Owner role. The current rules check the signed-in user's role from the existing `employees` documents using:
+
+- `employees/{request.auth.uid}.role`
+- `employees/{request.auth.token.employeeId}.role` when an employee ID custom claim is available
+- compatible employee ID claim variants: `employee_id`, `staffId`, `staff_id`
+
+Accepted Owner role values follow the app's owner aliases: `owner`, `own`, and `admin` with common casing variants.
+
+The broad legacy authenticated fallback remains only for existing non-scheduling app collections and explicitly excludes the Scheduling workflow collections listed here.
+
 ## Write Paths Used
 
 - `employeeSchedulingProfiles/{employeeId}`

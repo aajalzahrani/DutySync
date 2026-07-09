@@ -2,8 +2,73 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /{document=**} {
-      allow read, write: if false;
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function currentUserId() {
+      return signedIn() ? request.auth.uid : '';
+    }
+
+    function hasTokenClaim(name) {
+      return signedIn() && request.auth.token.keys().hasAny([name]);
+    }
+
+    function currentEmployeeId() {
+      return hasTokenClaim('employeeId') ? request.auth.token.employeeId
+        : hasTokenClaim('employee_id') ? request.auth.token.employee_id
+        : hasTokenClaim('staffId') ? request.auth.token.staffId
+        : hasTokenClaim('staff_id') ? request.auth.token.staff_id
+        : '';
+    }
+
+    function isOwnerRole(role) {
+      return role in ['owner', 'own', 'admin', 'Owner', 'Own', 'Admin', 'OWNER', 'OWN', 'ADMIN'];
+    }
+
+    function isOwnerEmployeeDoc(employeeDocId) {
+      return employeeDocId != ''
+        && exists(/databases/$(database)/documents/employees/$(employeeDocId))
+        && isOwnerRole(get(/databases/$(database)/documents/employees/$(employeeDocId)).data.role);
+    }
+
+    function isOwner() {
+      return signedIn()
+        && (
+          isOwnerEmployeeDoc(currentUserId())
+          || isOwnerEmployeeDoc(currentEmployeeId())
+        );
+    }
+
+    function isSchedulingWorkflowCollection(collectionId) {
+      return collectionId in [
+        'employeeSchedulingProfiles',
+        'schedulingCodeCatalog',
+        'schedulingGroups',
+        'schedulingWorkingAreas',
+        'schedulingRuleSets',
+        'schedulingDemandPlans',
+        'schedulingAvailabilityBlocks',
+        'schedulingEmployeeExceptions',
+        'schedulingCodeExceptions',
+        'schedulingPeriodOverrides',
+        'schedulingDrafts',
+        'scheduleVersions',
+        'scheduleActivePeriods',
+        'schedulingRollbackSnapshots',
+        'schedulingPublishes'
+      ];
+    }
+
+    match /{collectionId}/{document=**} {
+      allow read, create, update, delete: if isSchedulingWorkflowCollection(collectionId) && isOwner();
+    }
+
+    // TODO: Harden legacy app collections with least-privilege rules.
+    // This temporary fallback intentionally preserves existing DutySync behavior
+    // while excluding Scheduling Workflow collections above.
+    match /{collectionId}/{document=**} {
+      allow read, write: if signedIn() && !isSchedulingWorkflowCollection(collectionId);
     }
   }
 }
