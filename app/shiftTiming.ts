@@ -1,8 +1,14 @@
 export type OperationalShiftCode = 'DAY' | 'NIGHT';
+export type OperationalShiftLabel = 'Day' | 'Night';
 
 export type OperationalShiftSlot = {
   date: string;
   shift: OperationalShiftCode;
+};
+
+export type OperationalShiftContext = {
+  activeShift: OperationalShiftLabel;
+  serviceDate: string;
 };
 
 export const DAY_SHIFT_START_HOUR = 7;
@@ -26,30 +32,55 @@ function addDays(date: Date, count: number) {
   return next;
 }
 
-export function getOperationalShiftSlots(now = new Date()): {
-  current: OperationalShiftSlot;
-  next: OperationalShiftSlot;
-} {
+export function getOperationalShiftContext(now = new Date()): OperationalShiftContext {
   const startToday = startOfLocalDay(now);
   const hour = now.getHours();
 
   if (hour < DAY_SHIFT_START_HOUR) {
     return {
-      current: { date: toIsoDateLocal(addDays(startToday, -1)), shift: 'NIGHT' },
-      next: { date: toIsoDateLocal(startToday), shift: 'DAY' },
+      activeShift: 'Night',
+      serviceDate: toIsoDateLocal(addDays(startToday, -1)),
     };
   }
 
   if (hour < NIGHT_SHIFT_START_HOUR) {
     return {
-      current: { date: toIsoDateLocal(startToday), shift: 'DAY' },
-      next: { date: toIsoDateLocal(startToday), shift: 'NIGHT' },
+      activeShift: 'Day',
+      serviceDate: toIsoDateLocal(startToday),
     };
   }
 
   return {
-    current: { date: toIsoDateLocal(startToday), shift: 'NIGHT' },
-    next: { date: toIsoDateLocal(addDays(startToday, 1)), shift: 'DAY' },
+    activeShift: 'Night',
+    serviceDate: toIsoDateLocal(startToday),
+  };
+}
+
+export function getServiceDateForShiftOnDashboard(now = new Date(), shift: OperationalShiftLabel): string {
+  const startToday = startOfLocalDay(now);
+  const hour = now.getHours();
+
+  if (shift === 'Night') {
+    return hour < DAY_SHIFT_START_HOUR
+      ? toIsoDateLocal(addDays(startToday, -1))
+      : toIsoDateLocal(startToday);
+  }
+
+  return hour >= NIGHT_SHIFT_START_HOUR
+    ? toIsoDateLocal(addDays(startToday, 1))
+    : toIsoDateLocal(startToday);
+}
+
+export function getOperationalShiftSlots(now = new Date()): {
+  current: OperationalShiftSlot;
+  next: OperationalShiftSlot;
+} {
+  const context = getOperationalShiftContext(now);
+  const currentShift = context.activeShift === 'Night' ? 'NIGHT' : 'DAY';
+  const nextShift = currentShift === 'NIGHT' ? 'DAY' : 'NIGHT';
+  return {
+    current: { date: context.serviceDate, shift: currentShift },
+    next: { date: getServiceDateForShiftOnDashboard(now, nextShift === 'NIGHT' ? 'Night' : 'Day'), shift: nextShift },
   };
 }
 

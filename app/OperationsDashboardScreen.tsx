@@ -32,7 +32,7 @@ import {
   resolveOrienteeTrainerShift,
   trainerMatchesOrienteeShift,
 } from './orienteeUtils';
-import { getOperationalShiftSlots, type OperationalShiftCode } from './shiftTiming';
+import { getOperationalShiftContext, getOperationalShiftSlots, getServiceDateForShiftOnDashboard, type OperationalShiftCode } from './shiftTiming';
 import { loadConfirmedBookingLeaveImpactMap } from './bookingScheduleImpact';
 import { isDemoUser } from './demoData';
 
@@ -354,9 +354,11 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         readCachedJson(DASHBOARD_COVERAGE_CACHE_KEY),
         readCachedJson(DASHBOARD_ONCALL_CACHE_KEY),
       ]);
-      const hasUsableCache = !!cachedSummary || !!cachedCoverage || Array.isArray(cachedOnCall);
+      const slotsForLoad = getOperationalShiftSlots(new Date());
+      const usableCachedSummary = summaryMatchesOperationalSlots(cachedSummary, slotsForLoad) ? cachedSummary : null;
+      const hasUsableCache = !!usableCachedSummary || !!cachedCoverage || Array.isArray(cachedOnCall);
       if (hasUsableCache) {
-        setSummary(cachedSummary || fallbackSummary());
+        setSummary(usableCachedSummary || fallbackSummary());
         setCoverage(cachedCoverage || fallbackCoverageSettings());
         setOnCallWeek(Array.isArray(cachedOnCall) ? cachedOnCall : []);
         setLoading(false);
@@ -370,10 +372,10 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       if (!canHitServer) {
         const [scheduleStatus, liveRequestsSnapshot] = await Promise.all([
           loadScheduleStatus(),
-          loadLiveRequestsSnapshot(cachedSummary?.requestsSnapshot),
+          loadLiveRequestsSnapshot(usableCachedSummary?.requestsSnapshot || cachedSummary?.requestsSnapshot),
         ]);
         const nextCachedSummary = {
-          ...(cachedSummary || fallbackSummary()),
+          ...(usableCachedSummary || fallbackSummary()),
           scheduleStatus,
           requestsSnapshot: liveRequestsSnapshot,
         };
@@ -388,27 +390,32 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
 
       const scheduleStatus = await loadScheduleStatus();
       const currentRosterUploadId = String(scheduleStatus?.rosterUploadId || '').trim();
-      const cachedRosterUploadId = String(cachedSummary?.scheduleStatus?.rosterUploadId || '').trim();
-      const todayIso = toIsoDate(new Date());
-      const cachedTodayDate = String(cachedSummary?.todayCoverage?.date || '').trim();
-      const canLightRefresh = !force && !!cachedSummary && !!cachedRosterUploadId && cachedRosterUploadId === currentRosterUploadId && cachedTodayDate === todayIso;
+      const cachedRosterUploadId = String(usableCachedSummary?.scheduleStatus?.rosterUploadId || '').trim();
+      const cachedTodayDate = String(usableCachedSummary?.todayCoverage?.date || '').trim();
+      const cachedNextDate = String(usableCachedSummary?.nextCoverage?.date || '').trim();
+      const canLightRefresh = !force
+        && !!usableCachedSummary
+        && !!cachedRosterUploadId
+        && cachedRosterUploadId === currentRosterUploadId
+        && cachedTodayDate === slotsForLoad.current.date
+        && cachedNextDate === slotsForLoad.next.date;
 
       if (canLightRefresh) {
-        const { current: currentSlot, next: nextSlot } = getOperationalShiftSlots(new Date());
-        const baseTodayCoverage = normalizeCoverageDay(cachedSummary.todayCoverage || fallbackCoverageDay(currentSlot.date, currentSlot.shift));
-        const baseNextCoverage = normalizeCoverageDay(cachedSummary.nextCoverage || fallbackCoverageDay(nextSlot.date, nextSlot.shift));
-        const cachedWeeklyCoverage = Array.isArray(cachedSummary.weeklyCoverage) ? cachedSummary.weeklyCoverage.map(normalizeCoverageDay) : [baseTodayCoverage];
+        const { current: currentSlot, next: nextSlot } = slotsForLoad;
+        const baseTodayCoverage = normalizeCoverageDay(usableCachedSummary.todayCoverage || fallbackCoverageDay(currentSlot.date, currentSlot.shift));
+        const baseNextCoverage = normalizeCoverageDay(usableCachedSummary.nextCoverage || fallbackCoverageDay(nextSlot.date, nextSlot.shift));
+        const cachedWeeklyCoverage = Array.isArray(usableCachedSummary.weeklyCoverage) ? usableCachedSummary.weeklyCoverage.map(normalizeCoverageDay) : [baseTodayCoverage];
         const eventDates = uniqueStrings([baseTodayCoverage.date, baseNextCoverage.date, ...cachedWeeklyCoverage.map((day: CoverageDay) => day.date)]);
         const [todayLoadStats, eventImpactsByDate] = await Promise.all([
           loadLoadStatsForDate(baseTodayCoverage.date),
           loadActiveEventImpactMap(eventDates),
         ]);
-        const liveRequestsSnapshot = await loadLiveRequestsSnapshot(cachedSummary.requestsSnapshot);
+        const liveRequestsSnapshot = await loadLiveRequestsSnapshot(usableCachedSummary.requestsSnapshot);
         const adjustedTodayCoverage = applyEventImpactsToCoverageDay(baseTodayCoverage, eventImpactsByDate[baseTodayCoverage.date] || []);
         const adjustedNextCoverage = applyEventImpactsToCoverageDay(baseNextCoverage, eventImpactsByDate[baseNextCoverage.date] || []);
         const adjustedWeeklyCoverage = cachedWeeklyCoverage.map((day: CoverageDay) => applyEventImpactsToCoverageDay(day, eventImpactsByDate[day.date] || []));
         const nextSummary = {
-          ...cachedSummary,
+          ...usableCachedSummary,
           todayCoverage: adjustedTodayCoverage,
           nextCoverage: adjustedNextCoverage,
           weeklyCoverage: adjustedWeeklyCoverage,
@@ -443,11 +450,11 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       ]);
       const liveRequestsSnapshot = await loadLiveRequestsSnapshot(summarySnap.exists() ? (summarySnap.data() as any)?.requestsSnapshot : cachedSummary?.requestsSnapshot);
       const adjustedWeeklyCoverage = weeklyCoverage.map((day) => applyEventImpactsToCoverageDay(day, eventImpactsByDate[day.date] || []));
-      const todayCoverage = adjustedWeeklyCoverage[0] || baseTodayCoverage;
+      const todayCoverage = applyEventImpactsToCoverageDay(baseTodayCoverage, eventImpactsByDate[baseTodayCoverage.date] || []);
       const nextCoverage = applyEventImpactsToCoverageDay(baseNextCoverage, eventImpactsByDate[baseNextCoverage.date] || []);
       const baseSummary = {
         ...fallbackSummary(),
-        ...(cachedSummary && typeof cachedSummary === 'object' ? cachedSummary : {}),
+        ...(usableCachedSummary && typeof usableCachedSummary === 'object' ? usableCachedSummary : {}),
         ...(summarySnap.exists() ? summarySnap.data() : {}),
       };
       const nextSummary = {
@@ -531,6 +538,8 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
 
   const activeShift = currentCoverageShift === 'night' ? 'Night' : 'Day';
   const totalActive = getCoverageTotalForShift(today, currentCoverageShift);
+  const dayMetricCoverage = currentCoverageShift === 'day' ? today : nextCoverageShift === 'day' ? nextCoverage : today;
+  const nightMetricCoverage = currentCoverageShift === 'night' ? today : nextCoverageShift === 'night' ? nextCoverage : today;
   const lastRefreshDate = useMemo(() => toDate(data?.lastRefreshAt), [data?.lastRefreshAt]);
   const metaRefreshDate = lastRefreshDate;
   const canRefresh = isOwnerUser || !metaRefreshDate || Date.now() - metaRefreshDate.getTime() >= refreshCooldownMs;
@@ -583,8 +592,8 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
               </View>
 
               <View style={s.heroMetrics}>
-                <HeroMetric icon="sunny-outline" label="Day" value={today.dayShift} />
-                <HeroMetric icon="moon-outline" label="Night" value={today.nightShift} />
+                <HeroMetric icon="sunny-outline" label="Day" value={dayMetricCoverage.dayShift} />
+                <HeroMetric icon="moon-outline" label="Night" value={nightMetricCoverage.nightShift} />
               </View>
 
               <View style={s.liveFoot}>
@@ -745,7 +754,9 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
 }
 
 async function loadWeeklyRosterCoverage() {
-  const dates = Array.from({ length: 7 }, (_, index) => toIsoDate(addDays(new Date(), index)));
+  const slots = getOperationalShiftSlots(new Date());
+  const startDate = parseIsoDateLocal(slots.current.date);
+  const dates = Array.from({ length: 7 }, (_, index) => toIsoDate(addDays(startDate, index)));
   const docsByDate = await loadCoverageDocsByDates(dates);
 
   return dates.map((date, dateIndex) => {
@@ -836,7 +847,16 @@ function normalizeEventArea(value: any) {
 }
 
 async function loadOperationalCoveragePair(now = new Date()) {
-  const slots = getOperationalShiftSlots(now);
+  const context = getOperationalShiftContext(now);
+  const currentShift = (context.activeShift === 'Night' ? 'NIGHT' : 'DAY') as OperationalShiftCode;
+  const nextShift = (currentShift === 'NIGHT' ? 'DAY' : 'NIGHT') as OperationalShiftCode;
+  const slots = {
+    current: { date: context.serviceDate, shift: currentShift },
+    next: {
+      date: getServiceDateForShiftOnDashboard(now, nextShift === 'NIGHT' ? 'Night' : 'Day'),
+      shift: nextShift,
+    },
+  };
   const docsByDate = await loadCoverageDocsByDates([slots.current.date, slots.next.date]);
   return {
     current: buildCoverageDay(slots.current.date, docsByDate[slots.current.date] || [], slots.current.shift),
@@ -3873,6 +3893,16 @@ function normalizeCoverageDay(value: any): CoverageDay {
     coverageStaff: Array.isArray(source.coverageStaff) ? source.coverageStaff : [],
     orienteeStaff: Array.isArray(source.orienteeStaff) ? source.orienteeStaff : [],
   };
+}
+
+function summaryMatchesOperationalSlots(summary: any, slots = getOperationalShiftSlots(new Date())) {
+  if (!summary || typeof summary !== 'object') return false;
+  const current = normalizeCoverageDay(summary.todayCoverage || fallbackCoverageDay(slots.current.date, slots.current.shift));
+  const next = normalizeCoverageDay(summary.nextCoverage || fallbackCoverageDay(slots.next.date, slots.next.shift));
+  return current.date === slots.current.date
+    && current.activeShift === getCoverageShiftFromSlot(slots.current.shift)
+    && next.date === slots.next.date
+    && next.activeShift === getCoverageShiftFromSlot(slots.next.shift);
 }
 
 function dashboardScopeKey(user: any) {
