@@ -103,6 +103,7 @@ import { runSchedulingDraftFirestoreReaderSmokeTest } from './schedulingDraftFir
 import { runSchedulingRollbackLiveAdapterSmokeTest } from './schedulingRollbackLiveAdapterSmokeTest';
 import { runSchedulingRollbackApprovalUiSmokeTest } from './schedulingRollbackApprovalUiSmokeTest';
 import { runSchedulingActiveVersionReaderSmokeTest } from './schedulingActiveVersionReaderSmokeTest';
+import { runSchedulingFirestoreSerializationSmokeTest } from './schedulingFirestoreSerializationSmokeTest';
 export type SchedulingSmokeTestStatus = "passed" | "failed";
 
 export interface SchedulingSmokeTestResult {
@@ -255,6 +256,10 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
   {
     name: "schedulingFirestorePathDesign",
     run: runSchedulingFirestorePathDesignSmokeTest,
+  },
+  {
+    name: "schedulingFirestoreSerialization",
+    run: runSchedulingFirestoreSerializationSmokeTest,
   },
   {
     name: "schedulingDraftFirestorePersistenceAdapter",

@@ -13,9 +13,6 @@ export const DEFAULT_SCHEDULING_RULE_SET: SchedulingRuleSet = {
       severity: "hard",
       enabled: false,
       description: "Coverage targets are placeholders until owner-approved staffing targets are entered.",
-      minDayCoverage: undefined,
-      minNightCoverage: undefined,
-      minAdminCoverage: undefined,
       allowUnassignedCoverage: false,
     },
     {
@@ -56,7 +53,6 @@ export const DEFAULT_SCHEDULING_RULE_SET: SchedulingRuleSet = {
       severity: "soft",
       enabled: true,
       description: "Keeps night assignments fair across eligible staff.",
-      maxNightShiftsPerPeriod: undefined,
       targetEvenDistribution: true,
       avoidBackToBackNightBlocksWhenPossible: true,
       fairnessWeight: 1,

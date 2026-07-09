@@ -2,6 +2,11 @@ import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import {
+  assertApprovedSchedulingSetupPath,
+  assertNoUndefinedSchedulingData,
+  sanitizeSchedulingFirestoreData,
+} from './schedulingFirestoreSerialization';
+import {
   createDefaultScheduleGroups,
   createDefaultSchedulingRuleSet,
   type SchedulingGroupSettings,
@@ -63,6 +68,13 @@ async function docExists(path: string, id: string) {
   return (await getDoc(doc(db, path, id))).exists();
 }
 
+function setSchedulingSetupDoc(collectionPath: string, documentId: string, payload: Record<string, unknown>) {
+  assertApprovedSchedulingSetupPath(collectionPath, documentId);
+  const cleanPayload = sanitizeSchedulingFirestoreData(payload);
+  assertNoUndefinedSchedulingData(cleanPayload, `${collectionPath}/${documentId}`);
+  return setDoc(doc(db, collectionPath, documentId), cleanPayload, { merge: true });
+}
+
 export async function getSchedulingMasterDataStatus(): Promise<SchedulingMasterDataStatus> {
   const codeChecks = await Promise.all(DEFAULT_CODES.map((item) => docExists('schedulingCodeCatalog', item.code)));
   const groupDefaults = createDefaultScheduleGroups();
@@ -85,15 +97,15 @@ export async function seedSchedulingMasterDataDefaults(updatedBy: string | null)
 
   await Promise.all([
     ...DEFAULT_CODES.map((item) =>
-      setDoc(doc(db, 'schedulingCodeCatalog', item.code), { ...item, updatedAt: timestamp, updatedBy }, { merge: true }),
+      setSchedulingSetupDoc('schedulingCodeCatalog', item.code, { ...item, updatedAt: timestamp, updatedBy }),
     ),
     ...groups.map((item) =>
-      setDoc(doc(db, 'schedulingGroups', item.homeGroup), { ...item, groupId: item.homeGroup, active: item.isActive, updatedAt: timestamp, updatedBy }, { merge: true }),
+      setSchedulingSetupDoc('schedulingGroups', item.homeGroup, { ...item, groupId: item.homeGroup, active: item.isActive, updatedAt: timestamp, updatedBy }),
     ),
     ...DEFAULT_AREAS.map((item) =>
-      setDoc(doc(db, 'schedulingWorkingAreas', item.areaId), { ...item, updatedAt: timestamp, updatedBy }, { merge: true }),
+      setSchedulingSetupDoc('schedulingWorkingAreas', item.areaId, { ...item, updatedAt: timestamp, updatedBy }),
     ),
-    setDoc(doc(db, 'schedulingRuleSets', 'rca-default'), { ...ruleSet, id: 'rca-default', localOnly: false, updatedAt: timestamp, updatedBy }, { merge: true }),
+    setSchedulingSetupDoc('schedulingRuleSets', 'rca-default', { ...ruleSet, id: 'rca-default', localOnly: false, updatedAt: timestamp, updatedBy }),
   ]);
 
   return getSchedulingMasterDataStatus();
