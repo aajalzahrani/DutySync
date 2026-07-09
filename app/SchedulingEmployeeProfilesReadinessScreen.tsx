@@ -56,7 +56,7 @@ function rowMatchesFilter(row: SchedulingProfileReadinessRow, filter: ProfileFil
   if (filter === 'ready') return row.ready;
   if (filter === 'needsReview') return row.profile.reviewStatus !== 'confirmed';
   if (filter === 'missingHomeGroup') return row.profile.homeGroup === 'UNASSIGNED';
-  if (filter === 'unknownReligion') return (row.profile.religion || 'Unknown') === 'Unknown';
+  if (filter === 'unknownReligion') return (row.profile.religionGroup || row.profile.religion || 'Unknown') === 'Unknown';
   return true;
 }
 
@@ -70,7 +70,7 @@ function rowMatchesSearch(row: SchedulingProfileReadinessRow, query: string): bo
     row.profile.employeeIdNormalized,
     row.profile.homeGroup,
     row.profile.scheduleType,
-    row.profile.religion,
+    row.profile.religionGroup || row.profile.religion,
   ].some((value) => String(value || '').toLowerCase().includes(needle));
 }
 
@@ -204,7 +204,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
         <View style={s.profileMetaGrid}>
           <Text style={s.profileMeta}>Home: {homeGroupLabel(row.profile.homeGroup)}</Text>
           <Text style={s.profileMeta}>Type: {row.profile.scheduleType}</Text>
-          <Text style={s.profileMeta}>Religion: {row.profile.religion || 'Unknown'}</Text>
+          <Text style={s.profileMeta}>Religion: {row.profile.religionGroup || row.profile.religion || 'Unknown'}</Text>
           <Text style={s.profileMeta}>Status: {row.profile.reviewStatus.replace(/_/g, ' ')}</Text>
         </View>
         {row.issues.length > 0 ? <Text style={s.issueText}>{row.issues.join(' • ')}</Text> : null}

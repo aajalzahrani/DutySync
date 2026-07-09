@@ -2,6 +2,10 @@ import { collection, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc
 
 import { db } from './firebaseConfig';
 import {
+  assertNoUndefinedSchedulingData,
+  sanitizeSchedulingFirestoreData,
+} from './schedulingFirestoreSerialization';
+import {
   normalizeEmployeeDirectoryId,
   searchStaffDirectory,
   staffDisplayId,
@@ -16,9 +20,11 @@ import {
   autoFillMissingSchedulingProfile,
   markSchedulingProfileReady,
   mergeStaffDirectorySchedulingProfile,
+  schedulingProfileReligionGroup,
   setSchedulingProfileHomeGroup,
   setSchedulingProfileReligion,
   summarizeSchedulingProfiles,
+  withNormalizedSchedulingProfileReligion,
   type SchedulingProfileBulkSummary,
 } from './schedulingEngine/employeeSchedulingProfileBulkTools';
 import {
@@ -207,7 +213,7 @@ function findExistingProfile(
 function rowFromProfile(staff: StaffDirectoryRecord | null, profile: EmployeeSchedulingProfile, active = true): SchedulingProfileReadinessRow {
   const issues: string[] = [];
   if (profile.homeGroup === 'UNASSIGNED') issues.push('Missing Home Group');
-  if ((profile.religion || 'Unknown') === 'Unknown') issues.push('Unknown Religion');
+  if (schedulingProfileReligionGroup(profile) === 'Unknown') issues.push('Unknown Religion');
   if (profile.reviewStatus !== 'confirmed') issues.push('Needs Review');
   if (!active) issues.push('Inactive');
 
@@ -231,6 +237,28 @@ function summarizeRows(rows: SchedulingProfileReadinessRow[]): SchedulingProfile
   };
 }
 
+export function buildSchedulingProfileFirestorePayload(
+  profile: EmployeeSchedulingProfile,
+  actor: { employeeId?: string | null; email?: string | null },
+  extra: Record<string, unknown> = {},
+) {
+  const documentId = String(profile.employeeId || '').trim();
+  const normalizedProfile = withNormalizedSchedulingProfileReligion({
+    ...profile,
+    employeeId: documentId,
+    employeeIdNormalized: profile.employeeIdNormalized || normalizeEmployeeDirectoryId(documentId),
+    createdFrom: profile.createdFrom || 'staffDirectory',
+  });
+  const payload = sanitizeSchedulingFirestoreData({
+    ...normalizedProfile,
+    ...extra,
+    updatedAt: serverTimestamp(),
+    updatedBy: actor.employeeId || actor.email || null,
+  });
+  assertNoUndefinedSchedulingData(payload, `employeeSchedulingProfiles/${documentId}`);
+  return payload;
+}
+
 async function saveSchedulingProfilesBulk(
   profiles: EmployeeSchedulingProfile[],
   actor: { employeeId?: string | null; email?: string | null },
@@ -239,14 +267,7 @@ async function saveSchedulingProfilesBulk(
   for (const profile of profiles) {
     const documentId = profile.employeeId.trim();
     if (!documentId) continue;
-    await setDoc(doc(db, 'employeeSchedulingProfiles', documentId), {
-      ...profile,
-      employeeId: documentId,
-      employeeIdNormalized: profile.employeeIdNormalized || normalizeEmployeeDirectoryId(documentId),
-      updatedAt: serverTimestamp(),
-      updatedBy: actor.employeeId || actor.email || null,
-      createdFrom: profile.createdFrom || 'staffDirectory',
-    }, { merge: true });
+    await setDoc(doc(db, 'employeeSchedulingProfiles', documentId), buildSchedulingProfileFirestorePayload(profile, actor), { merge: true });
     written += 1;
   }
   return written;
@@ -405,14 +426,10 @@ export async function saveSchedulingProfileFromEditor(
   }
 
   await setDoc(doc(db, 'employeeSchedulingProfiles', documentId), {
-    ...profile,
-    employeeId: documentId,
-    employeeIdNormalized: profile.employeeIdNormalized || normalizeEmployeeDirectoryId(documentId),
-    staffDirectoryEmployeeDocId: staff.id,
-    staffDirectoryDisplayName: staffDisplayName(staff),
-    staffDirectoryDisplayId: staffDisplayId(staff),
-    updatedAt: serverTimestamp(),
-    updatedBy: actor.employeeId || actor.email || null,
-    createdFrom: profile.createdFrom || 'staffDirectory',
+    ...buildSchedulingProfileFirestorePayload(profile, actor, {
+      staffDirectoryEmployeeDocId: staff.id,
+      staffDirectoryDisplayName: staffDisplayName(staff),
+      staffDirectoryDisplayId: staffDisplayId(staff),
+    }),
   }, { merge: true });
 }

@@ -1,10 +1,16 @@
 import {
+  assertNoUndefinedSchedulingData,
+  sanitizeSchedulingFirestoreData,
+} from "../schedulingFirestoreSerialization";
+import {
   autoFillMissingSchedulingProfile,
   markSchedulingProfileReady,
   mergeStaffDirectorySchedulingProfile,
+  schedulingProfileReligionGroup,
   setSchedulingProfileHomeGroup,
   setSchedulingProfileReligion,
   summarizeSchedulingProfiles,
+  withNormalizedSchedulingProfileReligion,
 } from "./employeeSchedulingProfileBulkTools";
 import type { EmployeeSchedulingProfile } from "./types";
 
@@ -23,6 +29,7 @@ function baseProfile(): EmployeeSchedulingProfile {
     role: "Staff",
     scheduleType: "mixed",
     defaultShift: null,
+    religionGroup: "Unknown",
     religion: "Unknown",
     quota: {
       targetMode: "default",
@@ -85,7 +92,8 @@ export function runEmployeeSchedulingProfileBulkToolsSmokeTest(): void {
   assert(merged.employeeIdNormalized === "7838", "Normalized ID remains separate from employeeId.");
   assert(merged.homeGroup === "GC_SHIFTS", "Existing confirmed homeGroup must not be overwritten by Staff Directory sync.");
   assert(merged.reviewStatus === "confirmed", "Existing confirmed reviewStatus must not be overwritten.");
-  assert(merged.religion === "Non-Muslim", "Existing explicit religion must not be overwritten.");
+  assert(merged.religionGroup === "Non-Muslim", "Existing explicit religionGroup must not be overwritten.");
+  assert(merged.religion === "Non-Muslim", "Compatibility religion field should mirror religionGroup.");
   assert(merged.canWorkGroupsSuggested.includes("CC_SHIFTS"), "Staff Directory suggestions should refresh.");
 
   const autoFilled = autoFillMissingSchedulingProfile(baseProfile());
@@ -94,6 +102,7 @@ export function runEmployeeSchedulingProfileBulkToolsSmokeTest(): void {
   assert(autoFilled.reviewStatus === "needs_review", "Auto-fill should not silently mark profile ready.");
 
   const withReligion = setSchedulingProfileReligion(baseProfile(), "Muslim");
+  assert(withReligion.religionGroup === "Muslim", "Bulk religion should set canonical religionGroup.");
   assert(withReligion.religion === "Muslim", "Bulk religion should set selected religion.");
 
   const withHomeGroup = setSchedulingProfileHomeGroup(baseProfile(), "GC_SHIFTS");
@@ -113,4 +122,30 @@ export function runEmployeeSchedulingProfileBulkToolsSmokeTest(): void {
   assert(summary.totalProfiles === 2, "Summary should count profiles.");
   assert(summary.ready === 1, "Summary should count ready profiles.");
   assert(summary.unknownReligion === 1, "Summary should flag Unknown religion.");
+
+  const missingReligionProfile: EmployeeSchedulingProfile = {
+    ...baseProfile(),
+    employeeId: "010044",
+    employeeIdNormalized: "10044",
+    religionGroup: undefined,
+    religion: undefined,
+  };
+  const normalizedMissingReligion = withNormalizedSchedulingProfileReligion(missingReligionProfile);
+  assert(normalizedMissingReligion.employeeId === "010044", "Employee ID 010044 should remain a string with leading zero.");
+  assert(schedulingProfileReligionGroup(normalizedMissingReligion) === "Unknown", "Missing religion should normalize to Unknown.");
+  assert(normalizedMissingReligion.religionGroup === "Unknown", "Missing religion should write religionGroup Unknown.");
+  assert(normalizedMissingReligion.religion === "Unknown", "Compatibility religion field should not be undefined.");
+
+  const sanitizedPayload = sanitizeSchedulingFirestoreData({
+    ...normalizedMissingReligion,
+    nested: {
+      removeMe: undefined,
+      keepMe: "value",
+    },
+    list: ["A", undefined, { child: undefined, ok: true }],
+  });
+  assertNoUndefinedSchedulingData(sanitizedPayload, "employeeSchedulingProfiles/010044");
+  assert(!("removeMe" in (sanitizedPayload as any).nested), "Sanitizer should remove nested undefined fields.");
+  assert((sanitizedPayload as any).list[1] === null, "Sanitizer should preserve arrays and replace undefined array entries with null.");
+  assert((sanitizedPayload as any).employeeId === "010044", "Sanitized Firestore payload should preserve leading-zero employeeId.");
 }

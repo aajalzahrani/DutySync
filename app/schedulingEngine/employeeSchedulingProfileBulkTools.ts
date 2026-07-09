@@ -24,6 +24,30 @@ export interface SchedulingProfileBulkSummary {
   inactive: number;
 }
 
+export function normalizeSchedulingProfileReligion(value: unknown): ReligionGroup {
+  const raw = String(value ?? "").trim().toLowerCase();
+  if (raw === "muslim" || raw === "islam" || raw === "islamic") return "Muslim";
+  if (raw === "non-muslim" || raw === "non muslim" || raw === "nonmuslim") return "Non-Muslim";
+  return "Unknown";
+}
+
+export function schedulingProfileReligionGroup(profile: EmployeeSchedulingProfile): ReligionGroup {
+  const canonical = normalizeSchedulingProfileReligion(profile.religionGroup);
+  if (canonical !== "Unknown") return canonical;
+  return normalizeSchedulingProfileReligion(profile.religion);
+}
+
+export function withNormalizedSchedulingProfileReligion(
+  profile: EmployeeSchedulingProfile,
+): EmployeeSchedulingProfile {
+  const religionGroup = schedulingProfileReligionGroup(profile);
+  return {
+    ...profile,
+    religionGroup,
+    religion: religionGroup,
+  };
+}
+
 export function getSchedulingProfileIssues(profile: EmployeeSchedulingProfile): SchedulingProfileIssueKey[] {
   const issues: SchedulingProfileIssueKey[] = [];
 
@@ -31,7 +55,7 @@ export function getSchedulingProfileIssues(profile: EmployeeSchedulingProfile): 
     issues.push("missing_home_group");
   }
 
-  if ((profile.religion ?? "Unknown") === "Unknown") {
+  if (schedulingProfileReligionGroup(profile) === "Unknown") {
     issues.push("unknown_religion");
   }
 
@@ -72,17 +96,22 @@ export function mergeStaffDirectorySchedulingProfile(
   row: StaffDirectoryRow,
   existingProfile?: EmployeeSchedulingProfile | null,
 ): EmployeeSchedulingProfile {
-  const mapped = createInitialSchedulingProfileFromStaffDirectory(row, existingProfile ?? null).profile;
+  const mapped = withNormalizedSchedulingProfileReligion(createInitialSchedulingProfileFromStaffDirectory(row, existingProfile ?? null).profile);
   if (!existingProfile) {
     return mapped;
   }
+
+  const existingReligion = schedulingProfileReligionGroup(existingProfile);
+  const mappedReligion = schedulingProfileReligionGroup(mapped);
+  const religionGroup = existingReligion !== "Unknown" ? existingReligion : mappedReligion;
 
   return {
     ...existingProfile,
     employeeId: existingProfile.employeeId || mapped.employeeId,
     employeeIdNormalized: existingProfile.employeeIdNormalized || mapped.employeeIdNormalized,
     canWorkGroupsSuggested: mapped.canWorkGroupsSuggested,
-    religion: existingProfile.religion && existingProfile.religion !== "Unknown" ? existingProfile.religion : mapped.religion,
+    religionGroup,
+    religion: religionGroup,
     createdFrom: existingProfile.createdFrom || "staffDirectory",
   };
 }
@@ -99,7 +128,7 @@ export function autoFillMissingSchedulingProfile(profile: EmployeeSchedulingProf
       ]))
     : [];
 
-  return {
+  return withNormalizedSchedulingProfileReligion({
     ...profile,
     homeGroup: nextHomeGroup,
     scheduleType: nextScheduleType,
@@ -111,7 +140,7 @@ export function autoFillMissingSchedulingProfile(profile: EmployeeSchedulingProf
       crossCoverPriority: nextHomeGroup === "ADMIN" ? 999 : profile.deployment.crossCoverPriority,
     },
     reviewStatus: profile.reviewStatus === "confirmed" ? "confirmed" : "needs_review",
-  };
+  });
 }
 
 export function setSchedulingProfileReligion(
@@ -120,6 +149,7 @@ export function setSchedulingProfileReligion(
 ): EmployeeSchedulingProfile {
   return {
     ...profile,
+    religionGroup: normalizeSchedulingProfileReligion(religion),
     religion,
     reviewStatus: profile.reviewStatus === "confirmed" ? "confirmed" : "needs_review",
   };
@@ -131,7 +161,7 @@ export function setSchedulingProfileHomeGroup(
 ): EmployeeSchedulingProfile {
   const canBedside = homeGroup !== "ADMIN" && homeGroup !== "UNASSIGNED";
 
-  return {
+  return withNormalizedSchedulingProfileReligion({
     ...profile,
     homeGroup,
     scheduleType: suggestScheduleType(homeGroup, profile.role),
@@ -145,16 +175,17 @@ export function setSchedulingProfileHomeGroup(
       crossCoverPriority: homeGroup === "ADMIN" ? 999 : Math.min(profile.deployment.crossCoverPriority, 10),
     },
     reviewStatus: profile.reviewStatus === "confirmed" ? "confirmed" : "needs_review",
-  };
+  });
 }
 
 export function markSchedulingProfileReady(profile: EmployeeSchedulingProfile): EmployeeSchedulingProfile {
-  if (!isSchedulingProfileReady({ ...profile, reviewStatus: "confirmed" })) {
+  const normalized = withNormalizedSchedulingProfileReligion(profile);
+  if (!isSchedulingProfileReady({ ...normalized, reviewStatus: "confirmed" })) {
     return profile;
   }
 
   return {
-    ...profile,
+    ...normalized,
     reviewStatus: "confirmed",
   };
 }
