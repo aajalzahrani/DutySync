@@ -26,10 +26,68 @@ service cloud.firestore {
       return role in ['owner', 'own', 'admin', 'Owner', 'Own', 'Admin', 'OWNER', 'OWN', 'ADMIN'];
     }
 
-    function isOwnerEmployeeDoc(employeeDocId) {
+    function isPrimaryOwnerEmployeeId(value) {
+      return value in ['7838', '007838'];
+    }
+
+    function employeeDocExists(employeeDocId) {
       return employeeDocId != ''
-        && exists(/databases/$(database)/documents/employees/$(employeeDocId))
-        && isOwnerRole(get(/databases/$(database)/documents/employees/$(employeeDocId)).data.role);
+        && exists(/databases/$(database)/documents/employees/$(employeeDocId));
+    }
+
+    function employeeDocRole(employeeDocId) {
+      return get(/databases/$(database)/documents/employees/$(employeeDocId)).data.role;
+    }
+
+    function employeeDocHasStaffProfile(employeeDocId) {
+      return get(/databases/$(database)/documents/employees/$(employeeDocId)).data.keys().hasAny(['staffProfile']);
+    }
+
+    function employeeDocMapsToRequester(employeeDocId) {
+      return employeeDocExists(employeeDocId)
+        && (
+          employeeDocId == currentUserId()
+          || employeeDocId == currentEmployeeId()
+          || get(/databases/$(database)/documents/employees/$(employeeDocId)).data.authUid == currentUserId()
+          || get(/databases/$(database)/documents/employees/$(employeeDocId)).data.employeeId == currentEmployeeId()
+          || (
+            employeeDocHasStaffProfile(employeeDocId)
+            && get(/databases/$(database)/documents/employees/$(employeeDocId)).data.staffProfile.employeeId == currentEmployeeId()
+          )
+        );
+    }
+
+    function isOwnerEmployeeDoc(employeeDocId) {
+      return employeeDocMapsToRequester(employeeDocId)
+        && isOwnerRole(employeeDocRole(employeeDocId));
+    }
+
+    // Primary Owner emergency-compatible lookup:
+    // DutySync's real Owner is employeeId 7838. The app stores the Owner in
+    // employees/7838, while Firebase Auth uses a generated UID. This allows
+    // scheduling access only when the signed-in UID or employee-id claim maps
+    // back to the Owner employee document; it does not make all users owners.
+    function isPrimaryOwnerRequester() {
+      return (
+          employeeDocExists('7838')
+          && isOwnerRole(employeeDocRole('7838'))
+          && (
+            get(/databases/$(database)/documents/employees/7838).data.authUid == currentUserId()
+            || isPrimaryOwnerEmployeeId(currentUserId())
+            || isPrimaryOwnerEmployeeId(currentEmployeeId())
+            || get(/databases/$(database)/documents/employees/7838).data.employeeId == currentEmployeeId()
+          )
+        )
+        || (
+          employeeDocExists('007838')
+          && isOwnerRole(employeeDocRole('007838'))
+          && (
+            get(/databases/$(database)/documents/employees/007838).data.authUid == currentUserId()
+            || isPrimaryOwnerEmployeeId(currentUserId())
+            || isPrimaryOwnerEmployeeId(currentEmployeeId())
+            || get(/databases/$(database)/documents/employees/007838).data.employeeId == currentEmployeeId()
+          )
+        );
     }
 
     function isOwner() {
@@ -37,6 +95,7 @@ service cloud.firestore {
         && (
           isOwnerEmployeeDoc(currentUserId())
           || isOwnerEmployeeDoc(currentEmployeeId())
+          || isPrimaryOwnerRequester()
         );
     }
 

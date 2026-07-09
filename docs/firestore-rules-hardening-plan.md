@@ -19,8 +19,11 @@ Owner access is resolved from existing employee records:
 - `employees/{request.auth.uid}.role`
 - `employees/{request.auth.token.employeeId}.role`
 - compatible employee ID claim variants: `employee_id`, `staffId`, `staff_id`
+- primary Owner employee document lookup for `employees/7838` and `employees/007838` when the signed-in Firebase Auth UID matches the employee document `authUid`
 
 Accepted owner role aliases are `owner`, `own`, and `admin`, including common casing variants.
+
+The primary Owner fallback is intentionally tied to the requester. It does not grant access solely because `employees/7838` exists. The request must be signed in and must map to the Owner document through `authUid`, a matching employee ID claim, or the rare case where the auth UID itself is `7838` / `007838`.
 
 ## Protected Scheduling Collections
 
@@ -65,4 +68,3 @@ Changing `firestore.rules` requires a Firebase rules deploy:
 ```powershell
 firebase deploy --only firestore:rules
 ```
-
