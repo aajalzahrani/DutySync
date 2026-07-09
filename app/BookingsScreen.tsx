@@ -449,6 +449,11 @@ function NewConfirmationModal({ visible, employees, onClose, onSubmit }: any) {
       from: s.fromDate ? isoDate(s.fromDate) : '',
       to: s.toDate ? isoDate(s.toDate) : '',
     }));
+    const validationMessage = validateVacationSegments(prepared);
+    if (validationMessage) {
+      Alert.alert('Check vacation dates', validationMessage);
+      return;
+    }
     if (!officialSystemEntryDeadline) {
       Alert.alert('Missing deadline', 'Please select the official system entry deadline.');
       return;
@@ -512,10 +517,18 @@ function NewConfirmationModal({ visible, employees, onClose, onSubmit }: any) {
                     <DateTimePicker
                       value={segment.fromDate || getSegmentPickerFallback(segments, index, 'from') || new Date()}
                       mode="date"
+                      minimumDate={getSegmentMinimumFromDate(segments, index) || undefined}
                       display={Platform.OS === 'ios' ? 'inline' : 'default'}
                       onChange={(_, d) => {
                         if (Platform.OS !== 'ios') updateSegment(index, { showFrom: false });
-                        if (d) updateSegment(index, { fromDate: d });
+                        if (d) {
+                          const fromDate = cleanLocalDate(d);
+                          const nextPatch: Partial<SegmentForm> = { fromDate };
+                          if (segment.toDate && compareLocalDates(segment.toDate, fromDate) < 0) {
+                            nextPatch.toDate = fromDate;
+                          }
+                          updateSegment(index, nextPatch);
+                        }
                       }}
                     />
                   )}
@@ -525,10 +538,11 @@ function NewConfirmationModal({ visible, employees, onClose, onSubmit }: any) {
                     <DateTimePicker
                       value={segment.toDate || segment.fromDate || getSegmentPickerFallback(segments, index, 'to') || new Date()}
                       mode="date"
+                      minimumDate={segment.fromDate || getSegmentPickerFallback(segments, index, 'from') || undefined}
                       display={Platform.OS === 'ios' ? 'inline' : 'default'}
                       onChange={(_, d) => {
                         if (Platform.OS !== 'ios') updateSegment(index, { showTo: false });
-                        if (d) updateSegment(index, { toDate: d });
+                        if (d) updateSegment(index, { toDate: cleanLocalDate(d) });
                       }}
                     />
                   )}
@@ -552,12 +566,12 @@ function NewConfirmationModal({ visible, employees, onClose, onSubmit }: any) {
                 <DatePickerButton label="RMS/Mawared Deadline" date={officialSystemEntryDeadline} onPress={() => setShowDeadline(true)} />
                 {showDeadline && (
                   <DateTimePicker
-                    value={officialSystemEntryDeadline || new Date()}
+                    value={officialSystemEntryDeadline || getFirstSegmentStartDate(segments) || new Date()}
                     mode="date"
                     display={Platform.OS === 'ios' ? 'inline' : 'default'}
                     onChange={(_, d) => {
                       if (Platform.OS !== 'ios') setShowDeadline(false);
-                      if (d) setOfficialSystemEntryDeadline(d);
+                      if (d) setOfficialSystemEntryDeadline(cleanLocalDate(d));
                     }}
                   />
                 )}
@@ -694,17 +708,47 @@ async function loadRequestPolicyForBookingPeriods() {
 
 function normalizeDate(value: any) {
   if (!value) return '';
-  if (typeof value === 'string') return value.includes('T') ? value.slice(0, 10) : value;
-  if (value?.toDate) return value.toDate().toISOString().slice(0, 10);
-  if (typeof value?.seconds === 'number') return new Date(value.seconds * 1000).toISOString().slice(0, 10);
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+    return isoDate(new Date(trimmed));
+  }
+  if (value?.toDate) return isoDate(value.toDate());
+  if (typeof value?.seconds === 'number') return isoDate(new Date(value.seconds * 1000));
   const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+  return Number.isNaN(d.getTime()) ? '' : isoDate(d);
 }
-function isoDate(d: Date) { return d.toISOString().slice(0, 10); }
+function padDatePart(value: number) {
+  return String(value).padStart(2, '0');
+}
+function cleanLocalDate(date: Date) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+}
+function isoDate(d: Date) {
+  if (!(d instanceof Date) || Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${padDatePart(d.getMonth() + 1)}-${padDatePart(d.getDate())}`;
+}
 function addLocalDays(date: Date, days: number) {
   const next = new Date(date.getFullYear(), date.getMonth(), date.getDate());
   next.setDate(next.getDate() + days);
   return next;
+}
+function parseLocalDate(value: string) {
+  const normalized = normalizeDate(value);
+  const match = normalized.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+}
+function localDayIndex(value: string | Date) {
+  const date = value instanceof Date ? cleanLocalDate(value) : parseLocalDate(value);
+  if (!date || Number.isNaN(date.getTime())) return null;
+  return Math.floor(date.getTime() / 86400000);
+}
+function compareLocalDates(a: string | Date, b: string | Date) {
+  const left = localDayIndex(a);
+  const right = localDayIndex(b);
+  if (left === null || right === null) return 0;
+  return left - right;
 }
 
 function getSegmentDurationDays(segment: SegmentForm) {
@@ -727,27 +771,81 @@ function getSegmentPickerFallback(segments: SegmentForm[], index: number, target
   if (target === 'from') return nextStart;
   return addLocalDays(nextStart, Math.max(0, getSegmentDurationDays(previous) - 1));
 }
+function getSegmentMinimumFromDate(segments: SegmentForm[], index: number) {
+  if (index <= 0) return null;
+  const previous = segments[index - 1];
+  const baseDate = previous?.toDate || previous?.fromDate;
+  return baseDate ? addLocalDays(baseDate, 1) : null;
+}
+function getFirstSegmentStartDate(segments: SegmentForm[]) {
+  return segments.find((segment) => segment.fromDate)?.fromDate || null;
+}
 
 function formToSegment(s: SegmentForm): Segment {
   return { vacationType: s.vacationType, from: s.fromDate ? isoDate(s.fromDate) : '', to: s.toDate ? isoDate(s.toDate) : '' };
 }
 function formatSegment(seg: Segment) {
   if (!seg.from && !seg.to) return 'Period not set';
-  return `${formatHumanDate(seg.from, { month: 'short', day: 'numeric' })}  ${formatHumanDate(seg.to, { month: 'short', day: 'numeric', year: 'numeric' })}`;
+  return formatDateRange(seg.from, seg.to || seg.from);
 }
 function getTotalPeriod(segments: Segment[]) {
-  const valid = segments.filter((s) => s.from || s.to);
+  const valid = sortSegmentsByStart(segments.filter((s) => s.from || s.to));
   if (!valid.length) return 'Not available';
   const first = valid[0].from;
   const last = valid[valid.length - 1].to;
-  return `${formatHumanDate(first, { month: 'short', day: 'numeric' })}  ${formatHumanDate(last, { month: 'short', day: 'numeric', year: 'numeric' })}`;
+  return formatDateRange(first, last || first);
 }
-function calculateTotalDays(segments: Segment[]) { return segments.reduce((sum, seg) => sum + calculateDays(seg.from, seg.to), 0); }
+function calculateTotalDays(segments: Segment[]) {
+  const countedDays = new Set<number>();
+  segments.forEach((seg) => {
+    const start = localDayIndex(seg.from);
+    const end = localDayIndex(seg.to || seg.from);
+    if (start === null || end === null || end < start) return;
+    for (let day = start; day <= end; day += 1) countedDays.add(day);
+  });
+  return countedDays.size;
+}
 function calculateDays(from: string, to: string) {
-  const a = new Date(`${from}T00:00:00`);
-  const b = new Date(`${to}T00:00:00`);
-  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return 0;
-  return Math.max(0, Math.floor((b.getTime() - a.getTime()) / 86400000) + 1);
+  const start = localDayIndex(from);
+  const end = localDayIndex(to || from);
+  if (start === null || end === null) return 0;
+  return Math.max(0, end - start + 1);
+}
+function sortSegmentsByStart(segments: Segment[]) {
+  return [...segments].sort((a, b) => {
+    const left = localDayIndex(a.from || a.to) ?? Number.MAX_SAFE_INTEGER;
+    const right = localDayIndex(b.from || b.to) ?? Number.MAX_SAFE_INTEGER;
+    return left - right;
+  });
+}
+function sameLocalYear(a: string, b: string) {
+  const left = parseLocalDate(a);
+  const right = parseLocalDate(b);
+  return Boolean(left && right && left.getFullYear() === right.getFullYear());
+}
+function formatDateRange(from: string, to: string) {
+  if (!from && !to) return 'Not available';
+  if (!from) return formatHumanDate(to, { month: 'short', day: 'numeric', year: 'numeric' });
+  if (!to || from === to) return formatHumanDate(from, { month: 'short', day: 'numeric', year: 'numeric' });
+  const firstFormat = sameLocalYear(from, to)
+    ? { month: 'short', day: 'numeric' } as Intl.DateTimeFormatOptions
+    : { month: 'short', day: 'numeric', year: 'numeric' } as Intl.DateTimeFormatOptions;
+  return `${formatHumanDate(from, firstFormat)} - ${formatHumanDate(to, { month: 'short', day: 'numeric', year: 'numeric' })}`;
+}
+function validateVacationSegments(segments: Segment[]) {
+  const valid = segments.filter((segment) => segment.from || segment.to);
+  for (let index = 0; index < valid.length; index += 1) {
+    const segment = valid[index];
+    if (!segment.from || !segment.to) return 'Each segment needs vacation type, from, and to.';
+    if (compareLocalDates(segment.to, segment.from) < 0) return 'Segment To date must be on or after the From date.';
+    if (index > 0) {
+      const previous = valid[index - 1];
+      if (compareLocalDates(segment.from, previous.to) <= 0) {
+        return 'This segment overlaps with a previous vacation period.';
+      }
+    }
+  }
+  return '';
 }
 
 function buildRequestPeriodWindows(policy: any): RequestPeriodWindow[] {
