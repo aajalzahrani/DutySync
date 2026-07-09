@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect, useMemo, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -56,7 +57,7 @@ function rowMatchesFilter(row: SchedulingProfileReadinessRow, filter: ProfileFil
   if (filter === 'ready') return row.ready;
   if (filter === 'needsReview') return row.profile.reviewStatus !== 'confirmed';
   if (filter === 'missingHomeGroup') return row.profile.homeGroup === 'UNASSIGNED';
-  if (filter === 'unknownReligion') return (row.profile.religionGroup || row.profile.religion || 'Unknown') === 'Unknown';
+  if (filter === 'unknownReligion') return row.religionGroup === 'Unknown';
   return true;
 }
 
@@ -70,7 +71,7 @@ function rowMatchesSearch(row: SchedulingProfileReadinessRow, query: string): bo
     row.profile.employeeIdNormalized,
     row.profile.homeGroup,
     row.profile.scheduleType,
-    row.profile.religionGroup || row.profile.religion,
+    row.religionGroup,
   ].some((value) => String(value || '').toLowerCase().includes(needle));
 }
 
@@ -106,7 +107,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
   const targetIds = visibleRows.map((row) => row.profile.employeeId);
   const canRunBulk = targetIds.length > 0 && !actionLoading;
 
-  async function refreshSnapshot() {
+  const refreshSnapshot = useCallback(async () => {
     setLoading(true);
     try {
       setSnapshot(await loadSchedulingProfileReadinessSnapshot());
@@ -115,13 +116,13 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (allowed) {
       refreshSnapshot();
     }
-  }, [allowed]);
+  }, [allowed, refreshSnapshot]));
 
   async function runConfirmedAction(
     title: string,
@@ -204,7 +205,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
         <View style={s.profileMetaGrid}>
           <Text style={s.profileMeta}>Home: {homeGroupLabel(row.profile.homeGroup)}</Text>
           <Text style={s.profileMeta}>Type: {row.profile.scheduleType}</Text>
-          <Text style={s.profileMeta}>Religion: {row.profile.religionGroup || row.profile.religion || 'Unknown'}</Text>
+          <Text style={s.profileMeta}>Religion: {row.religionGroup}</Text>
           <Text style={s.profileMeta}>Status: {row.profile.reviewStatus.replace(/_/g, ' ')}</Text>
         </View>
         {row.issues.length > 0 ? <Text style={s.issueText}>{row.issues.join(' • ')}</Text> : null}
@@ -329,6 +330,16 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
               style={s.searchInput}
               autoCapitalize="none"
             />
+            {query ? (
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Clear search"
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                onPress={() => setQuery('')}
+              >
+                <Ionicons name="close-circle" size={20} color={colors.mutedText} />
+              </TouchableOpacity>
+            ) : null}
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filterScroll}>
             {FILTERS.map((item) => renderPill(item.label, filter === item.key, () => setFilter(item.key)))}

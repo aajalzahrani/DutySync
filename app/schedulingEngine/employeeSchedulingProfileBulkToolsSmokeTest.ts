@@ -6,6 +6,7 @@ import {
   autoFillMissingSchedulingProfile,
   markSchedulingProfileReady,
   mergeStaffDirectorySchedulingProfile,
+  schedulingProfileDisplayReligion,
   schedulingProfileReligionGroup,
   setSchedulingProfileHomeGroup,
   setSchedulingProfileReligion,
@@ -94,6 +95,7 @@ export function runEmployeeSchedulingProfileBulkToolsSmokeTest(): void {
   assert(merged.reviewStatus === "confirmed", "Existing confirmed reviewStatus must not be overwritten.");
   assert(merged.religionGroup === "Non-Muslim", "Existing explicit religionGroup must not be overwritten.");
   assert(merged.religion === "Non-Muslim", "Compatibility religion field should mirror religionGroup.");
+  assert(schedulingProfileDisplayReligion(merged) === "Non-Muslim", "List view model must display canonical religionGroup.");
   assert(merged.canWorkGroupsSuggested.includes("CC_SHIFTS"), "Staff Directory suggestions should refresh.");
 
   const autoFilled = autoFillMissingSchedulingProfile(baseProfile());
@@ -133,8 +135,17 @@ export function runEmployeeSchedulingProfileBulkToolsSmokeTest(): void {
   const normalizedMissingReligion = withNormalizedSchedulingProfileReligion(missingReligionProfile);
   assert(normalizedMissingReligion.employeeId === "010044", "Employee ID 010044 should remain a string with leading zero.");
   assert(schedulingProfileReligionGroup(normalizedMissingReligion) === "Unknown", "Missing religion should normalize to Unknown.");
+  assert(schedulingProfileDisplayReligion(normalizedMissingReligion) === "Unknown", "Missing religionGroup should display Unknown.");
   assert(normalizedMissingReligion.religionGroup === "Unknown", "Missing religion should write religionGroup Unknown.");
   assert(normalizedMissingReligion.religion === "Unknown", "Compatibility religion field should not be undefined.");
+
+  const staleLegacyReligionProfile = withNormalizedSchedulingProfileReligion({
+    ...baseProfile(),
+    religionGroup: "Muslim",
+    religion: "Non-Muslim",
+  });
+  assert(staleLegacyReligionProfile.religionGroup === "Muslim", "Canonical religionGroup should win over stale legacy religion.");
+  assert(staleLegacyReligionProfile.religion === "Muslim", "Legacy religion mirror should match canonical religionGroup.");
 
   const sanitizedPayload = sanitizeSchedulingFirestoreData({
     ...normalizedMissingReligion,

@@ -37,6 +37,10 @@ export function schedulingProfileReligionGroup(profile: EmployeeSchedulingProfil
   return normalizeSchedulingProfileReligion(profile.religion);
 }
 
+export function schedulingProfileDisplayReligion(profile: EmployeeSchedulingProfile): ReligionGroup {
+  return schedulingProfileReligionGroup(profile);
+}
+
 export function withNormalizedSchedulingProfileReligion(
   profile: EmployeeSchedulingProfile,
 ): EmployeeSchedulingProfile {

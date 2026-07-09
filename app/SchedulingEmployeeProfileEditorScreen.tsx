@@ -136,7 +136,7 @@ export default function SchedulingEmployeeProfileEditorScreen({ navigation, rout
         employeeId: user?.employeeId,
         email: user?.email,
       });
-      Alert.alert('Saved', 'Scheduling Profile was saved from Staff Directory data.');
+      Alert.alert('Profile saved', 'Profile saved.');
       const refreshed = await loadSchedulingProfileForStaff(bundle.staff);
       setBundle(refreshed);
       setDraft(refreshed.profile);
@@ -277,7 +277,10 @@ export default function SchedulingEmployeeProfileEditorScreen({ navigation, rout
               <Text style={s.label}>Religion</Text>
               <View style={s.chipWrap}>
                 {SCHEDULING_RELIGION_OPTIONS.map((value) =>
-                  renderOption(value, bundle.employee.religionGroup === value, () => undefined),
+                  renderOption(value, draft.religionGroup === value, () => patchDraft({
+                    religionGroup: value,
+                    religion: value,
+                  })),
                 )}
               </View>
             </PremiumCard>

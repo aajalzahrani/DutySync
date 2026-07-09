@@ -20,7 +20,7 @@ import {
   autoFillMissingSchedulingProfile,
   markSchedulingProfileReady,
   mergeStaffDirectorySchedulingProfile,
-  schedulingProfileReligionGroup,
+  schedulingProfileDisplayReligion,
   setSchedulingProfileHomeGroup,
   setSchedulingProfileReligion,
   summarizeSchedulingProfiles,
@@ -59,6 +59,7 @@ export type SchedulingProfileReadinessRow = {
   active: boolean;
   ready: boolean;
   issues: string[];
+  religionGroup: ReligionGroup;
 };
 
 export type SchedulingProfileReadinessSnapshot = {
@@ -211,21 +212,24 @@ function findExistingProfile(
 }
 
 function rowFromProfile(staff: StaffDirectoryRecord | null, profile: EmployeeSchedulingProfile, active = true): SchedulingProfileReadinessRow {
+  const normalizedProfile = withNormalizedSchedulingProfileReligion(profile);
+  const religionGroup = schedulingProfileDisplayReligion(normalizedProfile);
   const issues: string[] = [];
-  if (profile.homeGroup === 'UNASSIGNED') issues.push('Missing Home Group');
-  if (schedulingProfileReligionGroup(profile) === 'Unknown') issues.push('Unknown Religion');
-  if (profile.reviewStatus !== 'confirmed') issues.push('Needs Review');
+  if (normalizedProfile.homeGroup === 'UNASSIGNED') issues.push('Missing Home Group');
+  if (religionGroup === 'Unknown') issues.push('Unknown Religion');
+  if (normalizedProfile.reviewStatus !== 'confirmed') issues.push('Needs Review');
   if (!active) issues.push('Inactive');
 
   return {
-    id: profile.employeeId,
+    id: normalizedProfile.employeeId,
     staff,
-    profile,
-    displayName: staff ? staffDisplayName(staff) : profile.employeeId,
-    displayId: staff ? staffDisplayId(staff) : profile.employeeId,
+    profile: normalizedProfile,
+    displayName: staff ? staffDisplayName(staff) : normalizedProfile.employeeId,
+    displayId: staff ? staffDisplayId(staff) : normalizedProfile.employeeId,
     active,
     ready: active && issues.length === 0,
     issues,
+    religionGroup,
   };
 }
 
@@ -377,12 +381,13 @@ export async function loadSchedulingProfileForStaff(staff: StaffDirectoryRecord)
   const existing = await readExistingSchedulingProfile(staff);
   const row = staffToSchedulingRow(staff);
   const initial = createInitialSchedulingProfileFromStaffDirectory(row, existing?.profile ?? null);
-  const validation = validateSchedulingProfile(initial.profile, initial.employee);
+  const profile = withNormalizedSchedulingProfileReligion(initial.profile);
+  const validation = validateSchedulingProfile(profile, initial.employee);
 
   return {
     staff,
     employee: initial.employee,
-    profile: initial.profile,
+    profile,
     validation,
     exists: Boolean(existing),
     warnings: initial.warnings,
