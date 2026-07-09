@@ -1,0 +1,116 @@
+import {
+  autoFillMissingSchedulingProfile,
+  markSchedulingProfileReady,
+  mergeStaffDirectorySchedulingProfile,
+  setSchedulingProfileHomeGroup,
+  setSchedulingProfileReligion,
+  summarizeSchedulingProfiles,
+} from "./employeeSchedulingProfileBulkTools";
+import type { EmployeeSchedulingProfile } from "./types";
+
+function assert(condition: boolean, message: string): void {
+  if (!condition) {
+    throw new Error(`Employee scheduling profile bulk tools smoke test failed: ${message}`);
+  }
+}
+
+function baseProfile(): EmployeeSchedulingProfile {
+  return {
+    employeeId: "007838",
+    employeeIdNormalized: "7838",
+    homeGroup: "UNASSIGNED",
+    canWorkGroupsSuggested: ["CC_SHIFTS"],
+    role: "Staff",
+    scheduleType: "mixed",
+    defaultShift: null,
+    religion: "Unknown",
+    quota: {
+      targetMode: "default",
+      targetHoursOverride: null,
+      targetShiftsOverride: null,
+    },
+    eligibility: {
+      mode: "all_except",
+      excludedCodes: [],
+      includedOnlyCodes: null,
+      excludedGroups: [],
+      excludedShifts: [],
+      preferredCodes: [],
+      avoidCodes: [],
+    },
+    deployment: {
+      internalRequirementFirst: false,
+      canDeployRemainingToBedside: false,
+      canBedside: false,
+      canCrossCover: false,
+      targetBedsideGroups: [],
+      crossCoverPriority: 1,
+    },
+    shiftPattern: {
+      useGroupDefault: true,
+      preferredConsecutiveShifts: [3, 4],
+      maxConsecutiveShifts: 4,
+      minRestDaysAfterBlock: 2,
+      avoidSingleShiftBlocks: true,
+      weekendFairness: true,
+    },
+    overrides: {
+      periodOverrides: [],
+      manualRestrictions: [],
+    },
+    reviewStatus: "needs_review",
+    createdFrom: "staffDirectory",
+  };
+}
+
+export function runEmployeeSchedulingProfileBulkToolsSmokeTest(): void {
+  const row = {
+    Status: "Active",
+    "Employee ID": "007838",
+    "E mail Display Name": "Owner User",
+    "Working Areas": "(CC);#(GC)",
+    Religion: "Muslim",
+    Position: "Respiratory Therapist",
+  };
+
+  const existing: EmployeeSchedulingProfile = {
+    ...baseProfile(),
+    homeGroup: "GC_SHIFTS",
+    religion: "Non-Muslim",
+    reviewStatus: "confirmed",
+  };
+
+  const merged = mergeStaffDirectorySchedulingProfile(row, existing);
+  assert(merged.employeeId === "007838", "Employee ID must remain a string with leading zeros.");
+  assert(merged.employeeIdNormalized === "7838", "Normalized ID remains separate from employeeId.");
+  assert(merged.homeGroup === "GC_SHIFTS", "Existing confirmed homeGroup must not be overwritten by Staff Directory sync.");
+  assert(merged.reviewStatus === "confirmed", "Existing confirmed reviewStatus must not be overwritten.");
+  assert(merged.religion === "Non-Muslim", "Existing explicit religion must not be overwritten.");
+  assert(merged.canWorkGroupsSuggested.includes("CC_SHIFTS"), "Staff Directory suggestions should refresh.");
+
+  const autoFilled = autoFillMissingSchedulingProfile(baseProfile());
+  assert(autoFilled.homeGroup === "CC_SHIFTS", "Auto-fill should use first suggested Home Group when missing.");
+  assert(autoFilled.scheduleType === "12H", "Auto-fill should update scheduleType from Home Group.");
+  assert(autoFilled.reviewStatus === "needs_review", "Auto-fill should not silently mark profile ready.");
+
+  const withReligion = setSchedulingProfileReligion(baseProfile(), "Muslim");
+  assert(withReligion.religion === "Muslim", "Bulk religion should set selected religion.");
+
+  const withHomeGroup = setSchedulingProfileHomeGroup(baseProfile(), "GC_SHIFTS");
+  assert(withHomeGroup.homeGroup === "GC_SHIFTS", "Bulk Home Group should set selected group.");
+  assert(withHomeGroup.scheduleType === "12H", "Bulk Home Group should update schedule type.");
+
+  const ready = markSchedulingProfileReady({
+    ...withReligion,
+    homeGroup: "CC_SHIFTS",
+  });
+  assert(ready.reviewStatus === "confirmed", "Bulk review should mark complete profiles ready.");
+
+  const blocked = markSchedulingProfileReady(baseProfile());
+  assert(blocked.reviewStatus === "needs_review", "Bulk review should not confirm profiles with Unknown religion or missing Home Group.");
+
+  const summary = summarizeSchedulingProfiles([ready, blocked]);
+  assert(summary.totalProfiles === 2, "Summary should count profiles.");
+  assert(summary.ready === 1, "Summary should count ready profiles.");
+  assert(summary.unknownReligion === 1, "Summary should flag Unknown religion.");
+}

@@ -1,4 +1,4 @@
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import {
@@ -12,6 +12,15 @@ import {
   createInitialSchedulingProfileFromStaffDirectory,
   type StaffDirectoryRow,
 } from './schedulingEngine/staffDirectoryMapper';
+import {
+  autoFillMissingSchedulingProfile,
+  markSchedulingProfileReady,
+  mergeStaffDirectorySchedulingProfile,
+  setSchedulingProfileHomeGroup,
+  setSchedulingProfileReligion,
+  summarizeSchedulingProfiles,
+  type SchedulingProfileBulkSummary,
+} from './schedulingEngine/employeeSchedulingProfileBulkTools';
 import {
   validateSchedulingProfile,
   type ProfileValidationResult,
@@ -33,6 +42,22 @@ export type SchedulingProfileEditorBundle = {
   validation: ProfileValidationResult;
   exists: boolean;
   warnings: string[];
+};
+
+export type SchedulingProfileReadinessRow = {
+  id: string;
+  staff: StaffDirectoryRecord | null;
+  profile: EmployeeSchedulingProfile;
+  displayName: string;
+  displayId: string;
+  active: boolean;
+  ready: boolean;
+  issues: string[];
+};
+
+export type SchedulingProfileReadinessSnapshot = {
+  rows: SchedulingProfileReadinessRow[];
+  summary: SchedulingProfileBulkSummary;
 };
 
 export const SCHEDULING_HOME_GROUP_OPTIONS: SchedulingHomeGroupValue[] = [
@@ -121,6 +146,210 @@ async function readExistingSchedulingProfile(staff: StaffDirectoryRecord) {
 
 export async function searchStaffForSchedulingProfiles(queryText: string): Promise<StaffDirectoryRecord[]> {
   return searchStaffDirectory(queryText, 25);
+}
+
+function fromEmployeeDoc(snap: any): StaffDirectoryRecord | null {
+  if (!snap.exists()) return null;
+  const data = snap.data() || {};
+  if (!data.staffProfile) return null;
+  return {
+    id: snap.id,
+    employeeId: data.employeeId,
+    employeeName: data.employeeName,
+    fullName: data.fullName,
+    employeeIdNormalized: data.employeeIdNormalized || snap.id,
+    employeeIdRaw: data.employeeIdRaw || data.staffProfile?.employeeId || data.employeeId,
+    staffActive: data.staffActive !== false && data.isActive !== false,
+    staffProfile: data.staffProfile || {},
+    staffDataSyncedAt: data.staffDataSyncedAt,
+    updatedAt: data.updatedAt,
+  };
+}
+
+async function loadActiveStaffDirectoryForScheduling(maxResults = 800): Promise<StaffDirectoryRecord[]> {
+  const snap = await getDocs(query(collection(db, 'employees'), where('staffActive', '==', true), limit(maxResults)));
+  const rows: StaffDirectoryRecord[] = [];
+  snap.docs.forEach((item) => {
+    const record = fromEmployeeDoc(item);
+    if (record) rows.push(record);
+  });
+  return rows;
+}
+
+async function loadSchedulingProfilesMap(): Promise<Map<string, EmployeeSchedulingProfile>> {
+  const snap = await getDocs(query(collection(db, 'employeeSchedulingProfiles'), limit(1000)));
+  const profiles = new Map<string, EmployeeSchedulingProfile>();
+  snap.docs.forEach((item) => {
+    const profile = item.data() as EmployeeSchedulingProfile;
+    const ids = [
+      item.id,
+      profile.employeeId,
+      profile.employeeIdNormalized,
+      normalizeEmployeeDirectoryId(profile.employeeId),
+    ].filter(Boolean) as string[];
+    ids.forEach((id) => profiles.set(id, profile));
+  });
+  return profiles;
+}
+
+function findExistingProfile(
+  staff: StaffDirectoryRecord,
+  profiles: Map<string, EmployeeSchedulingProfile>,
+): EmployeeSchedulingProfile | null {
+  const ids = profileDocumentIds(staff);
+  for (const id of ids) {
+    const exact = profiles.get(id) || profiles.get(normalizeEmployeeDirectoryId(id));
+    if (exact) return exact;
+  }
+  return null;
+}
+
+function rowFromProfile(staff: StaffDirectoryRecord | null, profile: EmployeeSchedulingProfile, active = true): SchedulingProfileReadinessRow {
+  const issues: string[] = [];
+  if (profile.homeGroup === 'UNASSIGNED') issues.push('Missing Home Group');
+  if ((profile.religion || 'Unknown') === 'Unknown') issues.push('Unknown Religion');
+  if (profile.reviewStatus !== 'confirmed') issues.push('Needs Review');
+  if (!active) issues.push('Inactive');
+
+  return {
+    id: profile.employeeId,
+    staff,
+    profile,
+    displayName: staff ? staffDisplayName(staff) : profile.employeeId,
+    displayId: staff ? staffDisplayId(staff) : profile.employeeId,
+    active,
+    ready: active && issues.length === 0,
+    issues,
+  };
+}
+
+function summarizeRows(rows: SchedulingProfileReadinessRow[]): SchedulingProfileBulkSummary {
+  const base = summarizeSchedulingProfiles(rows.map((row) => row.profile));
+  return {
+    ...base,
+    inactive: rows.filter((row) => !row.active).length,
+  };
+}
+
+async function saveSchedulingProfilesBulk(
+  profiles: EmployeeSchedulingProfile[],
+  actor: { employeeId?: string | null; email?: string | null },
+): Promise<number> {
+  let written = 0;
+  for (const profile of profiles) {
+    const documentId = profile.employeeId.trim();
+    if (!documentId) continue;
+    await setDoc(doc(db, 'employeeSchedulingProfiles', documentId), {
+      ...profile,
+      employeeId: documentId,
+      employeeIdNormalized: profile.employeeIdNormalized || normalizeEmployeeDirectoryId(documentId),
+      updatedAt: serverTimestamp(),
+      updatedBy: actor.employeeId || actor.email || null,
+      createdFrom: profile.createdFrom || 'staffDirectory',
+    }, { merge: true });
+    written += 1;
+  }
+  return written;
+}
+
+export async function loadSchedulingProfileReadinessSnapshot(): Promise<SchedulingProfileReadinessSnapshot> {
+  const [staffRows, profiles] = await Promise.all([
+    loadActiveStaffDirectoryForScheduling(),
+    loadSchedulingProfilesMap(),
+  ]);
+
+  const seenProfileIds = new Set<string>();
+  const activeRows = staffRows
+    .map((staff) => {
+      const row = staffToSchedulingRow(staff);
+      const profile = mergeStaffDirectorySchedulingProfile(row, findExistingProfile(staff, profiles));
+      seenProfileIds.add(profile.employeeId);
+      seenProfileIds.add(normalizeEmployeeDirectoryId(profile.employeeId));
+      return rowFromProfile(staff, profile);
+    });
+
+  const inactiveRows: SchedulingProfileReadinessRow[] = [];
+  const inactiveProfiles = new Map<string, EmployeeSchedulingProfile>();
+  profiles.forEach((profile) => {
+    const key = profile.employeeId || profile.employeeIdNormalized || '';
+    const normalized = normalizeEmployeeDirectoryId(key);
+    if (!key || seenProfileIds.has(key) || seenProfileIds.has(normalized)) return;
+    inactiveProfiles.set(key, profile);
+  });
+  inactiveProfiles.forEach((profile) => inactiveRows.push(rowFromProfile(null, profile, false)));
+
+  const rows = [...activeRows, ...inactiveRows]
+    .sort((a, b) => a.displayName.localeCompare(b.displayName));
+
+  return {
+    rows,
+    summary: summarizeRows(rows),
+  };
+}
+
+export async function syncSchedulingProfilesFromStaffDirectory(
+  actor: { employeeId?: string | null; email?: string | null },
+): Promise<{ written: number; snapshot: SchedulingProfileReadinessSnapshot }> {
+  const staffRows = await loadActiveStaffDirectoryForScheduling();
+  const profiles = await loadSchedulingProfilesMap();
+  const merged = staffRows.map((staff) => {
+    const row = staffToSchedulingRow(staff);
+    return mergeStaffDirectorySchedulingProfile(row, findExistingProfile(staff, profiles));
+  });
+  const written = await saveSchedulingProfilesBulk(merged, actor);
+  const snapshot = await loadSchedulingProfileReadinessSnapshot();
+  return { written, snapshot };
+}
+
+export async function autoFillMissingSchedulingProfiles(
+  profileIds: string[],
+  actor: { employeeId?: string | null; email?: string | null },
+): Promise<number> {
+  const snapshot = await loadSchedulingProfileReadinessSnapshot();
+  const targets = new Set(profileIds);
+  const updates = snapshot.rows
+    .filter((row) => targets.has(row.profile.employeeId))
+    .map((row) => autoFillMissingSchedulingProfile(row.profile));
+  return saveSchedulingProfilesBulk(updates, actor);
+}
+
+export async function bulkSetSchedulingProfileReligion(
+  profileIds: string[],
+  religion: ReligionGroup,
+  actor: { employeeId?: string | null; email?: string | null },
+): Promise<number> {
+  const snapshot = await loadSchedulingProfileReadinessSnapshot();
+  const targets = new Set(profileIds);
+  return saveSchedulingProfilesBulk(
+    snapshot.rows.filter((row) => targets.has(row.profile.employeeId)).map((row) => setSchedulingProfileReligion(row.profile, religion)),
+    actor,
+  );
+}
+
+export async function bulkSetSchedulingProfileHomeGroup(
+  profileIds: string[],
+  homeGroup: SchedulingHomeGroupValue,
+  actor: { employeeId?: string | null; email?: string | null },
+): Promise<number> {
+  const snapshot = await loadSchedulingProfileReadinessSnapshot();
+  const targets = new Set(profileIds);
+  return saveSchedulingProfilesBulk(
+    snapshot.rows.filter((row) => targets.has(row.profile.employeeId)).map((row) => setSchedulingProfileHomeGroup(row.profile, homeGroup)),
+    actor,
+  );
+}
+
+export async function bulkMarkSchedulingProfilesReady(
+  profileIds: string[],
+  actor: { employeeId?: string | null; email?: string | null },
+): Promise<number> {
+  const snapshot = await loadSchedulingProfileReadinessSnapshot();
+  const targets = new Set(profileIds);
+  const updates = snapshot.rows
+    .filter((row) => targets.has(row.profile.employeeId))
+    .map((row) => markSchedulingProfileReady(row.profile))
+    .filter((profile) => profile.reviewStatus === 'confirmed');
+  return saveSchedulingProfilesBulk(updates, actor);
 }
 
 export async function loadSchedulingProfileForStaff(staff: StaffDirectoryRecord): Promise<SchedulingProfileEditorBundle> {
