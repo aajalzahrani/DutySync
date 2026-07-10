@@ -93,8 +93,8 @@ export default function ProfileScreen({ navigation, route }: any) {
       },
       {
         key: 'schedulingEngine',
-        title: 'Scheduling Engine',
-        subtitle: 'Guided owner workflow for preparing and publishing schedules.',
+        title: 'Schedule Builder',
+        subtitle: 'Build a staff schedule for a selected period.',
         icon: 'calendar-outline',
         visible: showSchedulingEngine,
       },
@@ -154,7 +154,7 @@ export default function ProfileScreen({ navigation, route }: any) {
 
   function openGroup(group: GroupRow) {
     if (group.key === 'schedulingEngine') {
-      navigation.navigate('SchedulingEngineWorkbench', { user });
+      navigation.navigate('ScheduleBuilder', { user });
       return;
     }
 

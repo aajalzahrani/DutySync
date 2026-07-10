@@ -109,6 +109,7 @@ import { runRealWorkbenchWorkflowSmokeTest } from './realWorkbenchWorkflowSmokeT
 import { runPrepareStaffRepairModelSmokeTest } from './prepareStaffRepairModelSmokeTest';
 import { runSchedulingWorkbenchReadinessSmokeTest } from './schedulingWorkbenchReadinessSmokeTest';
 import { runSchedulingProductionEngineSmokeTest } from './schedulingProductionEngineSmokeTest';
+import { runScheduleBuilderModelSmokeTest } from './scheduleBuilderModelSmokeTest';
 export type SchedulingSmokeTestStatus = "passed" | "failed";
 
 export interface SchedulingSmokeTestResult {
@@ -134,6 +135,10 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
   {
     name: "schedulingProductionEngine",
     run: runSchedulingProductionEngineSmokeTest,
+  },
+  {
+    name: "scheduleBuilderModel",
+    run: runScheduleBuilderModelSmokeTest,
   },
   {
     name: "employeeProfileDataQuality",

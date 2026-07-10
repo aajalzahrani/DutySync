@@ -233,5 +233,6 @@ export * from './schedulingFeasibilityReport';
 export * from './schedulingDraftGenerator';
 export * from './schedulingDraftValidator';
 export * from './schedulingOwnerSummary';
+export * from './scheduleBuilderModel';
 
 
