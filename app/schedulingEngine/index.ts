@@ -226,5 +226,12 @@ export * from './schedulingDraftFirestoreReader';
 export * from './schedulingRollbackLiveAdapter';
 export * from './schedulingRollbackApprovalUiContract';
 export * from './schedulingActiveVersionReader';
+export * from './schedulingCoreTypes';
+export * from './schedulingPeriodUtils';
+export * from './schedulingCapacityEngine';
+export * from './schedulingFeasibilityReport';
+export * from './schedulingDraftGenerator';
+export * from './schedulingDraftValidator';
+export * from './schedulingOwnerSummary';
 
 

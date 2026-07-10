@@ -13,6 +13,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
+import { formatLocalIsoDate } from './schedulingEngine';
 import { canOwnerPreviewSchedulingEngine } from './schedulingEngine/features';
 import {
   addSchedulingAvailabilityBlock,
@@ -38,37 +39,37 @@ import { colors, shadow } from './theme';
 
 const MODE_TITLES: Record<SchedulingWorkflowMode, { title: string; subtitle: string; icon: keyof typeof Ionicons.glyphMap }> = {
   availability: {
-    title: 'Availability',
-    subtitle: 'Leaves, blocks, training, sick, and unavailable dates.',
+    title: 'Availability & Exceptions',
+    subtitle: 'Leaves, unavailable dates, employee exceptions, code exceptions, and period rules.',
     icon: 'ticket-outline',
   },
   exceptions: {
-    title: 'Exceptions',
-    subtitle: 'Employee and code exceptions before scheduling.',
+    title: 'Employee / Code Exceptions',
+    subtitle: 'Restrictions that affect specific staff, codes, or dates before scheduling.',
     icon: 'shield-checkmark-outline',
   },
   periodOverrides: {
-    title: 'Period Overrides',
-    subtitle: 'Ramadan, holiday, and custom scheduling rules.',
+    title: 'Period Rules',
+    subtitle: 'Ramadan, holiday, and temporary scheduling rules.',
     icon: 'calendar-number-outline',
   },
   demand: {
-    title: 'Demand',
-    subtitle: 'Future period demand requirements by date and code.',
+    title: 'Plan Demand',
+    subtitle: 'Coverage Need by date, shift, area, and code.',
     icon: 'bar-chart-outline',
   },
   analyzer: {
-    title: 'Analyzer',
-    subtitle: 'Checks profiles, demand, availability, exceptions, and Ramadan.',
+    title: 'Capacity & Feasibility Report',
+    subtitle: 'Shortages, surplus, unavailable staff, missing data, and coverage risks.',
     icon: 'analytics-outline',
   },
   draftScheduler: {
-    title: 'Draft Scheduler',
-    subtitle: 'Generate a real draft from owner data.',
+    title: 'Generate Draft Schedule',
+    subtitle: 'Create a deterministic draft from staff, demand, availability, and rules.',
     icon: 'calendar-outline',
   },
   reviewDraft: {
-    title: 'Review Draft',
+    title: 'Review Draft Schedule',
     subtitle: 'Review generated assignments, missing coverage, and workload.',
     icon: 'clipboard-outline',
   },
@@ -90,7 +91,7 @@ const MODE_TITLES: Record<SchedulingWorkflowMode, { title: string; subtitle: str
 };
 
 function todayIso() {
-  return new Date().toISOString().slice(0, 10);
+  return formatLocalIsoDate(new Date());
 }
 
 function actorFromUser(user: any): SchedulingOwnerActor {
@@ -195,7 +196,7 @@ export default function SchedulingOwnerWorkflowScreen({ navigation, route }: any
       periodId,
       periodStart,
       periodEnd,
-      label: `Demand ${periodStart} to ${periodEnd}`,
+      label: `Coverage Need ${periodStart} to ${periodEnd}`,
       requirements: [requirement],
     }, actor);
   }
@@ -233,7 +234,7 @@ export default function SchedulingOwnerWorkflowScreen({ navigation, route }: any
           <View style={s.heroCopy}>
             <Text style={s.heroTitle}>{meta.title}</Text>
             <Text style={s.heroText}>
-              Owner-only workflow. New Scheduling writes use versioned scheduling paths and do not write legacy live schedule collections.
+              Owner-only production workflow. Drafts stay separate until you explicitly issue the schedule.
             </Text>
           </View>
         </PremiumCard>
@@ -249,25 +250,25 @@ export default function SchedulingOwnerWorkflowScreen({ navigation, route }: any
           <>
             <View style={s.statsGrid}>
               <Stat label="Profiles" value={snapshot?.profiles.length || 0} />
-              <Stat label="Demand rows" value={snapshot?.demandPlan?.requirements.length || 0} />
+              <Stat label="Coverage needs" value={snapshot?.demandPlan?.requirements.length || 0} />
               <Stat label="Blocks" value={snapshot?.availabilityBlocks.length || 0} />
               <Stat label="Exceptions" value={snapshot?.exceptions.length || 0} />
             </View>
 
             {mode === 'demand' ? (
               <PremiumCard style={s.card}>
-                <Text style={s.sectionTitle}>Demand Plan</Text>
-                <TextInput value={periodId} onChangeText={setPeriodId} style={s.input} placeholder="Period ID" />
+                <Text style={s.sectionTitle}>Coverage Need</Text>
+                <TextInput value={periodId} onChangeText={setPeriodId} style={s.input} placeholder="Schedule period name" />
                 <View style={s.row}>
                   <TextInput value={periodStart} onChangeText={setPeriodStart} style={[s.input, s.flex]} placeholder="Start YYYY-MM-DD" />
                   <TextInput value={periodEnd} onChangeText={setPeriodEnd} style={[s.input, s.flex]} placeholder="End YYYY-MM-DD" />
                 </View>
                 <View style={s.row}>
-                  <TextInput value={demandCode} onChangeText={setDemandCode} style={[s.input, s.flex]} placeholder="Code" />
-                  <TextInput value={demandCount} onChangeText={setDemandCount} keyboardType="numeric" style={[s.input, s.flex]} placeholder="Count" />
+                  <TextInput value={demandCode} onChangeText={setDemandCode} style={[s.input, s.flex]} placeholder="Shift code, e.g. D1" />
+                  <TextInput value={demandCount} onChangeText={setDemandCount} keyboardType="numeric" style={[s.input, s.flex]} placeholder="Required staff" />
                 </View>
-                <TouchableOpacity style={s.primaryButton} disabled={working} onPress={() => runAction(saveDemand, 'Demand saved:')}>
-                  <Text style={s.primaryButtonText}>Save Demand Plan</Text>
+                <TouchableOpacity style={s.primaryButton} disabled={working} onPress={() => runAction(saveDemand, 'Coverage need saved:')}>
+                  <Text style={s.primaryButtonText}>Save Coverage Need</Text>
                 </TouchableOpacity>
               </PremiumCard>
             ) : null}
@@ -325,7 +326,7 @@ export default function SchedulingOwnerWorkflowScreen({ navigation, route }: any
             {mode === 'periodOverrides' ? (
               <PremiumCard style={s.card}>
                 <Text style={s.sectionTitle}>Ramadan / Period Override</Text>
-                <TextInput value={periodId} onChangeText={setPeriodId} style={s.input} placeholder="Period ID" />
+                <TextInput value={periodId} onChangeText={setPeriodId} style={s.input} placeholder="Schedule period name" />
                 <TextInput value={periodStart} onChangeText={setPeriodStart} style={s.input} placeholder="Start YYYY-MM-DD" />
                 <TextInput value={periodEnd} onChangeText={setPeriodEnd} style={s.input} placeholder="End YYYY-MM-DD" />
                 <TextInput value={reason} onChangeText={setReason} style={s.input} placeholder="Notes" />
@@ -349,27 +350,29 @@ export default function SchedulingOwnerWorkflowScreen({ navigation, route }: any
             {mode === 'analyzer' ? (
               <>
                 <PremiumCard style={s.card}>
-                  <Text style={s.sectionTitle}>Analyzer Result</Text>
+                  <Text style={s.sectionTitle}>Feasibility Report</Text>
                   <Text style={analyzer?.canGenerateDraft ? s.readyText : s.redText}>
-                    {analyzer?.canGenerateDraft ? 'Ready to generate draft' : 'Not ready'}
+                    {analyzer?.canGenerateDraft ? 'Ready to generate draft schedule' : 'Not ready'}
                   </Text>
                   <TouchableOpacity
                     style={s.secondaryButton}
                     disabled={working}
-                    onPress={() => runAction(async () => String(await hydrateProfilesFromStaffDirectoryIfEmpty(actor)), 'Profiles hydrated:')}
+                    onPress={() => runAction(async () => String(await hydrateProfilesFromStaffDirectoryIfEmpty(actor)), 'Staff prepared:')}
                   >
-                    <Text style={s.secondaryButtonText}>Hydrate Profiles If Empty</Text>
+                    <Text style={s.secondaryButtonText}>Prepare Staff From Directory</Text>
                   </TouchableOpacity>
                 </PremiumCard>
+                <BulletList title="Owner Summary" items={analyzer?.ownerSummary || []} />
                 <BulletList title="Blockers" items={analyzer?.blockers || []} tone="red" />
                 <BulletList title="Warnings" items={analyzer?.warnings || []} tone="amber" />
+                <BulletList title="Recommended Fixes" items={analyzer?.recommendedNextActions || []} />
               </>
             ) : null}
 
             {mode === 'draftScheduler' ? (
               <PremiumCard style={s.card}>
-                <Text style={s.sectionTitle}>Generate Draft</Text>
-                <Text style={s.mutedText}>Draft generation applies profiles, demand, availability, exceptions, and period overrides.</Text>
+                <Text style={s.sectionTitle}>Generate Draft Schedule</Text>
+                <Text style={s.mutedText}>Draft generation applies prepared staff, coverage needs, availability, exceptions, period rules, and fairness by current load.</Text>
                 <TouchableOpacity
                   style={s.primaryButton}
                   disabled={working}
@@ -379,7 +382,7 @@ export default function SchedulingOwnerWorkflowScreen({ navigation, route }: any
                     return nextDraft.draftId;
                   }, 'Draft generated:')}
                 >
-                  <Text style={s.primaryButtonText}>Generate Draft</Text>
+                  <Text style={s.primaryButtonText}>Generate Draft Schedule</Text>
                 </TouchableOpacity>
               </PremiumCard>
             ) : null}
@@ -387,7 +390,7 @@ export default function SchedulingOwnerWorkflowScreen({ navigation, route }: any
             {mode === 'reviewDraft' && draft ? (
               <>
                 <PremiumCard style={s.card}>
-                  <Text style={s.sectionTitle}>Latest Draft</Text>
+                  <Text style={s.sectionTitle}>Review Draft Schedule</Text>
                   <Text style={s.mutedText}>Draft ID: {draft.draftId}</Text>
                   <Text style={s.mutedText}>Assignments: {draft.assignments.length}</Text>
                   <Text style={s.mutedText}>Missing coverage: {draft.missingCoverage.length}</Text>
@@ -428,7 +431,7 @@ export default function SchedulingOwnerWorkflowScreen({ navigation, route }: any
             {mode === 'activeSchedule' ? (
               <PremiumCard style={s.card}>
                 <Text style={s.sectionTitle}>Active Schedule</Text>
-                <TextInput value={activePeriodId || periodId} onChangeText={setActivePeriodId} style={s.input} placeholder="Period ID" />
+                <TextInput value={activePeriodId || periodId} onChangeText={setActivePeriodId} style={s.input} placeholder="Schedule period name" />
                 <TouchableOpacity
                   style={s.primaryButton}
                   onPress={() => runAction(async () => {
@@ -446,7 +449,7 @@ export default function SchedulingOwnerWorkflowScreen({ navigation, route }: any
             {mode === 'rollback' ? (
               <PremiumCard style={s.card}>
                 <Text style={s.sectionTitle}>Rollback Active Schedule</Text>
-                <TextInput value={activePeriodId || periodId} onChangeText={setActivePeriodId} style={s.input} placeholder="Period ID" />
+                <TextInput value={activePeriodId || periodId} onChangeText={setActivePeriodId} style={s.input} placeholder="Schedule period name" />
                 <TextInput value={publishText} onChangeText={setPublishText} style={s.input} placeholder="Type ROLLBACK SCHEDULE" />
                 <TouchableOpacity
                   style={s.primaryButton}

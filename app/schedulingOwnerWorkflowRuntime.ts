@@ -15,7 +15,21 @@ import {
 
 import { db } from './firebaseConfig';
 import { loadStaffDirectoryForSchedulingPreview, staffDisplayName } from './staffDirectoryService';
+import {
+  buildSchedulingCapacityReport,
+  buildSchedulingFeasibilityReport,
+  formatLocalIsoDate,
+  generateDeterministicSchedulingDraft,
+  validateSchedulingDraft,
+  type SchedulingAvailabilityInput,
+  type SchedulingDemandInput,
+  type SchedulingDraftGenerationResult,
+  type SchedulingEmployeeInput,
+  type SchedulingExceptionInput,
+  type SchedulingShift,
+} from './schedulingEngine';
 import type { EmployeeSchedulingProfile } from './schedulingEngine/types';
+import { assertNoUndefinedSchedulingData, sanitizeSchedulingFirestoreData } from './schedulingFirestoreSerialization';
 
 export type SchedulingWorkflowMode =
   | 'availability'
@@ -38,6 +52,7 @@ export type SchedulingOwnerActor = {
 export type SchedulingDemandRequirementRecord = {
   requirementId: string;
   date: string;
+  shift?: SchedulingShift;
   code: string;
   requiredCount: number;
   homeGroup?: string | null;
@@ -64,6 +79,7 @@ export type SchedulingAvailabilityBlockRecord = {
   blockId: string;
   employeeId: string;
   date: string;
+  shift?: SchedulingShift | 'FullDay' | null;
   status: 'unavailable' | 'leave' | 'training' | 'sick' | 'blocked' | 'unknown';
   source: string;
   reason: string;
@@ -82,6 +98,7 @@ export type SchedulingExceptionRecord = {
   code?: string | null;
   periodStart?: string | null;
   periodEnd?: string | null;
+  shift?: SchedulingShift | 'FullDay' | null;
   severity: 'hardBlock' | 'warning';
   reason: string;
   active: boolean;
@@ -108,6 +125,8 @@ export type SchedulingPeriodOverrideRecord = {
 export type SchedulingGeneratedAssignment = {
   assignmentId: string;
   date: string;
+  shift?: SchedulingShift;
+  area?: string;
   code: string;
   employeeId: string;
   displayName: string;
@@ -130,11 +149,14 @@ export type SchedulingAnalyzerResult = {
   canGenerateDraft: boolean;
   blockers: string[];
   warnings: string[];
+  ownerSummary: string[];
+  recommendedNextActions: string[];
   employeePoolCount: number;
   demandRequirementCount: number;
   hardAvailabilityBlocks: number;
   activeExceptions: number;
   ramadanBlockers: number;
+  capacity?: ReturnType<typeof buildSchedulingCapacityReport>;
 };
 
 export type SchedulingDraftRecord = {
@@ -191,7 +213,13 @@ function normalizeEmployeeId(value: string) {
 }
 
 function todayIso() {
-  return new Date().toISOString().slice(0, 10);
+  return formatLocalIsoDate(new Date());
+}
+
+function schedulingSetDoc(ref: any, payload: Record<string, unknown>, options?: any) {
+  const clean = sanitizeSchedulingFirestoreData(payload);
+  assertNoUndefinedSchedulingData(clean, 'scheduling payload');
+  return setDoc(ref, clean, options);
 }
 
 function isDateInRange(date: string, start?: string | null, end?: string | null) {
@@ -206,6 +234,10 @@ function makeId(prefix: string) {
 
 function requirementId(date: string, code: string) {
   return `req_${date}_${normalizeCode(code)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function shiftFromCode(code: string): SchedulingShift {
+  return normalizeCode(code).startsWith('N') ? 'Night' : 'Day';
 }
 
 export async function saveSchedulingDemandPlan(
@@ -225,7 +257,7 @@ export async function saveSchedulingDemandPlan(
     priority: requirement.priority || 'required',
   }));
 
-  await setDoc(ref, {
+  await schedulingSetDoc(ref, {
     ...input,
     demandPlanId,
     requirements,
@@ -234,12 +266,12 @@ export async function saveSchedulingDemandPlan(
     updatedBy: actorId(actor),
   }, { merge: true });
 
-  await addDoc(collection(ref, 'audit'), {
+  await addDoc(collection(ref, 'audit'), sanitizeSchedulingFirestoreData({
     action: 'save_demand_plan',
     actor: actorId(actor),
     createdAt: serverTimestamp(),
     requirementCount: requirements.length,
-  });
+  }));
 
   return demandPlanId;
 }
@@ -249,7 +281,7 @@ export async function addSchedulingAvailabilityBlock(
   actor: SchedulingOwnerActor,
 ) {
   const blockId = makeId('avail');
-  await setDoc(doc(db, 'schedulingAvailabilityBlocks', blockId), {
+  await schedulingSetDoc(doc(db, 'schedulingAvailabilityBlocks', blockId), {
     ...input,
     blockId,
     employeeId: normalizeEmployeeId(input.employeeId),
@@ -267,7 +299,7 @@ export async function addSchedulingException(
 ) {
   const exceptionId = makeId(input.kind === 'code' ? 'code_ex' : 'emp_ex');
   const collectionPath = input.kind === 'code' ? 'schedulingCodeExceptions' : 'schedulingEmployeeExceptions';
-  await setDoc(doc(db, collectionPath, exceptionId), {
+  await schedulingSetDoc(doc(db, collectionPath, exceptionId), {
     ...input,
     exceptionId,
     employeeId: input.employeeId ? normalizeEmployeeId(input.employeeId) : null,
@@ -284,7 +316,7 @@ export async function addSchedulingPeriodOverride(
   actor: SchedulingOwnerActor,
 ) {
   const periodOverrideId = makeId('period_override');
-  await setDoc(doc(db, 'schedulingPeriodOverrides', periodOverrideId), {
+  await schedulingSetDoc(doc(db, 'schedulingPeriodOverrides', periodOverrideId), {
     ...input,
     periodOverrideId,
     active: true,
@@ -410,16 +442,108 @@ function profileBlocksForRequirement(
   return reasons;
 }
 
+function profileDisplayName(profile: EmployeeSchedulingProfile): string {
+  return String((profile as any).staffDirectoryDisplayName || (profile as any).displayName || profile.employeeId || 'Unnamed staff');
+}
+
+function normalizeReligionGroup(profile: EmployeeSchedulingProfile): 'Muslim' | 'Non-Muslim' | 'Unknown' {
+  const value = String(profile.religionGroup || profile.religion || '').trim().toLowerCase();
+  if (value === 'muslim') return 'Muslim';
+  if (value === 'non-muslim' || value === 'non muslim' || value === 'nonmuslim') return 'Non-Muslim';
+  return 'Unknown';
+}
+
+function profileWarnings(profile: EmployeeSchedulingProfile): string[] {
+  const warnings: string[] = [];
+  if (!profile.employeeId) warnings.push('Missing employee ID.');
+  if (profile.homeGroup === 'UNASSIGNED') warnings.push('Assigned Team is missing.');
+  if (!profile.scheduleType) warnings.push('Schedule Type is missing.');
+  if (normalizeReligionGroup(profile) === 'Unknown') warnings.push('Religion / Ramadan Category is Unknown.');
+  return warnings;
+}
+
+function mapProfilesToEngineEmployees(profiles: EmployeeSchedulingProfile[]): SchedulingEmployeeInput[] {
+  return profiles.map((profile) => ({
+    employeeId: normalizeEmployeeId(profile.employeeId),
+    employeeName: profileDisplayName(profile),
+    isActive: (profile as any).isActive !== false,
+    assignedTeam: profile.homeGroup || 'UNASSIGNED',
+    scheduleType: profile.scheduleType || 'mixed',
+    eligibleCodes: (profile.eligibility?.includedOnlyCodes || profile.eligibility?.preferredCodes || [])
+      .filter((code): code is string => Boolean(code))
+      .map(normalizeCode),
+    excludedCodes: (profile.eligibility?.excludedCodes || []).map(normalizeCode),
+    religionGroup: normalizeReligionGroup(profile),
+    targetHours: profile.quota?.targetHoursOverride ?? null,
+    maxConsecutiveOn: profile.shiftPattern?.maxConsecutiveShifts || 4,
+    minOffAfterNight: profile.shiftPattern?.minRestDaysAfterBlock || 1,
+    warnings: profileWarnings(profile),
+  }));
+}
+
+function mapDemandPlanToEngineDemand(plan: SchedulingDemandPlanRecord | null): SchedulingDemandInput[] {
+  if (!plan) return [];
+  return plan.requirements.map((requirement) => ({
+    date: requirement.date,
+    shift: requirement.shift || shiftFromCode(requirement.code),
+    area: requirement.workingArea || requirement.homeGroup || 'Unassigned',
+    code: normalizeCode(requirement.code),
+    requiredCount: Math.max(1, Number(requirement.requiredCount) || 1),
+  }));
+}
+
+function mapAvailabilityToEngine(blocks: SchedulingAvailabilityBlockRecord[]): SchedulingAvailabilityInput[] {
+  return blocks.map((block) => ({
+    employeeId: normalizeEmployeeId(block.employeeId),
+    date: block.date,
+    shift: block.shift || 'FullDay',
+    reason: block.reason || block.status || 'Unavailable',
+    source:
+      block.status === 'leave'
+        ? 'leave'
+        : block.status === 'training'
+          ? 'training'
+          : block.source === 'exception'
+            ? 'exception'
+            : 'manual block',
+  }));
+}
+
+function mapExceptionsToEngine(exceptions: SchedulingExceptionRecord[]): SchedulingExceptionInput[] {
+  return exceptions.map((item) => ({
+    employeeId: item.employeeId ? normalizeEmployeeId(item.employeeId) : null,
+    code: item.code ? normalizeCode(item.code) : null,
+    area: (item as any).area || null,
+    startDate: item.periodStart || null,
+    endDate: item.periodEnd || null,
+    shift: item.shift || 'FullDay',
+    restrictionType: item.severity === 'hardBlock' ? 'block' : 'warn',
+    reason: item.reason || item.type || 'Exception',
+  }));
+}
+
+function buildProductionEngineInputs(snapshot: SchedulingWorkflowSnapshot) {
+  return {
+    employees: mapProfilesToEngineEmployees(snapshot.profiles),
+    demand: mapDemandPlanToEngineDemand(snapshot.demandPlan),
+    availability: mapAvailabilityToEngine(snapshot.availabilityBlocks),
+    exceptions: mapExceptionsToEngine(snapshot.exceptions),
+  };
+}
+
 export function analyzeSchedulingSnapshot(snapshot: SchedulingWorkflowSnapshot): SchedulingAnalyzerResult {
   const blockers: string[] = [];
   const warnings: string[] = [];
   const demandPlan = snapshot.demandPlan;
   const activeProfiles = snapshot.profiles.filter((profile) => profile.employeeId && profile.homeGroup !== 'UNASSIGNED');
+  const engineInputs = buildProductionEngineInputs(snapshot);
+  const capacity = buildSchedulingCapacityReport(engineInputs);
+  const feasibility = buildSchedulingFeasibilityReport(capacity);
 
   if (!demandPlan) {
-    blockers.push('Demand plan is missing.');
+    blockers.push('Coverage Need is missing.');
   } else if (!demandPlan.requirements.length) {
-    blockers.push('Demand plan has no requirements.');
+    blockers.push('Coverage Need has no requirements.');
   }
 
   if (snapshot.profiles.length === 0) {
@@ -444,7 +568,7 @@ export function analyzeSchedulingSnapshot(snapshot: SchedulingWorkflowSnapshot):
     demandPlan.requirements.forEach((requirement) => {
       const eligible = activeProfiles.filter((profile) => profileBlocksForRequirement(profile, requirement, snapshot).length === 0);
       if (eligible.length < requirement.requiredCount) {
-        blockers.push(`${requirement.date} ${requirement.code} has ${eligible.length}/${requirement.requiredCount} eligible candidates.`);
+        blockers.push(`${requirement.date} ${requirement.code} has ${eligible.length}/${requirement.requiredCount} eligible staff.`);
       }
     });
   }
@@ -455,14 +579,17 @@ export function analyzeSchedulingSnapshot(snapshot: SchedulingWorkflowSnapshot):
   if (activeExceptions > 0) warnings.push(`${activeExceptions} exception(s) loaded.`);
 
   return {
-    canGenerateDraft: blockers.length === 0,
-    blockers,
-    warnings,
+    canGenerateDraft: blockers.length === 0 && feasibility.canGenerateDraft,
+    blockers: [...new Set([...blockers, ...feasibility.blockers])],
+    warnings: [...new Set([...warnings, ...feasibility.warnings])],
+    ownerSummary: feasibility.ownerSummary,
+    recommendedNextActions: feasibility.recommendedNextActions,
     employeePoolCount: activeProfiles.length,
     demandRequirementCount: demandPlan?.requirements.length || 0,
     hardAvailabilityBlocks,
     activeExceptions,
     ramadanBlockers,
+    capacity,
   };
 }
 
@@ -470,51 +597,51 @@ export async function generateSchedulingDraft(actor: SchedulingOwnerActor): Prom
   const snapshot = await loadSchedulingWorkflowSnapshot();
   const analyzer = analyzeSchedulingSnapshot(snapshot);
   if (!snapshot.demandPlan) {
-    throw new Error('Demand plan is required before generating a draft.');
+    throw new Error('Coverage Need is required before generating a draft.');
   }
 
   const demandPlan = snapshot.demandPlan;
-  const assignments: SchedulingGeneratedAssignment[] = [];
-  const missingCoverage: SchedulingMissingCoverage[] = [];
-  const workloadSummary: Record<string, number> = {};
-  const conflicts = [...analyzer.blockers];
-  const warnings = [...analyzer.warnings];
-
-  demandPlan.requirements.forEach((requirement) => {
-    const candidates = snapshot.profiles
-      .filter((profile) => profileBlocksForRequirement(profile, requirement, snapshot).length === 0)
-      .sort((a, b) => (workloadSummary[a.employeeId] || 0) - (workloadSummary[b.employeeId] || 0));
-
-    let assignedCount = 0;
-    for (const candidate of candidates) {
-      if (assignedCount >= requirement.requiredCount) break;
-      const displayName = (candidate as any).staffDirectoryDisplayName || (candidate as any).displayName || candidate.employeeId;
-      assignments.push({
-        assignmentId: makeId('assign'),
-        date: requirement.date,
-        code: normalizeCode(requirement.code),
-        employeeId: candidate.employeeId,
-        displayName,
-        homeGroup: candidate.homeGroup,
-        sourceRequirementId: requirement.requirementId,
-        status: 'proposed',
-        warnings: [],
-      });
-      workloadSummary[candidate.employeeId] = (workloadSummary[candidate.employeeId] || 0) + 1;
-      assignedCount += 1;
-    }
-
-    if (assignedCount < requirement.requiredCount) {
-      missingCoverage.push({
-        requirementId: requirement.requirementId,
-        date: requirement.date,
-        code: requirement.code,
-        requiredCount: requirement.requiredCount,
-        assignedCount,
-        missingCount: requirement.requiredCount - assignedCount,
-      });
-    }
+  const engineInputs = buildProductionEngineInputs(snapshot);
+  const capacity = analyzer.capacity || buildSchedulingCapacityReport(engineInputs);
+  const generated: SchedulingDraftGenerationResult = generateDeterministicSchedulingDraft(capacity);
+  const validationViolations = validateSchedulingDraft({
+    assignments: generated.assignments,
+    unfilledSlots: generated.unfilledSlots,
+    employees: engineInputs.employees,
+    availability: engineInputs.availability,
+    exceptions: engineInputs.exceptions,
   });
+  const assignments: SchedulingGeneratedAssignment[] = generated.assignments.map((assignment) => {
+    const profile = snapshot.profiles.find((item) => item.employeeId === assignment.employeeId);
+    return {
+      assignmentId: assignment.assignmentId,
+      date: assignment.date,
+      shift: assignment.shift,
+      area: assignment.area,
+      code: assignment.code,
+      employeeId: assignment.employeeId,
+      displayName: assignment.employeeName,
+      homeGroup: profile?.homeGroup || 'UNASSIGNED',
+      sourceRequirementId: `${assignment.date}:${assignment.shift}:${assignment.area}:${assignment.code}`,
+      status: 'proposed',
+      warnings: [],
+    };
+  });
+  const missingCoverage: SchedulingMissingCoverage[] = generated.unfilledSlots.map((slot) => ({
+    requirementId: slot.slotId,
+    date: slot.date,
+    code: slot.code,
+    requiredCount: slot.requiredCount,
+    assignedCount: slot.assignedCount,
+    missingCount: slot.missingCount,
+  }));
+  const warnings = [...new Set([...analyzer.warnings, ...generated.warnings])];
+  const conflicts = [...new Set([
+    ...analyzer.blockers,
+    ...validationViolations
+      .filter((item) => item.type !== 'missing_coverage')
+      .map((item) => item.message),
+  ])];
 
   const now = new Date().toISOString();
   return {
@@ -528,11 +655,11 @@ export async function generateSchedulingDraft(actor: SchedulingOwnerActor): Prom
     warnings,
     conflicts,
     acknowledgements: [],
-    workloadSummary,
+    workloadSummary: generated.targetHourSummary,
     coverageSummary: {
-      totalRequirements: demandPlan.requirements.reduce((sum, item) => sum + item.requiredCount, 0),
-      totalAssignments: assignments.length,
-      missingCoverageItems: missingCoverage.length,
+      totalRequirements: generated.coverageSummary.totalRequiredCount,
+      totalAssignments: generated.coverageSummary.totalAssignments,
+      missingCoverageItems: generated.coverageSummary.unfilledSlotCount,
     },
     generatedAt: now,
     generatedBy: actorId(actor),
@@ -556,13 +683,13 @@ export async function saveSchedulingDraft(draft: SchedulingDraftRecord, actor: S
     savedAt: serverTimestamp(),
     savedBy: actorId(actor),
   };
-  await setDoc(ref, nextDraft, { merge: true });
-  await addDoc(collection(ref, 'audit'), {
+  await schedulingSetDoc(ref, nextDraft, { merge: true });
+  await addDoc(collection(ref, 'audit'), sanitizeSchedulingFirestoreData({
     action: 'save_draft',
     actor: actorId(actor),
     createdAt: serverTimestamp(),
     assignmentCount: draft.assignments.length,
-  });
+  }));
   return draft.draftId;
 }
 
@@ -598,16 +725,16 @@ export async function publishSchedulingDraft(
   const rollbackId = `${draft.periodId}_${Date.now()}`;
   const batch = writeBatch(db);
 
-  batch.set(doc(db, 'schedulingRollbackSnapshots', rollbackId), {
+  batch.set(doc(db, 'schedulingRollbackSnapshots', rollbackId), sanitizeSchedulingFirestoreData({
     rollbackId,
     periodId: draft.periodId,
     previousPointer,
     previousVersionId: previousPointer?.activeVersionId || null,
     createdAt: serverTimestamp(),
     createdBy: actorId(actor),
-  });
+  }));
 
-  batch.set(doc(db, 'scheduleVersions', versionId), {
+  batch.set(doc(db, 'scheduleVersions', versionId), sanitizeSchedulingFirestoreData({
     versionId,
     periodId: draft.periodId,
     draftId,
@@ -618,9 +745,9 @@ export async function publishSchedulingDraft(
     publishedAt: serverTimestamp(),
     publishedBy: actorId(actor),
     engineVersion: draft.engineVersion,
-  });
+  }));
 
-  batch.set(doc(db, 'schedulingPublishes', versionId), {
+  batch.set(doc(db, 'schedulingPublishes', versionId), sanitizeSchedulingFirestoreData({
     publishId: versionId,
     periodId: draft.periodId,
     draftId,
@@ -628,23 +755,23 @@ export async function publishSchedulingDraft(
     typedConfirmation,
     createdAt: serverTimestamp(),
     createdBy: actorId(actor),
-  });
+  }));
 
-  batch.set(activeRef, {
+  batch.set(activeRef, sanitizeSchedulingFirestoreData({
     periodId: draft.periodId,
     activeVersionId: versionId,
     previousVersionId: previousPointer?.activeVersionId || null,
     updatedAt: serverTimestamp(),
     updatedBy: actorId(actor),
-  });
+  }));
 
-  batch.update(doc(db, 'schedulingDrafts', draftId), {
+  batch.update(doc(db, 'schedulingDrafts', draftId), sanitizeSchedulingFirestoreData({
     status: 'published',
     publishStatus: 'published',
     publishedVersionId: versionId,
     publishedAt: serverTimestamp(),
     publishedBy: actorId(actor),
-  });
+  }));
 
   await batch.commit();
   return versionId;
@@ -675,21 +802,21 @@ export async function rollbackActiveSchedule(
   const pointer = pointerSnap.data() as SchedulingActivePointerRecord;
   if (!pointer.previousVersionId) throw new Error('No previous version is available for rollback.');
 
-  await updateDoc(doc(db, 'scheduleActivePeriods', periodId), {
+  await updateDoc(doc(db, 'scheduleActivePeriods', periodId), sanitizeSchedulingFirestoreData({
     activeVersionId: pointer.previousVersionId,
     previousVersionId: pointer.activeVersionId || null,
     rolledBackAt: serverTimestamp(),
     rolledBackBy: actorId(actor),
-  });
+  }));
 
-  await addDoc(collection(db, 'schedulingPublishes'), {
+  await addDoc(collection(db, 'schedulingPublishes'), sanitizeSchedulingFirestoreData({
     action: 'rollback',
     periodId,
     restoredVersionId: pointer.previousVersionId,
     replacedVersionId: pointer.activeVersionId || null,
     createdAt: serverTimestamp(),
     createdBy: actorId(actor),
-  });
+  }));
 }
 
 export async function hydrateProfilesFromStaffDirectoryIfEmpty(actor: SchedulingOwnerActor) {
@@ -701,7 +828,7 @@ export async function hydrateProfilesFromStaffDirectoryIfEmpty(actor: Scheduling
   staff.forEach((record) => {
     const employeeId = String(record.staffProfile?.employeeId || record.employeeId || record.id || '').trim();
     if (!employeeId) return;
-    batch.set(doc(db, 'employeeSchedulingProfiles', employeeId), {
+    batch.set(doc(db, 'employeeSchedulingProfiles', employeeId), sanitizeSchedulingFirestoreData({
       employeeId,
       employeeIdNormalized: record.employeeIdNormalized || record.id,
       staffDirectoryEmployeeDocId: record.id,
@@ -742,7 +869,7 @@ export async function hydrateProfilesFromStaffDirectoryIfEmpty(actor: Scheduling
       createdFrom: 'staffDirectory',
       updatedAt: serverTimestamp(),
       updatedBy: actorId(actor),
-    }, { merge: true });
+    }), { merge: true });
     count += 1;
   });
   await batch.commit();
@@ -750,11 +877,14 @@ export async function hydrateProfilesFromStaffDirectoryIfEmpty(actor: Scheduling
 }
 
 export function createSingleDayDemandRequirement(date = todayIso(), code = 'D1', requiredCount = 1): SchedulingDemandRequirementRecord {
+  const normalized = normalizeCode(code);
   return {
-    requirementId: requirementId(date, code),
+    requirementId: requirementId(date, normalized),
     date,
-    code: normalizeCode(code),
+    shift: shiftFromCode(normalized),
+    code: normalized,
     requiredCount: Math.max(1, Number(requiredCount) || 1),
+    workingArea: normalized.startsWith('N4') || normalized.startsWith('D4') ? 'ER' : normalized.startsWith('N') || normalized.startsWith('D') ? 'CC' : 'ADMIN',
     priority: 'required',
   };
 }

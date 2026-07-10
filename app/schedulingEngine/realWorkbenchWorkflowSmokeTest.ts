@@ -21,11 +21,11 @@ export function runRealWorkbenchWorkflowSmokeTest(): void {
   assert(mainSteps.length === 9, 'Workbench should expose 9 owner-friendly main steps.');
   assert(mainSteps[0]?.key === 'employeeProfiles', 'Continue should start with Prepare Staff.');
   assert(mainSteps[0]?.title === 'Prepare Staff', 'Employee Profiles should be labeled Prepare Staff.');
-  assert(mainSteps[1]?.title === 'Rules & Codes', 'Scheduling Settings should be labeled Rules & Codes.');
+  assert(mainSteps[1]?.title === 'Rules & Requirements', 'Scheduling Settings should be labeled Rules & Requirements.');
   assert(mainSteps[2]?.title === 'Plan Demand', 'Demand should be labeled Plan Demand.');
   assert(mainSteps[3]?.title === 'Availability & Exceptions', 'Availability step should group exceptions.');
-  assert(mainSteps[4]?.title === 'Analyze Readiness', 'Analyzer should be labeled Analyze Readiness.');
-  assert(mainSteps[5]?.title === 'Generate Draft', 'Draft Scheduler should be labeled Generate Draft.');
+  assert(mainSteps[4]?.title === 'Capacity & Feasibility Report', 'Analyzer should be labeled Capacity & Feasibility Report.');
+  assert(mainSteps[5]?.title === 'Generate Draft Schedule', 'Draft Scheduler should be labeled Generate Draft Schedule.');
   assert(mainSteps[7]?.title === 'Publish Schedule', 'Publish should be labeled Publish Schedule.');
   assert(mainSteps[8]?.title === 'Rollback Schedule', 'Rollback should be labeled Rollback Schedule.');
 
