@@ -105,6 +105,7 @@ import { runSchedulingRollbackApprovalUiSmokeTest } from './schedulingRollbackAp
 import { runSchedulingActiveVersionReaderSmokeTest } from './schedulingActiveVersionReaderSmokeTest';
 import { runSchedulingFirestoreSerializationSmokeTest } from './schedulingFirestoreSerializationSmokeTest';
 import { runEmployeeSchedulingProfileBulkToolsSmokeTest } from './employeeSchedulingProfileBulkToolsSmokeTest';
+import { runRealWorkbenchWorkflowSmokeTest } from './realWorkbenchWorkflowSmokeTest';
 export type SchedulingSmokeTestStatus = "passed" | "failed";
 
 export interface SchedulingSmokeTestResult {
@@ -206,6 +207,10 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
   {
     name: "schedulingWorkbenchPreviewRouteGate",
     run: runSchedulingWorkbenchPreviewRouteGateSmokeTest,
+  },
+  {
+    name: "realWorkbenchWorkflow",
+    run: runRealWorkbenchWorkflowSmokeTest,
   },
   {
     name: "schedulingWorkbenchPreviewButtonIntegration",

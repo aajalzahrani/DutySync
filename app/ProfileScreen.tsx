@@ -94,7 +94,7 @@ export default function ProfileScreen({ navigation, route }: any) {
       {
         key: 'schedulingEngine',
         title: 'Scheduling Engine',
-        subtitle: 'Owner-only setup shell for the real scheduling workflow.',
+        subtitle: 'Guided owner workflow for preparing and publishing schedules.',
         icon: 'calendar-outline',
         visible: showSchedulingEngine,
       },
@@ -122,7 +122,7 @@ export default function ProfileScreen({ navigation, route }: any) {
         visible: true,
       },
     ],
-    [canViewManagement, ownerOnly, ownerOrOperation],
+    [canViewManagement, ownerOnly, ownerOrOperation, showSchedulingEngine],
   );
 
   const groupByKey = useMemo(

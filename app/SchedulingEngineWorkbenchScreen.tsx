@@ -5,7 +5,11 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
 import {
+  ADVANCED_WORKBENCH_CARDS,
   REAL_WORKBENCH_CARDS,
+  getWorkbenchCardByKey,
+  getNextOwnerWorkbenchStep,
+  getWorkbenchProgressSummary,
   isWorkbenchCardOpen,
   type RealWorkbenchCard,
   type RealWorkbenchStatus,
@@ -15,16 +19,15 @@ import { buildSchedulingWorkbenchPreviewEntry } from './schedulingEngine/schedul
 import { colors, shadow } from './theme';
 
 function getStatusTone(status: RealWorkbenchStatus) {
-  if (status === 'Setup Needed') return { bg: colors.amberSoft, fg: colors.amber };
   if (status === 'Needs Review') return { bg: colors.purpleSoft, fg: colors.purple };
   if (status === 'Ready') return { bg: colors.sageSoft, fg: colors.sage };
-  if (status === 'Planned') return { bg: colors.blueSoft, fg: colors.blue };
-  if (status === 'Locked') return { bg: colors.redSoft, fg: colors.red };
+  if (status === 'Blocked') return { bg: colors.redSoft, fg: colors.red };
+  if (status === 'Advanced') return { bg: colors.blueSoft, fg: colors.blue };
   return { bg: colors.lightBorder, fg: colors.mutedText };
 }
 
 function getAccessLabel(card: RealWorkbenchCard) {
-  if (card.access === 'enabled') return 'Open';
+  if (card.access === 'enabled') return card.actionLabel;
   if (card.access === 'readinessOnly') return 'Readiness only';
   if (card.access === 'locked') return 'Locked';
   return 'Locked';
@@ -35,6 +38,8 @@ export default function SchedulingEngineWorkbenchScreen({ navigation, route }: a
   const insets = useSafeAreaInsets();
   const isOwner = roleKey(user?.role) === 'owner';
   const allowed = canOwnerPreviewSchedulingEngine(isOwner);
+  const progress = getWorkbenchProgressSummary();
+  const nextStep = getNextOwnerWorkbenchStep();
   const previewEntry = buildSchedulingWorkbenchPreviewEntry({
     isOwner,
     isReadOnlyPreviewEnabled: true,
@@ -82,6 +87,11 @@ export default function SchedulingEngineWorkbenchScreen({ navigation, route }: a
     openSchedulingPreview();
   }
 
+  function openRelatedAction(key: RealWorkbenchCard['key']) {
+    const card = getWorkbenchCardByKey(key);
+    if (card) openCard(card);
+  }
+
   function renderCard(card: RealWorkbenchCard) {
     const tone = getStatusTone(card.status);
     const open = isWorkbenchCardOpen(card);
@@ -96,14 +106,36 @@ export default function SchedulingEngineWorkbenchScreen({ navigation, route }: a
         <PremiumCard style={!open ? s.inactiveCard : s.card}>
           <View style={s.cardTop}>
             <View style={[s.iconWrap, open && s.iconWrapActive]}>
-              <Ionicons name={card.icon} size={22} color={open ? colors.coral : colors.mutedText} />
+              {card.stepNumber ? (
+                <Text style={open ? s.stepNumber : s.stepNumberMuted}>{card.stepNumber}</Text>
+              ) : (
+                <Ionicons name={card.icon} size={21} color={open ? colors.coral : colors.mutedText} />
+              )}
             </View>
             <View style={s.cardCopy}>
               <Text style={s.cardTitle}>{card.title}</Text>
               <Text style={s.cardSubtitle}>{card.subtitle}</Text>
+              {card.helperText ? <Text style={s.cardHelper}>{card.helperText}</Text> : null}
             </View>
             {open ? <Ionicons name="chevron-forward" size={21} color={colors.mutedText} /> : null}
           </View>
+          {card.relatedActions?.length ? (
+            <View style={s.relatedActions}>
+              {card.relatedActions.map((action) => (
+                <TouchableOpacity
+                  key={action.key}
+                  activeOpacity={0.86}
+                  style={s.relatedActionButton}
+                  onPress={(event) => {
+                    event.stopPropagation();
+                    openRelatedAction(action.key);
+                  }}
+                >
+                  <Text style={s.relatedActionText}>{action.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          ) : null}
           <View style={s.cardFooter}>
             <View style={[s.statusBadge, { backgroundColor: tone.bg }]}> 
               <Text style={[s.statusText, { color: tone.fg }]}>{card.status}</Text>
@@ -142,24 +174,33 @@ export default function SchedulingEngineWorkbenchScreen({ navigation, route }: a
         contentContainerStyle={[s.scrollContent, { paddingBottom: Math.max(insets.bottom + 120, 152) }]}
         showsVerticalScrollIndicator={false}
       >
-        <AppHeader title="Scheduling Engine" subtitle="Owner-only real workflow shell" user={user} />
+        <AppHeader
+          title="Scheduling Engine"
+          subtitle="Guided owner workflow for preparing, drafting, and publishing schedules."
+          user={user}
+        />
 
         <PremiumCard style={s.heroCard}>
           <View style={s.heroIconWrap}>
             <Ionicons name="calendar-clear-outline" size={26} color="#fff" />
           </View>
           <View style={s.heroCopy}>
-            <Text style={s.heroTitle}>Real Scheduling Workflow</Text>
+            <Text style={s.heroEyebrow}>{progress.label}</Text>
+            <Text style={s.heroTitle}>Build the schedule step by step</Text>
             <Text style={s.heroText}>
-              This is the owner preview path for the real workflow. It does not generate schedules, write to Firebase, publish drafts, or change the current schedule.
+              {progress.helper}
             </Text>
+            <TouchableOpacity style={s.heroButton} activeOpacity={0.88} onPress={() => openCard(nextStep)}>
+              <Text style={s.heroButtonText}>Continue next step</Text>
+              <Ionicons name="arrow-forward" size={17} color={colors.navy} />
+            </TouchableOpacity>
           </View>
         </PremiumCard>
 
         <View style={s.safetyRow}>
           <View style={s.safetyPill}>
             <Ionicons name="shield-checkmark-outline" size={15} color={colors.sage} />
-            <Text style={s.safetyText}>No production write</Text>
+            <Text style={s.safetyText}>Guided workflow</Text>
           </View>
           <View style={s.safetyPill}>
             <Ionicons name="lock-closed-outline" size={15} color={colors.sage} />
@@ -167,10 +208,17 @@ export default function SchedulingEngineWorkbenchScreen({ navigation, route }: a
           </View>
           <View style={s.safetyPill}>
             <Ionicons name="construct-outline" size={15} color={colors.sage} />
-            <Text style={s.safetyText}>Step-by-step</Text>
+            <Text style={s.safetyText}>Safe approvals</Text>
           </View>
         </View>
 
+        <Text style={s.sectionLabel}>Owner Workflow</Text>
+        {REAL_WORKBENCH_CARDS.map(renderCard)}
+
+        <Text style={[s.sectionLabel, s.advancedLabel]}>Advanced Diagnostics</Text>
+        <Text style={s.advancedIntro}>
+          Validation and troubleshooting tools stay separate from the required owner flow.
+        </Text>
         {previewEntry.isVisible ? (
           <TouchableOpacity
             activeOpacity={0.9}
@@ -182,17 +230,15 @@ export default function SchedulingEngineWorkbenchScreen({ navigation, route }: a
               <Ionicons name="eye-outline" size={22} color="#fff" />
             </View>
             <View style={s.previewEntryCopy}>
-              <Text style={s.previewEntryTitle}>{previewEntry.title}</Text>
+              <Text style={s.previewEntryTitle}>Scheduling Diagnostics</Text>
               <Text style={s.previewEntrySubtitle}>{previewEntry.subtitle}</Text>
             </View>
             <View style={s.previewEntryBadge}>
-              <Text style={s.previewEntryBadgeText}>{previewEntry.badgeLabel}</Text>
+              <Text style={s.previewEntryBadgeText}>Advanced</Text>
             </View>
           </TouchableOpacity>
         ) : null}
-
-        <Text style={s.sectionLabel}>Workflow</Text>
-        {REAL_WORKBENCH_CARDS.map(renderCard)}
+        {ADVANCED_WORKBENCH_CARDS.map(renderCard)}
       </ScrollView>
     </SafeAreaView>
   );
@@ -231,11 +277,35 @@ const s = StyleSheet.create({
     fontWeight: '900',
     marginBottom: 7,
   },
+  heroEyebrow: {
+    color: 'rgba(255,255,255,0.72)',
+    fontSize: 12,
+    fontWeight: '900',
+    marginBottom: 5,
+    textTransform: 'uppercase',
+  },
   heroText: {
     color: 'rgba(255,255,255,0.78)',
     fontSize: 13,
     fontWeight: '800',
     lineHeight: 19,
+  },
+  heroButton: {
+    marginTop: 13,
+    minHeight: 44,
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 16,
+    backgroundColor: '#fff',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  heroButtonText: {
+    color: colors.navy,
+    fontSize: 13,
+    fontWeight: '900',
   },
   safetyRow: {
     flexDirection: 'row',
@@ -271,7 +341,7 @@ const s = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     padding: 14,
-    marginBottom: 16,
+    marginBottom: 10,
     borderRadius: 20,
     backgroundColor: colors.navy,
     ...shadow.soft,
@@ -337,6 +407,16 @@ const s = StyleSheet.create({
   iconWrapActive: {
     backgroundColor: colors.coralSoft,
   },
+  stepNumber: {
+    color: colors.coral,
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  stepNumberMuted: {
+    color: colors.mutedText,
+    fontSize: 16,
+    fontWeight: '900',
+  },
   cardCopy: {
     flex: 1,
     minWidth: 0,
@@ -352,6 +432,35 @@ const s = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     lineHeight: 17,
+  },
+  cardHelper: {
+    color: colors.coral,
+    fontSize: 11,
+    fontWeight: '900',
+    lineHeight: 16,
+    marginTop: 5,
+  },
+  relatedActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 12,
+    paddingLeft: 55,
+  },
+  relatedActionButton: {
+    minHeight: 36,
+    borderRadius: 999,
+    backgroundColor: colors.cream2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: colors.lightBorder,
+  },
+  relatedActionText: {
+    color: colors.text,
+    fontSize: 11,
+    fontWeight: '900',
   },
   cardFooter: {
     marginTop: 12,
@@ -378,6 +487,17 @@ const s = StyleSheet.create({
     color: colors.mutedText,
     fontSize: 12,
     fontWeight: '900',
+  },
+  advancedLabel: {
+    marginTop: 12,
+  },
+  advancedIntro: {
+    color: colors.mutedText,
+    fontSize: 12,
+    fontWeight: '700',
+    lineHeight: 17,
+    marginLeft: 4,
+    marginBottom: 10,
   },
   blockedWrap: {
     flex: 1,

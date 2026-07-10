@@ -1,27 +1,39 @@
 import { Ionicons } from '@expo/vector-icons';
 
-export type RealWorkbenchStatus = 'Setup Needed' | 'Needs Review' | 'Ready' | 'Planned' | 'Locked';
+export type RealWorkbenchStatus = 'Ready' | 'Needs Review' | 'Blocked' | 'Not Started' | 'Advanced';
 export type RealWorkbenchAccess = 'enabled' | 'readinessOnly' | 'locked';
 
+export type RealWorkbenchCardKey =
+  | 'settings'
+  | 'employeeProfiles'
+  | 'availability'
+  | 'exceptions'
+  | 'demand'
+  | 'periodOverrides'
+  | 'analyzer'
+  | 'draftScheduler'
+  | 'reviewDraft'
+  | 'publish'
+  | 'activeSchedule'
+  | 'rollback';
+
+export type RealWorkbenchRelatedAction = {
+  key: RealWorkbenchCardKey;
+  label: string;
+};
+
 export type RealWorkbenchCard = {
-  key:
-    | 'settings'
-    | 'employeeProfiles'
-    | 'availability'
-    | 'exceptions'
-    | 'demand'
-    | 'periodOverrides'
-    | 'analyzer'
-    | 'draftScheduler'
-    | 'reviewDraft'
-    | 'publish'
-    | 'activeSchedule'
-    | 'rollback';
+  key: RealWorkbenchCardKey;
   title: string;
   subtitle: string;
   status: RealWorkbenchStatus;
   access: RealWorkbenchAccess;
   icon: keyof typeof Ionicons.glyphMap;
+  stepNumber?: number;
+  actionLabel: 'Open' | 'Continue' | 'Review' | 'Fix Issues' | 'Advanced';
+  isMainFlow: boolean;
+  helperText?: string;
+  relatedActions?: RealWorkbenchRelatedAction[];
 };
 
 export type EmployeeProfileReadinessItem = {
@@ -33,100 +45,145 @@ export type EmployeeProfileReadinessItem = {
 
 export const REAL_WORKBENCH_CARDS: RealWorkbenchCard[] = [
   {
-    key: 'settings',
-    title: 'Settings',
-    subtitle: 'Organization profile, schedule groups, code dictionary, and coverage rules.',
-    status: 'Setup Needed',
-    access: 'enabled',
-    icon: 'settings-outline',
-  },
-  {
     key: 'employeeProfiles',
-    title: 'Employee Profiles',
-    subtitle: 'Owner review for home group, role, schedule type, religion group, and warnings.',
+    stepNumber: 1,
+    title: 'Prepare Staff',
+    subtitle: 'Sync staff, fix missing team or religion details, and mark profiles ready.',
     status: 'Needs Review',
     access: 'enabled',
     icon: 'people-outline',
+    actionLabel: 'Fix Issues',
+    isMainFlow: true,
+    helperText: 'Complete this first to unlock accurate readiness.',
+  },
+  {
+    key: 'settings',
+    stepNumber: 2,
+    title: 'Rules & Codes',
+    subtitle: 'Create or update scheduling codes, groups, working areas, and default rules.',
+    status: 'Needs Review',
+    access: 'enabled',
+    icon: 'settings-outline',
+    actionLabel: 'Review',
+    isMainFlow: true,
+  },
+  {
+    key: 'demand',
+    stepNumber: 3,
+    title: 'Plan Demand',
+    subtitle: 'Define coverage needs for the schedule period before analysis starts.',
+    status: 'Not Started',
+    access: 'enabled',
+    icon: 'bar-chart-outline',
+    actionLabel: 'Open',
+    isMainFlow: true,
   },
   {
     key: 'availability',
-    title: 'Booking / Availability',
-    subtitle: 'Leaves, courses, manual unavailable periods, and scheduling blockers.',
-    status: 'Needs Review',
+    stepNumber: 4,
+    title: 'Availability & Exceptions',
+    subtitle: 'Add unavailable dates, employee exceptions, code exceptions, and period rules.',
+    status: 'Not Started',
     access: 'enabled',
-    icon: 'ticket-outline',
+    icon: 'shield-checkmark-outline',
+    actionLabel: 'Open',
+    isMainFlow: true,
+    relatedActions: [
+      { key: 'exceptions', label: 'Exceptions' },
+      { key: 'periodOverrides', label: 'Period Rules' },
+    ],
   },
+  {
+    key: 'analyzer',
+    stepNumber: 5,
+    title: 'Analyze Readiness',
+    subtitle: 'Check blockers and warnings before generating a draft schedule.',
+    status: 'Blocked',
+    access: 'enabled',
+    icon: 'analytics-outline',
+    actionLabel: 'Review',
+    isMainFlow: true,
+  },
+  {
+    key: 'draftScheduler',
+    stepNumber: 6,
+    title: 'Generate Draft',
+    subtitle: 'Create a draft schedule from ready staff, demand, availability, and rules.',
+    status: 'Blocked',
+    access: 'enabled',
+    icon: 'calendar-outline',
+    actionLabel: 'Continue',
+    isMainFlow: true,
+  },
+  {
+    key: 'reviewDraft',
+    stepNumber: 7,
+    title: 'Review Draft',
+    subtitle: 'Review coverage, conflicts, and manual adjustments before saving.',
+    status: 'Blocked',
+    access: 'enabled',
+    icon: 'clipboard-outline',
+    actionLabel: 'Review',
+    isMainFlow: true,
+  },
+  {
+    key: 'publish',
+    stepNumber: 8,
+    title: 'Publish Schedule',
+    subtitle: 'Final Owner approval and schedule version activation.',
+    status: 'Blocked',
+    access: 'enabled',
+    icon: 'cloud-upload-outline',
+    actionLabel: 'Review',
+    isMainFlow: true,
+  },
+  {
+    key: 'rollback',
+    stepNumber: 9,
+    title: 'Rollback Schedule',
+    subtitle: 'Restore a previous active schedule version only when needed.',
+    status: 'Advanced',
+    access: 'enabled',
+    icon: 'return-up-back-outline',
+    actionLabel: 'Advanced',
+    isMainFlow: true,
+    helperText: 'Safety action. Use only after a published schedule needs recovery.',
+  },
+];
+
+export const ADVANCED_WORKBENCH_CARDS: RealWorkbenchCard[] = [
+  {
+    key: 'activeSchedule',
+    title: 'Active Schedule Lookup',
+    subtitle: 'View the active versioned schedule for a published period.',
+    status: 'Advanced',
+    access: 'enabled',
+    icon: 'eye-outline',
+    actionLabel: 'Advanced',
+    isMainFlow: false,
+  },
+];
+
+const AUXILIARY_WORKBENCH_ROUTE_CARDS: RealWorkbenchCard[] = [
   {
     key: 'exceptions',
     title: 'Exceptions',
     subtitle: 'Code exceptions and employee exceptions in one controlled area.',
-    status: 'Needs Review',
+    status: 'Not Started',
     access: 'enabled',
     icon: 'shield-checkmark-outline',
-  },
-  {
-    key: 'demand',
-    title: 'Demand',
-    subtitle: 'Date, group, shift, code, minimum coverage, role, and gender requirements.',
-    status: 'Setup Needed',
-    access: 'enabled',
-    icon: 'bar-chart-outline',
+    actionLabel: 'Open',
+    isMainFlow: false,
   },
   {
     key: 'periodOverrides',
-    title: 'Period Overrides',
+    title: 'Period Rules',
     subtitle: 'Ramadan, Eid, low census, and custom period rule overrides.',
-    status: 'Needs Review',
+    status: 'Not Started',
     access: 'enabled',
     icon: 'calendar-number-outline',
-  },
-  {
-    key: 'analyzer',
-    title: 'Analyzer',
-    subtitle: 'Readiness checks before any draft schedule can be generated.',
-    status: 'Ready',
-    access: 'enabled',
-    icon: 'analytics-outline',
-  },
-  {
-    key: 'draftScheduler',
-    title: 'Draft Scheduler',
-    subtitle: 'Future draft-only schedule generation. No production schedule replacement.',
-    status: 'Ready',
-    access: 'enabled',
-    icon: 'calendar-outline',
-  },
-  {
-    key: 'reviewDraft',
-    title: 'Review Draft',
-    subtitle: 'Future owner review board for conflicts, gaps, hours, and warnings.',
-    status: 'Ready',
-    access: 'enabled',
-    icon: 'clipboard-outline',
-  },
-  {
-    key: 'publish',
-    title: 'Publish',
-    subtitle: 'Locked until draft review, audit, rollback, and owner approval are complete.',
-    status: 'Needs Review',
-    access: 'enabled',
-    icon: 'cloud-upload-outline',
-  },
-  {
-    key: 'activeSchedule',
-    title: 'Active Schedule',
-    subtitle: 'View the active versioned schedule for a published period.',
-    status: 'Ready',
-    access: 'enabled',
-    icon: 'eye-outline',
-  },
-  {
-    key: 'rollback',
-    title: 'Rollback / Safety',
-    subtitle: 'Restore the previous active version with typed owner confirmation.',
-    status: 'Needs Review',
-    access: 'enabled',
-    icon: 'return-up-back-outline',
+    actionLabel: 'Open',
+    isMainFlow: false,
   },
 ];
 
@@ -139,9 +196,9 @@ export const EMPLOYEE_PROFILE_READINESS_ITEMS: EmployeeProfileReadinessItem[] = 
   },
   {
     key: 'homeGroup',
-    title: 'Home Group decision',
+    title: 'Assigned team decision',
     status: 'Required',
-    description: 'Home Group belongs to Scheduling Profile, not Department, Section, or Working Areas.',
+    description: 'Assigned team belongs to the Scheduling Profile, not Department, Section, or Working Areas.',
   },
   {
     key: 'roleScheduleType',
@@ -151,7 +208,7 @@ export const EMPLOYEE_PROFILE_READINESS_ITEMS: EmployeeProfileReadinessItem[] = 
   },
   {
     key: 'religionGroup',
-    title: 'Religion group review',
+    title: 'Religion review',
     status: 'Review',
     description: 'Allowed values are Muslim, Non-Muslim, or Unknown. Unknown stays visible for Ramadan review.',
   },
@@ -159,7 +216,7 @@ export const EMPLOYEE_PROFILE_READINESS_ITEMS: EmployeeProfileReadinessItem[] = 
     key: 'workingAreas',
     title: 'Working Areas as suggestions',
     status: 'Review',
-    description: 'Working Areas can suggest groups or coverage areas, but they do not auto-decide assignments.',
+    description: 'Working Areas can suggest teams or coverage areas, but they do not auto-decide assignments.',
   },
   {
     key: 'confirmation',
@@ -169,10 +226,45 @@ export const EMPLOYEE_PROFILE_READINESS_ITEMS: EmployeeProfileReadinessItem[] = 
   },
 ];
 
-export function getWorkbenchCardByKey(key: RealWorkbenchCard['key']) {
-  return REAL_WORKBENCH_CARDS.find((card) => card.key === key);
+export function getWorkbenchCardByKey(key: RealWorkbenchCardKey) {
+  return [...REAL_WORKBENCH_CARDS, ...ADVANCED_WORKBENCH_CARDS, ...AUXILIARY_WORKBENCH_ROUTE_CARDS].find(
+    (card) => card.key === key,
+  );
 }
 
 export function isWorkbenchCardOpen(card: RealWorkbenchCard) {
   return card.access === 'enabled' || card.access === 'readinessOnly';
+}
+
+export function getMainWorkbenchSteps() {
+  return REAL_WORKBENCH_CARDS.filter((card) => card.isMainFlow).sort(
+    (a, b) => (a.stepNumber ?? 999) - (b.stepNumber ?? 999),
+  );
+}
+
+export function getAdvancedWorkbenchCards() {
+  return ADVANCED_WORKBENCH_CARDS;
+}
+
+export function getWorkbenchProgressSummary() {
+  const steps = getMainWorkbenchSteps();
+  const readyCount = steps.filter((step) => step.status === 'Ready').length;
+
+  return {
+    readyCount,
+    totalCount: steps.length,
+    label: readyCount > 0 ? `${readyCount} of ${steps.length} steps ready` : 'Step 1 of 9',
+    helper:
+      readyCount > 0
+        ? 'Continue from the first step that still needs attention.'
+        : 'Complete Prepare Staff first to unlock accurate readiness.',
+  };
+}
+
+export function getNextOwnerWorkbenchStep() {
+  return (
+    getMainWorkbenchSteps().find((step) => step.status === 'Needs Review' || step.status === 'Not Started') ??
+    getMainWorkbenchSteps().find((step) => step.status === 'Blocked') ??
+    getMainWorkbenchSteps()[0]
+  );
 }
