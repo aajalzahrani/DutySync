@@ -120,10 +120,17 @@ export function runEmployeeSchedulingProfileBulkToolsSmokeTest(): void {
   const blocked = markSchedulingProfileReady(baseProfile());
   assert(blocked.reviewStatus === "needs_review", "Bulk review should not confirm profiles with Unknown religion or missing Home Group.");
 
-  const summary = summarizeSchedulingProfiles([ready, blocked]);
-  assert(summary.totalProfiles === 2, "Summary should count profiles.");
-  assert(summary.ready === 1, "Summary should count ready profiles.");
-  assert(summary.unknownReligion === 1, "Summary should flag Unknown religion.");
+  const unknownReligionButComplete = markSchedulingProfileReady({
+    ...baseProfile(),
+    homeGroup: "CC_SHIFTS",
+    scheduleType: "12H",
+  });
+  assert(unknownReligionButComplete.reviewStatus === "confirmed", "Unknown religion should warn but not block Mark Ready when required fields exist.");
+
+  const summary = summarizeSchedulingProfiles([ready, blocked, unknownReligionButComplete]);
+  assert(summary.totalProfiles === 3, "Summary should count profiles.");
+  assert(summary.ready === 2, "Summary should count ready profiles.");
+  assert(summary.unknownReligion === 2, "Summary should flag Unknown religion.");
 
   const missingReligionProfile: EmployeeSchedulingProfile = {
     ...baseProfile(),

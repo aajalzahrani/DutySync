@@ -30,7 +30,7 @@ export type RealWorkbenchCard = {
   access: RealWorkbenchAccess;
   icon: keyof typeof Ionicons.glyphMap;
   stepNumber?: number;
-  actionLabel: 'Open' | 'Continue' | 'Review' | 'Fix Issues' | 'Advanced';
+  actionLabel: 'Start' | 'Open' | 'Continue' | 'Review' | 'Fix Issues' | 'Advanced';
   isMainFlow: boolean;
   helperText?: string;
   relatedActions?: RealWorkbenchRelatedAction[];

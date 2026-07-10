@@ -11,6 +11,7 @@ import type {
 
 export type SchedulingProfileIssueKey =
   | "missing_home_group"
+  | "missing_schedule_type"
   | "unknown_religion"
   | "needs_review"
   | "inactive";
@@ -20,6 +21,7 @@ export interface SchedulingProfileBulkSummary {
   ready: number;
   needsReview: number;
   missingHomeGroup: number;
+  missingScheduleType: number;
   unknownReligion: number;
   inactive: number;
 }
@@ -59,8 +61,8 @@ export function getSchedulingProfileIssues(profile: EmployeeSchedulingProfile): 
     issues.push("missing_home_group");
   }
 
-  if (schedulingProfileReligionGroup(profile) === "Unknown") {
-    issues.push("unknown_religion");
+  if (!profile.scheduleType) {
+    issues.push("missing_schedule_type");
   }
 
   if (profile.reviewStatus !== "confirmed") {
@@ -82,7 +84,8 @@ export function summarizeSchedulingProfiles(profiles: EmployeeSchedulingProfile[
       if (issues.length === 0) summary.ready += 1;
       if (issues.includes("needs_review")) summary.needsReview += 1;
       if (issues.includes("missing_home_group")) summary.missingHomeGroup += 1;
-      if (issues.includes("unknown_religion")) summary.unknownReligion += 1;
+      if (issues.includes("missing_schedule_type")) summary.missingScheduleType += 1;
+      if (schedulingProfileReligionGroup(profile) === "Unknown") summary.unknownReligion += 1;
       return summary;
     },
     {
@@ -90,6 +93,7 @@ export function summarizeSchedulingProfiles(profiles: EmployeeSchedulingProfile[
       ready: 0,
       needsReview: 0,
       missingHomeGroup: 0,
+      missingScheduleType: 0,
       unknownReligion: 0,
       inactive: 0,
     },

@@ -215,10 +215,12 @@ function rowFromProfile(staff: StaffDirectoryRecord | null, profile: EmployeeSch
   const normalizedProfile = withNormalizedSchedulingProfileReligion(profile);
   const religionGroup = schedulingProfileDisplayReligion(normalizedProfile);
   const issues: string[] = [];
-  if (normalizedProfile.homeGroup === 'UNASSIGNED') issues.push('Missing Home Group');
-  if (religionGroup === 'Unknown') issues.push('Unknown Religion');
+  if (normalizedProfile.homeGroup === 'UNASSIGNED') issues.push('Missing Assigned Team');
+  if (!normalizedProfile.scheduleType) issues.push('Missing Schedule Type');
+  if (religionGroup === 'Unknown') issues.push('Unknown Religion / Ramadan Category');
   if (normalizedProfile.reviewStatus !== 'confirmed') issues.push('Needs Review');
   if (!active) issues.push('Inactive');
+  const blockingIssues = issues.filter((issue) => issue !== 'Unknown Religion / Ramadan Category');
 
   return {
     id: normalizedProfile.employeeId,
@@ -227,7 +229,7 @@ function rowFromProfile(staff: StaffDirectoryRecord | null, profile: EmployeeSch
     displayName: staff ? staffDisplayName(staff) : normalizedProfile.employeeId,
     displayId: staff ? staffDisplayId(staff) : normalizedProfile.employeeId,
     active,
-    ready: active && issues.length === 0,
+    ready: active && blockingIssues.length === 0,
     issues,
     religionGroup,
   };

@@ -106,6 +106,8 @@ import { runSchedulingActiveVersionReaderSmokeTest } from './schedulingActiveVer
 import { runSchedulingFirestoreSerializationSmokeTest } from './schedulingFirestoreSerializationSmokeTest';
 import { runEmployeeSchedulingProfileBulkToolsSmokeTest } from './employeeSchedulingProfileBulkToolsSmokeTest';
 import { runRealWorkbenchWorkflowSmokeTest } from './realWorkbenchWorkflowSmokeTest';
+import { runPrepareStaffRepairModelSmokeTest } from './prepareStaffRepairModelSmokeTest';
+import { runSchedulingWorkbenchReadinessSmokeTest } from './schedulingWorkbenchReadinessSmokeTest';
 export type SchedulingSmokeTestStatus = "passed" | "failed";
 
 export interface SchedulingSmokeTestResult {
@@ -211,6 +213,14 @@ export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = 
   {
     name: "realWorkbenchWorkflow",
     run: runRealWorkbenchWorkflowSmokeTest,
+  },
+  {
+    name: "prepareStaffRepairModel",
+    run: runPrepareStaffRepairModelSmokeTest,
+  },
+  {
+    name: "schedulingWorkbenchReadiness",
+    run: runSchedulingWorkbenchReadinessSmokeTest,
   },
   {
     name: "schedulingWorkbenchPreviewButtonIntegration",
