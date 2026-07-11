@@ -13,7 +13,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
-import { formatLocalIsoDate } from './schedulingEngine';
+import { formatLocalIsoDate } from './schedulingEngine/schedulingPeriodUtils';
 import { canOwnerPreviewSchedulingEngine } from './schedulingEngine/features';
 import {
   addSchedulingAvailabilityBlock,

@@ -531,16 +531,6 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
           <Text style={s.nextStepText}>
             Demand becomes reliable after active staff are reviewed, assigned to a team, and have a schedule type.
           </Text>
-          <View style={s.workflowActions}>
-            <TouchableOpacity
-              style={s.secondaryButton}
-              activeOpacity={0.88}
-              onPress={() => navigation.navigate('SchedulingProfileReview', { user })}
-            >
-              <Ionicons name="open-outline" size={18} color={colors.navy} />
-              <Text style={s.secondaryButtonText}>Preview Review</Text>
-            </TouchableOpacity>
-          </View>
         </PremiumCard>
       </ScrollView>
     </SafeAreaView>

@@ -11,19 +11,21 @@ import {
 
 import {
   buildProfileReviewControllerState,
-  buildProfileReviewReadinessNavigationAction,
   controllerBulkConfirmReadyProfiles,
   controllerConfirmProfile,
   controllerResetProfileToReview,
   controllerSetHomeGroup,
-  getSchedulingFeatureGate,
   rebuildProfileReviewControllerState,
-  SCHEDULING_ENGINE_SAMPLE_STAFF_ROWS,
   type ProfileReviewControllerState,
+} from "./schedulingEngine/profileReviewController";
+import { SCHEDULING_ENGINE_SAMPLE_STAFF_ROWS } from "./schedulingEngine/devSampleData";
+import { getSchedulingFeatureGate } from "./schedulingEngine/featureGate";
+import { buildProfileReviewReadinessNavigationAction } from "./schedulingEngine/profileReviewReadinessHandoff";
+import {
   type ProfileReviewFilter,
   type ProfileReviewRowViewModel,
-  type SchedulingHomeGroupValue,
-} from "./schedulingEngine";
+} from "./schedulingEngine/profileReviewViewModel";
+import type { SchedulingHomeGroupValue } from "./schedulingEngine/types";
 
 const FILTERS: ProfileReviewFilter[] = [
   "needs_action",

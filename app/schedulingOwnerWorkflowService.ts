@@ -6,12 +6,9 @@ import {
   assertNoUndefinedSchedulingData,
   sanitizeSchedulingFirestoreData,
 } from './schedulingFirestoreSerialization';
-import {
-  createDefaultScheduleGroups,
-  createDefaultSchedulingRuleSet,
-  type SchedulingGroupSettings,
-  type SchedulingRuleSet,
-} from './schedulingEngine';
+import { createDefaultSchedulingRuleSet } from './schedulingEngine/schedulingRuleDefaults';
+import type { SchedulingRuleSet } from './schedulingEngine/schedulingRules';
+import { createDefaultScheduleGroups, type SchedulingGroupSettings } from './schedulingEngine/settingsSchema';
 
 export type SchedulingShiftCodeType = 'day' | 'evening' | 'night' | 'off' | 'admin' | 'onCall' | 'custom';
 

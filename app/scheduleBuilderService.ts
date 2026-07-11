@@ -3,21 +3,25 @@ import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { db } from './firebaseConfig';
 import {
   buildScheduleBuilderVisibleModel,
-  buildSchedulingCapacityReport,
-  buildSchedulingFeasibilityReport,
-  generateDeterministicSchedulingDraft,
-  validateSchedulingDraft,
   type ScheduleBuilderAvailabilitySummary,
   type ScheduleBuilderDemandSummary,
   type ScheduleBuilderStaffSummary,
-  type SchedulingAvailabilityInput,
-  type SchedulingCapacityReport,
-  type SchedulingDemandInput,
-  type SchedulingDraftGenerationResult,
-  type SchedulingEmployeeInput,
-  type SchedulingExceptionInput,
+} from './schedulingEngine/scheduleBuilderModel';
+import { buildSchedulingCapacityReport } from './schedulingEngine/schedulingCapacityEngine';
+import type {
+  SchedulingAvailabilityInput,
+  SchedulingCapacityReport,
+  SchedulingDemandInput,
+  SchedulingDraftGenerationResult,
+  SchedulingEmployeeInput,
+  SchedulingExceptionInput,
+} from './schedulingEngine/schedulingCoreTypes';
+import { generateDeterministicSchedulingDraft } from './schedulingEngine/schedulingDraftGenerator';
+import { validateSchedulingDraft } from './schedulingEngine/schedulingDraftValidator';
+import {
+  buildSchedulingFeasibilityReport,
   type SchedulingFeasibilityReport,
-} from './schedulingEngine';
+} from './schedulingEngine/schedulingFeasibilityReport';
 import type { EmployeeSchedulingProfile } from './schedulingEngine/types';
 import {
   hydrateProfilesFromStaffDirectoryIfEmpty,

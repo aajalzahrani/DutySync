@@ -15,19 +15,19 @@ import {
 
 import { db } from './firebaseConfig';
 import { loadStaffDirectoryForSchedulingPreview, staffDisplayName } from './staffDirectoryService';
-import {
-  buildSchedulingCapacityReport,
-  buildSchedulingFeasibilityReport,
-  formatLocalIsoDate,
-  generateDeterministicSchedulingDraft,
-  validateSchedulingDraft,
-  type SchedulingAvailabilityInput,
-  type SchedulingDemandInput,
-  type SchedulingDraftGenerationResult,
-  type SchedulingEmployeeInput,
-  type SchedulingExceptionInput,
-  type SchedulingShift,
-} from './schedulingEngine';
+import { buildSchedulingCapacityReport } from './schedulingEngine/schedulingCapacityEngine';
+import type {
+  SchedulingAvailabilityInput,
+  SchedulingDemandInput,
+  SchedulingDraftGenerationResult,
+  SchedulingEmployeeInput,
+  SchedulingExceptionInput,
+  SchedulingShift,
+} from './schedulingEngine/schedulingCoreTypes';
+import { generateDeterministicSchedulingDraft } from './schedulingEngine/schedulingDraftGenerator';
+import { validateSchedulingDraft } from './schedulingEngine/schedulingDraftValidator';
+import { buildSchedulingFeasibilityReport } from './schedulingEngine/schedulingFeasibilityReport';
+import { formatLocalIsoDate } from './schedulingEngine/schedulingPeriodUtils';
 import type { EmployeeSchedulingProfile } from './schedulingEngine/types';
 import { assertNoUndefinedSchedulingData, sanitizeSchedulingFirestoreData } from './schedulingFirestoreSerialization';
 

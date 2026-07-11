@@ -61,9 +61,6 @@ import StaffDirectoryScreen from './app/StaffDirectoryScreen';
 import OrienteeDirectoryScreen from './app/OrienteeDirectoryScreen';
 import RespiratoryEquipmentScreen from './app/RespiratoryEquipmentScreen';
 import RespiratoryEquipmentAdminScreen from './app/RespiratoryEquipmentAdminScreen';
-import SchedulingProfileReviewPreviewScreen from './app/SchedulingProfileReviewPreviewScreen';
-import SchedulingEngineWorkbenchScreen from './app/SchedulingEngineWorkbenchScreen';
-import SchedulingRunPreviewScreen from './app/SchedulingRunPreviewScreen';
 import SchedulingEmployeeProfilesReadinessScreen from './app/SchedulingEmployeeProfilesReadinessScreen';
 import SchedulingMasterDataScreen from './app/SchedulingMasterDataScreen';
 import SchedulingEmployeeProfileEditorScreen from './app/SchedulingEmployeeProfileEditorScreen';
@@ -642,21 +639,10 @@ export default function App() {
         <Stack.Screen name="RespiratoryEquipment" component={RespiratoryEquipmentScreen} />
         <Stack.Screen name="RespiratoryEquipmentAdmin" component={RespiratoryEquipmentAdminScreen} />
         <Stack.Screen name="ScheduleBuilder" component={ScheduleBuilderScreen} />
-        <Stack.Screen name="SchedulingEngineWorkbench" component={SchedulingEngineWorkbenchScreen} />
         <Stack.Screen name="SchedulingMasterData" component={SchedulingMasterDataScreen} />
-        <Stack.Screen name="SchedulingRunPreview" component={SchedulingRunPreviewScreen} />
         <Stack.Screen name="SchedulingEmployeeProfilesReadiness" component={SchedulingEmployeeProfilesReadinessScreen} />
         <Stack.Screen name="SchedulingEmployeeProfileEditor" component={SchedulingEmployeeProfileEditorScreen} />
         <Stack.Screen name="SchedulingOwnerWorkflow" component={SchedulingOwnerWorkflowScreen} />
-        <Stack.Screen
-          name="SchedulingProfileReview"
-          component={SchedulingProfileReviewPreviewScreen}
-          options={{
-            title: 'Scheduling Profile Review',
-            headerShown: true,
-          }}
-        />
-
         <Stack.Screen name="SwapRequest" component={SwapRequestScreen} />
         <Stack.Screen name="SwapInbox" component={SwapInboxScreen} />
         <Stack.Screen name="SwapApprovals" component={SwapApprovalsScreen} />

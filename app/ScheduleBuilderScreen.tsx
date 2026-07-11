@@ -24,12 +24,9 @@ import {
   syncScheduleBuilderStaff,
   type ScheduleBuilderData,
 } from './scheduleBuilderService';
-import {
-  formatLocalIsoDate,
-  type SchedulingCapacityReport,
-  type SchedulingDraftGenerationResult,
-  type SchedulingFeasibilityReport,
-} from './schedulingEngine';
+import type { SchedulingCapacityReport, SchedulingDraftGenerationResult } from './schedulingEngine/schedulingCoreTypes';
+import type { SchedulingFeasibilityReport } from './schedulingEngine/schedulingFeasibilityReport';
+import { formatLocalIsoDate } from './schedulingEngine/schedulingPeriodUtils';
 import { canOwnerPreviewSchedulingEngine } from './schedulingEngine/features';
 import { colors, shadow } from './theme';
 
@@ -351,13 +348,6 @@ export default function ScheduleBuilderScreen({ navigation, route }: any) {
           <ActionButton label="Rollback Schedule" onPress={rollbackPeriod} disabled={rollbackText !== 'ROLLBACK SCHEDULE'} loading={working} />
         </Section>
 
-        <PremiumCard style={s.advancedCard}>
-          <Text style={s.sectionTitle}>Legacy / Advanced Tools</Text>
-          <Text style={s.mutedText}>Older workbench and diagnostics are available only as secondary tools.</Text>
-          <TouchableOpacity style={s.smallButton} onPress={() => navigation.navigate('SchedulingEngineWorkbench', { user })}>
-            <Text style={s.smallButtonText}>Open Legacy Workbench</Text>
-          </TouchableOpacity>
-        </PremiumCard>
       </ScrollView>
     </SafeAreaView>
   );
@@ -371,7 +361,6 @@ const s = StyleSheet.create({
   heroText: { color: 'rgba(255,255,255,0.78)', fontSize: 14, fontWeight: '800', marginTop: 6, marginBottom: 12 },
   messageText: { color: '#fff', fontSize: 12, fontWeight: '900', marginTop: 10 },
   sectionCard: { padding: 16, marginTop: 14 },
-  advancedCard: { padding: 16, marginTop: 14 },
   sectionHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 12 },
   sectionIcon: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.redSoft, alignItems: 'center', justifyContent: 'center' },
   sectionCopy: { flex: 1, minWidth: 0 },
