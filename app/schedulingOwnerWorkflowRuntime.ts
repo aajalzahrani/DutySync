@@ -34,8 +34,9 @@ import { formatLocalIsoDate } from './schedulingEngine/schedulingPeriodUtils';
 import type { EmployeeSchedulingProfile } from './schedulingEngine/types';
 import { assertNoUndefinedSchedulingData, sanitizeSchedulingFirestoreData } from './schedulingFirestoreSerialization';
 import { assertSchedulingLifecycleTransition, buildImmutableApprovedExportRecord, buildSchedulingReviewSnapshotHash, findOverlappingActiveSchedulingPointers, isSchedulingPublicationAlreadyActive } from './schedulingEngine/production/schedulingReviewLifecycle';
-import { schedulingEmployeeProjectionId } from './schedulingEngine/production/schedulingCalendarProjection';
+import { isSchedulingPointerActive, schedulingEmployeeProjectionId } from './schedulingEngine/production/schedulingCalendarProjection';
 import { chunkSchedulingJsonPayload, schedulingUtf8ByteLength } from './schedulingEngine/production/schedulingChunking';
+import { buildEmployeeProjectionManifest, validateEmployeeProjectionCompleteness } from './schedulingEngine/production/schedulingProjectionIntegrity';
 
 export type SchedulingWorkflowMode =
   | 'availability'
@@ -285,6 +286,17 @@ async function readAllSchedulingDocuments(name: string, constraints: any[] = [])
   }
 }
 
+async function readAllSchedulingSubcollectionDocuments(parentCollection: string, parentId: string, childCollection: string): Promise<Array<{ id: string; data: Record<string, any> }>> {
+  const rows: Array<{ id: string; data: Record<string, any> }> = [];
+  let cursor: any = null;
+  for (;;) {
+    const snap = await getDocs(query(collection(db, parentCollection, parentId, childCollection), orderBy(documentId()), ...(cursor ? [startAfter(cursor)] : []), limit(READ_PAGE_SIZE)));
+    rows.push(...snap.docs.map((item) => ({ id: item.id, data: item.data() })));
+    if (snap.docs.length < READ_PAGE_SIZE) return rows;
+    cursor = snap.docs[snap.docs.length - 1];
+  }
+}
+
 function safeVersionId(value: string): string {
   return value.replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 220);
 }
@@ -319,7 +331,7 @@ function compactDraftRecord(draft: SchedulingDraftRecord, manifest: SchedulingDr
   return { ...draft, assignments: [], missingCoverage: [], inputSnapshot: null, productionReport: null, manualEdits: [], storageManifest: manifest };
 }
 
-async function writeSchedulingEmployeeProjections(versionId: string, draft: SchedulingDraftRecord): Promise<number> {
+async function writeSchedulingEmployeeProjections(versionId: string, draft: SchedulingDraftRecord) {
   const workforce = Array.isArray(draft.inputSnapshot?.workforce?.included) ? draft.inputSnapshot.workforce.included : [];
   const employeeIds = [...new Set([...workforce.map((item: any) => String(item?.employeeId || '').trim()), ...draft.assignments.map((item) => String(item.employeeId || '').trim())].filter(Boolean))];
   for (let offset = 0; offset < employeeIds.length; offset += 400) {
@@ -331,7 +343,7 @@ async function writeSchedulingEmployeeProjections(versionId: string, draft: Sche
     });
     await batch.commit();
   }
-  return employeeIds.length;
+  return buildEmployeeProjectionManifest(draft);
 }
 
 function normalizeCode(value: string) {
@@ -925,7 +937,7 @@ export async function approveSchedulingDraft(draftId: string, actor: SchedulingO
   const draftRef = doc(db, 'schedulingDrafts', draftId);
   const versionLargePayload = draftLargePayload(draft);
   const storageManifest = await writeChunkDocuments('scheduleVersions', versionId, versionLargePayload);
-  const employeeProjectionCount = await writeSchedulingEmployeeProjections(versionId, draft);
+  const employeeProjectionManifest = await writeSchedulingEmployeeProjections(versionId, draft);
   const batch = writeBatch(db);
   batch.set(versionRef, sanitizeSchedulingFirestoreData({
     versionId,
@@ -950,7 +962,8 @@ export async function approveSchedulingDraft(draftId: string, actor: SchedulingO
     startDate: draft.inputSnapshot?.period?.startDate || null,
     endDate: draft.inputSnapshot?.period?.endDate || null,
     storageManifest,
-    employeeProjectionCount,
+    employeeProjectionCount: employeeProjectionManifest.employeeProjectionCount,
+    employeeProjectionManifest,
     projectionStatus: 'ready',
   }));
   batch.update(draftRef, sanitizeSchedulingFirestoreData({ status: 'approvedNotPublished', publishStatus: 'notPublished', approvedBy: actorId(actor), approvedByName: actor.fullName || actor.email || actorId(actor), approvedAt: serverTimestamp(), approvedSnapshotHash: snapshotHash, approvedVersionId: versionId }));
@@ -1061,10 +1074,12 @@ export async function loadActiveSchedule(periodId: string) {
   const pointerSnap = await getDoc(doc(db, 'scheduleActivePeriods', periodId));
   if (!pointerSnap.exists()) return { pointer: null, version: null };
   const pointer = pointerSnap.data() as SchedulingActivePointerRecord;
-  if (!pointer.activeVersionId) return { pointer, version: null };
+  if (!isSchedulingPointerActive({ periodId, ...pointer })) return { pointer, version: null };
+  const version = await loadSchedulingVersionRecord(pointer.activeVersionId!);
+  if (!version || !isSchedulingPointerActive({ periodId, ...pointer }, version)) return { pointer, version: null };
   return {
     pointer,
-    version: await loadSchedulingVersionRecord(pointer.activeVersionId),
+    version,
   };
 }
 
@@ -1093,8 +1108,11 @@ export async function rollbackActiveSchedule(
   if (pointer.activeVersionId && (!currentVersion || String(currentVersion.periodId || '') !== periodId)) throw new Error('The current active version is incomplete or belongs to another schedule period.');
   replacedVersions.forEach((version, index) => { if (!version || String(version.periodId || '') !== replacedPointers[index].periodId) throw new Error('A replaced rollback version is incomplete or belongs to another schedule period.'); });
   const projectionVersions = [...(targetVersion ? [targetVersion] : []), ...replacedVersions];
-  const projectionChecks = await Promise.all(projectionVersions.map((version) => getDocs(query(collection(db, 'scheduleVersions', String(version!.versionId), 'employees'), limit(1)))));
-  projectionVersions.forEach((version, index) => { if (!projectionChecks[index].docs.length && Number(version!.employeeProjectionCount || 0) > 0) throw new Error('A rollback target employee projection is incomplete.'); });
+  const projectionChecks = await Promise.all(projectionVersions.map((version) => readAllSchedulingSubcollectionDocuments('scheduleVersions', String(version!.versionId), 'employees')));
+  projectionVersions.forEach((version, index) => {
+    const result = validateEmployeeProjectionCompleteness({ version, projectionDocuments: projectionChecks[index] });
+    if (!result.valid) throw new Error(result.reason || 'A rollback target employee projection is incomplete.');
+  });
   const restoredVersionId = pointer.previousVersionId || replacedPointers[0].activeVersionId;
 
   const batch = writeBatch(db);

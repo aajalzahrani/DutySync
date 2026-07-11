@@ -2,6 +2,7 @@ import { evaluateAssignmentExceptions } from './schedulingExceptions';
 import { calculateLedgerWeekendFairness, ledgerBlocksAssignment } from './schedulingAvailabilityLedger';
 import { dateRange } from './schedulingLeave';
 import { planBlocksAssignment } from './schedulingPlans';
+import { resolveEmployeeSchedulingSettings } from './schedulingSettings';
 import type {
   CodeCatalogEntry,
   DailyCoverageRequirement,
@@ -39,6 +40,7 @@ export type ProductionGenerationInput = {
 
 export type ProductionGenerationOutput = {
   assignments: ScheduleAssignment[];
+  preCrossCoverageAssignments: ScheduleAssignment[];
   shiftModes: Record<string, SchedulingShift>;
   warnings: string[];
   crossCoverage: { rejectedCandidateReasons: Record<string, number> };
@@ -61,16 +63,18 @@ export function resolvePeriodShiftMode(employee: WorkforceEmployee, previous: Pr
   const context = previous.employees[employee.employeeId];
   if (context?.lastShift) {
     const periods = context.lastShift === 'Day' ? context.consecutiveDayPeriods : context.consecutiveNightPeriods;
-    return periods >= settings.periodsBeforeRotation ? opposite(context.lastShift) : context.lastShift;
+    const rules = resolveEmployeeSchedulingSettings({ settings, employeeId: employee.employeeId, workforceGroup: employee.workforceGroup, effectiveDate: employee.activeStart });
+    return periods >= rules.periodsBeforeRotation.value ? opposite(context.lastShift) : context.lastShift;
   }
   if (employee.defaultShift) return employee.defaultShift;
   return hash(`${seed}:${employee.employeeId}`) % 2 === 0 ? 'Day' : 'Night';
 }
 
-function requiredTransitionRest(employeeId: string, mode: SchedulingShift, previous: PreviousScheduleContext, settings: SchedulingSettings): number {
-  const context = previous.employees[employeeId];
+function requiredTransitionRest(employee: WorkforceEmployee, mode: SchedulingShift, previous: PreviousScheduleContext, settings: SchedulingSettings): number {
+  const context = previous.employees[employee.employeeId];
   if (!context?.lastShift || context.lastShift === mode) return 0;
-  const required = context.lastShift === 'Night' ? settings.nightToDayRestDays : settings.dayToNightRestDays;
+  const rules = resolveEmployeeSchedulingSettings({ settings, employeeId: employee.employeeId, workforceGroup: employee.workforceGroup, effectiveDate: employee.activeStart });
+  const required = context.lastShift === 'Night' ? rules.nightToDayRestDays.value : rules.dayToNightRestDays.value;
   return Math.max(0, required - context.trailingOffDays);
 }
 
@@ -167,6 +171,7 @@ function chooseUnitAndCode(input: ProductionGenerationInput, employee: Workforce
 }
 
 function scoreBlock(input: ProductionGenerationInput, employee: WorkforceEmployee, mode: SchedulingShift, dates: string[], existingDates: string[], counts: Map<string, number>): number {
+  const rules = resolveEmployeeSchedulingSettings({ settings: input.settings, employeeId: employee.employeeId, workforceGroup: employee.workforceGroup, effectiveDate: dates[0] || input.startDate });
   let score = 0;
   const previousWeekendScore = input.previousSchedule.employees[employee.employeeId]?.previousWeekendScore || 0;
   dates.forEach((date) => {
@@ -180,9 +185,10 @@ function scoreBlock(input: ProductionGenerationInput, employee: WorkforceEmploye
   const projectedWeekendScore = ledger
     ? calculateLedgerWeekendFairness({ ledger, workedDates: [...existingDates, ...dates], weekendDays: input.settings.weekendDays }).score
     : weekendOffScore([...existingDates, ...dates], input.startDate, input.endDate, input.settings.weekendDays, employee.participationExcludedDates);
-  const fairnessValue = projectedWeekendScore + previousWeekendScore * input.settings.previousWeekendWeight;
-  score += fairnessValue * input.settings.fairnessWeight * 120;
-  if (projectedWeekendScore < input.settings.minimumWeekendScore) score -= (input.settings.minimumWeekendScore - projectedWeekendScore) * 240;
+  const fairnessValue = projectedWeekendScore + previousWeekendScore * rules.previousWeekendWeight.value;
+  score += fairnessValue * rules.fairnessWeight.value * 120;
+  if (projectedWeekendScore < rules.targetWeekendScore.value) score -= (rules.targetWeekendScore.value - projectedWeekendScore) * rules.fairnessWeight.value * 60;
+  if (projectedWeekendScore < rules.minimumWeekendScore.value) score -= (rules.minimumWeekendScore.value - projectedWeekendScore) * 240;
   return score + (hash(`${input.seed}:${employee.employeeId}:${dates.join(',')}`) % 1000) / 1_000_000;
 }
 
@@ -212,7 +218,8 @@ export function generateProductionSchedule(input: ProductionGenerationInput): Pr
     shiftModes[employee.employeeId] = mode;
     const locked = assignments.filter((item) => item.employeeId === employee.employeeId);
     const target = Math.max(0, capacity.roundedTargetShifts - locked.length);
-    return [{ employee, mode, lengths: blockLengths(target, input.settings.workBlockMinimum, input.settings.workBlockMaximum), existingDates: locked.map((item) => item.date), allowedDates: allDates.slice(requiredTransitionRest(employee.employeeId, mode, input.previousSchedule, input.settings)).filter((date) => date >= employee.activeStart && date <= employee.activeEnd) }];
+    const rules = resolveEmployeeSchedulingSettings({ settings: input.settings, employeeId: employee.employeeId, workforceGroup: employee.workforceGroup, effectiveDate: input.startDate });
+    return [{ employee, mode, rules, lengths: blockLengths(target, rules.workBlockMinimum.value, rules.workBlockMaximum.value), existingDates: locked.map((item) => item.date), allowedDates: allDates.slice(requiredTransitionRest(employee, mode, input.previousSchedule, input.settings)).filter((date) => date >= employee.activeStart && date <= employee.activeEnd) }];
   });
 
   const maximumBlocks = Math.max(0, ...states.map((state) => state.lengths.length));
@@ -223,15 +230,23 @@ export function generateProductionSchedule(input: ProductionGenerationInput): Pr
       const candidates: Array<{ dates: string[]; score: number }> = [];
       for (let start = 0; start + length <= state.allowedDates.length; start += 1) {
         const candidateDates = state.allowedDates.slice(start, start + length);
-        if (!blockCanFit(state.existingDates, candidateDates, input.settings.offBlockMinimum)) continue;
+        if (!blockCanFit(state.existingDates, candidateDates, state.rules.offBlockMinimum.value)) continue;
         if (!availableForBasicBlock(input, state.employee, state.mode, candidateDates)) continue;
         candidates.push({ dates: candidateDates, score: scoreBlock(input, state.employee, state.mode, candidateDates, state.existingDates, counts) });
       }
       candidates.sort((a, b) => b.score - a.score);
-      const selected = candidates.find((candidate) => chooseUnitAndCode(input, state.employee, state.mode, candidate.dates, counts, usedCodes));
+      let selected: { dates: string[]; score: number; placement: { unit: string; code: string } } | null = null;
+      for (const candidate of candidates) {
+        const placement = chooseUnitAndCode(input, state.employee, state.mode, candidate.dates, counts, usedCodes);
+        if (!placement) continue;
+        const unitRules = resolveEmployeeSchedulingSettings({ settings: input.settings, employeeId: state.employee.employeeId, workforceGroup: state.employee.workforceGroup, unit: placement.unit, effectiveDate: candidate.dates[0] || input.startDate });
+        if (candidate.dates.length < unitRules.workBlockMinimum.value || candidate.dates.length > unitRules.workBlockMaximum.value) continue;
+        if (!blockCanFit(state.existingDates, candidate.dates, unitRules.offBlockMinimum.value)) continue;
+        selected = { ...candidate, placement };
+        break;
+      }
       if (!selected) { warnings.push(`${state.employee.employeeName} could not receive another valid ${length}-shift block.`); return; }
-      const placement = chooseUnitAndCode(input, state.employee, state.mode, selected.dates, counts, usedCodes);
-      if (!placement) return;
+      const placement = selected.placement;
       selected.dates.forEach((date, dayIndex) => {
         const assignment: ScheduleAssignment = { assignmentId: `generated:${input.seed}:${state.employee.employeeId}:${blockIndex}:${dayIndex}`, date, shift: state.mode, workforceGroup: state.employee.homeArea, homeArea: state.employee.homeArea, assignedArea: state.employee.homeArea, isCrossCoverage: false, crossCoverageDirection: null, crossCoverageReason: null, unit: placement.unit, code: placement.code, employeeId: state.employee.employeeId, employeeName: state.employee.employeeName, source: 'generated', locked: false, overrideReason: null, updatedBy: null, updatedAt: null };
         assignments.push(assignment);
@@ -243,6 +258,7 @@ export function generateProductionSchedule(input: ProductionGenerationInput): Pr
     });
   }
 
+  const preCrossCoverageAssignments = assignments.map((item) => ({ ...item }));
   const rejectedCandidateReasons: Record<string, number> = {};
   const reject = (reason: string) => { rejectedCandidateReasons[reason] = (rejectedCandidateReasons[reason] || 0) + 1; };
   if (input.settings.crossCoverageMode !== 'Disabled') {
@@ -262,13 +278,14 @@ export function generateProductionSchedule(input: ProductionGenerationInput): Pr
           const capacity = input.capacities.find((item) => item.employeeId === employee.employeeId);
           const employeeRows = assignments.filter((item) => item.employeeId === employee.employeeId);
           const remaining = Math.max(0, (capacity?.roundedTargetShifts || 0) - employeeRows.length);
-          if (remaining < input.settings.workBlockMinimum) { reject('No remaining block-safe capacity'); return []; }
+          const rules = resolveEmployeeSchedulingSettings({ settings: input.settings, employeeId: employee.employeeId, workforceGroup: requirement.workforceGroup, unit: requirement.unit, effectiveDate: requirement.date });
+          if (remaining < rules.workBlockMinimum.value) { reject('No remaining block-safe capacity'); return []; }
           const sameNeed = orderedRequirements.filter((item) => item.workforceGroup === requirement.workforceGroup && item.shift === requirement.shift && item.unit === requirement.unit && item.date >= requirement.date && assignedFor(item) < targetFor(item));
           let placement: { dates: string[]; code: string } | null = null;
-          for (let length = Math.min(input.settings.workBlockMaximum, remaining); length >= input.settings.workBlockMinimum && !placement; length -= 1) {
+          for (let length = Math.min(rules.workBlockMaximum.value, remaining); length >= rules.workBlockMinimum.value && !placement; length -= 1) {
             const dates = Array.from({ length }, (_, index) => addDaysIso(requirement.date, index));
             if (!dates.every((date) => sameNeed.some((item) => item.date === date))) continue;
-            if (!blockCanFit(employeeRows.map((item) => item.date), dates, input.settings.offBlockMinimum)) continue;
+            if (!blockCanFit(employeeRows.map((item) => item.date), dates, rules.offBlockMinimum.value)) continue;
             if (!availableForBasicBlock(input, employee, mode, dates)) { reject('Leave, plan, or employment date conflict'); continue; }
             for (const entry of entries) {
               const code = mode === 'Day' ? entry.dayCode : entry.nightCode;
@@ -296,8 +313,9 @@ export function generateProductionSchedule(input: ProductionGenerationInput): Pr
               const current = blocks[blocks.length - 1];
               if (current && addDaysIso(current[current.length - 1].date, 1) === row.date) current.push(row); else blocks.push([row]);
             });
+            const rules = resolveEmployeeSchedulingSettings({ settings: input.settings, employeeId: employee.employeeId, workforceGroup: requirement.workforceGroup, unit: requirement.unit, effectiveDate: requirement.date });
             const block = blocks.find((rows) => rows.some((row) => row.date === requirement.date)
-              && rows.length >= input.settings.workBlockMinimum && rows.length <= input.settings.workBlockMaximum
+              && rows.length >= rules.workBlockMinimum.value && rows.length <= rules.workBlockMaximum.value
               && rows.every((row) => {
                 const receiving = input.requirements.find((item) => item.date === row.date && item.shift === mode && item.workforceGroup === requirement.workforceGroup && item.unit === requirement.unit);
                 const donor = input.requirements.find((item) => item.date === row.date && item.shift === mode && item.workforceGroup === employee.homeArea && item.unit === row.unit);
@@ -351,7 +369,7 @@ export function generateProductionSchedule(input: ProductionGenerationInput): Pr
     });
   }
 
-  return { assignments: assignments.sort((a, b) => `${a.date}:${a.shift}:${a.unit}:${a.code}`.localeCompare(`${b.date}:${b.shift}:${b.unit}:${b.code}`)), shiftModes, warnings, crossCoverage: { rejectedCandidateReasons } };
+  return { assignments: assignments.sort((a, b) => `${a.date}:${a.shift}:${a.unit}:${a.code}`.localeCompare(`${b.date}:${b.shift}:${b.unit}:${b.code}`)), preCrossCoverageAssignments, shiftModes, warnings, crossCoverage: { rejectedCandidateReasons } };
 }
 
 function addDaysIso(date: string, days: number): string {

@@ -4,6 +4,8 @@ import { db } from './firebaseConfig';
 import { normalizeEmployeeId } from './useRoster';
 import {
   buildPublishedScheduleCalendarProjection,
+  compareSchedulingPointerCandidates,
+  isSchedulingPointerActive,
   mergePublishedScheduleCalendar,
   schedulingPointerDates,
   schedulingEmployeeProjectionId,
@@ -34,9 +36,9 @@ export async function loadPublishedSchedulingCalendar(input: { employeeId: strin
     if (page.docs.length < 200) break;
     cursor = page.docs[page.docs.length - 1];
   }
-  const pointers = pointerDocs.map((item) => ({ periodId: item.id, ...item.data() } as SchedulingCalendarPointer)).filter((pointer) => {
+  const pointers = pointerDocs.map((item) => ({ ...item.data(), periodId: item.id } as SchedulingCalendarPointer)).filter((pointer) => {
     const period = schedulingPointerDates(pointer);
-    return period && period.startDate <= input.endDate && period.endDate >= input.startDate && pointer.activeVersionId;
+    return period && period.startDate <= input.endDate && period.endDate >= input.startDate && isSchedulingPointerActive(pointer);
   });
   const versions = await Promise.all(pointers.map(async (pointer) => {
     const snap = await getDoc(doc(db, 'scheduleVersions', String(pointer.activeVersionId)));
@@ -48,14 +50,10 @@ export async function loadPublishedSchedulingCalendar(input: { employeeId: strin
       assignments: Array.isArray(employee.assignments) ? employee.assignments : [],
       inputSnapshot: { workforce: { included: [{ employeeId: employee.employeeId, workforceGroup: employee.workforceGroup }] } },
     } : { versionId: snap.id, assignments: [], inputSnapshot: { workforce: { included: [] } } };
-    return { pointer: { ...pointer, startDate: pointer.startDate || main.startDate, endDate: pointer.endDate || main.endDate }, version: { ...version, status: main.status, publishedAt: main.publishedAt } };
+    const candidate = { pointer: { ...pointer, startDate: pointer.startDate || main.startDate, endDate: pointer.endDate || main.endDate }, version: { ...version, status: main.status, publishedAt: main.publishedAt } };
+    return isSchedulingPointerActive(candidate.pointer, candidate.version) ? candidate : null;
   }));
-  const timestamp = (value: any) => Number(value?.seconds || (typeof value === 'string' ? Date.parse(value) / 1000 : value) || 0);
-  const ordered = versions.filter(Boolean).sort((a: any, b: any) => {
-    const activeA = a.pointer.inactive !== true && a.pointer.status !== 'superseded' && a.version.status === 'published' ? 1 : 0;
-    const activeB = b.pointer.inactive !== true && b.pointer.status !== 'superseded' && b.version.status === 'published' ? 1 : 0;
-    return activeB - activeA || timestamp(b.version.publishedAt) - timestamp(a.version.publishedAt) || String(b.version.versionId).localeCompare(String(a.version.versionId));
-  });
+  const ordered = versions.filter((item): item is NonNullable<typeof item> => Boolean(item)).sort(compareSchedulingPointerCandidates);
   return ordered.reduce<PublishedCalendarProjection>((result, item: any) => {
     const projection = buildPublishedScheduleCalendarProjection({ requestedEmployeeId: canonicalEmployeeId, pointer: item.pointer, version: item.version, visibleStartDate: input.startDate, visibleEndDate: input.endDate });
     projection.items.forEach((row) => { if (!result.coveredDates.has(row.date)) result.items.push(row); });

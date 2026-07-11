@@ -10,6 +10,7 @@ import { normalizeOtherPlans, validateOtherPlan } from './schedulingEngine/produ
 import { emptyPreviousScheduleContext, previousContextFromActiveSchedule } from './schedulingEngine/production/schedulingPreviousContext';
 import { normalizeSchedulingSettings } from './schedulingEngine/production/schedulingSettings';
 import { buildEmployeeIdMatcher } from './schedulingEngine/production/schedulingEmployeeIdentity';
+import { isSchedulingPointerActive, type SchedulingCalendarPointer } from './schedulingEngine/production/schedulingCalendarProjection';
 import type {
   AuditActor,
   CodeCatalogEntry,
@@ -134,12 +135,22 @@ function parsePeriodId(periodId: string): { startDate: string; endDate: string }
 
 export async function loadPreviousActiveSchedule(startDate: string, workforceEmployeeIds: string[]): Promise<PreviousScheduleContext> {
   const pointers = await readCollection('scheduleActivePeriods');
-  const candidate = pointers.map((pointer) => ({ pointer, period: parsePeriodId(stringValue(pointer.periodId || pointer.id)) }))
-    .filter((item) => item.period && item.period.endDate < startDate && item.pointer.activeVersionId)
-    .sort((a, b) => b.period!.endDate.localeCompare(a.period!.endDate))[0];
-  if (!candidate) return emptyPreviousScheduleContext();
-  const version = await loadSchedulingVersionRecord(stringValue(candidate.pointer.activeVersionId));
-  if (!version) return emptyPreviousScheduleContext();
+  const candidates = pointers.map((record) => {
+    const periodId = stringValue(record.periodId || record.id);
+    return { pointer: ({ ...record, periodId } as SchedulingCalendarPointer), period: parsePeriodId(periodId) };
+  })
+    .filter((item) => item.period && item.period.endDate < startDate && isSchedulingPointerActive(item.pointer))
+    .sort((a, b) => b.period!.endDate.localeCompare(a.period!.endDate) || stringValue(b.pointer.updatedAt?.seconds || b.pointer.updatedAt).localeCompare(stringValue(a.pointer.updatedAt?.seconds || a.pointer.updatedAt)));
+  let candidate: (typeof candidates)[number] | null = null;
+  let version: any = null;
+  for (const item of candidates) {
+    const loaded = await loadSchedulingVersionRecord(stringValue(item.pointer.activeVersionId));
+    if (!loaded || !isSchedulingPointerActive(item.pointer, loaded)) continue;
+    candidate = item;
+    version = loaded;
+    break;
+  }
+  if (!candidate || !version) return emptyPreviousScheduleContext();
   const rows = Array.isArray(version.assignments) ? version.assignments : [];
   const assignments: ScheduleAssignment[] = rows.map((item: any, index: number) => ({
     assignmentId: stringValue(item.assignmentId || `active:${index}`), date: stringValue(item.date), shift: item.shift === 'Night' ? 'Night' : 'Day',
@@ -190,6 +201,10 @@ export async function saveSchedulingOtherPlan(plan: OtherPlan, actor: AuditActor
 }
 
 export async function saveSchedulingExceptionRecord(exception: SchedulingException, actor: AuditActor): Promise<void> {
+  if (!String(exception.reason || '').trim()) throw new Error('Add a structured reason for the scheduling restriction.');
+  if (exception.startDate && exception.endDate && exception.startDate > exception.endDate) throw new Error('The restriction end date must be on or after the start date.');
+  if (exception.scope === 'employee' && !String(exception.employeeId || '').trim()) throw new Error('Select an employee for this restriction.');
+  if (exception.scope === 'code' && !exception.codeIds.length && !exception.areaIds.length) throw new Error('Select at least one code or Unit for this restriction.');
   const collectionName = exception.scope === 'employee' ? 'schedulingEmployeeExceptions' : 'schedulingCodeExceptions';
   const documentId = safeDocumentId(exception.exceptionId);
   const payload = sanitizeSchedulingFirestoreData({ ...exception, schemaVersion: 2, updatedAt: serverTimestamp(), updatedBy: actor.employeeId || actor.email || 'authorized-user' });

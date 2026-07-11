@@ -64,6 +64,7 @@ export function evaluateAssignmentExceptions(input: {
   if (employeeProhibition) return { blocked: true, warnings: [], reason: employeeProhibition.reason };
 
   const targetsAssignment = (exception: SchedulingException) => exception.scope === 'code'
+    && (exception.codeIds.length > 0 || exception.areaIds.length > 0)
     && (!exception.codeIds.length || exception.codeIds.includes(input.code))
     && (!exception.areaIds.length || exception.areaIds.includes(input.unit));
   const normalizedGender = String(input.employeeGender || '').trim().toLowerCase();
@@ -83,9 +84,20 @@ export function evaluateAssignmentExceptions(input: {
     return { blocked: true, warnings: [], reason: mandatoryRequirement.reason };
   }
 
-  const codeProhibition = active.find((exception) => targetsAssignment(exception) && exception.restriction !== 'warn' &&
-    ((exception.allowedEmployeeIds.length && !exception.allowedEmployeeIds.includes(input.employeeId)) ||
-      (exception.allowedWorkforceGroups.length && !exception.allowedWorkforceGroups.includes(input.workforceGroup))));
+  const codeProhibition = active.find((exception) => {
+    if (!targetsAssignment(exception) || exception.restriction === 'warn') return false;
+    const hasEligibilityRule = Boolean(
+      exception.requiredGender
+      || exception.requiredQualification
+      || exception.requiredPatientAgeGroup
+      || exception.allowedEmployeeIds.length
+      || exception.allowedWorkforceGroups.length,
+    );
+    if (exception.restriction === 'prohibit' && !hasEligibilityRule) return true;
+    if (exception.allowedEmployeeIds.length && !exception.allowedEmployeeIds.includes(input.employeeId)) return true;
+    if (exception.allowedWorkforceGroups.length && !exception.allowedWorkforceGroups.includes(input.workforceGroup)) return true;
+    return false;
+  });
   if (codeProhibition) return { blocked: true, warnings: [], reason: codeProhibition.reason };
 
   const warnings = active.filter((exception) => exception.restriction === 'warn' &&

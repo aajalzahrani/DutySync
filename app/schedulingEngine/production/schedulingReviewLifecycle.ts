@@ -1,3 +1,4 @@
+import { isSchedulingPointerActive } from './schedulingCalendarProjection';
 export type SchedulingLifecycleStatus =
   | 'draft'
   | 'awaitingOwnerReview'
@@ -54,7 +55,8 @@ export function schedulingDateRangesOverlap(aStart: string, aEnd: string, bStart
 }
 
 export function findOverlappingActiveSchedulingPointers(pointers: any[], startDate: string, endDate: string, versionId: string): { sameVersion: any[]; conflicting: any[] } {
-  const overlapping = pointers.filter((pointer) => pointer?.activeVersionId && pointer?.status !== 'superseded' && pointer?.inactive !== true && schedulingDateRangesOverlap(String(pointer.startDate || ''), String(pointer.endDate || ''), startDate, endDate));
+  const overlapping = pointers.filter((pointer) => isSchedulingPointerActive({ ...pointer, periodId: String(pointer?.periodId || pointer?.id || '') })
+    && schedulingDateRangesOverlap(String(pointer.startDate || ''), String(pointer.endDate || ''), startDate, endDate));
   return {
     sameVersion: overlapping.filter((pointer) => String(pointer.activeVersionId) === versionId),
     conflicting: overlapping.filter((pointer) => String(pointer.activeVersionId) !== versionId),

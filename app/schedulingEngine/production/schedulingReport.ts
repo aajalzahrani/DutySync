@@ -19,6 +19,7 @@ export function buildSchedulingReport(input: {
   workforce: WorkforceClassification;
   capacities: EmployeeCapacity[];
   assignments: ScheduleAssignment[];
+  preCrossCoverageAssignments?: ScheduleAssignment[];
   requirements: DailyCoverageRequirement[];
   settings: SchedulingSettings;
   issues: SchedulingIssue[];
@@ -29,9 +30,10 @@ export function buildSchedulingReport(input: {
   rejectedCrossCoverageReasons?: Record<string, number>;
   availabilityLedgers?: Record<string, EmployeeAvailabilityLedger>;
 }): SchedulingReport {
+  const preCrossCoverageAssignments = input.preCrossCoverageAssignments || input.assignments.filter((item) => !item.isCrossCoverage);
   const coverage = input.requirements.map((requirement) => {
     const assigned = input.assignments.filter((item) => item.date === requirement.date && item.shift === requirement.shift && item.workforceGroup === requirement.workforceGroup && item.unit === requirement.unit).length;
-    const assignedBeforeCross = input.assignments.filter((item) => !item.isCrossCoverage && item.date === requirement.date && item.shift === requirement.shift && item.workforceGroup === requirement.workforceGroup && item.unit === requirement.unit).length;
+    const assignedBeforeCross = preCrossCoverageAssignments.filter((item) => item.date === requirement.date && item.shift === requirement.shift && item.workforceGroup === requirement.workforceGroup && item.unit === requirement.unit).length;
     return { requirementId: requirement.requirementId, date: requirement.date, shift: requirement.shift, unit: requirement.unit, minimum: requirement.minimum, maximum: requirement.maximum, assigned, shortageBeforeCrossCoverage: Math.max(0, requirement.minimum - assignedBeforeCross), minimumShortage: Math.max(0, requirement.minimum - assigned), maximumOpportunity: Math.max(0, requirement.maximum - assigned), primaryReason: assigned < requirement.minimum ? 'Safe available capacity was insufficient after leave, plans, restrictions, employment dates, and block rules.' : null };
   });
   const employeeSummaries: EmployeeScheduleSummary[] = input.capacities.map((capacity) => {
@@ -39,7 +41,8 @@ export function buildSchedulingReport(input: {
     const employee = input.workforce.included.find((item) => item.employeeId === capacity.employeeId);
     const ledger = input.availabilityLedgers?.[capacity.employeeId];
     const fairness = ledger ? calculateLedgerWeekendFairness({ ledger, workedDates: rows.map((item) => item.date), weekendDays: input.settings.weekendDays }) : null;
-    return { employeeId: capacity.employeeId, employeeName: capacity.employeeName, workforceGroup: capacity.workforceGroup, homeArea: capacity.workforceGroup, activeStart: capacity.activeStart, activeEnd: capacity.activeEnd, crossCoverageShifts: rows.filter((item) => item.isCrossCoverage).length, exactTargetHours: capacity.exactTargetHours, weeklyTargetSource: capacity.weeklyTargetSource, weeklyTargetSetting: capacity.weeklyTargetSetting, roundedTargetShifts: capacity.roundedTargetShifts, scheduledShifts: rows.length, scheduledHours: rows.length * input.settings.shiftDurationHours, remainingHours: capacity.exactTargetHours - rows.length * input.settings.shiftDurationHours, leaveHours: capacity.leaveHours, otherPlanHours: capacity.otherPlanHours, periodExclusionHours: capacity.periodExclusionHours, fullExclusionHours: capacity.fullExclusionHours, plannedLeaveRequestedHours: capacity.plannedLeaveRequestedHours, plannedLeaveAppliedHours: capacity.plannedLeaveAppliedHours, capacityReductionRequestedHours: capacity.capacityReductionRequestedHours, capacityReductionAppliedHours: capacity.capacityReductionAppliedHours, overlapSuppressedHours: capacity.overlapSuppressedHours, weekendScore: fairness?.score ?? weekendScore(rows, capacity.activeStart, capacity.activeEnd, input.settings.weekendDays, employee?.participationExcludedDates), weekendOpportunities: fairness?.opportunities, earnedFullWeekends: fairness?.earnedFullWeekends, earnedHalfWeekends: fairness?.earnedHalfWeekends, neutralWeekends: fairness?.neutralWeekends, shiftMode: rows[0]?.shift || 'Day', codes: [...new Set(rows.map((item) => item.code))], workBlockViolations: input.issues.filter((item) => item.employeeId === capacity.employeeId && item.issueId.startsWith('work-block:')).length, offBlockViolations: input.issues.filter((item) => item.employeeId === capacity.employeeId && item.issueId.startsWith('off-block:')).length, transitionViolations: input.issues.filter((item) => item.employeeId === capacity.employeeId && item.issueId.startsWith('transition:')).length };
+    const shiftDurationHours = capacity.shiftDurationHours || input.settings.shiftDurationHours;
+    return { employeeId: capacity.employeeId, employeeName: capacity.employeeName, workforceGroup: capacity.workforceGroup, homeArea: capacity.workforceGroup, activeStart: capacity.activeStart, activeEnd: capacity.activeEnd, crossCoverageShifts: rows.filter((item) => item.isCrossCoverage).length, exactTargetHours: capacity.exactTargetHours, weeklyTargetSource: capacity.weeklyTargetSource, weeklyTargetSetting: capacity.weeklyTargetSetting, roundedTargetShifts: capacity.roundedTargetShifts, scheduledShifts: rows.length, scheduledHours: rows.length * shiftDurationHours, remainingHours: capacity.exactTargetHours - rows.length * shiftDurationHours, leaveHours: capacity.leaveHours, otherPlanHours: capacity.otherPlanHours, periodExclusionHours: capacity.periodExclusionHours, fullExclusionHours: capacity.fullExclusionHours, plannedLeaveRequestedHours: capacity.plannedLeaveRequestedHours, plannedLeaveAppliedHours: capacity.plannedLeaveAppliedHours, capacityReductionRequestedHours: capacity.capacityReductionRequestedHours, capacityReductionAppliedHours: capacity.capacityReductionAppliedHours, overlapSuppressedHours: capacity.overlapSuppressedHours, weekendScore: fairness?.score ?? weekendScore(rows, capacity.activeStart, capacity.activeEnd, input.settings.weekendDays, employee?.participationExcludedDates), weekendOpportunities: fairness?.opportunities, earnedFullWeekends: fairness?.earnedFullWeekends, earnedHalfWeekends: fairness?.earnedHalfWeekends, neutralWeekends: fairness?.neutralWeekends, shiftMode: rows[0]?.shift || 'Day', codes: [...new Set(rows.map((item) => item.code))], workBlockViolations: input.issues.filter((item) => item.employeeId === capacity.employeeId && item.issueId.startsWith('work-block:')).length, offBlockViolations: input.issues.filter((item) => item.employeeId === capacity.employeeId && item.issueId.startsWith('off-block:')).length, transitionViolations: input.issues.filter((item) => item.employeeId === capacity.employeeId && item.issueId.startsWith('transition:')).length };
   });
   const minimumRequiredShifts = input.requirements.reduce((sum, item) => sum + item.minimum, 0);
   const maximumDesiredShifts = input.requirements.reduce((sum, item) => sum + item.maximum, 0);
@@ -54,7 +57,11 @@ export function buildSchedulingReport(input: {
     crossCoverageIn: crossAssignments.filter((item) => item.assignedArea === area || item.workforceGroup === area).length,
     shortageBefore: coverage.filter((item) => input.requirements.find((requirement) => requirement.requirementId === item.requirementId)?.workforceGroup === area).reduce((sum, item) => sum + (item.shortageBeforeCrossCoverage || 0), 0),
     shortageAfter: coverage.filter((item) => input.requirements.find((requirement) => requirement.requirementId === item.requirementId)?.workforceGroup === area).reduce((sum, item) => sum + item.minimumShortage, 0),
-    weekendBelowMinimum: employeeSummaries.filter((item) => item.homeArea === area && item.weekendScore < input.settings.minimumWeekendScore).length,
+    weekendBelowMinimum: employeeSummaries.filter((item) => {
+      if (item.homeArea !== area) return false;
+      const capacity = input.capacities.find((candidate) => candidate.employeeId === item.employeeId);
+      return item.weekendScore < (capacity?.resolvedSettings?.minimumWeekendScore.value ?? input.settings.minimumWeekendScore);
+    }).length,
   }])) as SchedulingReport['areaBreakdown'];
   return {
     workforce: { cc: input.workforce.ccCount, gc: input.workforce.gcCount, excluded: input.workforce.excluded.length, needsReview: input.workforce.needsReview.length },

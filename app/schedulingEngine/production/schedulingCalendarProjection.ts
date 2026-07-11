@@ -8,6 +8,12 @@ export type SchedulingCalendarPointer = {
   updatedAt?: any;
 };
 
+export type SchedulingCalendarVersionMetadata = {
+  versionId?: string | null;
+  status?: string | null;
+  publishedAt?: any;
+};
+
 export type SchedulingCalendarItem = {
   id?: string;
   employeeId: string;
@@ -51,6 +57,50 @@ export function schedulingPointerDates(pointer: SchedulingCalendarPointer): { st
   return match ? { startDate: match[1], endDate: match[2] } : null;
 }
 
+function timestamp(value: any): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (value && typeof value.seconds === 'number') return value.seconds * 1_000 + Number(value.nanoseconds || 0) / 1_000_000;
+  if (value && typeof value.toMillis === 'function') return Number(value.toMillis()) || 0;
+  return 0;
+}
+
+/**
+ * Canonical active-pointer guard shared by publication reads, Home Calendar,
+ * previous-context selection, and rollback validation.
+ *
+ * Older active pointers may not have an explicit `status`, so missing status is
+ * tolerated. Explicitly inactive/superseded/rolled-back pointers are never
+ * eligible. When version metadata is supplied, the immutable version must be
+ * published and must match the pointer exactly.
+ */
+export function isSchedulingPointerActive(
+  pointer: SchedulingCalendarPointer | null | undefined,
+  version?: SchedulingCalendarVersionMetadata | null,
+): boolean {
+  if (!pointer?.activeVersionId || pointer.inactive === true) return false;
+  const pointerStatus = String(pointer.status || '').trim().toLowerCase();
+  if (['superseded', 'inactive', 'rolledback', 'rolled_back'].includes(pointerStatus)) return false;
+  if (!version) return true;
+  if (String(version.versionId || '') !== String(pointer.activeVersionId)) return false;
+  return String(version.status || '').trim().toLowerCase() === 'published';
+}
+
+export function compareSchedulingPointerCandidates(
+  left: { pointer: SchedulingCalendarPointer; version: SchedulingCalendarVersionMetadata },
+  right: { pointer: SchedulingCalendarPointer; version: SchedulingCalendarVersionMetadata },
+): number {
+  const leftActive = isSchedulingPointerActive(left.pointer, left.version) ? 1 : 0;
+  const rightActive = isSchedulingPointerActive(right.pointer, right.version) ? 1 : 0;
+  return rightActive - leftActive
+    || timestamp(right.version.publishedAt) - timestamp(left.version.publishedAt)
+    || timestamp(right.pointer.updatedAt) - timestamp(left.pointer.updatedAt)
+    || String(right.version.versionId || '').localeCompare(String(left.version.versionId || ''));
+}
+
 function numericAlias(value: string): string {
   return /^\d+$/.test(value) ? value.replace(/^0+(?=\d)/, '') : '';
 }
@@ -73,7 +123,7 @@ function rosterType(value: any): 'cc' | 'gc' {
 export function buildPublishedScheduleCalendarProjection(input: { requestedEmployeeId: string; pointer: SchedulingCalendarPointer; version: any; visibleStartDate: string; visibleEndDate: string }): PublishedCalendarProjection {
   const period = schedulingPointerDates(input.pointer);
   const employeeId = resolveEmployeeId(input.requestedEmployeeId, input.version);
-  if (!period || !employeeId || input.pointer.activeVersionId !== input.version?.versionId) return { items: [], coveredDates: new Set(), activeVersionIds: [], conflicts: [] };
+  if (!period || !employeeId || !isSchedulingPointerActive(input.pointer, input.version)) return { items: [], coveredDates: new Set(), activeVersionIds: [], conflicts: [] };
   const workforceEmployee = input.version?.inputSnapshot?.workforce?.included?.find((item: any) => String(item?.employeeId || '').trim() === employeeId);
   const employeeRosterType = rosterType(workforceEmployee?.workforceGroup);
   const covered = dates(period.startDate, period.endDate).filter((date) => date >= input.visibleStartDate && date <= input.visibleEndDate);

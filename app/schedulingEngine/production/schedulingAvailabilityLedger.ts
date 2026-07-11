@@ -117,17 +117,19 @@ export function buildEmployeeAvailabilityLedger(input: {
     });
   });
 
-  const effectiveLeaveDates = [...leaveDates].filter((date) => !participationDates.has(date) && !fullPlansByDate.has(date));
-  const plannedLeaveRequestedHours = leaveRequestedHours(effectiveLeaveDates, input.weeklyTargetHours, input.plannedWorkingDays);
-  const leaveRequestedByDate = leaveRequestedHoursByDate(effectiveLeaveDates, input.weeklyTargetHours, input.plannedWorkingDays);
+  const allLeaveDateValues = [...leaveDates];
+  const effectiveLeaveDates = allLeaveDateValues.filter((date) => !participationDates.has(date) && !fullPlansByDate.has(date));
+  const effectiveLeaveRequestedHours = leaveRequestedHours(effectiveLeaveDates, input.weeklyTargetHours, input.plannedWorkingDays);
+  const rawLeaveRequestedByDate = leaveRequestedHoursByDate(allLeaveDateValues, input.weeklyTargetHours, input.plannedWorkingDays);
+  const effectiveLeaveRequestedByDate = leaveRequestedHoursByDate(effectiveLeaveDates, input.weeklyTargetHours, input.plannedWorkingDays);
   const dailyEmploymentHours = input.weeklyTargetHours / 7;
   const baseEmploymentWindowHours = activeDates.size * dailyEmploymentHours;
   const periodParticipationHours = participationDates.size * dailyEmploymentHours;
   const fullExclusionDates = [...fullPlansByDate.keys()].filter((date) => !participationDates.has(date));
   const fullExclusionHours = fullExclusionDates.length * dailyEmploymentHours;
   const remainingAfterFullDays = Math.max(0, baseEmploymentWindowHours - periodParticipationHours - fullExclusionHours);
-  const plannedLeaveAppliedHours = Math.min(plannedLeaveRequestedHours, remainingAfterFullDays);
-  const leaveApplyRatio = plannedLeaveRequestedHours > 0 ? plannedLeaveAppliedHours / plannedLeaveRequestedHours : 0;
+  const plannedLeaveAppliedHours = Math.min(effectiveLeaveRequestedHours, remainingAfterFullDays);
+  const leaveApplyRatio = effectiveLeaveRequestedHours > 0 ? plannedLeaveAppliedHours / effectiveLeaveRequestedHours : 0;
   const remainingAfterLeave = Math.max(0, remainingAfterFullDays - plannedLeaveAppliedHours);
   const eligibleReductionRequested = [...reductionsByDate.entries()].reduce((sum, [date, hours]) => sum
     + (participationDates.has(date) || fullPlansByDate.has(date) || leaveDates.has(date) ? 0 : hours), 0);
@@ -137,7 +139,10 @@ export function buildEmployeeAvailabilityLedger(input: {
   const fullOverlapSuppressed = [...fullPlansByDate.entries()].reduce((sum, [date, owners]) => sum
     + (participationDates.has(date) ? dailyEmploymentHours : 0)
     + Math.max(0, owners.length - 1) * dailyEmploymentHours, 0);
-  const leaveOverlapSuppressed = [...leaveDates].filter((date) => participationDates.has(date) || fullPlansByDate.has(date)).length * dailyEmploymentHours;
+  const leaveOverlapSuppressed = allLeaveDateValues
+    .filter((date) => participationDates.has(date) || fullPlansByDate.has(date))
+    .reduce((sum, date) => sum + (rawLeaveRequestedByDate.get(date) || 0), 0);
+  const plannedLeaveRequestedHours = effectiveLeaveRequestedHours + leaveOverlapSuppressed;
   const overlapSuppressedHours = fullOverlapSuppressed + leaveOverlapSuppressed + reductionSuppressed;
   const finalExactTargetHours = Math.max(0, remainingAfterLeave - capacityReductionAppliedHours);
   const reductionApplyRatio = eligibleReductionRequested > 0 ? capacityReductionAppliedHours / eligibleReductionRequested : 0;
@@ -169,11 +174,13 @@ export function buildEmployeeAvailabilityLedger(input: {
     const nightEligible = !fullUnavailable && !restrictions?.shifts.has('Night');
     const fullDayRequested = ((participationDates.has(date) ? 1 : 0) + fullOwners.length) * dailyEmploymentHours;
     const fullDayApplied = participationDates.has(date) || (fullOwners.length > 0 && !participationDates.has(date)) ? dailyEmploymentHours : 0;
-    const leaveRequested = leaveRequestedByDate.get(date) || 0;
-    const leaveApplied = leaveRequested * leaveApplyRatio;
+    const effectiveLeaveRequested = effectiveLeaveRequestedByDate.get(date) || 0;
+    const leaveWasSuppressed = participationDates.has(date) || fullOwners.length > 0;
+    const leaveRequested = leaveWasSuppressed ? (rawLeaveRequestedByDate.get(date) || 0) : effectiveLeaveRequested;
+    const leaveApplied = effectiveLeaveRequested * leaveApplyRatio;
     const reductionApplied = fullUnavailable ? 0 : reductionRequested * reductionApplyRatio;
     const fullDaySuppressed = participationDates.has(date) ? fullOwners.length * dailyEmploymentHours : Math.max(0, fullOwners.length - 1) * dailyEmploymentHours;
-    const leaveSuppressed = leaveDates.has(date) && (participationDates.has(date) || fullOwners.length > 0) ? dailyEmploymentHours : 0;
+    const leaveSuppressed = leaveWasSuppressed ? leaveRequested : 0;
     return {
       date,
       activeEmployment,

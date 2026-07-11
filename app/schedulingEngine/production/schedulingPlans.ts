@@ -19,6 +19,7 @@ export function validateOtherPlan(plan: OtherPlan, periodStart: IsoDate, periodE
     if (segment.effectType === 'CAPACITY_REDUCTION' && !((segment.deductedHours || 0) > 0 || (segment.deductedShifts || 0) > 0)) issues.push(`${label}: enter positive reduction hours or shifts.`);
     if (segment.effectType === 'CODE_RESTRICTION' && !segment.affectedCodes.length && !segment.affectedAreas.length) issues.push(`${label}: select at least one code or Unit so the restriction has an effect.`);
     if (segment.effectType === 'SHIFT_RESTRICTION' && !['Day', 'Night', 'Both'].includes(segment.shift)) issues.push(`${label}: select Day, Night, or Both.`);
+    if (segment.effectType === 'FULL_EXCLUSION' && segment.shift !== 'Both') issues.push(`${label}: Full Exclusion applies to the full calendar day. Use Shift Restriction for Day-only or Night-only limits.`);
   });
   return issues;
 }
@@ -37,7 +38,7 @@ export function normalizeOtherPlans(records: Array<Record<string, any>>, periodS
         segmentId: String(segment.segmentId || `${record.id || record.planId || 'plan'}:${index}`),
         startDate,
         endDate,
-        shift: segment.shift === 'Day' || segment.shift === 'Night' ? segment.shift : 'Both',
+        shift: effectType === 'FULL_EXCLUSION' ? 'Both' : segment.shift === 'Day' || segment.shift === 'Night' ? segment.shift : 'Both',
         effectType: effectType as OtherPlanSegment['effectType'],
         deductedHours: typeof segment.deductedHours === 'number' ? Math.max(0, segment.deductedHours) : null,
         deductedShifts: typeof segment.deductedShifts === 'number' ? Math.max(0, segment.deductedShifts) : null,
@@ -97,8 +98,8 @@ export function planBlocksAssignment(input: {
     if (!plan.active || plan.employeeId !== input.employeeId) continue;
     for (const segment of plan.segments) {
       if (!segment.active || input.date < segment.startDate || input.date > segment.endDate) continue;
-      if (segment.shift !== 'Both' && segment.shift !== input.shift) continue;
       if (segment.effectType === 'FULL_EXCLUSION') return `${plan.title}: full exclusion`;
+      if (segment.shift !== 'Both' && segment.shift !== input.shift) continue;
       if (segment.effectType === 'SHIFT_RESTRICTION') return `${plan.title}: ${input.shift} restriction`;
       if (segment.effectType === 'CODE_RESTRICTION' && (segment.affectedCodes.includes(input.code) || segment.affectedAreas.includes(input.unit))) {
         return `${plan.title}: code or area restriction`;

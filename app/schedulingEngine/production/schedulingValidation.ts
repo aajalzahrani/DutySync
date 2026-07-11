@@ -2,6 +2,7 @@ import { evaluateAssignmentExceptions } from './schedulingExceptions';
 import { calculateLedgerWeekendFairness, ledgerBlocksAssignment } from './schedulingAvailabilityLedger';
 import { dateRange } from './schedulingLeave';
 import { planBlocksAssignment } from './schedulingPlans';
+import { resolveEmployeeSchedulingSettings } from './schedulingSettings';
 import type { CodeCatalogEntry, DailyCoverageRequirement, EmployeeAvailabilityLedger, LeaveImpact, PreviousScheduleContext, ScheduleAssignment, SchedulingException, SchedulingIssue, SchedulingSettings, WorkforceEmployee } from './schedulingBusinessTypes';
 
 function daysBetween(left: string, right: string): number {
@@ -69,6 +70,7 @@ export function validateProductionSchedule(input: {
   input.employees.forEach((employee) => {
     const rows = input.assignments.filter((item) => item.employeeId === employee.employeeId).sort((a, b) => a.date.localeCompare(b.date));
     if (!rows.length) return;
+    const periodRules = resolveEmployeeSchedulingSettings({ settings: input.settings, employeeId: employee.employeeId, workforceGroup: employee.workforceGroup, effectiveDate: rows[0]?.date || input.startDate });
     const modes = new Set(rows.map((item) => item.shift));
     if (modes.size > 1) issues.push(issue(`mode:${employee.employeeId}`, 'blocker', `${employee.employeeName} changes between Day and Night inside one schedule.`, 'Keep one Day or Night mode for the schedule period unless an authorized manual override is required.', employee.employeeId));
     const blocks: ScheduleAssignment[][] = [];
@@ -77,19 +79,21 @@ export function validateProductionSchedule(input: {
       if (current && daysBetween(current[current.length - 1].date, row.date) === 1) current.push(row); else blocks.push([row]);
     });
     blocks.forEach((block, index) => {
+      const rules = resolveEmployeeSchedulingSettings({ settings: input.settings, employeeId: employee.employeeId, workforceGroup: employee.workforceGroup, unit: block[0]?.unit, effectiveDate: block[0]?.date || input.startDate });
       const previousTrailing = index === 0 ? input.previousSchedule.employees[employee.employeeId]?.trailingWorkDays || 0 : 0;
       const effectiveLength = block.length + previousTrailing;
-      if (effectiveLength < input.settings.workBlockMinimum || effectiveLength > input.settings.workBlockMaximum) issues.push(issue(`work-block:${employee.employeeId}:${block[0].date}`, block.some((item) => item.source === 'manual' || item.source === 'locked') ? 'warning' : 'blocker', `${employee.employeeName} has a ${effectiveLength}-shift work block.`, `Automatic work blocks must contain ${input.settings.workBlockMinimum}-${input.settings.workBlockMaximum} shifts.`, employee.employeeId, block[0].date));
+      if (effectiveLength < rules.workBlockMinimum.value || effectiveLength > rules.workBlockMaximum.value) issues.push(issue(`work-block:${employee.employeeId}:${block[0].date}`, block.some((item) => item.source === 'manual' || item.source === 'locked') ? 'warning' : 'blocker', `${employee.employeeName} has a ${effectiveLength}-shift work block.`, `Automatic work blocks must contain ${rules.workBlockMinimum.value}-${rules.workBlockMaximum.value} shifts.`, employee.employeeId, block[0].date));
       const codes = block.map((item) => item.code);
       if (new Set(codes).size > 1 && codes.length >= 3 && codes.slice(1, -1).some((code) => code !== codes[0])) issues.push(issue(`code-middle:${employee.employeeId}:${block[0].date}`, 'warning', `${employee.employeeName} changes code inside a work block.`, 'Code changes should occur only at a block edge and remain in the same patient age group.', employee.employeeId, block[0].date));
       if (index > 0) {
         const offDays = daysBetween(blocks[index - 1][blocks[index - 1].length - 1].date, block[0].date) - 1;
-        if (offDays < input.settings.offBlockMinimum) issues.push(issue(`off-block:${employee.employeeId}:${block[0].date}`, 'blocker', `${employee.employeeName} has only ${offDays} Off day between blocks.`, `At least ${input.settings.offBlockMinimum} consecutive Off days are required.`, employee.employeeId, block[0].date));
+        if (offDays < rules.offBlockMinimum.value) issues.push(issue(`off-block:${employee.employeeId}:${block[0].date}`, 'blocker', `${employee.employeeName} has only ${offDays} Off day between blocks.`, `At least ${rules.offBlockMinimum.value} consecutive Off days are required.`, employee.employeeId, block[0].date));
       }
     });
     const previous = input.previousSchedule.employees[employee.employeeId];
     if (previous?.lastShift && previous.lastShift !== rows[0].shift) {
-      const required = previous.lastShift === 'Night' ? input.settings.nightToDayRestDays : input.settings.dayToNightRestDays;
+      const firstAssignmentRules = resolveEmployeeSchedulingSettings({ settings: input.settings, employeeId: employee.employeeId, workforceGroup: employee.workforceGroup, unit: rows[0]?.unit, effectiveDate: rows[0]?.date || input.startDate });
+      const required = previous.lastShift === 'Night' ? firstAssignmentRules.nightToDayRestDays.value : firstAssignmentRules.dayToNightRestDays.value;
       const daysBeforeFirst = dateRange(input.startDate, rows[0].date).length - 1 + previous.trailingOffDays;
       if (daysBeforeFirst < required) issues.push(issue(`transition:${employee.employeeId}`, 'blocker', `${employee.employeeName} does not have enough rest to change shift.`, `${previous.lastShift} to ${rows[0].shift} requires ${required} consecutive Off days.`, employee.employeeId, rows[0].date));
     }
@@ -104,7 +108,7 @@ export function validateProductionSchedule(input: {
       if (!workedDates.has(first) && !workedDates.has(second)) weekendScore += 1; else if (!workedDates.has(first) || !workedDates.has(second)) weekendScore += 0.5;
     }
     }
-    if (weekendScore < input.settings.minimumWeekendScore) issues.push(issue(`weekend:${employee.employeeId}`, 'warning', `${employee.employeeName} has a ${weekendScore} weekend-Off score.`, `The configured minimum is ${input.settings.minimumWeekendScore}. Review fairness before approval.`, employee.employeeId));
+    if (weekendScore < periodRules.minimumWeekendScore.value) issues.push(issue(`weekend:${employee.employeeId}`, 'warning', `${employee.employeeName} has a ${weekendScore} weekend-Off score.`, `The configured minimum is ${periodRules.minimumWeekendScore.value}. Review fairness before approval.`, employee.employeeId));
   });
 
   input.requirements.forEach((requirement) => {

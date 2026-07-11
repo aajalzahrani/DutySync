@@ -84,6 +84,22 @@ export type SchedulingSettings = {
   employeeOverrides: Record<string, Partial<SchedulingSettings>>;
 };
 
+export type ResolvedEmployeeSchedulingSettings = {
+  plannedWorkingDays: EffectiveSetting<number>;
+  shiftDurationHours: EffectiveSetting<number>;
+  workBlockMinimum: EffectiveSetting<number>;
+  workBlockMaximum: EffectiveSetting<number>;
+  offBlockMinimum: EffectiveSetting<number>;
+  periodsBeforeRotation: EffectiveSetting<number>;
+  nightToDayRestDays: EffectiveSetting<number>;
+  dayToNightRestDays: EffectiveSetting<number>;
+  targetWeekendScore: EffectiveSetting<number>;
+  minimumWeekendScore: EffectiveSetting<number>;
+  previousWeekendWeight: EffectiveSetting<number>;
+  codeContinuityWeight: EffectiveSetting<number>;
+  fairnessWeight: EffectiveSetting<number>;
+};
+
 export type CodeCatalogEntry = {
   catalogEntryId: string;
   workforceGroup: WorkforceGroup;
@@ -376,6 +392,9 @@ export type EmployeeCapacity = {
   weeklyTargetHours: number;
   weeklyTargetSource: SettingSource;
   weeklyTargetSetting?: EffectiveSetting<number>;
+  resolvedSettings?: ResolvedEmployeeSchedulingSettings;
+  plannedWorkingDays?: number;
+  shiftDurationHours?: number;
   exactPeriodHours: number;
   activeStart: IsoDate;
   activeEnd: IsoDate;
@@ -546,6 +565,7 @@ export type SchedulingInputSnapshot = {
   exceptions: SchedulingException[];
   codeCatalog: CodeCatalogEntry[];
   previousSchedule: PreviousScheduleContext;
+  preCrossCoverageAssignments?: ScheduleAssignment[];
   lockedAssignments: ScheduleAssignment[];
   manualEdits: ManualEdit[];
   surplusAllocation: SurplusAllocation;
