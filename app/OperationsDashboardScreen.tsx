@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ActivityIndicator, Alert, FlatList, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -140,6 +140,8 @@ type OrienteeStaffMember = {
   employeeName: string;
   rosterType?: string;
   sourceRosterType?: string;
+  sourceCoverageDocId?: string;
+  coverageDocumentId?: string;
   orienteeCode: string;
   trainerNumber?: string;
   trainerScope?: string;
@@ -278,6 +280,9 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   const [onCallWeek, setOnCallWeek] = useState<any[]>([]);
   const [selectedCoverageTile, setSelectedCoverageTile] = useState<SelectedCoverageTile | null>(null);
   const [officialExportVisible, setOfficialExportVisible] = useState(false);
+  const inFlightDashboardLoadRef = useRef<{ key: string; promise: Promise<void> } | null>(null);
+  const latestDashboardLoadRef = useRef<{ seq: number; contextKey: string }>({ seq: 0, contextKey: '' });
+  const lastValidSummaryRef = useRef<{ contextKey: string; summary: any } | null>(null);
   const canExportOfficialSchedule = ['owner', 'operation'].includes(roleKey(user?.role));
 
   useEffect(() => {
@@ -344,9 +349,42 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   }
 
   async function loadDashboard(force = false, bypassCooldown = false) {
+    const slotsForLoad = getOperationalShiftSlots(new Date());
+    const contextKey = dashboardCoverageContextKey(slotsForLoad);
+    const requestKey = `${contextKey}:${force || bypassCooldown ? 'force' : 'normal'}`;
+    const existingLoad = inFlightDashboardLoadRef.current;
+    if (existingLoad?.key === requestKey) {
+      await existingLoad.promise;
+      return;
+    }
+
+    const seq = latestDashboardLoadRef.current.seq + 1;
+    latestDashboardLoadRef.current = { seq, contextKey };
+
+    const promise = runDashboardLoad(force, bypassCooldown, slotsForLoad, contextKey, seq);
+    inFlightDashboardLoadRef.current = { key: requestKey, promise };
+    try {
+      await promise;
+    } finally {
+      if (inFlightDashboardLoadRef.current?.promise === promise) {
+        inFlightDashboardLoadRef.current = null;
+      }
+    }
+  }
+
+  async function runDashboardLoad(force: boolean, bypassCooldown: boolean, slotsForLoad: ReturnType<typeof getOperationalShiftSlots>, contextKey: string, seq: number) {
+    const isCurrentRequest = () => latestDashboardLoadRef.current.seq === seq
+      && latestDashboardLoadRef.current.contextKey === contextKey;
+    const commitValidSummary = (nextSummary: any) => {
+      if (!isCurrentRequest()) return false;
+      lastValidSummaryRef.current = { contextKey, summary: nextSummary };
+      setSummary(nextSummary);
+      return true;
+    };
+
     try {
       if (demo) {
-        loadDemoDashboard();
+        if (isCurrentRequest()) loadDemoDashboard();
         return;
       }
       const [cachedSummary, cachedCoverage, cachedOnCall] = await Promise.all([
@@ -354,37 +392,38 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         readCachedJson(DASHBOARD_COVERAGE_CACHE_KEY),
         readCachedJson(DASHBOARD_ONCALL_CACHE_KEY),
       ]);
-      const slotsForLoad = getOperationalShiftSlots(new Date());
       const usableCachedSummary = summaryMatchesOperationalSlots(cachedSummary, slotsForLoad) ? cachedSummary : null;
-      const hasUsableCache = !!usableCachedSummary || !!cachedCoverage || Array.isArray(cachedOnCall);
-      if (hasUsableCache) {
-        setSummary(usableCachedSummary || fallbackSummary());
-        setCoverage(cachedCoverage || fallbackCoverageSettings());
-        setOnCallWeek(Array.isArray(cachedOnCall) ? cachedOnCall : []);
-        setLoading(false);
+      const hasUsableSummaryCache = !!usableCachedSummary;
+      if (cachedCoverage && isCurrentRequest()) {
+        setCoverage(cachedCoverage);
+      }
+      if (Array.isArray(cachedOnCall) && isCurrentRequest()) {
+        setOnCallWeek(cachedOnCall);
+      }
+      if (hasUsableSummaryCache) {
+        commitValidSummary(usableCachedSummary);
+        if (isCurrentRequest()) setCoverage(cachedCoverage || fallbackCoverageSettings());
+        if (isCurrentRequest()) setOnCallWeek(Array.isArray(cachedOnCall) ? cachedOnCall : []);
+        if (isCurrentRequest()) setLoading(false);
       } else {
-        setLoading(true);
+        if (isCurrentRequest()) setLoading(true);
       }
 
       const meta = await readDashboardMeta(user);
-      const canHitServer = bypassCooldown || shouldHitServer({ isOwnerUser, force, meta, refreshCooldownMs });
+      const canHitServer = bypassCooldown || !hasUsableSummaryCache || shouldHitServer({ isOwnerUser, force, meta, refreshCooldownMs });
 
       if (!canHitServer) {
         const [scheduleStatus, liveRequestsSnapshot] = await Promise.all([
           loadScheduleStatus(),
-          loadLiveRequestsSnapshot(usableCachedSummary?.requestsSnapshot || cachedSummary?.requestsSnapshot),
+          loadLiveRequestsSnapshot(usableCachedSummary.requestsSnapshot),
         ]);
         const nextCachedSummary = {
-          ...(usableCachedSummary || fallbackSummary()),
+          ...usableCachedSummary,
           scheduleStatus,
           requestsSnapshot: liveRequestsSnapshot,
         };
-        setSummary(nextCachedSummary);
-        await writeCachedJson(DASHBOARD_SUMMARY_CACHE_KEY, nextCachedSummary);
-        if (!hasUsableCache) {
-          setCoverage(fallbackCoverageSettings());
-          setOnCallWeek([]);
-        }
+        commitValidSummary(nextCachedSummary);
+        if (isCurrentRequest()) await writeCachedJson(DASHBOARD_SUMMARY_CACHE_KEY, nextCachedSummary);
         return;
       }
 
@@ -427,11 +466,13 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
           lastRefreshAt: new Date().toISOString(),
           refreshMode: 'light',
         };
-        setSummary(nextSummary);
-        await Promise.all([
-          writeCachedJson(DASHBOARD_SUMMARY_CACHE_KEY, nextSummary),
-          writeDashboardMeta(user, { lastServerRefreshAt: nextSummary.lastRefreshAt }),
-        ]);
+        commitValidSummary(nextSummary);
+        if (isCurrentRequest()) {
+          await Promise.all([
+            writeCachedJson(DASHBOARD_SUMMARY_CACHE_KEY, nextSummary),
+            writeDashboardMeta(user, { lastServerRefreshAt: nextSummary.lastRefreshAt }),
+          ]);
+        }
         return;
       }
 
@@ -471,16 +512,20 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       };
       const nextCoverageSettings = normalizeCoverageSettings(coverageSnap.exists() ? coverageSnap.data() : null);
 
-      setSummary(nextSummary);
-      setCoverage(nextCoverageSettings);
-      setOnCallWeek(nextOnCall);
+      const committed = commitValidSummary(nextSummary);
+      if (committed) {
+        setCoverage(nextCoverageSettings);
+        setOnCallWeek(nextOnCall);
+      }
 
-      await Promise.all([
-        writeCachedJson(DASHBOARD_SUMMARY_CACHE_KEY, nextSummary),
-        writeCachedJson(DASHBOARD_COVERAGE_CACHE_KEY, nextCoverageSettings),
-        writeCachedJson(DASHBOARD_ONCALL_CACHE_KEY, nextOnCall),
-        writeDashboardMeta(user, { lastServerRefreshAt: nextSummary.lastRefreshAt }),
-      ]);
+      if (isCurrentRequest()) {
+        await Promise.all([
+          writeCachedJson(DASHBOARD_SUMMARY_CACHE_KEY, nextSummary),
+          writeCachedJson(DASHBOARD_COVERAGE_CACHE_KEY, nextCoverageSettings),
+          writeCachedJson(DASHBOARD_ONCALL_CACHE_KEY, nextOnCall),
+          writeDashboardMeta(user, { lastServerRefreshAt: nextSummary.lastRefreshAt }),
+        ]);
+      }
     } catch (error) {
       console.log('Dashboard load error:', error);
       const [cachedSummary, cachedCoverage, cachedOnCall] = await Promise.all([
@@ -488,11 +533,18 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         readCachedJson(DASHBOARD_COVERAGE_CACHE_KEY),
         readCachedJson(DASHBOARD_ONCALL_CACHE_KEY),
       ]);
-      setSummary(cachedSummary || fallbackSummary());
-      setCoverage(cachedCoverage || fallbackCoverageSettings());
-      setOnCallWeek(Array.isArray(cachedOnCall) ? cachedOnCall : []);
+      const usableCachedSummary = summaryMatchesOperationalSlots(cachedSummary, slotsForLoad) ? cachedSummary : null;
+      const fallbackValidSummary = usableCachedSummary || (lastValidSummaryRef.current?.contextKey === contextKey ? lastValidSummaryRef.current.summary : null);
+      if (fallbackValidSummary) {
+        commitValidSummary(fallbackValidSummary);
+        if (isCurrentRequest()) setLoading(false);
+      } else if (isCurrentRequest()) {
+        setLoading(true);
+      }
+      if (cachedCoverage && isCurrentRequest()) setCoverage(cachedCoverage);
+      if (Array.isArray(cachedOnCall) && isCurrentRequest()) setOnCallWeek(cachedOnCall);
     } finally {
-      setLoading(false);
+      if (isCurrentRequest() && lastValidSummaryRef.current?.contextKey === contextKey) setLoading(false);
     }
   }
 
@@ -774,7 +826,7 @@ async function loadCoverageDocsByDates(dates: string[]) {
   uniqueDates.forEach((date, dateIndex) => {
     docsByDate[date] = COVERAGE_TYPES.map((type, typeIndex) => {
       const snap = snaps[(dateIndex * COVERAGE_TYPES.length) + typeIndex];
-      return { rosterType: type, ...(snap.exists() ? snap.data() : {}) };
+      return { rosterType: type, coverageDocumentId: `${date}_${type}`, ...(snap.exists() ? snap.data() : {}) };
     });
   });
   return docsByDate;
@@ -1158,6 +1210,8 @@ function collectOrienteeStaff(docs: any[]) {
         employeeName,
         rosterType: String(item?.rosterType || '').trim().toLowerCase(),
         sourceRosterType: String(item?.sourceRosterType || doc?.rosterType || '').trim().toLowerCase(),
+        sourceCoverageDocId: String(item?.sourceCoverageDocId || item?.coverageDocumentId || doc?.coverageDocumentId || doc?.id || '').trim(),
+        coverageDocumentId: String(item?.coverageDocumentId || item?.sourceCoverageDocId || doc?.coverageDocumentId || doc?.id || '').trim(),
         orienteeCode,
         trainerNumber: String(item?.trainerNumber || '').trim(),
         trainerScope: String(item?.trainerScope || '').trim().toLowerCase(),
@@ -1881,6 +1935,17 @@ function orienteeMatchesSelectedTileContext(entry: OrienteeStaffMember, tile: Se
 
 function getRelevantOrienteesForSelectedTile(tile: SelectedCoverageTile | null) {
   if (!tile) return [];
+  const rawArea = String(tile.area || '').toLowerCase();
+  const tileArea = normalizeOrienteeAreaKey(rawArea);
+  if (rawArea === 'educator9d' || tileArea === 'education') {
+    const coverageDay = tile.coverageDay || null;
+    const fromCoverageDay = getEducationOrienteesForCoverageDay(coverageDay);
+    if (fromCoverageDay.length) return fromCoverageDay;
+    return getEducationOrienteesForCoverageDay({
+      ...(coverageDay || fallbackCoverageDay(tile.date || toIsoDate(new Date()))),
+      orienteeStaff: Array.isArray(tile.orienteeStaff) ? tile.orienteeStaff : [],
+    });
+  }
   const orienteeStaff = Array.isArray(tile.orienteeStaff) ? tile.orienteeStaff : [];
   return orienteeStaff.filter((entry) => orienteeMatchesSelectedTileContext(entry, tile));
 }
@@ -2047,7 +2112,31 @@ function buildOrienteeDetailsRows(tile: SelectedCoverageTile | null, manualAssig
 }
 
 function countOrienteesForEducationTile(day?: CoverageDay | null) {
-  return Array.isArray(day?.orienteeStaff) ? day!.orienteeStaff.length : 0;
+  return getEducationOrienteesForCoverageDay(day).length;
+}
+
+function getEducationOrienteesForCoverageDay(day?: CoverageDay | null) {
+  const serviceDate = String(day?.date || '').trim();
+  const orienteeStaff = Array.isArray(day?.orienteeStaff) ? day!.orienteeStaff : [];
+  const seen = new Set<string>();
+  const unique: OrienteeStaffMember[] = [];
+
+  orienteeStaff.forEach((entry) => {
+    const code = normalizeOrienteeCode(entry?.orienteeCode || entry?.shiftCode);
+    if (!isOrienteeShiftCode(code)) return;
+
+    const normalizedEmployeeId = String(entry?.employeeIdNormalized || entry?.employeeId || '').trim().toLowerCase();
+    const name = String(entry?.employeeName || '').trim().toLowerCase();
+    const sourceRoster = normalizeOrienteeAreaKey(entry?.sourceRosterType || entry?.rosterType);
+    const identity = normalizedEmployeeId
+      ? `${serviceDate}|${normalizedEmployeeId}|${code}`
+      : `${serviceDate}|${name}|${code}|${sourceRoster || 'unknown'}`;
+    if (seen.has(identity)) return;
+    seen.add(identity);
+    unique.push(entry);
+  });
+
+  return unique.sort((a, b) => String(a.employeeName || '').localeCompare(String(b.employeeName || ''), 'en'));
 }
 
 
@@ -3897,12 +3986,26 @@ function normalizeCoverageDay(value: any): CoverageDay {
 
 function summaryMatchesOperationalSlots(summary: any, slots = getOperationalShiftSlots(new Date())) {
   if (!summary || typeof summary !== 'object') return false;
+  if (!isResolvedDashboardSummary(summary)) return false;
   const current = normalizeCoverageDay(summary.todayCoverage || fallbackCoverageDay(slots.current.date, slots.current.shift));
   const next = normalizeCoverageDay(summary.nextCoverage || fallbackCoverageDay(slots.next.date, slots.next.shift));
   return current.date === slots.current.date
     && current.activeShift === getCoverageShiftFromSlot(slots.current.shift)
     && next.date === slots.next.date
     && next.activeShift === getCoverageShiftFromSlot(slots.next.shift);
+}
+
+function isResolvedDashboardSummary(summary: any) {
+  if (!summary || typeof summary !== 'object') return false;
+  if (String(summary.coverageSource || '') !== 'rosterDailyCoverage') return false;
+  if (!toDate(summary.lastRefreshAt)) return false;
+  if (!summary.todayCoverage || typeof summary.todayCoverage !== 'object') return false;
+  if (!summary.nextCoverage || typeof summary.nextCoverage !== 'object') return false;
+  return Array.isArray(summary.weeklyCoverage) && summary.weeklyCoverage.length > 0;
+}
+
+function dashboardCoverageContextKey(slots: ReturnType<typeof getOperationalShiftSlots>) {
+  return `${slots.current.date}:${slots.current.shift}:${slots.next.date}:${slots.next.shift}`;
 }
 
 function dashboardScopeKey(user: any) {
@@ -3954,7 +4057,7 @@ function shouldHitServer({
   if (isOwnerUser) return true;
   const lastServerRefreshAt = toDate(meta?.lastServerRefreshAt);
   if (!lastServerRefreshAt) return true;
-  if (!force) return Date.now() - lastServerRefreshAt.getTime() >= refreshCooldownMs;
+  if (force) return true;
   return Date.now() - lastServerRefreshAt.getTime() >= refreshCooldownMs;
 }
 
