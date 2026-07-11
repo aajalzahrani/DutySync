@@ -1,10 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Modal,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -35,20 +37,26 @@ import {
   bulkSetSchedulingProfileReligion,
   bulkSetSchedulingProfileCategory,
   bulkSetSchedulingProfileCrossCoverage,
+  bulkConfirmSuggestedSchedulingProfileHomeArea,
+  bulkSetSchedulingProfilePeriodParticipation,
   loadSchedulingProfileReadinessSnapshot,
+  SCHEDULING_PERIOD_EXCLUSION_REASON_OPTIONS,
   syncSchedulingProfilesFromStaffDirectory,
   type SchedulingProfileReadinessRow,
   type SchedulingProfileReadinessSnapshot,
 } from './schedulingProfileService';
 import { colors, shadow } from './theme';
 import type { ReligionGroup, SchedulingHomeGroupValue } from './schedulingEngine/types';
-import type { CrossCoverageEligibility, SchedulingCategory } from './schedulingEngine/types';
+import type { CrossCoverageEligibility, SchedulingCategory, SchedulingPeriodExclusionReason } from './schedulingEngine/types';
 import { schedulingProfileCategory, schedulingProfileCrossCoverage, schedulingProfileHomeArea } from './schedulingEngine/employeeSchedulingProfileBulkTools';
+import { formatLocalIsoDate } from './schedulingEngine/schedulingPeriodUtils';
 
-type ProfileFilter = 'all' | 'needsReview' | 'missingHomeGroup' | 'missingCategory' | 'crossCoverageReview' | 'missingFirstDate' | 'invalidDates' | 'unmatchedId' | 'ambiguousId' | 'statusConflict' | 'historicalTokenConflict' | 'unknownReligion' | 'ready';
+type ProfileFilter = 'all' | 'needsReview' | 'missingHomeGroup' | 'missingCategory' | 'crossCoverageReview' | 'missingFirstDate' | 'invalidDates' | 'unmatchedId' | 'ambiguousId' | 'statusConflict' | 'historicalTokenConflict' | 'unknownReligion' | 'ready' | 'readyCC' | 'readyGC' | 'excluded' | 'fullExclusionPlan' | 'historicalWorkbookOnly' | 'inactive' | 'suggestedCC' | 'suggestedGC' | 'nineHour' | 'trainee' | 'specialRole' | 'notScheduled';
 
 const FILTERS: Array<{ key: ProfileFilter; label: string }> = [
   { key: 'all', label: 'All' },
+  { key: 'readyCC', label: 'Ready 12-Hour CC' },
+  { key: 'readyGC', label: 'Ready 12-Hour GC' },
   { key: 'needsReview', label: 'Needs Review' },
   { key: 'missingHomeGroup', label: 'Missing Home Area' },
   { key: 'missingCategory', label: 'Missing Scheduling Category' },
@@ -60,6 +68,16 @@ const FILTERS: Array<{ key: ProfileFilter; label: string }> = [
   { key: 'statusConflict', label: 'Status Conflict' },
   { key: 'historicalTokenConflict', label: 'Historical Token Conflict' },
   { key: 'unknownReligion', label: 'Unknown Religion / Ramadan' },
+  { key: 'excluded', label: 'Period Excluded' },
+  { key: 'fullExclusionPlan', label: 'Full-Exclusion Plan' },
+  { key: 'historicalWorkbookOnly', label: 'Historical Workbook Only' },
+  { key: 'inactive', label: 'Inactive' },
+  { key: 'suggestedCC', label: 'Suggested CC' },
+  { key: 'suggestedGC', label: 'Suggested GC' },
+  { key: 'nineHour', label: '9-Hour Staff' },
+  { key: 'trainee', label: 'Trainee / Student' },
+  { key: 'specialRole', label: 'Special Role' },
+  { key: 'notScheduled', label: 'Not Scheduled' },
   { key: 'ready', label: 'Ready for Scheduling' },
 ];
 
@@ -77,6 +95,8 @@ function actorFromUser(user: any) {
 function rowMatchesFilter(row: SchedulingProfileReadinessRow, filter: ProfileFilter): boolean {
   if (filter === 'all') return true;
   if (filter === 'ready') return row.ready;
+  if (filter === 'readyCC') return row.ready && schedulingProfileHomeArea(row.profile) === 'CC' && schedulingProfileCategory(row.profile) === '12-Hour Shift Staff';
+  if (filter === 'readyGC') return row.ready && schedulingProfileHomeArea(row.profile) === 'GC' && schedulingProfileCategory(row.profile) === '12-Hour Shift Staff';
   if (filter === 'needsReview') return row.profile.reviewStatus !== 'confirmed';
   if (filter === 'missingHomeGroup') return schedulingProfileHomeArea(row.profile) === 'Needs Review';
   if (filter === 'missingCategory') return schedulingProfileCategory(row.profile) === 'Needs Review';
@@ -88,6 +108,16 @@ function rowMatchesFilter(row: SchedulingProfileReadinessRow, filter: ProfileFil
   if (filter === 'historicalTokenConflict') return row.issues.includes('Historical Token Conflict');
   if (filter === 'statusConflict') return row.issues.includes('Status Conflict');
   if (filter === 'unknownReligion') return row.religionGroup === 'Unknown';
+  if (filter === 'excluded') return row.participationExcluded;
+  if (filter === 'fullExclusionPlan') return row.fullExclusionPlan;
+  if (filter === 'historicalWorkbookOnly') return false;
+  if (filter === 'inactive') return !row.active;
+  if (filter === 'suggestedCC') return row.suggestions?.homeScheduleArea === 'CC';
+  if (filter === 'suggestedGC') return row.suggestions?.homeScheduleArea === 'GC';
+  if (filter === 'nineHour') return schedulingProfileCategory(row.profile) === '9-Hour Staff' || row.suggestions?.schedulingCategory === '9-Hour Staff';
+  if (filter === 'trainee') return schedulingProfileCategory(row.profile) === 'Trainee / Student';
+  if (filter === 'specialRole') return schedulingProfileCategory(row.profile) === 'Special Role' || row.suggestions?.schedulingCategory === 'Special Role';
+  if (filter === 'notScheduled') return schedulingProfileCategory(row.profile) === 'Not Scheduled';
   return true;
 }
 
@@ -105,6 +135,12 @@ function rowMatchesSearch(row: SchedulingProfileReadinessRow, query: string): bo
   ].some((value) => String(value || '').toLowerCase().includes(needle));
 }
 
+function ReadinessDateField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const selected = /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : formatLocalIsoDate(new Date());
+  return <View style={s.periodDateField}><Text style={s.bulkHint}>{label}</Text><TouchableOpacity style={s.periodInput} onPress={() => setOpen(true)}><Ionicons name="calendar-outline" size={17} color={colors.coral} /><Text style={s.periodInputText}>{value || 'Select date'}</Text></TouchableOpacity>{open ? <DateTimePicker value={new Date(`${selected}T12:00:00`)} mode="date" display={Platform.OS === 'ios' ? 'inline' : 'default'} onChange={(_, date) => { if (Platform.OS !== 'ios') setOpen(false); if (date) onChange(formatLocalIsoDate(date)); }} /> : null}</View>;
+}
+
 export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
   const insets = useSafeAreaInsets();
@@ -116,6 +152,14 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
   const [query, setQuery] = useState('');
   const [showOnlyIssues, setShowOnlyIssues] = useState(false);
   const [pendingPreview, setPendingPreview] = useState<BulkActionPreview | null>(null);
+  const [periodStart, setPeriodStart] = useState(String(route?.params?.startDate || ''));
+  const [periodEnd, setPeriodEnd] = useState(String(route?.params?.endDate || ''));
+  const [exclusionReason, setExclusionReason] = useState<SchedulingPeriodExclusionReason>('External Plan');
+  const [exclusionNote, setExclusionNote] = useState('');
+  const readinessContext = useMemo(() => ({
+    fullExclusionEmployeeIds: Array.isArray(route?.params?.fullExclusionEmployeeIds) ? route.params.fullExclusionEmployeeIds.map(String) : [],
+    historicalWorkbookOnlyCount: Math.max(0, Number(route?.params?.historicalWorkbookOnlyCount) || 0),
+  }), [route?.params?.fullExclusionEmployeeIds, route?.params?.historicalWorkbookOnlyCount]);
 
   const rows = snapshot?.rows || [];
   const summary = snapshot?.summary || {
@@ -128,6 +172,8 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
     crossCoverageNeedsReview: 0,
     unknownReligion: 0,
     inactive: 0,
+    periodExcluded: 0,
+    fullExclusionPlan: 0,
   };
 
   const visibleRows = useMemo(
@@ -139,6 +185,8 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
   );
 
   const targetIds = visibleRows.map((row) => row.profile.employeeId);
+  const suggestedCcIds = visibleRows.filter((row) => row.suggestions?.homeScheduleArea === 'CC').map((row) => row.profile.employeeId);
+  const suggestedGcIds = visibleRows.filter((row) => row.suggestions?.homeScheduleArea === 'GC').map((row) => row.profile.employeeId);
   const canRunBulk = targetIds.length > 0 && !actionLoading;
   const filterActive = hasSearchOrFilterActive({ query, filter, showOnlyIssues });
   const repairPlan = useMemo(() => buildPrepareStaffRepairPlan(rows), [rows]);
@@ -147,13 +195,13 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
   const refreshSnapshot = useCallback(async () => {
     setLoading(true);
     try {
-      setSnapshot(await loadSchedulingProfileReadinessSnapshot());
+      setSnapshot(await loadSchedulingProfileReadinessSnapshot(readinessContext));
     } catch (error: any) {
       Alert.alert('Load failed', error?.message || 'Could not load Scheduling Profiles.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [readinessContext]);
 
   useFocusEffect(useCallback(() => {
     if (allowed) {
@@ -170,7 +218,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
           setActionLoading('sync');
           try {
             const result = await syncSchedulingProfilesFromStaffDirectory(actorFromUser(user));
-            setSnapshot(result.snapshot);
+            await refreshSnapshot();
             Alert.alert('Done', `${result.written} staff profile(s) synced from Staff Directory.`);
           } catch (error: any) {
             Alert.alert('Action failed', error?.message || 'Could not save staff profiles. Check Firestore access and try again.');
@@ -226,9 +274,9 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
     }
   }
 
-  function confirmStructuredBulk(label: string, run: () => Promise<number>) {
-    if (!targetIds.length) return;
-    Alert.alert(label, `${targetIds.length} visible employee profile(s) will be reviewed and updated.`, [
+  function confirmStructuredBulk(label: string, run: () => Promise<number>, effect = 'The selected profiles will be re-evaluated before entering automatic generation.', affectedCount = targetIds.length) {
+    if (!affectedCount) { Alert.alert('Nothing to update', 'No visible employee matches this action.'); return; }
+    Alert.alert(label, `${affectedCount} visible employee profile(s) will be updated. ${effect} The change can be reversed from this screen or the Profile Editor.`, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Confirm', onPress: async () => { setActionLoading(label); try { const written = await run(); await refreshSnapshot(); Alert.alert('Done', `${written} profile(s) updated.`); } catch (error: any) { Alert.alert('Action failed', error?.message || 'Could not update profiles.'); } finally { setActionLoading(null); } } },
     ]);
@@ -320,6 +368,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
 
   function renderProfileRow(row: SchedulingProfileReadinessRow) {
     const readyColor = row.ready ? colors.sage : colors.amber;
+    const statusLabel = !row.active ? 'Inactive' : row.participationExcluded || row.fullExclusionPlan ? 'Excluded' : row.ready ? 'Ready' : 'Review';
     return (
       <PremiumCard key={row.id} style={s.profileRow}>
         <View style={s.profileTop}>
@@ -328,7 +377,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
             <Text style={s.profileId}>KFMC {row.displayId}</Text>
           </View>
           <View style={[s.readyBadge, { backgroundColor: row.ready ? colors.sageSoft : colors.amberSoft }]}>
-            <Text style={[s.readyBadgeText, { color: readyColor }]}>{row.ready ? 'Ready' : 'Review'}</Text>
+            <Text style={[s.readyBadgeText, { color: readyColor }]}>{statusLabel}</Text>
           </View>
         </View>
         <View style={s.profileMetaGrid}>
@@ -339,7 +388,10 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
           <Text style={s.profileMeta}>Schedule Type: {row.profile.scheduleType || 'Missing'}</Text>
           <Text style={s.profileMeta}>Religion / Ramadan: {row.religionGroup}</Text>
           <Text style={s.profileMeta}>Review Status: {row.profile.reviewStatus.replace(/_/g, ' ')}</Text>
+          <Text style={s.profileMeta}>Directory Status: {row.active ? 'Active' : 'Inactive'}</Text>
+          <Text style={s.profileMeta}>Participation: {row.profile.periodParticipation?.status || 'Automatic'}</Text>
         </View>
+        {row.suggestions ? <Text style={s.suggestionText}>Suggested: {row.suggestions.homeScheduleArea || 'Home Area review'}; {row.suggestions.schedulingCategory}; Cross Coverage {row.suggestions.crossCoverageEligible}. Confirm before use.</Text> : null}
         {row.issues.length > 0 ? <Text style={s.issueText}>{row.issues.join(' • ')}</Text> : null}
         <TouchableOpacity
           style={s.quickEditButton}
@@ -473,6 +525,9 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
           {renderSummaryCard('Cross Cover Review', summary.crossCoverageNeedsReview, 'warn')}
           {renderSummaryCard('Unknown Ramadan', summary.unknownReligion, 'warn')}
           {renderSummaryCard('Inactive', summary.inactive)}
+          {renderSummaryCard('Period Excluded', summary.periodExcluded, 'warn')}
+          {renderSummaryCard('Full-Exclusion Plan', summary.fullExclusionPlan, 'warn')}
+          {renderSummaryCard('Historical Only', snapshot?.historicalWorkbookOnlyCount || 0)}
         </View>
 
         <PremiumCard style={s.repairCard}>
@@ -511,10 +566,31 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
           <View style={s.pillWrap}>
             {SCHEDULING_HOME_GROUP_OPTIONS.map((group) => renderPill(homeGroupLabel(group), false, () => openBulkPreview('homeGroup', group)))}
           </View>
+          <Text style={[s.workflowTitle, s.bulkSubTitle]}>Confirm Directory Suggestions</Text>
+          <View style={s.pillWrap}>
+            {renderPill('Confirm suggested CC', false, () => confirmStructuredBulk('Confirm suggested CC', () => bulkConfirmSuggestedSchedulingProfileHomeArea(suggestedCcIds, 'CC', actorFromUser(user)), 'Only visible employees whose Directory department suggests CC will receive CC as Home Schedule Area.', suggestedCcIds.length))}
+            {renderPill('Confirm suggested GC', false, () => confirmStructuredBulk('Confirm suggested GC', () => bulkConfirmSuggestedSchedulingProfileHomeArea(suggestedGcIds, 'GC', actorFromUser(user)), 'Only visible employees whose Directory department suggests GC will receive GC as Home Schedule Area.', suggestedGcIds.length))}
+          </View>
           <Text style={[s.workflowTitle, s.bulkSubTitle]}>Bulk Set Scheduling Category</Text>
           <View style={s.pillWrap}>{SCHEDULING_CATEGORY_OPTIONS.map((category) => renderPill(category, false, () => confirmStructuredBulk(`Set ${category}`, () => bulkSetSchedulingProfileCategory(targetIds, category as SchedulingCategory, actorFromUser(user)))))}</View>
           <Text style={[s.workflowTitle, s.bulkSubTitle]}>Bulk Set Cross Coverage</Text>
           <View style={s.pillWrap}>{SCHEDULING_CROSS_COVERAGE_OPTIONS.map((value) => renderPill(value, false, () => confirmStructuredBulk(`Set Cross Coverage ${value}`, () => bulkSetSchedulingProfileCrossCoverage(targetIds, value as CrossCoverageEligibility, actorFromUser(user)))))}</View>
+          <Text style={[s.workflowTitle, s.bulkSubTitle]}>Period Participation</Text>
+          <View style={s.periodDates}>
+            <ReadinessDateField label="Start date" value={periodStart} onChange={setPeriodStart} />
+            <ReadinessDateField label="End date" value={periodEnd} onChange={setPeriodEnd} />
+          </View>
+          <Text style={s.bulkHint}>Exclusion reason</Text>
+          <View style={s.pillWrap}>{SCHEDULING_PERIOD_EXCLUSION_REASON_OPTIONS.map((value) => renderPill(value, exclusionReason === value, () => setExclusionReason(value)))}</View>
+          {exclusionReason === 'Other' ? <TextInput style={s.noteInput} value={exclusionNote} onChangeText={setExclusionNote} placeholder="Required reason details" placeholderTextColor={colors.mutedText} /> : null}
+          <View style={s.pillWrap}>
+            {renderPill('Exclude selected period', false, () => {
+              if (!periodStart || !periodEnd) { Alert.alert('Schedule period required', 'Enter the selected schedule start and end dates.'); return; }
+              if (exclusionReason === 'Other' && !exclusionNote.trim()) { Alert.alert('Note required', 'Other exclusion requires a note.'); return; }
+              confirmStructuredBulk('Exclude from selected period', () => bulkSetSchedulingProfilePeriodParticipation(targetIds, { status: 'Excluded', reason: exclusionReason, startDate: periodStart, endDate: periodEnd, note: exclusionNote.trim() || null }, actorFromUser(user)), `Target hours and all home or Cross Coverage availability will be removed from ${periodStart} through ${periodEnd}.`);
+            })}
+            {renderPill('Return to Automatic', false, () => confirmStructuredBulk('Return to Automatic participation', () => bulkSetSchedulingProfilePeriodParticipation(targetIds, { status: 'Automatic', reason: null, startDate: null, endDate: null, note: null }, actorFromUser(user)), 'Period exclusion metadata will be cleared; all hard eligibility rules still apply.'))}
+          </View>
         </PremiumCard>
 
         <PremiumCard style={s.filterCard}>
@@ -553,7 +629,11 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
           </PremiumCard>
         ) : null}
 
-        {visibleRows.length === 0 && snapshot ? (
+        {filter === 'historicalWorkbookOnly' && snapshot ? (
+          <PremiumCard style={s.loadingCard}>
+            <Text style={s.loadingText}>{snapshot.historicalWorkbookOnlyCount} historical roster identity row(s) are not present in the current Employee Directory. They remain previous-context information only and receive no scheduling profile or current assignment.</Text>
+          </PremiumCard>
+        ) : visibleRows.length === 0 && snapshot ? (
           <PremiumCard style={s.loadingCard}>
             <Text style={s.loadingText}>{rows.length === 0 ? 'Start by syncing from Staff Directory.' : 'No matching staff profiles.'}</Text>
           </PremiumCard>
@@ -812,6 +892,45 @@ const s = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 8,
   },
+  periodDates: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 8,
+  },
+  periodInput: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 44,
+    borderWidth: 1,
+    borderColor: colors.lightBorder,
+    backgroundColor: '#fff',
+    borderRadius: 8,
+    paddingHorizontal: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    color: colors.text,
+    fontWeight: '700',
+  },
+  periodDateField: { flex: 1, minWidth: 0 },
+  periodInputText: { color: colors.text, fontSize: 12, fontWeight: '800' },
+  noteInput: {
+    minHeight: 44,
+    borderWidth: 1,
+    borderColor: colors.lightBorder,
+    backgroundColor: '#fff',
+    borderRadius: 8,
+    paddingHorizontal: 11,
+    color: colors.text,
+    fontWeight: '700',
+    marginTop: 8,
+  },
+  bulkHint: {
+    color: colors.mutedText,
+    fontSize: 12,
+    fontWeight: '800',
+    marginTop: 10,
+  },
   pill: {
     minHeight: 36,
     borderRadius: 999,
@@ -926,6 +1045,13 @@ const s = StyleSheet.create({
     fontSize: 12,
     fontWeight: '800',
     minWidth: '45%',
+  },
+  suggestionText: {
+    color: colors.navy,
+    fontSize: 12,
+    fontWeight: '800',
+    lineHeight: 18,
+    marginTop: 10,
   },
   issueText: {
     color: colors.red,

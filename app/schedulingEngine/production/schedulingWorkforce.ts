@@ -1,5 +1,5 @@
 import { buildEmployeeIdMatcher, employeeIdComparisonKey } from './schedulingEmployeeIdentity';
-import type { CrossCoverageEligibility, HomeScheduleArea, OtherPlan, ReligionGroup, SchedulingCategory, SchedulingSettings, WorkforceClassification, WorkforceEmployee, WorkforceGroup } from './schedulingBusinessTypes';
+import type { CrossCoverageEligibility, HomeScheduleArea, OtherPlan, ReligionGroup, SchedulingCategory, SchedulingException, SchedulingSettings, WorkforceClassification, WorkforceEmployee, WorkforceGroup } from './schedulingBusinessTypes';
 
 export type DirectorySchedulingRecord = {
   id: string;
@@ -40,6 +40,12 @@ function inclusiveDays(startDate: string, endDate: string): number {
   return Math.floor((Date.parse(`${endDate}T12:00:00Z`) - Date.parse(`${startDate}T12:00:00Z`)) / 86_400_000) + 1;
 }
 
+function inclusiveDateRange(startDate: string, endDate: string): string[] {
+  const dates: string[] = [];
+  for (let time = Date.parse(`${startDate}T12:00:00Z`); time <= Date.parse(`${endDate}T12:00:00Z`); time += 86_400_000) dates.push(new Date(time).toISOString().slice(0, 10));
+  return dates;
+}
+
 function legacyHomeArea(profile: Record<string, any> | null): HomeScheduleArea {
   if (profile?.homeScheduleArea === 'CC' || profile?.homeScheduleArea === 'GC' || profile?.homeScheduleArea === 'None' || profile?.homeScheduleArea === 'Needs Review') return profile.homeScheduleArea;
   if (profile?.reviewStatus !== 'confirmed') return 'Needs Review';
@@ -67,6 +73,14 @@ function fullPeriodExclusion(plans: OtherPlan[], employeeId: string, startDate: 
   return plans.some((plan) => plan.active && plan.employeeId === employeeId && plan.segments.some((segment) => segment.active && segment.effectType === 'FULL_EXCLUSION' && segment.startDate <= startDate && segment.endDate >= endDate));
 }
 
+function fullPeriodEmployeeException(exceptions: SchedulingException[], employeeId: string, startDate: string, endDate: string): boolean {
+  const employeeKey = employeeIdComparisonKey(employeeId);
+  return exceptions.some((item) => item.active && item.scope === 'employee' && item.restriction === 'prohibit'
+    && employeeIdComparisonKey(item.employeeId) === employeeKey
+    && item.shift === 'Both' && item.codeIds.length === 0 && item.areaIds.length === 0
+    && (!item.startDate || item.startDate <= startDate) && (!item.endDate || item.endDate >= endDate));
+}
+
 export function classifySchedulingWorkforce(input: {
   directory: DirectorySchedulingRecord[];
   profiles: Record<string, Record<string, any>>;
@@ -74,6 +88,7 @@ export function classifySchedulingWorkforce(input: {
   startDate: string;
   endDate: string;
   otherPlans?: OtherPlan[];
+  exceptions?: SchedulingException[];
 }): WorkforceClassification {
   const included: WorkforceEmployee[] = [];
   const needsReview: WorkforceClassification['needsReview'] = [];
@@ -128,6 +143,30 @@ export function classifySchedulingWorkforce(input: {
       excluded.push({ employeeId, employeeName: employee.employeeName, sourceWorkingArea: employee.workingArea, reason, category, homeArea }); countExclusion('No period overlap'); return;
     }
     if (fullPeriodExclusion(input.otherPlans || [], employeeId, activeStart, activeEnd)) { excluded.push({ employeeId, employeeName: employee.employeeName, sourceWorkingArea: employee.workingArea, reason: 'Full-period Other Plan exclusion', category, homeArea }); countExclusion('Full-period plan'); return; }
+    if (fullPeriodEmployeeException(input.exceptions || [], employeeId, activeStart, activeEnd)) { excluded.push({ employeeId, employeeName: employee.employeeName, sourceWorkingArea: employee.workingArea, reason: 'Full-period employee exception', category, homeArea }); countExclusion('Full-period employee exception'); return; }
+
+    const participation = profile?.periodParticipation || { status: 'Automatic' };
+    const participationStatus = participation.status === 'Included' || participation.status === 'Excluded' ? participation.status : 'Automatic';
+    let participationExcludedDates: string[] = [];
+    let participationExclusionReason: string | null = null;
+    if (participationStatus === 'Excluded') {
+      const reason = String(participation.reason || '').trim();
+      const note = String(participation.note || '').trim();
+      const exclusionStart = participation.startDate ? validIsoDate(participation.startDate) : activeStart;
+      const exclusionEnd = participation.endDate ? validIsoDate(participation.endDate) : activeEnd;
+      if (!reason) { review('Period exclusion reason is required.', category, homeArea); return; }
+      if (reason === 'Other' && !note) { review('Other period exclusion requires a note.', category, homeArea); return; }
+      if (!exclusionStart || !exclusionEnd || exclusionEnd < exclusionStart) { review('Period exclusion dates are invalid.', category, homeArea); return; }
+      const clippedStart = exclusionStart > activeStart ? exclusionStart : activeStart;
+      const clippedEnd = exclusionEnd < activeEnd ? exclusionEnd : activeEnd;
+      if (clippedStart <= clippedEnd) participationExcludedDates = inclusiveDateRange(clippedStart, clippedEnd);
+      participationExclusionReason = reason;
+      if (participationExcludedDates.length >= inclusiveDays(activeStart, activeEnd)) {
+        excluded.push({ employeeId, employeeName: employee.employeeName, sourceWorkingArea: employee.workingArea, reason: `Period excluded: ${reason}`, category, homeArea });
+        countExclusion('Period excluded');
+        return;
+      }
+    }
 
     const allowedCoverageAreas: WorkforceGroup[] = [];
     if (aliasMatches(employee.workingArea, input.settings.ccWorkingAreaAliases)) allowedCoverageAreas.push('CC');
@@ -139,7 +178,7 @@ export function classifySchedulingWorkforce(input: {
       sourceWorkingArea: employee.workingArea, classificationReason: `Confirmed Home Schedule Area is ${homeArea}.`, religionGroup: employee.religionGroup,
       defaultShift: profile?.defaultShift === 'Day' || profile?.defaultShift === 'Night' ? profile.defaultShift : null,
       scheduleType: String(profile?.scheduleType || '12H'), schedulingCategory: category, crossCoverageEligible, allowedCoverageAreas,
-      effectiveFirstWorkingDate: firstWorkingDate, lastWorkingDate, activeStart, activeEnd, activeCalendarDays: inclusiveDays(activeStart, activeEnd), employmentDateSource: dateSource, employmentWarnings,
+      effectiveFirstWorkingDate: firstWorkingDate, lastWorkingDate, activeStart, activeEnd, activeCalendarDays: inclusiveDays(activeStart, activeEnd), participationStatus, participationExcludedDates, participationExclusionReason, employmentDateSource: dateSource, employmentWarnings,
       targetHoursOverride: typeof profile?.quota?.targetHoursOverride === 'number' ? profile.quota.targetHoursOverride : null,
       included: true, reviewStatus: employee.religionGroup === 'Unknown' && input.settings.ramadanActive ? 'needs_review' : 'ready', profile,
     });

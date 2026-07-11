@@ -53,6 +53,7 @@ export function buildApprovedScheduleExportModel(draft: any, scope: ApprovedSche
     ['Exact capacity hours', Number(report.capacity?.exactHours) || 0],
     ['Rounded target shifts', Number(report.capacity?.roundedShifts) || 0],
     ['Rounding balance hours', Number(report.capacity?.roundingBalanceHours) || 0],
+    ['Period exclusion hours', Number(report.capacity?.periodExclusionHours) || 0],
     ['Minimum coverage shifts', Number(report.minimumRequiredShifts) || 0],
     ['Maximum desired shifts', Number(report.maximumDesiredShifts) || 0],
     ['Assignments', assignments.length],

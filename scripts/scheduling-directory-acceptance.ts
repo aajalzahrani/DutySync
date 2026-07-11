@@ -1,6 +1,8 @@
 import * as XLSX from 'xlsx';
 
 import { buildEmployeeIdMatcher, employeeIdText } from '../app/schedulingEngine/production/schedulingEmployeeIdentity';
+import { mapStaffDirectoryRowToEmployeeMaster, type StaffDirectoryRow } from '../app/schedulingEngine/staffDirectoryMapper';
+import { suggestSchedulingProfileFromDirectory } from '../app/schedulingEngine/employeeSchedulingProfileBulkTools';
 
 const rosterSync: { __debug: { parseEmployeeCell: (value: unknown) => { employeeId: string; employeeIdNormalized: string } } } = require('../functions/rosterSync');
 
@@ -110,6 +112,19 @@ function inspectStaffData(path: string, ccPath: string, gcPath: string) {
   const leadershipSuggestionCount = dataRows.filter((row) => /supervisor|head|chair|director/i.test(String(row[leadershipIndex] ?? ''))).length;
   const departmentSuggestionCounts = { CC: 0, GC: 0, Other: 0 };
   dataRows.forEach((row) => { const department = String(row[departmentIndex] ?? ''); if (/Critical Care Department/i.test(department)) departmentSuggestionCounts.CC += 1; else if (/General Care Department/i.test(department)) departmentSuggestionCounts.GC += 1; else departmentSuggestionCounts.Other += 1; });
+  const profileSuggestions = dataRows.map((row) => {
+    const directoryRow = Object.fromEntries(source.headings.map((heading, index) => [heading, row[index]])) as StaffDirectoryRow;
+    return suggestSchedulingProfileFromDirectory(mapStaffDirectoryRowToEmployeeMaster(directoryRow));
+  });
+  const suggestionResults = {
+    ccHomeArea: profileSuggestions.filter((item) => item.homeScheduleArea === 'CC').length,
+    gcHomeArea: profileSuggestions.filter((item) => item.homeScheduleArea === 'GC').length,
+    ambulatory9Hour: profileSuggestions.filter((item) => item.schedulingCategory === '9-Hour Staff').length,
+    leadershipOrSpecialRole: profileSuggestions.filter((item) => item.schedulingCategory === 'Special Role').length,
+    crossCoverageYes: profileSuggestions.filter((item) => item.crossCoverageEligible === 'Yes').length,
+    unsafeToSuggest: profileSuggestions.filter((item) => item.homeScheduleArea == null && item.schedulingCategory === 'Needs Review').length,
+    decisionsConfirmedAutomatically: 0,
+  };
   return {
     accepted: ids.length === dataRows.length && [...exactCounts.values()].every((count) => count === 1) && [...comparison.values()].every((values) => values.size === 1) && hiringValues.every(dateValid),
     parseMilliseconds: Math.round(performance.now() - started),
@@ -127,6 +142,7 @@ function inspectStaffData(path: string, ccPath: string, gcPath: string) {
     workingAreasMultiValueCount: multiWorkingAreaCount,
     departmentSuggestionCounts,
     leadershipOrSpecialRoleSuggestionCount: leadershipSuggestionCount,
+    suggestionResults,
     recordsRequiringExplicitHomeAreaReview: dataRows.length,
     ccWorkbookReconciliation: reconcile(ccPath),
     gcWorkbookReconciliation: reconcile(gcPath),

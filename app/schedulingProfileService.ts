@@ -1,4 +1,4 @@
-import { collection, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import {
@@ -28,6 +28,9 @@ import {
   setSchedulingProfileCrossCoverage,
   setSchedulingProfileHomeGroup,
   setSchedulingProfileReligion,
+  setSchedulingProfilePeriodParticipation,
+  suggestSchedulingProfileFromDirectory,
+  type SchedulingProfileSuggestions,
   summarizeSchedulingProfiles,
   withNormalizedSchedulingProfileReligion,
   type SchedulingProfileBulkSummary,
@@ -47,6 +50,8 @@ import type {
   ScheduleType,
   SchedulingHomeGroupValue,
   SchedulingCategory,
+  SchedulingPeriodExclusionReason,
+  SchedulingPeriodParticipation,
 } from './schedulingEngine/types';
 
 export type SchedulingProfileEditorBundle = {
@@ -69,11 +74,20 @@ export type SchedulingProfileReadinessRow = {
   issues: string[];
   religionGroup: ReligionGroup;
   employee: EmployeeMasterSnapshot | null;
+  suggestions: SchedulingProfileSuggestions | null;
+  participationExcluded: boolean;
+  fullExclusionPlan: boolean;
 };
 
 export type SchedulingProfileReadinessSnapshot = {
   rows: SchedulingProfileReadinessRow[];
   summary: SchedulingProfileBulkSummary;
+  historicalWorkbookOnlyCount: number;
+};
+
+export type SchedulingProfileReadinessContext = {
+  fullExclusionEmployeeIds?: string[];
+  historicalWorkbookOnlyCount?: number;
 };
 
 export const SCHEDULING_HOME_GROUP_OPTIONS: SchedulingHomeGroupValue[] = [
@@ -107,6 +121,7 @@ export const SCHEDULING_RELIGION_OPTIONS: ReligionGroup[] = ['Muslim', 'Non-Musl
 export const SCHEDULING_HOME_AREA_OPTIONS: HomeScheduleArea[] = ['CC', 'GC', 'None', 'Needs Review'];
 export const SCHEDULING_CATEGORY_OPTIONS: SchedulingCategory[] = ['12-Hour Shift Staff', '9-Hour Staff', 'Trainee / Student', 'Special Role', 'Not Scheduled', 'Needs Review'];
 export const SCHEDULING_CROSS_COVERAGE_OPTIONS: CrossCoverageEligibility[] = ['Yes', 'No', 'Needs Review'];
+export const SCHEDULING_PERIOD_EXCLUSION_REASON_OPTIONS: SchedulingPeriodExclusionReason[] = ['External Plan', 'Training', 'Temporary Assignment', 'Not Yet Started', 'Leaving During Period', 'Operational Exclusion', 'Medical or Administrative Exclusion', 'Other'];
 
 function text(value: any): string | undefined {
   const next = String(value ?? '').trim();
@@ -185,14 +200,20 @@ function fromEmployeeDoc(snap: any): StaffDirectoryRecord | null {
   };
 }
 
-async function loadActiveStaffDirectoryForScheduling(maxResults = 800): Promise<StaffDirectoryRecord[]> {
-  const snap = await getDocs(query(collection(db, 'employees'), where('staffActive', '==', true), limit(maxResults)));
+async function loadStaffDirectoryForScheduling(maxResults = 800): Promise<StaffDirectoryRecord[]> {
+  const snap = await getDocs(query(collection(db, 'employees'), limit(maxResults)));
   const rows: StaffDirectoryRecord[] = [];
   snap.docs.forEach((item) => {
     const record = fromEmployeeDoc(item);
     if (record) rows.push(record);
   });
   return rows;
+}
+
+function isActiveDirectoryRecord(staff: StaffDirectoryRecord): boolean {
+  const sourceStatus = String(staff.staffProfile?.status || '').trim().toLowerCase();
+  if (sourceStatus && sourceStatus !== 'active') return false;
+  return staff.staffActive !== false;
 }
 
 async function loadSchedulingProfilesMap(): Promise<Map<string, EmployeeSchedulingProfile>> {
@@ -223,7 +244,7 @@ function findExistingProfile(
   return null;
 }
 
-function rowFromProfile(staff: StaffDirectoryRecord | null, profile: EmployeeSchedulingProfile, active = true, employee: EmployeeMasterSnapshot | null = null): SchedulingProfileReadinessRow {
+function rowFromProfile(staff: StaffDirectoryRecord | null, profile: EmployeeSchedulingProfile, active = true, employee: EmployeeMasterSnapshot | null = null, fullExclusionPlan = false): SchedulingProfileReadinessRow {
   const normalizedProfile = withNormalizedSchedulingProfileReligion(profile);
   const religionGroup = schedulingProfileDisplayReligion(normalizedProfile);
   const issues: string[] = [];
@@ -241,6 +262,9 @@ function rowFromProfile(staff: StaffDirectoryRecord | null, profile: EmployeeSch
   if (religionGroup === 'Unknown') issues.push('Unknown Religion / Ramadan Category');
   if (normalizedProfile.reviewStatus !== 'confirmed') issues.push('Needs Review');
   if (!active) issues.push('Inactive');
+  const participationExcluded = normalizedProfile.periodParticipation?.status === 'Excluded';
+  if (participationExcluded) issues.push('Period Excluded');
+  if (fullExclusionPlan) issues.push('Full-Exclusion Plan');
   const blockingIssues = issues.filter((issue) => issue !== 'Unknown Religion / Ramadan Category');
 
   return {
@@ -250,10 +274,13 @@ function rowFromProfile(staff: StaffDirectoryRecord | null, profile: EmployeeSch
     displayName: staff ? staffDisplayName(staff) : normalizedProfile.employeeId,
     displayId: staff ? staffDisplayId(staff) : normalizedProfile.employeeId,
     active,
-    ready: active && blockingIssues.length === 0,
+    ready: active && !participationExcluded && !fullExclusionPlan && blockingIssues.length === 0,
     issues,
     religionGroup,
     employee,
+    suggestions: employee ? suggestSchedulingProfileFromDirectory(employee) : null,
+    participationExcluded,
+    fullExclusionPlan,
   };
 }
 
@@ -261,7 +288,11 @@ function summarizeRows(rows: SchedulingProfileReadinessRow[]): SchedulingProfile
   const base = summarizeSchedulingProfiles(rows.map((row) => row.profile));
   return {
     ...base,
+    ready: rows.filter((row) => row.ready).length,
+    needsReview: rows.filter((row) => row.active && !row.ready && !row.participationExcluded).length,
     inactive: rows.filter((row) => !row.active).length,
+    periodExcluded: rows.filter((row) => row.participationExcluded).length,
+    fullExclusionPlan: rows.filter((row) => row.fullExclusionPlan).length,
   };
 }
 
@@ -301,21 +332,22 @@ async function saveSchedulingProfilesBulk(
   return written;
 }
 
-export async function loadSchedulingProfileReadinessSnapshot(): Promise<SchedulingProfileReadinessSnapshot> {
+export async function loadSchedulingProfileReadinessSnapshot(context: SchedulingProfileReadinessContext = {}): Promise<SchedulingProfileReadinessSnapshot> {
   const [staffRows, profiles] = await Promise.all([
-    loadActiveStaffDirectoryForScheduling(),
+    loadStaffDirectoryForScheduling(),
     loadSchedulingProfilesMap(),
   ]);
 
   const seenProfileIds = new Set<string>();
-  const activeRows = staffRows
+  const fullExclusionIds = new Set((context.fullExclusionEmployeeIds || []).flatMap((id) => [String(id).trim(), normalizeEmployeeDirectoryId(id)]));
+  const directoryRows = staffRows
     .map((staff) => {
       const row = staffToSchedulingRow(staff);
       const initial = createInitialSchedulingProfileFromStaffDirectory(row, findExistingProfile(staff, profiles));
       const profile = mergeStaffDirectorySchedulingProfile(row, initial.profile);
       seenProfileIds.add(profile.employeeId);
       seenProfileIds.add(normalizeEmployeeDirectoryId(profile.employeeId));
-      return rowFromProfile(staff, profile, true, initial.employee);
+      return rowFromProfile(staff, profile, isActiveDirectoryRecord(staff), initial.employee, fullExclusionIds.has(profile.employeeId) || fullExclusionIds.has(normalizeEmployeeDirectoryId(profile.employeeId)));
     });
 
   const inactiveRows: SchedulingProfileReadinessRow[] = [];
@@ -328,19 +360,20 @@ export async function loadSchedulingProfileReadinessSnapshot(): Promise<Scheduli
   });
   inactiveProfiles.forEach((profile) => inactiveRows.push(rowFromProfile(null, profile, false)));
 
-  const rows = [...activeRows, ...inactiveRows]
+  const rows = [...directoryRows, ...inactiveRows]
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
 
   return {
     rows,
     summary: summarizeRows(rows),
+    historicalWorkbookOnlyCount: Math.max(0, Number(context.historicalWorkbookOnlyCount) || 0),
   };
 }
 
 export async function syncSchedulingProfilesFromStaffDirectory(
   actor: { employeeId?: string | null; email?: string | null },
 ): Promise<{ written: number; snapshot: SchedulingProfileReadinessSnapshot }> {
-  const staffRows = await loadActiveStaffDirectoryForScheduling();
+  const staffRows = await loadStaffDirectoryForScheduling();
   const profiles = await loadSchedulingProfilesMap();
   const merged = staffRows.map((staff) => {
     const row = staffToSchedulingRow(staff);
@@ -407,6 +440,32 @@ export async function bulkSetSchedulingProfileCrossCoverage(
   const snapshot = await loadSchedulingProfileReadinessSnapshot();
   const targets = new Set(profileIds);
   return saveSchedulingProfilesBulk(snapshot.rows.filter((row) => targets.has(row.profile.employeeId)).map((row) => setSchedulingProfileCrossCoverage(row.profile, eligibility)), actor);
+}
+
+export async function bulkConfirmSuggestedSchedulingProfileHomeArea(
+  profileIds: string[],
+  homeArea: 'CC' | 'GC',
+  actor: { employeeId?: string | null; email?: string | null },
+): Promise<number> {
+  const snapshot = await loadSchedulingProfileReadinessSnapshot();
+  const targets = new Set(profileIds);
+  const homeGroup: SchedulingHomeGroupValue = homeArea === 'CC' ? 'CC_SHIFTS' : 'GC_SHIFTS';
+  return saveSchedulingProfilesBulk(snapshot.rows
+    .filter((row) => targets.has(row.profile.employeeId) && row.suggestions?.homeScheduleArea === homeArea)
+    .map((row) => setSchedulingProfileHomeGroup(row.profile, homeGroup)), actor);
+}
+
+export async function bulkSetSchedulingProfilePeriodParticipation(
+  profileIds: string[],
+  participation: SchedulingPeriodParticipation,
+  actor: { employeeId?: string | null; email?: string | null },
+): Promise<number> {
+  if (participation.status === 'Excluded' && !participation.reason) throw new Error('A structured exclusion reason is required.');
+  if (participation.status === 'Excluded' && participation.reason === 'Other' && !String(participation.note || '').trim()) throw new Error('Other exclusion requires a note.');
+  if (participation.startDate && participation.endDate && participation.endDate < participation.startDate) throw new Error('Exclusion end date must be on or after the start date.');
+  const snapshot = await loadSchedulingProfileReadinessSnapshot();
+  const targets = new Set(profileIds);
+  return saveSchedulingProfilesBulk(snapshot.rows.filter((row) => targets.has(row.profile.employeeId)).map((row) => setSchedulingProfilePeriodParticipation(row.profile, participation)), actor);
 }
 
 export async function bulkMarkSchedulingProfilesReady(

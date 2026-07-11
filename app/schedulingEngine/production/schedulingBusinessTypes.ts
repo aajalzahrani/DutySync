@@ -7,6 +7,7 @@ export type IssueSeverity = 'blocker' | 'warning' | 'information';
 export type HomeScheduleArea = WorkforceGroup | 'None' | 'Needs Review';
 export type SchedulingCategory = '12-Hour Shift Staff' | '9-Hour Staff' | 'Trainee / Student' | 'Special Role' | 'Not Scheduled' | 'Needs Review';
 export type CrossCoverageEligibility = 'Yes' | 'No' | 'Needs Review';
+export type SchedulingPeriodParticipationStatus = 'Automatic' | 'Included' | 'Excluded';
 export type CrossCoverageMode = 'Disabled' | 'Minimum Coverage Only' | 'Minimum and Maximum Coverage';
 
 export type PreviousScheduleTokenCategory =
@@ -113,6 +114,9 @@ export type WorkforceEmployee = {
   activeStart: IsoDate;
   activeEnd: IsoDate;
   activeCalendarDays: number;
+  participationStatus?: SchedulingPeriodParticipationStatus;
+  participationExcludedDates?: IsoDate[];
+  participationExclusionReason?: string | null;
   employmentDateSource: 'First Working Date Override' | 'Respiratory Hiring Date' | 'Schedule period start';
   employmentWarnings: string[];
   targetHoursOverride: number | null;
@@ -315,7 +319,9 @@ export type EmployeeCapacity = {
   activeStart: IsoDate;
   activeEnd: IsoDate;
   activeCalendarDays: number;
+  availableCalendarDays: number;
   exactEmploymentWindowHours: number;
+  periodExclusionHours: number;
   leaveHours: number;
   otherPlanHours: number;
   exactTargetHours: number;
@@ -405,6 +411,7 @@ export type EmployeeScheduleSummary = {
   remainingHours: number;
   leaveHours: number;
   otherPlanHours: number;
+  periodExclusionHours?: number;
   weekendScore: number;
   shiftMode: SchedulingShift;
   codes: string[];
@@ -415,7 +422,7 @@ export type EmployeeScheduleSummary = {
 
 export type SchedulingReport = {
   workforce: { cc: number; gc: number; excluded: number; needsReview: number };
-  capacity: { exactHours: number; roundedShifts: number; roundingBalanceHours: number };
+  capacity: { exactHours: number; roundedShifts: number; roundingBalanceHours: number; periodExclusionHours?: number };
   coverage: CoverageResult[];
   minimumRequiredShifts: number;
   maximumDesiredShifts: number;

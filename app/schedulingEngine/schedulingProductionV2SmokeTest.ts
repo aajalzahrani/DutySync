@@ -74,6 +74,34 @@ export function runSchedulingProductionV2SmokeTest(): void {
   assert(dateWindowWorkforce.excluded.some((item) => item.employeeId === '200003' && item.reason === 'Before First Working Date'), 'employees without period overlap must be excluded.');
   assert(dateWindowWorkforce.needsReview.some((item) => item.employeeId === '200004' && item.reason.includes('before First Working Date')), 'Last Working Date before First Working Date must block scheduling.');
 
+  const participationDirectory = [directoryEmployee('210001'), directoryEmployee('210002'), directoryEmployee('210003'), directoryEmployee('210004')];
+  const participationProfiles = Object.fromEntries(participationDirectory.map((item, index) => [item.employeeId, {
+    homeScheduleArea: 'CC', schedulingCategory: index === 3 ? '9-Hour Staff' : '12-Hour Shift Staff', crossCoverageEligible: 'Yes', reviewStatus: 'confirmed',
+    periodParticipation: index === 0
+      ? { status: 'Excluded', reason: 'Training', startDate: null, endDate: null, note: null }
+      : index === 1
+        ? { status: 'Excluded', reason: 'Temporary Assignment', startDate: '2026-07-03', endDate: '2026-07-05', note: null }
+        : { status: 'Included', reason: null, startDate: null, endDate: null, note: null },
+  }]));
+  const participationWorkforce = classifySchedulingWorkforce({
+    directory: participationDirectory,
+    profiles: participationProfiles,
+    settings,
+    startDate: '2026-07-01',
+    endDate: '2026-07-07',
+    exceptions: [{ exceptionId: 'full-employee-exception', scope: 'employee', employeeId: '210003', codeIds: [], areaIds: [], allowedEmployeeIds: [], allowedWorkforceGroups: [], requiredGender: null, startDate: null, endDate: null, shift: 'Both', restriction: 'prohibit', reason: 'Hard exclusion', details: '', active: true }],
+  });
+  assert(participationWorkforce.excluded.some((item) => item.employeeId === '210001' && item.reason.startsWith('Period excluded')), 'full-period participation exclusion must remove the employee from workforce and Cross Coverage.');
+  const partialParticipant = participationWorkforce.included.find((item) => item.employeeId === '210002');
+  assert(JSON.stringify(partialParticipant?.participationExcludedDates) === JSON.stringify(['2026-07-03', '2026-07-04', '2026-07-05']), 'partial period exclusion must retain only the available dates outside its inclusive range.');
+  assert(participationWorkforce.excluded.some((item) => item.employeeId === '210003' && item.reason === 'Full-period employee exception'), 'a hard full-period employee exception must exclude automatic generation.');
+  assert(participationWorkforce.excluded.some((item) => item.employeeId === '210004' && item.category === '9-Hour Staff'), 'Included participation must not override the 12-hour v1 category rule.');
+  const participationCapacity = calculateEmployeeCapacities({ employees: partialParticipant ? [partialParticipant] : [], settings, bookings: [], otherPlans: [], startDate: '2026-07-01', endDate: '2026-07-07' }).capacities[0];
+  assert(participationCapacity?.availableCalendarDays === 4 && Math.abs(participationCapacity.periodExclusionHours - (24 * 3 / 7)) < 0.001, 'partial period exclusion must reduce exact target capacity by weekly hours divided by seven for each excluded calendar day.');
+  const participationReport = buildSchedulingReport({ workforce: participationWorkforce, capacities: participationCapacity ? [participationCapacity] : [], assignments: [], requirements: [], settings, issues: [], manualEdits: [], startDate: '2026-07-01', endDate: '2026-07-07', surplusAllocation: { plannedLeaveShifts: 0, otherPlanShifts: 0, bufferShifts: 0, confirmed: true } });
+  assert(Math.abs((participationReport.capacity.periodExclusionHours || 0) - (24 * 3 / 7)) < 0.001 && Math.abs((participationReport.employeeSummaries[0]?.periodExclusionHours || 0) - (24 * 3 / 7)) < 0.001, 'period exclusion impact must remain visible in aggregate and employee reports.');
+  assert(participationReport.employeeSummaries[0]?.weekendScore === 0, 'a weekend inside a participation exclusion must not be credited as a fairness weekend Off.');
+
   assert(exactPeriodWeeks('2026-07-01', '2026-08-11') === 6, 'six complete weeks must calculate exactly.');
   assert(exactPeriodWeeks('2026-07-01', '2026-07-10') === 10 / 7, 'partial period must use exact calendar fraction.');
   const target = effectiveWeeklyTarget({ settings: { ...settings, ramadanActive: true, ramadanWeeklyTargetHours: 36 }, employeeId: '001306', workforceGroup: 'CC', religionGroup: 'Muslim' });
@@ -202,6 +230,10 @@ export function runSchedulingProductionV2SmokeTest(): void {
   assert(exceptionBlockedCross.assignments.length === 0, 'employee and receiving-area exceptions must block Cross Coverage.');
   const leaveBlockedCross = generateProductionSchedule({ startDate: '2026-07-01', endDate: '2026-07-02', seed: 'leave-cross', settings: crossSettings, employees: [ccCrossEmployee], capacities: ccCrossCapacity.capacities, requirements: crossRequirements('GC'), catalog, leaveImpacts: [{ employeeId: ccCrossEmployee.employeeId, dates: crossDates, completeWeeks: 0, partialDays: 2, deductedHours: 0, shiftEquivalent: 0, bookingIds: ['invented-leave'] }], otherPlans: [], exceptions: [], previousSchedule: previousContext, lockedAssignments: [] });
   assert(leaveBlockedCross.assignments.length === 0, 'planned leave must block Cross Coverage dates.');
+  const participationBlockedEmployee = { ...ccCrossEmployee, participationStatus: 'Excluded' as const, participationExcludedDates: crossDates, participationExclusionReason: 'Training' };
+  const participationBlockedCapacity = calculateEmployeeCapacities({ employees: [participationBlockedEmployee], settings: crossSettings, bookings: [], otherPlans: [], startDate: '2026-07-01', endDate: '2026-07-02' });
+  const participationBlockedCross = generateProductionSchedule({ startDate: '2026-07-01', endDate: '2026-07-02', seed: 'participation-cross', settings: crossSettings, employees: [participationBlockedEmployee], capacities: participationBlockedCapacity.capacities, requirements: crossRequirements('GC'), catalog, leaveImpacts: participationBlockedCapacity.leaveImpacts, otherPlans: [], exceptions: [], previousSchedule: previousContext, lockedAssignments: [] });
+  assert(participationBlockedCross.assignments.length === 0 && participationBlockedCapacity.capacities[0]?.exactTargetHours === 0, 'period exclusion must remove target hours and block Cross Coverage placement.');
   const blockingPlan = { planId: 'invented-plan', employeeId: ccCrossEmployee.employeeId, title: 'Invented plan', reason: 'Acceptance fixture', details: '', active: true, segments: [{ segmentId: 'invented-segment', startDate: '2026-07-01', endDate: '2026-07-02', shift: 'Both' as const, effectType: 'FULL_EXCLUSION' as const, deductedHours: null, deductedShifts: null, affectedCodes: [], affectedAreas: [], notes: null, active: true }], createdBy: null, createdAt: null, updatedBy: null, updatedAt: null };
   const planBlockedCross = generateProductionSchedule({ startDate: '2026-07-01', endDate: '2026-07-02', seed: 'plan-cross', settings: crossSettings, employees: [ccCrossEmployee], capacities: ccCrossCapacity.capacities, requirements: crossRequirements('GC'), catalog, leaveImpacts: ccCrossCapacity.leaveImpacts, otherPlans: [blockingPlan], exceptions: [], previousSchedule: previousContext, lockedAssignments: [] });
   assert(planBlockedCross.assignments.length === 0, 'Other Plan exclusions must block Cross Coverage dates.');
@@ -222,6 +254,8 @@ export function runSchedulingProductionV2SmokeTest(): void {
   assert(donorProtected.assignments.every((item) => item.assignedArea === 'CC') && donorProtected.assignments.length === 2, 'Cross Coverage must not move a Home Area block that is required at donor minimum.');
   const crossIssues = validateProductionSchedule({ assignments: ccToGc.assignments, employees: [ccCrossEmployee], requirements: crossRequirements('GC'), leaveImpacts: ccCrossCapacity.leaveImpacts, otherPlans: [], exceptions: [], settings: crossSettings, catalog, previousSchedule: previousContext, startDate: '2026-07-01', endDate: '2026-07-02' });
   assert(!crossIssues.some((item) => item.severity === 'blocker'), 'Cross Coverage must preserve duplicate, employment, block, Off, transition, catalog, plan, and exception rules.');
+  const participationIssues = validateProductionSchedule({ assignments: [ccToGc.assignments[0]], employees: [participationBlockedEmployee], requirements: crossRequirements('GC'), leaveImpacts: [], otherPlans: [], exceptions: [], settings: crossSettings, catalog, previousSchedule: previousContext, startDate: '2026-07-01', endDate: '2026-07-02' });
+  assert(participationIssues.some((item) => item.issueId.startsWith('period-participation:') && item.severity === 'blocker'), 'manual or locked assignment on an excluded participation date must revalidate as a blocker.');
   const duplicateCrossIssues = validateProductionSchedule({ assignments: [...ccToGc.assignments, { ...ccToGc.assignments[0], assignmentId: 'duplicate-cross' }], employees: [ccCrossEmployee], requirements: crossRequirements('GC'), leaveImpacts: ccCrossCapacity.leaveImpacts, otherPlans: [], exceptions: [], settings: crossSettings, catalog, previousSchedule: previousContext, startDate: '2026-07-01', endDate: '2026-07-02' });
   assert(duplicateCrossIssues.some((item) => item.issueId.startsWith('duplicate:') && isNonOverridableSchedulingIssue(item)), 'duplicate employee/date assignments must remain non-overridable hard blockers.');
   const crossReport = buildSchedulingReport({ workforce: { included: [ccCrossEmployee], needsReview: [], excluded: [], ccCount: 1, gcCount: 0, exclusionCounts: {}, startingDuringPeriod: 0, leavingDuringPeriod: 0, crossCoverageEligibleCount: 1 }, capacities: ccCrossCapacity.capacities, assignments: ccToGc.assignments, requirements: crossRequirements('GC'), settings: crossSettings, issues: crossIssues, manualEdits: [], startDate: '2026-07-01', endDate: '2026-07-02', surplusAllocation: { plannedLeaveShifts: 0, otherPlanShifts: 0, bufferShifts: 0, confirmed: true }, rejectedCrossCoverageReasons: ccToGc.crossCoverage.rejectedCandidateReasons });
@@ -263,13 +297,14 @@ export function runSchedulingProductionV2SmokeTest(): void {
       { employeeId: '001306', employeeName: 'Invented A', workforceGroup: 'GC', homeArea: 'CC', assignedArea: 'GC', isCrossCoverage: true, crossCoverageDirection: 'CC to GC', shift: 'Day', date: '2026-07-02', code: 'D11' },
       { employeeId: '007838', employeeName: 'Invented B', workforceGroup: 'GC', shift: 'Night', date: '2026-07-01', code: 'N1' },
     ],
-    productionReport: { workforce: { cc: 1, gc: 1 }, capacity: { exactHours: 48, roundedShifts: 4, roundingBalanceHours: 0 }, coverage: [], issues: [], crossCoverage: { mode: 'Minimum Coverage Only', shortageBefore: 1, shortageAfter: 0, ccToGcAssignments: 1, gcToCcAssignments: 0 } },
+    productionReport: { workforce: { cc: 1, gc: 1 }, capacity: { exactHours: 48, roundedShifts: 4, roundingBalanceHours: 0, periodExclusionHours: 12 }, coverage: [], issues: [], crossCoverage: { mode: 'Minimum Coverage Only', shortageBefore: 1, shortageAfter: 0, ccToGcAssignments: 1, gcToCcAssignments: 0 } },
     manualEdits: [],
   };
   const exportModel = buildApprovedScheduleExportModel(approvedFixture, 'full');
   assert(exportModel.scheduleSections.length === 3, 'approved export must contain only relevant non-empty assigned-area schedule sections.');
   assert(exportModel.scheduleSections[0].rows[0].employeeId === '001306', 'Excel/PDF export model must preserve leading-zero IDs as text.');
   assert(exportModel.summaryRows.some((row) => row[1] === 'Approved - Not Published'), 'export must use the immutable approved-not-published status without publishing.');
+  assert(exportModel.summaryRows.some((row) => row[0] === 'Period exclusion hours' && row[1] === 12), 'approved export must preserve aggregate period exclusion impact.');
   assert(exportModel.summaryRows.some((row) => row[0] === 'CC to GC assignments' && row[1] === 1) && exportModel.scheduleSections.find((item) => item.title === 'GC Day')?.rows[0].homeArea === 'CC', 'approved export must preserve Cross Coverage direction and Home Area.');
   const pdfHtml = buildApprovedSchedulePdfHtml(exportModel);
   assert(pdfHtml.includes('DutySync Approved Schedule') && pdfHtml.includes('CC Day') && pdfHtml.includes('GC Night'), 'print-ready PDF model must include approval metadata and relevant schedule sections.');

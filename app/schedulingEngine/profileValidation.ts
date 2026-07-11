@@ -15,6 +15,9 @@ export type ProfileValidationCode =
   | "scheduling_category_needs_review"
   | "cross_coverage_needs_review"
   | "invalid_employment_dates"
+  | "period_exclusion_reason_required"
+  | "period_exclusion_note_required"
+  | "invalid_period_exclusion_dates"
   | "needs_review"
   | "unknown_religion"
   | "no_suggested_work_groups"
@@ -95,6 +98,12 @@ export function validateSchedulingProfile(
   if (!profile.crossCoverageEligible || profile.crossCoverageEligible === "Needs Review") issues.push(issue("cross_coverage_needs_review", "warning", "Cross Coverage eligibility requires confirmation."));
   const firstWorkingDate = profile.firstWorkingDateOverride || employee?.respiratoryHiringDate;
   if (employee?.lastWorkingDate && firstWorkingDate && employee.lastWorkingDate < firstWorkingDate) issues.push(issue("invalid_employment_dates", "error", "Last Working Date is before First Working Date."));
+  const participation = profile.periodParticipation;
+  if (participation?.status === "Excluded") {
+    if (!participation.reason) issues.push(issue("period_exclusion_reason_required", "error", "Excluded participation requires a structured reason."));
+    if (participation.reason === "Other" && !String(participation.note || "").trim()) issues.push(issue("period_exclusion_note_required", "error", "Other exclusion requires a note."));
+    if (participation.startDate && participation.endDate && participation.endDate < participation.startDate) issues.push(issue("invalid_period_exclusion_dates", "error", "Period exclusion end date is before its start date."));
+  }
 
   if (profile.reviewStatus === "needs_review") {
     issues.push(issue("needs_review", "warning", "Profile review status is needs_review."));

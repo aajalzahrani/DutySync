@@ -1,12 +1,14 @@
 import type { DailyCoverageRequirement, EmployeeCapacity, EmployeeScheduleSummary, ManualEdit, ScheduleAssignment, SchedulingIssue, SchedulingReport, SchedulingSettings, SurplusAllocation, WorkforceClassification } from './schedulingBusinessTypes';
 
-function weekendScore(assignments: ScheduleAssignment[], startDate: string, endDate: string, weekendDays: [number, number]): number {
+function weekendScore(assignments: ScheduleAssignment[], startDate: string, endDate: string, weekendDays: [number, number], excludedDates: string[] = []): number {
   const worked = new Set(assignments.map((item) => item.date));
+  const excluded = new Set(excludedDates);
   let score = 0;
   const start = Date.parse(`${startDate}T00:00:00Z`); const end = Date.parse(`${endDate}T00:00:00Z`);
   for (let time = start; time <= end; time += 86_400_000) {
     const date = new Date(time); if (date.getUTCDay() !== weekendDays[0]) continue;
     const first = date.toISOString().slice(0, 10); const second = new Date(time + 86_400_000).toISOString().slice(0, 10);
+    if (excluded.has(first) || excluded.has(second)) continue;
     if (!worked.has(first) && !worked.has(second)) score += 1; else if (!worked.has(first) || !worked.has(second)) score += 0.5;
   }
   return score;
@@ -32,7 +34,8 @@ export function buildSchedulingReport(input: {
   });
   const employeeSummaries: EmployeeScheduleSummary[] = input.capacities.map((capacity) => {
     const rows = input.assignments.filter((item) => item.employeeId === capacity.employeeId);
-    return { employeeId: capacity.employeeId, employeeName: capacity.employeeName, workforceGroup: capacity.workforceGroup, homeArea: capacity.workforceGroup, activeStart: capacity.activeStart, activeEnd: capacity.activeEnd, crossCoverageShifts: rows.filter((item) => item.isCrossCoverage).length, exactTargetHours: capacity.exactTargetHours, roundedTargetShifts: capacity.roundedTargetShifts, scheduledShifts: rows.length, scheduledHours: rows.length * input.settings.shiftDurationHours, remainingHours: capacity.exactTargetHours - rows.length * input.settings.shiftDurationHours, leaveHours: capacity.leaveHours, otherPlanHours: capacity.otherPlanHours, weekendScore: weekendScore(rows, capacity.activeStart, capacity.activeEnd, input.settings.weekendDays), shiftMode: rows[0]?.shift || 'Day', codes: [...new Set(rows.map((item) => item.code))], workBlockViolations: input.issues.filter((item) => item.employeeId === capacity.employeeId && item.issueId.startsWith('work-block:')).length, offBlockViolations: input.issues.filter((item) => item.employeeId === capacity.employeeId && item.issueId.startsWith('off-block:')).length, transitionViolations: input.issues.filter((item) => item.employeeId === capacity.employeeId && item.issueId.startsWith('transition:')).length };
+    const employee = input.workforce.included.find((item) => item.employeeId === capacity.employeeId);
+    return { employeeId: capacity.employeeId, employeeName: capacity.employeeName, workforceGroup: capacity.workforceGroup, homeArea: capacity.workforceGroup, activeStart: capacity.activeStart, activeEnd: capacity.activeEnd, crossCoverageShifts: rows.filter((item) => item.isCrossCoverage).length, exactTargetHours: capacity.exactTargetHours, roundedTargetShifts: capacity.roundedTargetShifts, scheduledShifts: rows.length, scheduledHours: rows.length * input.settings.shiftDurationHours, remainingHours: capacity.exactTargetHours - rows.length * input.settings.shiftDurationHours, leaveHours: capacity.leaveHours, otherPlanHours: capacity.otherPlanHours, periodExclusionHours: capacity.periodExclusionHours, weekendScore: weekendScore(rows, capacity.activeStart, capacity.activeEnd, input.settings.weekendDays, employee?.participationExcludedDates), shiftMode: rows[0]?.shift || 'Day', codes: [...new Set(rows.map((item) => item.code))], workBlockViolations: input.issues.filter((item) => item.employeeId === capacity.employeeId && item.issueId.startsWith('work-block:')).length, offBlockViolations: input.issues.filter((item) => item.employeeId === capacity.employeeId && item.issueId.startsWith('off-block:')).length, transitionViolations: input.issues.filter((item) => item.employeeId === capacity.employeeId && item.issueId.startsWith('transition:')).length };
   });
   const minimumRequiredShifts = input.requirements.reduce((sum, item) => sum + item.minimum, 0);
   const maximumDesiredShifts = input.requirements.reduce((sum, item) => sum + item.maximum, 0);
@@ -51,7 +54,7 @@ export function buildSchedulingReport(input: {
   }])) as SchedulingReport['areaBreakdown'];
   return {
     workforce: { cc: input.workforce.ccCount, gc: input.workforce.gcCount, excluded: input.workforce.excluded.length, needsReview: input.workforce.needsReview.length },
-    capacity: { exactHours: input.capacities.reduce((sum, item) => sum + item.exactTargetHours, 0), roundedShifts, roundingBalanceHours: input.capacities.reduce((sum, item) => sum + item.roundingBalanceHours, 0) },
+    capacity: { exactHours: input.capacities.reduce((sum, item) => sum + item.exactTargetHours, 0), roundedShifts, roundingBalanceHours: input.capacities.reduce((sum, item) => sum + item.roundingBalanceHours, 0), periodExclusionHours: input.capacities.reduce((sum, item) => sum + item.periodExclusionHours, 0) },
     coverage, minimumRequiredShifts, maximumDesiredShifts, initialSurplus: Math.max(0, roundedShifts - minimumRequiredShifts), initialShortage: Math.max(0, minimumRequiredShifts - roundedShifts), surplusAllocation: input.surplusAllocation,
     leaveHours: input.capacities.reduce((sum, item) => sum + item.leaveHours, 0), otherPlanHours: input.capacities.reduce((sum, item) => sum + item.otherPlanHours, 0), assignmentsGenerated: input.assignments.length, employeeSummaries, issues: input.issues, manualOverrides: input.manualEdits,
     crossCoverage: { mode: input.settings.crossCoverageMode, shortageBefore, shortageAfter, ccToGcAssignments: crossAssignments.filter((item) => item.crossCoverageDirection === 'CC to GC').length, gcToCcAssignments: crossAssignments.filter((item) => item.crossCoverageDirection === 'GC to CC').length, employeesUsed: new Set(crossAssignments.map((item) => item.employeeId)).size, rejectedCandidateReasons: input.rejectedCrossCoverageReasons || {} },

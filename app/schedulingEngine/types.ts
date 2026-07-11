@@ -34,6 +34,24 @@ export type SchedulingHomeGroupValue = ScheduleHomeGroup | "UNASSIGNED";
 export type HomeScheduleArea = "CC" | "GC" | "None" | "Needs Review";
 export type SchedulingCategory = "12-Hour Shift Staff" | "9-Hour Staff" | "Trainee / Student" | "Special Role" | "Not Scheduled" | "Needs Review";
 export type CrossCoverageEligibility = "Yes" | "No" | "Needs Review";
+export type SchedulingPeriodParticipationStatus = "Automatic" | "Included" | "Excluded";
+export type SchedulingPeriodExclusionReason =
+  | "External Plan"
+  | "Training"
+  | "Temporary Assignment"
+  | "Not Yet Started"
+  | "Leaving During Period"
+  | "Operational Exclusion"
+  | "Medical or Administrative Exclusion"
+  | "Other";
+
+export interface SchedulingPeriodParticipation {
+  status: SchedulingPeriodParticipationStatus;
+  reason: SchedulingPeriodExclusionReason | null;
+  startDate: string | null;
+  endDate: string | null;
+  note: string | null;
+}
 
 export type ScheduleGroupType =
   | "admin"
@@ -161,6 +179,7 @@ export interface EmployeeSchedulingProfile {
   schedulingCategory?: SchedulingCategory;
   crossCoverageEligible?: CrossCoverageEligibility;
   firstWorkingDateOverride?: string | null;
+  periodParticipation?: SchedulingPeriodParticipation;
   canWorkGroupsSuggested: ScheduleHomeGroup[];
 
   role: EmployeeRole;

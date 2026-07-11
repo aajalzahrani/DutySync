@@ -266,6 +266,7 @@ export function mapStaffDirectoryRowToEmployeeMaster(row: StaffDirectoryRow): Em
     leadershipPosition: toOptionalString(row["Job Category/ Leadership Position"]),
 
     workingAreasRaw: toOptionalString(row["Working Areas"]),
+    canWorkGroupsSuggested: mapWorkingAreasToSuggestedGroups(parseWorkingAreas(row["Working Areas"])),
 
     lineManagerName: toOptionalString(row["Line Manager"]),
     secondLevelManagerName: toOptionalString(row["2nd Level Line Manager"]),
@@ -338,6 +339,13 @@ export function createInitialSchedulingProfileFromStaffDirectory(
     schedulingCategory: "Needs Review",
     crossCoverageEligible: "Needs Review",
     firstWorkingDateOverride: null,
+    periodParticipation: {
+      status: "Automatic",
+      reason: null,
+      startDate: null,
+      endDate: null,
+      note: null,
+    },
     canWorkGroupsSuggested,
 
     role,

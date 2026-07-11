@@ -2,6 +2,7 @@ import {
   autoFillMissingSchedulingProfile,
   markSchedulingProfileReady,
   schedulingProfileDisplayReligion,
+  schedulingProfileCategory,
   setSchedulingProfileHomeGroup,
   setSchedulingProfileReligion,
 } from './employeeSchedulingProfileBulkTools';
@@ -25,6 +26,8 @@ export type PrepareStaffRepairRow = {
   ready: boolean;
   religionGroup: ReligionGroup;
   profile: EmployeeSchedulingProfile;
+  participationExcluded?: boolean;
+  fullExclusionPlan?: boolean;
 };
 
 export type PrepareStaffRepairItem = {
@@ -68,24 +71,31 @@ export function hasSearchOrFilterActive(input: {
 }
 
 function isMissingAssignedTeam(row: PrepareStaffRepairRow) {
-  return row.profile.homeGroup === 'UNASSIGNED';
+  return isRequiredForAutomaticReadiness(row) && row.profile.homeGroup === 'UNASSIGNED';
 }
 
 function isMissingScheduleType(row: PrepareStaffRepairRow) {
-  return !row.profile.scheduleType;
+  return isRequiredForAutomaticReadiness(row) && !row.profile.scheduleType;
 }
 
 function isNeedsReview(row: PrepareStaffRepairRow) {
-  return row.profile.reviewStatus !== 'confirmed';
+  return isRequiredForAutomaticReadiness(row) && row.profile.reviewStatus !== 'confirmed';
 }
 
 function isUnknownReligion(row: PrepareStaffRepairRow) {
-  return row.religionGroup === 'Unknown';
+  return isRequiredForAutomaticReadiness(row) && row.religionGroup === 'Unknown';
+}
+
+function isRequiredForAutomaticReadiness(row: PrepareStaffRepairRow) {
+  if (!row.active || row.participationExcluded || row.fullExclusionPlan) return false;
+  const category = schedulingProfileCategory(row.profile);
+  return category === '12-Hour Shift Staff' || category === 'Needs Review';
 }
 
 export function canMarkPrepareStaffRowReady(row: PrepareStaffRepairRow) {
   return Boolean(
     row.active &&
+      isRequiredForAutomaticReadiness(row) &&
       row.profile.employeeId &&
       row.displayName &&
       !isMissingAssignedTeam(row) &&
@@ -101,7 +111,8 @@ export function buildPrepareStaffRepairPlan(rows: PrepareStaffRepairRow[]): Prep
   const needsReview = rows.filter(isNeedsReview).length;
   const inactiveStaff = rows.filter((row) => !row.active).length;
   const readyToMarkReady = rows.filter((row) => row.profile.reviewStatus !== 'confirmed' && canMarkPrepareStaffRowReady(row)).length;
-  const allReady = total > 0 && rows.every((row) => row.ready);
+  const requiredRows = rows.filter(isRequiredForAutomaticReadiness);
+  const allReady = total > 0 && requiredRows.every((row) => row.ready);
 
   return [
     {

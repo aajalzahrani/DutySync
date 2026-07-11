@@ -83,7 +83,7 @@ export function runPrepareStaffRepairModelSmokeTest(): void {
   const plan = buildPrepareStaffRepairPlan(rows);
   assert(plan.find((item) => item.key === 'missingAssignedTeam')?.count === 1, 'Repair plan should count missing assigned team.');
   assert(plan.find((item) => item.key === 'missingScheduleType')?.count === 1, 'Repair plan should count missing schedule type.');
-  assert(plan.find((item) => item.key === 'unknownReligion')?.count === 2, 'Repair plan should count Unknown Religion warnings.');
+  assert(plan.find((item) => item.key === 'unknownReligion')?.count === 1, 'Repair plan should not require excluded inactive staff to resolve scheduling warnings.');
   assert(plan.find((item) => item.key === 'readyToMarkReady')?.count === 1, 'Repair plan should count ready-to-mark-ready profiles.');
   assert(choosePrepareStaffNextIssue(rows) === 'missingAssignedTeam', 'Continue Staff Repair should choose highest priority issue.');
 

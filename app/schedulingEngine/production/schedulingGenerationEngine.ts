@@ -90,14 +90,16 @@ function requirementKey(date: string, shift: SchedulingShift, group: WorkforceGr
   return `${date}:${shift}:${group}:${unit}`;
 }
 
-function weekendOffScore(workedDates: string[], startDate: string, endDate: string, weekendDays: [number, number]): number {
+function weekendOffScore(workedDates: string[], startDate: string, endDate: string, weekendDays: [number, number], excludedDates: string[] = []): number {
   const worked = new Set(workedDates);
+  const excluded = new Set(excludedDates);
   let score = 0;
   for (let time = Date.parse(`${startDate}T00:00:00Z`); time <= Date.parse(`${endDate}T00:00:00Z`); time += 86_400_000) {
     const date = new Date(time);
     if (date.getUTCDay() !== weekendDays[0]) continue;
     const first = date.toISOString().slice(0, 10);
     const second = new Date(time + 86_400_000).toISOString().slice(0, 10);
+    if (excluded.has(first) || excluded.has(second)) continue;
     if (!worked.has(first) && !worked.has(second)) score += 1;
     else if (!worked.has(first) || !worked.has(second)) score += 0.5;
   }
@@ -118,6 +120,7 @@ function availableForBasicBlock(input: ProductionGenerationInput, employee: Work
   const leave = input.leaveImpacts.find((item) => item.employeeId === employee.employeeId);
   return dates.every((date) => {
     if (date < employee.activeStart || date > employee.activeEnd) return false;
+    if (employee.participationExcludedDates?.includes(date)) return false;
     if (leave?.dates.includes(date)) return false;
     return !input.otherPlans.some((plan) => plan.active && plan.employeeId === employee.employeeId && plan.segments.some((segment) => segment.active && date >= segment.startDate && date <= segment.endDate && (segment.shift === 'Both' || segment.shift === mode) && (segment.effectType === 'FULL_EXCLUSION' || segment.effectType === 'SHIFT_RESTRICTION')));
   });
@@ -167,7 +170,7 @@ function scoreBlock(input: ProductionGenerationInput, employee: WorkforceEmploye
       else if (assigned < requirement.maximum) score += 10;
     });
   });
-  const projectedWeekendScore = weekendOffScore([...existingDates, ...dates], input.startDate, input.endDate, input.settings.weekendDays);
+  const projectedWeekendScore = weekendOffScore([...existingDates, ...dates], input.startDate, input.endDate, input.settings.weekendDays, employee.participationExcludedDates);
   const fairnessValue = projectedWeekendScore + previousWeekendScore * input.settings.previousWeekendWeight;
   score += fairnessValue * input.settings.fairnessWeight * 120;
   if (projectedWeekendScore < input.settings.minimumWeekendScore) score -= (input.settings.minimumWeekendScore - projectedWeekendScore) * 240;

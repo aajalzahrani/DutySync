@@ -21,12 +21,15 @@ import type {
   ReligionGroup,
   ScheduleType,
   SchedulingHomeGroupValue,
+  SchedulingPeriodExclusionReason,
+  SchedulingPeriodParticipationStatus,
 } from './schedulingEngine/types';
 import { validateSchedulingProfile } from './schedulingEngine/profileValidation';
 import {
   SCHEDULING_CATEGORY_OPTIONS,
   SCHEDULING_CROSS_COVERAGE_OPTIONS,
   SCHEDULING_HOME_AREA_OPTIONS,
+  SCHEDULING_PERIOD_EXCLUSION_REASON_OPTIONS,
   SCHEDULING_RELIGION_OPTIONS,
   SCHEDULING_ROLE_OPTIONS,
   SCHEDULING_TYPE_OPTIONS,
@@ -55,10 +58,10 @@ function joinCodes(codes: string[] = []) {
   return codes.join(', ');
 }
 
-function ProfileDateField({ label, value, fallback, onChange }: { label: string; value?: string | null; fallback?: string | null; onChange: (value: string | null) => void }) {
+function ProfileDateField({ label, value, fallback, emptyLabel = 'Use Respiratory Hiring Date', onChange }: { label: string; value?: string | null; fallback?: string | null; emptyLabel?: string; onChange: (value: string | null) => void }) {
   const [open, setOpen] = useState(false);
   const selectedValue = value || fallback || formatLocalIsoDate(new Date());
-  return <View style={s.dateField}><Text style={s.label}>{label}</Text><TouchableOpacity style={s.dateButton} onPress={() => setOpen(true)}><Ionicons name="calendar-outline" size={18} color={colors.coral} /><Text style={s.dateText}>{value || 'Use Respiratory Hiring Date'}</Text></TouchableOpacity>{value ? <TouchableOpacity onPress={() => onChange(null)}><Text style={s.clearDate}>Clear override</Text></TouchableOpacity> : null}{open ? <DateTimePicker value={new Date(`${selectedValue}T12:00:00`)} mode="date" display={Platform.OS === 'ios' ? 'inline' : 'default'} onChange={(_, date) => { if (Platform.OS !== 'ios') setOpen(false); if (date) onChange(formatLocalIsoDate(date)); }} /> : null}</View>;
+  return <View style={s.dateField}><Text style={s.label}>{label}</Text><TouchableOpacity style={s.dateButton} onPress={() => setOpen(true)}><Ionicons name="calendar-outline" size={18} color={colors.coral} /><Text style={s.dateText}>{value || emptyLabel}</Text></TouchableOpacity>{value ? <TouchableOpacity onPress={() => onChange(null)}><Text style={s.clearDate}>Clear</Text></TouchableOpacity> : null}{open ? <DateTimePicker value={new Date(`${selectedValue}T12:00:00`)} mode="date" display={Platform.OS === 'ios' ? 'inline' : 'default'} onChange={(_, date) => { if (Platform.OS !== 'ios') setOpen(false); if (date) onChange(formatLocalIsoDate(date)); }} /> : null}</View>;
 }
 
 export default function SchedulingEmployeeProfileEditorScreen({ navigation, route }: any) {
@@ -121,6 +124,21 @@ export default function SchedulingEmployeeProfileEditorScreen({ navigation, rout
 
   function patchDraft(patch: Partial<EmployeeSchedulingProfile>) {
     setDraft((current) => current ? ({ ...current, ...patch }) : current);
+  }
+
+  function patchParticipation(patch: Partial<NonNullable<EmployeeSchedulingProfile['periodParticipation']>>) {
+    setDraft((current) => current ? ({
+      ...current,
+      periodParticipation: {
+        status: current.periodParticipation?.status || 'Automatic',
+        reason: current.periodParticipation?.reason || null,
+        startDate: current.periodParticipation?.startDate || null,
+        endDate: current.periodParticipation?.endDate || null,
+        note: current.periodParticipation?.note || null,
+        ...patch,
+      },
+      reviewStatus: 'needs_review',
+    }) : current);
   }
 
   function patchEligibility(patch: Partial<EmployeeSchedulingProfile['eligibility']>) {
@@ -285,6 +303,18 @@ export default function SchedulingEmployeeProfileEditorScreen({ navigation, rout
               <ProfileDateField label="First Working Date" value={draft.firstWorkingDateOverride} fallback={bundle.employee.respiratoryHiringDate} onChange={(value) => patchDraft({ firstWorkingDateOverride: value, reviewStatus: 'needs_review' })} />
               <Text style={s.sourceDate}>Respiratory Hiring Date: {bundle.employee.respiratoryHiringDate || 'Not available'}</Text>
               <Text style={s.sourceDate}>Last Working Date: {bundle.employee.lastWorkingDate || 'Not available'}</Text>
+              <Text style={s.label}>Period Participation</Text>
+              <View style={s.chipWrap}>{(['Automatic', 'Included', 'Excluded'] as SchedulingPeriodParticipationStatus[]).map((value) => renderOption(value, (draft.periodParticipation?.status || 'Automatic') === value, () => patchParticipation({ status: value, reason: value === 'Excluded' ? draft.periodParticipation?.reason || 'External Plan' : null, startDate: value === 'Excluded' ? draft.periodParticipation?.startDate || null : null, endDate: value === 'Excluded' ? draft.periodParticipation?.endDate || null : null, note: value === 'Excluded' ? draft.periodParticipation?.note || null : null })))}</View>
+              {(draft.periodParticipation?.status || 'Automatic') === 'Excluded' ? <>
+                <Text style={s.label}>Exclusion Reason</Text>
+                <View style={s.chipWrap}>{SCHEDULING_PERIOD_EXCLUSION_REASON_OPTIONS.map((value: SchedulingPeriodExclusionReason) => renderOption(value, draft.periodParticipation?.reason === value, () => patchParticipation({ reason: value })))}</View>
+                <View style={s.dateGrid}>
+                  <ProfileDateField label="Exclusion Start" value={draft.periodParticipation?.startDate} emptyLabel="Schedule period start" onChange={(value) => patchParticipation({ startDate: value })} />
+                  <ProfileDateField label="Exclusion End" value={draft.periodParticipation?.endDate} emptyLabel="Schedule period end" onChange={(value) => patchParticipation({ endDate: value })} />
+                </View>
+                <Text style={s.label}>Exclusion Note</Text>
+                <TextInput value={draft.periodParticipation?.note || ''} onChangeText={(value) => patchParticipation({ note: value || null })} placeholder={draft.periodParticipation?.reason === 'Other' ? 'Required details' : 'Optional details'} placeholderTextColor={colors.mutedText} style={s.textInput} />
+              </> : null}
             </PremiumCard>
 
             <PremiumCard style={s.editorCard}>
@@ -393,7 +423,8 @@ const s = StyleSheet.create({
   searchCard: {
     padding: 16,
   },
-  dateField: { marginTop: 12 },
+  dateField: { flex: 1, minWidth: 0, marginTop: 12 },
+  dateGrid: { flexDirection: 'row', gap: 12 },
   dateButton: { minHeight: 50, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8, backgroundColor: '#fff', paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', gap: 9 },
   dateText: { color: colors.text, fontSize: 13, fontWeight: '900' },
   clearDate: { color: colors.coral, fontSize: 12, fontWeight: '900', marginTop: 7 },

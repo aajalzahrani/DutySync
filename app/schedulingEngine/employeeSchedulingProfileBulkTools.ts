@@ -6,17 +6,62 @@ import {
 import type {
   CrossCoverageEligibility,
   EmployeeSchedulingProfile,
+  EmployeeMasterSnapshot,
   HomeScheduleArea,
   ReligionGroup,
   SchedulingCategory,
   SchedulingHomeGroupValue,
+  SchedulingPeriodParticipation,
 } from "./types";
+
+export type SchedulingProfileSuggestions = {
+  homeScheduleArea: HomeScheduleArea | null;
+  schedulingCategory: SchedulingCategory;
+  crossCoverageEligible: CrossCoverageEligibility;
+  reasons: string[];
+};
+
+export function suggestSchedulingProfileFromDirectory(employee: EmployeeMasterSnapshot): SchedulingProfileSuggestions {
+  const department = String(employee.department || "").trim().toLowerCase();
+  const roleText = [employee.position, employee.leadershipPosition, employee.hrPosition, employee.rmsPosition]
+    .map((value) => String(value || "").toLowerCase()).join(" ");
+  const groups = employee.canWorkGroupsSuggested || [];
+  const reasons: string[] = [];
+  let homeScheduleArea: HomeScheduleArea | null = null;
+  let schedulingCategory: SchedulingCategory = "Needs Review";
+
+  if (/lead|supervisor|section head|department head|director|chair|manager/.test(roleText)) {
+    schedulingCategory = "Special Role";
+    reasons.push("Leadership or supervisory position");
+  } else if (department.includes("respiratory ambulatory care")) {
+    schedulingCategory = "9-Hour Staff";
+    reasons.push("Respiratory Ambulatory Care department");
+  } else if (department.includes("respiratory critical care")) {
+    homeScheduleArea = "CC";
+    schedulingCategory = "12-Hour Shift Staff";
+    reasons.push("Respiratory Critical Care department");
+  } else if (department.includes("respiratory general care")) {
+    homeScheduleArea = "GC";
+    schedulingCategory = "12-Hour Shift Staff";
+    reasons.push("Respiratory General Care department");
+  } else {
+    reasons.push("Directory fields require Owner or Operation review");
+  }
+
+  const bedsideGroups = groups.filter((group) => group === "CC_SHIFTS" || group === "GC_SHIFTS");
+  const crossCoverageEligible: CrossCoverageEligibility = bedsideGroups.length > 1 ? "Yes" : "Needs Review";
+  if (bedsideGroups.length > 1) reasons.push("Working Areas include both CC and GC");
+  return { homeScheduleArea, schedulingCategory, crossCoverageEligible, reasons };
+}
 
 export type SchedulingProfileIssueKey =
   | "missing_home_group"
   | "missing_schedule_type"
   | "missing_scheduling_category"
   | "cross_coverage_needs_review"
+  | "period_exclusion_reason_required"
+  | "period_exclusion_note_required"
+  | "invalid_period_exclusion_dates"
   | "unknown_religion"
   | "needs_review"
   | "inactive";
@@ -31,6 +76,8 @@ export interface SchedulingProfileBulkSummary {
   crossCoverageNeedsReview: number;
   unknownReligion: number;
   inactive: number;
+  periodExcluded: number;
+  fullExclusionPlan: number;
 }
 
 export function normalizeSchedulingProfileReligion(value: unknown): ReligionGroup {
@@ -74,6 +121,11 @@ export function getSchedulingProfileIssues(profile: EmployeeSchedulingProfile): 
 
   if (schedulingProfileCategory(profile) === "Needs Review") issues.push("missing_scheduling_category");
   if (schedulingProfileCrossCoverage(profile) === "Needs Review") issues.push("cross_coverage_needs_review");
+  if (profile.periodParticipation?.status === "Excluded") {
+    if (!profile.periodParticipation.reason) issues.push("period_exclusion_reason_required");
+    if (profile.periodParticipation.reason === "Other" && !String(profile.periodParticipation.note || "").trim()) issues.push("period_exclusion_note_required");
+    if (profile.periodParticipation.startDate && profile.periodParticipation.endDate && profile.periodParticipation.endDate < profile.periodParticipation.startDate) issues.push("invalid_period_exclusion_dates");
+  }
 
   if (profile.reviewStatus !== "confirmed") {
     issues.push("needs_review");
@@ -110,6 +162,8 @@ export function summarizeSchedulingProfiles(profiles: EmployeeSchedulingProfile[
       crossCoverageNeedsReview: 0,
       unknownReligion: 0,
       inactive: 0,
+      periodExcluded: 0,
+      fullExclusionPlan: 0,
     },
   );
 }
@@ -136,6 +190,7 @@ export function mergeStaffDirectorySchedulingProfile(
     schedulingCategory: existingProfile.schedulingCategory || mapped.schedulingCategory,
     crossCoverageEligible: existingProfile.crossCoverageEligible || mapped.crossCoverageEligible,
     firstWorkingDateOverride: existingProfile.firstWorkingDateOverride || null,
+    periodParticipation: existingProfile.periodParticipation || mapped.periodParticipation,
     religionGroup,
     religion: religionGroup,
     createdFrom: existingProfile.createdFrom || "staffDirectory",
@@ -233,6 +288,10 @@ export function setSchedulingProfileCategory(profile: EmployeeSchedulingProfile,
 
 export function setSchedulingProfileCrossCoverage(profile: EmployeeSchedulingProfile, eligibility: CrossCoverageEligibility): EmployeeSchedulingProfile {
   return { ...profile, crossCoverageEligible: eligibility, deployment: { ...profile.deployment, canCrossCover: eligibility === "Yes" }, reviewStatus: "needs_review" };
+}
+
+export function setSchedulingProfilePeriodParticipation(profile: EmployeeSchedulingProfile, participation: SchedulingPeriodParticipation): EmployeeSchedulingProfile {
+  return { ...profile, periodParticipation: { ...participation }, reviewStatus: "needs_review" };
 }
 
 export function markSchedulingProfileReady(profile: EmployeeSchedulingProfile): EmployeeSchedulingProfile {
