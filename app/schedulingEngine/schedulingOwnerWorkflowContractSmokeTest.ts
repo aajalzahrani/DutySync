@@ -33,6 +33,10 @@ export function runSchedulingOwnerWorkflowContractSmokeTest(): void {
 
   [
     "employeeSchedulingProfiles",
+    "schedulingRuleSets",
+    "schedulingCodeCatalog",
+    "schedulingGroups",
+    "schedulingWorkingAreas",
     "schedulingDemandPlans",
     "schedulingDrafts",
     "scheduleVersions",

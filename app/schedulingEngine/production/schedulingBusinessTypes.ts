@@ -1,0 +1,368 @@
+export type IsoDate = string;
+export type WorkforceGroup = 'CC' | 'GC';
+export type SchedulingShift = 'Day' | 'Night';
+export type ShiftScope = SchedulingShift | 'Both';
+export type ReligionGroup = 'Muslim' | 'Non-Muslim' | 'Unknown';
+export type IssueSeverity = 'blocker' | 'warning' | 'information';
+
+export type AuditActor = {
+  employeeId: string | null;
+  email: string | null;
+  fullName: string | null;
+  role: string;
+};
+
+export type SettingSource = 'Employee override' | 'Period override' | 'Area override' | 'Group override' | 'Global default';
+
+export type EffectiveSetting<T> = {
+  value: T;
+  source: SettingSource;
+};
+
+export type SchedulingSettings = {
+  schemaVersion: 2;
+  weeklyTargetHours: number;
+  plannedWorkingDays: number;
+  shiftDurationHours: number;
+  muslimWeeklyTargetHours: number;
+  nonMuslimWeeklyTargetHours: number;
+  ramadanWeeklyTargetHours: number;
+  ramadanActive: boolean;
+  workBlockMinimum: number;
+  workBlockMaximum: number;
+  offBlockMinimum: number;
+  periodsBeforeRotation: number;
+  nightToDayRestDays: number;
+  dayToNightRestDays: number;
+  weekendDays: [number, number];
+  targetWeekendScore: number;
+  minimumWeekendScore: number;
+  previousWeekendWeight: number;
+  codeContinuityWeight: number;
+  fairnessWeight: number;
+  shortageDistribution: 'even';
+  ccWorkingAreaAliases: string[];
+  gcWorkingAreaAliases: string[];
+  groupOverrides: Partial<Record<WorkforceGroup, Partial<SchedulingSettings>>>;
+  periodOverride: Partial<SchedulingSettings> | null;
+  employeeOverrides: Record<string, Partial<SchedulingSettings>>;
+};
+
+export type CodeCatalogEntry = {
+  catalogEntryId: string;
+  workforceGroup: WorkforceGroup;
+  codeNumber: number;
+  dayCode: string;
+  nightCode: string;
+  unit: string;
+  patientAgeGroup: 'Adult' | 'Pediatric' | 'Neonatal' | 'Mixed';
+  hospital: string;
+  active: boolean;
+  roleType: 'normal_coverage' | 'special_role';
+  seasonalStatus: 'all_year' | 'seasonal';
+  transitionGroup: string;
+  notes: string | null;
+};
+
+export type WorkforceEmployee = {
+  employeeId: string;
+  employeeName: string;
+  workforceGroup: WorkforceGroup;
+  sourceWorkingArea: string;
+  classificationReason: string;
+  religionGroup: ReligionGroup;
+  defaultShift: SchedulingShift | null;
+  scheduleType: string;
+  targetHoursOverride: number | null;
+  included: true;
+  reviewStatus: 'ready' | 'needs_review';
+  profile: Record<string, unknown> | null;
+};
+
+export type WorkforceReviewEmployee = {
+  employeeId: string;
+  employeeName: string;
+  sourceWorkingArea: string;
+  reason: string;
+};
+
+export type WorkforceClassification = {
+  included: WorkforceEmployee[];
+  needsReview: WorkforceReviewEmployee[];
+  excluded: WorkforceReviewEmployee[];
+  ccCount: number;
+  gcCount: number;
+};
+
+export type CoverageRange = {
+  coverageId: string;
+  workforceGroup: WorkforceGroup;
+  unit: string;
+  dayMinimum: number;
+  dayMaximum: number;
+  nightMinimum: number;
+  nightMaximum: number;
+};
+
+export type CoverageAdjustment = {
+  adjustmentId: string;
+  startDate: IsoDate;
+  endDate: IsoDate;
+  workforceGroup: WorkforceGroup;
+  unit: string;
+  shift: ShiftScope;
+  adjustedMinimum: number;
+  adjustedMaximum: number;
+  reason: string;
+  notes: string | null;
+  active: boolean;
+  createdBy: string | null;
+  createdAt: unknown;
+  updatedBy: string | null;
+  updatedAt: unknown;
+};
+
+export type DailyCoverageRequirement = {
+  requirementId: string;
+  date: IsoDate;
+  shift: SchedulingShift;
+  workforceGroup: WorkforceGroup;
+  unit: string;
+  minimum: number;
+  maximum: number;
+  effectiveAdjustmentId: string | null;
+};
+
+export type PlannedBooking = {
+  bookingId: string;
+  employeeId: string;
+  status: string;
+  leaveType: string;
+  startDate: IsoDate;
+  endDate: IsoDate;
+};
+
+export type LeaveImpact = {
+  employeeId: string;
+  dates: IsoDate[];
+  completeWeeks: number;
+  partialDays: number;
+  deductedHours: number;
+  shiftEquivalent: number;
+  bookingIds: string[];
+};
+
+export type OtherPlanEffectType = 'FULL_EXCLUSION' | 'CAPACITY_REDUCTION' | 'CODE_RESTRICTION' | 'SHIFT_RESTRICTION';
+
+export type OtherPlanSegment = {
+  segmentId: string;
+  startDate: IsoDate;
+  endDate: IsoDate;
+  shift: ShiftScope;
+  effectType: OtherPlanEffectType;
+  deductedHours: number | null;
+  deductedShifts: number | null;
+  affectedCodes: string[];
+  affectedAreas: string[];
+  notes: string | null;
+  active: boolean;
+};
+
+export type OtherPlan = {
+  planId: string;
+  employeeId: string;
+  title: string;
+  reason: string;
+  details: string;
+  active: boolean;
+  segments: OtherPlanSegment[];
+  createdBy: string | null;
+  createdAt: unknown;
+  updatedBy: string | null;
+  updatedAt: unknown;
+};
+
+export type SchedulingException = {
+  exceptionId: string;
+  scope: 'employee' | 'code';
+  employeeId: string | null;
+  codeIds: string[];
+  areaIds: string[];
+  allowedEmployeeIds: string[];
+  allowedWorkforceGroups: WorkforceGroup[];
+  requiredGender: string | null;
+  startDate: IsoDate | null;
+  endDate: IsoDate | null;
+  shift: ShiftScope;
+  restriction: 'prohibit' | 'allow_only' | 'warn';
+  reason: string;
+  details: string;
+  active: boolean;
+};
+
+export type PreviousEmployeeContext = {
+  employeeId: string;
+  lastShift: SchedulingShift | null;
+  lastCode: string | null;
+  trailingWorkDays: number;
+  trailingOffDays: number;
+  consecutiveDayPeriods: number;
+  consecutiveNightPeriods: number;
+  previousWeekendScore: number;
+  expectedNextShift: SchedulingShift | null;
+};
+
+export type PreviousScheduleContext = {
+  source: 'none' | 'excel' | 'active_schedule';
+  sourceLabel: string;
+  employees: Record<string, PreviousEmployeeContext>;
+  unresolvedEmployeeIds: string[];
+  connectedAt: string | null;
+};
+
+export type EmployeeCapacity = {
+  employeeId: string;
+  employeeName: string;
+  workforceGroup: WorkforceGroup;
+  weeklyTargetHours: number;
+  weeklyTargetSource: SettingSource;
+  exactPeriodHours: number;
+  leaveHours: number;
+  otherPlanHours: number;
+  exactTargetHours: number;
+  exactTargetShifts: number;
+  roundedTargetShifts: number;
+  roundingBalanceHours: number;
+  warnings: string[];
+};
+
+export type SurplusAllocation = {
+  plannedLeaveShifts: number;
+  otherPlanShifts: number;
+  bufferShifts: number;
+  confirmed: boolean;
+};
+
+export type ScheduleAssignment = {
+  assignmentId: string;
+  date: IsoDate;
+  shift: SchedulingShift;
+  workforceGroup: WorkforceGroup;
+  unit: string;
+  code: string;
+  employeeId: string;
+  employeeName: string;
+  source: 'generated' | 'manual' | 'locked';
+  locked: boolean;
+  overrideReason: string | null;
+  updatedBy: string | null;
+  updatedAt: string | null;
+};
+
+export type ManualEdit = {
+  editId: string;
+  assignmentId: string;
+  before: ScheduleAssignment | null;
+  after: ScheduleAssignment | null;
+  reason: string;
+  actor: string;
+  createdAt: string;
+};
+
+export type SchedulingIssue = {
+  issueId: string;
+  severity: IssueSeverity;
+  title: string;
+  explanation: string;
+  actionLabel: string | null;
+  step: number | null;
+  date: IsoDate | null;
+  shift: SchedulingShift | null;
+  unit: string | null;
+  employeeId: string | null;
+};
+
+export type CoverageResult = {
+  requirementId: string;
+  date: IsoDate;
+  shift: SchedulingShift;
+  unit: string;
+  minimum: number;
+  maximum: number;
+  assigned: number;
+  minimumShortage: number;
+  maximumOpportunity: number;
+  primaryReason: string | null;
+};
+
+export type EmployeeScheduleSummary = {
+  employeeId: string;
+  employeeName: string;
+  workforceGroup: WorkforceGroup;
+  exactTargetHours: number;
+  roundedTargetShifts: number;
+  scheduledShifts: number;
+  scheduledHours: number;
+  remainingHours: number;
+  leaveHours: number;
+  otherPlanHours: number;
+  weekendScore: number;
+  shiftMode: SchedulingShift;
+  codes: string[];
+  workBlockViolations: number;
+  offBlockViolations: number;
+  transitionViolations: number;
+};
+
+export type SchedulingReport = {
+  workforce: { cc: number; gc: number; excluded: number; needsReview: number };
+  capacity: { exactHours: number; roundedShifts: number; roundingBalanceHours: number };
+  coverage: CoverageResult[];
+  minimumRequiredShifts: number;
+  maximumDesiredShifts: number;
+  initialSurplus: number;
+  initialShortage: number;
+  surplusAllocation: SurplusAllocation;
+  leaveHours: number;
+  otherPlanHours: number;
+  assignmentsGenerated: number;
+  employeeSummaries: EmployeeScheduleSummary[];
+  issues: SchedulingIssue[];
+  manualOverrides: ManualEdit[];
+};
+
+export type SchedulingInputSnapshot = {
+  schemaVersion: 2;
+  period: { startDate: IsoDate; endDate: IsoDate };
+  generatedAt: string;
+  generatorVersion: string;
+  generationSeed: string;
+  workforce: WorkforceClassification;
+  capacities: EmployeeCapacity[];
+  settings: SchedulingSettings;
+  coverageRanges: CoverageRange[];
+  coverageRequirements: DailyCoverageRequirement[];
+  coverageAdjustments: CoverageAdjustment[];
+  bookings: PlannedBooking[];
+  leaveImpacts: LeaveImpact[];
+  otherPlans: OtherPlan[];
+  exceptions: SchedulingException[];
+  codeCatalog: CodeCatalogEntry[];
+  previousSchedule: PreviousScheduleContext;
+  lockedAssignments: ScheduleAssignment[];
+  manualEdits: ManualEdit[];
+  surplusAllocation: SurplusAllocation;
+  sourceRevision: string;
+  inputSignature: string;
+};
+
+export type ProductionScheduleDraft = {
+  schemaVersion: 2;
+  generatorVersion: string;
+  generationSeed: string;
+  assignments: ScheduleAssignment[];
+  report: SchedulingReport;
+  snapshot: SchedulingInputSnapshot;
+  manualEdits: ManualEdit[];
+  createdAt: string;
+};

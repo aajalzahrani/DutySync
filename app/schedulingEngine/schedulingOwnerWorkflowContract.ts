@@ -13,6 +13,10 @@ export const SCHEDULING_OWNER_WORKFLOW_MODES = [
 
 export const SCHEDULING_OWNER_APPROVED_WRITE_COLLECTIONS = [
   "employeeSchedulingProfiles",
+  "schedulingRuleSets",
+  "schedulingCodeCatalog",
+  "schedulingGroups",
+  "schedulingWorkingAreas",
   "schedulingDemandPlans",
   "schedulingAvailabilityBlocks",
   "schedulingEmployeeExceptions",

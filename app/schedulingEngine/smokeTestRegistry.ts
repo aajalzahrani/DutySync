@@ -110,6 +110,7 @@ import { runPrepareStaffRepairModelSmokeTest } from './prepareStaffRepairModelSm
 import { runSchedulingWorkbenchReadinessSmokeTest } from './schedulingWorkbenchReadinessSmokeTest';
 import { runSchedulingProductionEngineSmokeTest } from './schedulingProductionEngineSmokeTest';
 import { runScheduleBuilderModelSmokeTest } from './scheduleBuilderModelSmokeTest';
+import { runSchedulingProductionV2SmokeTest } from './schedulingProductionV2SmokeTest';
 export type SchedulingSmokeTestStatus = "passed" | "failed";
 
 export interface SchedulingSmokeTestResult {
@@ -132,6 +133,10 @@ export interface SchedulingSmokeTestDefinition {
 }
 
 export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = [
+  {
+    name: "schedulingProductionV2",
+    run: runSchedulingProductionV2SmokeTest,
+  },
   {
     name: "schedulingProductionEngine",
     run: runSchedulingProductionEngineSmokeTest,

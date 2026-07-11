@@ -63,6 +63,20 @@ const approvedRuntimeBarrelModules = [
   "schedulingDraftValidator",
   "schedulingOwnerSummary",
   "scheduleBuilderModel",
+  "production/schedulingSettings",
+  "production/schedulingCodeCatalog",
+  "production/schedulingWorkforce",
+  "production/schedulingCapacity",
+  "production/schedulingCoverage",
+  "production/schedulingLeave",
+  "production/schedulingPlans",
+  "production/schedulingExceptions",
+  "production/schedulingPreviousContext",
+  "production/schedulingGenerationEngine",
+  "production/schedulingValidation",
+  "production/schedulingReport",
+  "production/schedulingDraftSnapshot",
+  "production/schedulingManualEdits",
 ];
 const runtimeBarrel = fs.readFileSync(runtimeBarrelPath, "utf8");
 const runtimeBarrelModules = [...runtimeBarrel.matchAll(/export\s+\*\s+from\s+["']\.\/([^"']+)["']/g)].map(
@@ -190,12 +204,12 @@ if (/navigation\.navigate\(['"]Scheduling(?!EmployeeProfilesReadiness|EmployeePr
   throw new Error("Profile exposes a non-production scheduling route.");
 }
 
-if (!profileSource.includes("canOwnerPreviewSchedulingEngine(ownerOnly)") || !builderSource.includes("canOwnerPreviewSchedulingEngine(isOwner)")) {
-  throw new Error("Existing scheduling Owner gating changed.");
+if (!profileSource.includes("canOwnerPreviewSchedulingEngine(ownerOrOperation)") || !builderSource.includes("actor.role === 'owner' || actor.role === 'operation'")) {
+  throw new Error("Scheduling preparation is not gated to Owner and Operation roles.");
 }
 
-if (!builderSource.includes("publishText !== 'ISSUE SCHEDULE'") || !builderServiceSource.includes("String(value || '').trim()")) {
-  throw new Error("Publish confirmation or string employee ID normalization changed.");
+if (!builderSource.includes("publishText !== 'ISSUE SCHEDULE'") || !builderServiceSource.includes("actor.role !== 'owner'")) {
+  throw new Error("Owner-only publish confirmation changed.");
 }
 
 if (!mapperSmokeSource.includes('result.employee.employeeId === "001306"')) {

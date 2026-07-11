@@ -9,6 +9,7 @@ import {
 import { createDefaultSchedulingRuleSet } from './schedulingEngine/schedulingRuleDefaults';
 import type { SchedulingRuleSet } from './schedulingEngine/schedulingRules';
 import { createDefaultScheduleGroups, type SchedulingGroupSettings } from './schedulingEngine/settingsSchema';
+import { buildRecommendedCodeCatalog } from './schedulingEngine/production/schedulingCodeCatalog';
 
 export type SchedulingShiftCodeType = 'day' | 'evening' | 'night' | 'off' | 'admin' | 'onCall' | 'custom';
 
@@ -26,6 +27,18 @@ export type SchedulingCodeCatalogRecord = {
   active: boolean;
   updatedAt?: any;
   updatedBy?: string | null;
+  catalogEntryId?: string;
+  workforceGroup?: 'CC' | 'GC';
+  codeNumber?: number;
+  dayCode?: string;
+  nightCode?: string;
+  unit?: string;
+  patientAgeGroup?: string;
+  hospital?: string;
+  roleType?: 'normal_coverage' | 'special_role';
+  seasonalStatus?: 'all_year' | 'seasonal';
+  transitionGroup?: string;
+  notes?: string | null;
 };
 
 export type SchedulingWorkingAreaCatalogRecord = {
@@ -44,13 +57,18 @@ export type SchedulingMasterDataStatus = {
   ruleSetExists: boolean;
 };
 
-const DEFAULT_CODES: SchedulingCodeCatalogRecord[] = [
-  { code: 'D', label: 'Day shift', type: 'day', startTime: '07:00', endTime: '19:00', countsAsWorkDay: true, countsAsNight: false, countsAsWeekend: true, minRestHoursAfter: 12, allowedForGroups: ['CC_SHIFTS', 'GC_SHIFTS'], active: true },
-  { code: 'N', label: 'Night shift', type: 'night', startTime: '19:00', endTime: '07:00', countsAsWorkDay: true, countsAsNight: true, countsAsWeekend: true, minRestHoursAfter: 12, allowedForGroups: ['CC_SHIFTS', 'GC_SHIFTS'], active: true },
-  { code: '9', label: 'Admin day', type: 'admin', startTime: '07:00', endTime: '16:00', countsAsWorkDay: true, countsAsNight: false, countsAsWeekend: false, minRestHoursAfter: 12, allowedForGroups: ['ADMIN'], active: true },
-  { code: '6', label: 'Short admin day', type: 'admin', startTime: '07:00', endTime: '13:00', countsAsWorkDay: true, countsAsNight: false, countsAsWeekend: false, minRestHoursAfter: 12, allowedForGroups: ['ADMIN'], active: true },
-  { code: 'OFF', label: 'Off day', type: 'off', countsAsWorkDay: false, countsAsNight: false, countsAsWeekend: false, minRestHoursAfter: 0, active: true },
-];
+const DEFAULT_CODES: SchedulingCodeCatalogRecord[] = buildRecommendedCodeCatalog().map((item) => ({
+  code: item.catalogEntryId,
+  label: `${item.workforceGroup} ${item.unit} ${item.codeNumber}`,
+  type: 'custom',
+  countsAsWorkDay: true,
+  countsAsNight: true,
+  countsAsWeekend: true,
+  minRestHoursAfter: 12,
+  allowedForGroups: [`${item.workforceGroup}_SHIFTS`],
+  active: item.active,
+  ...item,
+}));
 
 const DEFAULT_AREAS: SchedulingWorkingAreaCatalogRecord[] = [
   { areaId: 'CC', label: 'Critical Care', active: true },

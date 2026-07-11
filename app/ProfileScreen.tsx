@@ -42,9 +42,9 @@ export default function ProfileScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
   const insets = useSafeAreaInsets();
   const normalizedRole = roleKey(user?.role);
-  const ownerOnly = normalizedRole === 'owner';
-  const showSchedulingEngine = canOwnerPreviewSchedulingEngine(ownerOnly);
   const ownerOrOperation = ['owner', 'operation'].includes(normalizedRole);
+  const ownerOnly = normalizedRole === 'owner';
+  const showSchedulingEngine = canOwnerPreviewSchedulingEngine(ownerOrOperation);
   const canViewManagement = ownerOrOperation || canViewStaffPersonnelFiles(user?.role);
 
   const groups = useMemo<GroupRow[]>(

@@ -179,6 +179,11 @@ export type SchedulingDraftRecord = {
   generatedAt: string;
   generatedBy: string | null;
   engineVersion: string;
+  schemaVersion?: number;
+  inputSnapshot?: Record<string, any>;
+  productionReport?: Record<string, any>;
+  generationSeed?: string;
+  manualEdits?: Array<Record<string, any>>;
 };
 
 export type SchedulingActivePointerRecord = {
@@ -667,8 +672,12 @@ export async function generateSchedulingDraft(actor: SchedulingOwnerActor): Prom
   };
 }
 
-export async function saveSchedulingDraft(draft: SchedulingDraftRecord, actor: SchedulingOwnerActor): Promise<string> {
-  if (draft.conflicts.length > 0) {
+export async function saveSchedulingDraft(
+  draft: SchedulingDraftRecord,
+  actor: SchedulingOwnerActor,
+  options: { allowConflictsForReview?: boolean } = {},
+): Promise<string> {
+  if (draft.conflicts.length > 0 && !options.allowConflictsForReview) {
     throw new Error('Draft has hard blockers and cannot be saved.');
   }
   if (draft.missingCoverage.length > 0 && !draft.acknowledgements.includes('missingCoverage')) {
@@ -745,6 +754,11 @@ export async function publishSchedulingDraft(
     publishedAt: serverTimestamp(),
     publishedBy: actorId(actor),
     engineVersion: draft.engineVersion,
+    schemaVersion: draft.schemaVersion || 1,
+    inputSnapshot: draft.inputSnapshot || null,
+    productionReport: draft.productionReport || null,
+    generationSeed: draft.generationSeed || null,
+    manualEdits: draft.manualEdits || [],
   }));
 
   batch.set(doc(db, 'schedulingPublishes', versionId), sanitizeSchedulingFirestoreData({

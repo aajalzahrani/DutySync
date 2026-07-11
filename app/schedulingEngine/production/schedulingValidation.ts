@@ -1,0 +1,89 @@
+import { evaluateAssignmentExceptions } from './schedulingExceptions';
+import { dateRange } from './schedulingLeave';
+import { planBlocksAssignment } from './schedulingPlans';
+import type { CodeCatalogEntry, DailyCoverageRequirement, LeaveImpact, PreviousScheduleContext, ScheduleAssignment, SchedulingException, SchedulingIssue, SchedulingSettings, WorkforceEmployee } from './schedulingBusinessTypes';
+
+function daysBetween(left: string, right: string): number {
+  return Math.round((Date.parse(`${right}T00:00:00Z`) - Date.parse(`${left}T00:00:00Z`)) / 86_400_000);
+}
+
+function issue(id: string, severity: SchedulingIssue['severity'], title: string, explanation: string, employeeId: string | null = null, date: string | null = null, unit: string | null = null): SchedulingIssue {
+  return { issueId: id, severity, title, explanation, actionLabel: severity === 'blocker' ? 'Review Schedule' : null, step: 10, employeeId, date, shift: null, unit };
+}
+
+export function validateProductionSchedule(input: {
+  assignments: ScheduleAssignment[];
+  employees: WorkforceEmployee[];
+  requirements: DailyCoverageRequirement[];
+  leaveImpacts: LeaveImpact[];
+  otherPlans: any[];
+  exceptions: SchedulingException[];
+  settings: SchedulingSettings;
+  catalog: CodeCatalogEntry[];
+  previousSchedule: PreviousScheduleContext;
+  startDate: string;
+  endDate: string;
+}): SchedulingIssue[] {
+  const issues: SchedulingIssue[] = [];
+  const assignmentKeys = new Set<string>();
+  input.assignments.forEach((assignment) => {
+    const key = `${assignment.employeeId}:${assignment.date}`;
+    if (assignmentKeys.has(key)) issues.push(issue(`duplicate:${key}`, 'blocker', `${assignment.employeeName} is assigned twice on ${assignment.date}.`, 'An employee can have only one assignment per calendar day.', assignment.employeeId, assignment.date, assignment.unit));
+    assignmentKeys.add(key);
+    const leave = input.leaveImpacts.find((item) => item.employeeId === assignment.employeeId);
+    if (leave?.dates.includes(assignment.date)) issues.push(issue(`leave:${assignment.assignmentId}`, 'blocker', `${assignment.employeeName} is assigned during planned leave.`, 'Choose another employee or remove the leave conflict.', assignment.employeeId, assignment.date, assignment.unit));
+    const planReason = planBlocksAssignment({ plans: input.otherPlans, employeeId: assignment.employeeId, date: assignment.date, shift: assignment.shift, code: assignment.code, unit: assignment.unit });
+    if (planReason) issues.push(issue(`plan:${assignment.assignmentId}`, 'blocker', `${assignment.employeeName} is blocked by an Other Plan.`, planReason, assignment.employeeId, assignment.date, assignment.unit));
+    const employee = input.employees.find((item) => item.employeeId === assignment.employeeId);
+    const catalogEntry = input.catalog.find((item) => item.workforceGroup === assignment.workforceGroup && item.unit === assignment.unit && (item.dayCode === assignment.code || item.nightCode === assignment.code));
+    if (!catalogEntry || (assignment.shift === 'Day' ? catalogEntry?.dayCode : catalogEntry?.nightCode) !== assignment.code) issues.push(issue(`catalog-assignment:${assignment.assignmentId}`, 'blocker', `${assignment.code} is not valid for ${assignment.unit} ${assignment.shift}.`, 'Choose an active Code Catalog entry for the same workforce group, Unit, and shift.', assignment.employeeId, assignment.date, assignment.unit));
+    if (employee) {
+      const exception = evaluateAssignmentExceptions({ exceptions: input.exceptions, employeeId: assignment.employeeId, workforceGroup: employee.workforceGroup, date: assignment.date, shift: assignment.shift, code: assignment.code, unit: assignment.unit });
+      if (exception.blocked) issues.push(issue(`exception:${assignment.assignmentId}`, 'blocker', `${assignment.employeeName} has a restriction for this assignment.`, exception.reason || 'An active restriction blocks this assignment.', assignment.employeeId, assignment.date, assignment.unit));
+    }
+  });
+
+  input.employees.forEach((employee) => {
+    const rows = input.assignments.filter((item) => item.employeeId === employee.employeeId).sort((a, b) => a.date.localeCompare(b.date));
+    if (!rows.length) return;
+    const modes = new Set(rows.map((item) => item.shift));
+    if (modes.size > 1) issues.push(issue(`mode:${employee.employeeId}`, 'blocker', `${employee.employeeName} changes between Day and Night inside one schedule.`, 'Keep one Day or Night mode for the schedule period unless an authorized manual override is required.', employee.employeeId));
+    const blocks: ScheduleAssignment[][] = [];
+    rows.forEach((row) => {
+      const current = blocks[blocks.length - 1];
+      if (current && daysBetween(current[current.length - 1].date, row.date) === 1) current.push(row); else blocks.push([row]);
+    });
+    blocks.forEach((block, index) => {
+      const previousTrailing = index === 0 ? input.previousSchedule.employees[employee.employeeId]?.trailingWorkDays || 0 : 0;
+      const effectiveLength = block.length + previousTrailing;
+      if (effectiveLength < input.settings.workBlockMinimum || effectiveLength > input.settings.workBlockMaximum) issues.push(issue(`work-block:${employee.employeeId}:${block[0].date}`, block.some((item) => item.source === 'manual' || item.source === 'locked') ? 'warning' : 'blocker', `${employee.employeeName} has a ${effectiveLength}-shift work block.`, `Automatic work blocks must contain ${input.settings.workBlockMinimum}-${input.settings.workBlockMaximum} shifts.`, employee.employeeId, block[0].date));
+      const codes = block.map((item) => item.code);
+      if (new Set(codes).size > 1 && codes.length >= 3 && codes.slice(1, -1).some((code) => code !== codes[0])) issues.push(issue(`code-middle:${employee.employeeId}:${block[0].date}`, 'warning', `${employee.employeeName} changes code inside a work block.`, 'Code changes should occur only at a block edge and remain in the same patient age group.', employee.employeeId, block[0].date));
+      if (index > 0) {
+        const offDays = daysBetween(blocks[index - 1][blocks[index - 1].length - 1].date, block[0].date) - 1;
+        if (offDays < input.settings.offBlockMinimum) issues.push(issue(`off-block:${employee.employeeId}:${block[0].date}`, 'blocker', `${employee.employeeName} has only ${offDays} Off day between blocks.`, `At least ${input.settings.offBlockMinimum} consecutive Off days are required.`, employee.employeeId, block[0].date));
+      }
+    });
+    const previous = input.previousSchedule.employees[employee.employeeId];
+    if (previous?.lastShift && previous.lastShift !== rows[0].shift) {
+      const required = previous.lastShift === 'Night' ? input.settings.nightToDayRestDays : input.settings.dayToNightRestDays;
+      const daysBeforeFirst = dateRange(input.startDate, rows[0].date).length - 1 + previous.trailingOffDays;
+      if (daysBeforeFirst < required) issues.push(issue(`transition:${employee.employeeId}`, 'blocker', `${employee.employeeName} does not have enough rest to change shift.`, `${previous.lastShift} to ${rows[0].shift} requires ${required} consecutive Off days.`, employee.employeeId, rows[0].date));
+    }
+    const workedDates = new Set(rows.map((item) => item.date));
+    let weekendScore = 0;
+    for (let time = Date.parse(`${input.startDate}T00:00:00Z`); time <= Date.parse(`${input.endDate}T00:00:00Z`); time += 86_400_000) {
+      const date = new Date(time); if (date.getUTCDay() !== input.settings.weekendDays[0]) continue;
+      const first = date.toISOString().slice(0, 10); const second = new Date(time + 86_400_000).toISOString().slice(0, 10);
+      if (!workedDates.has(first) && !workedDates.has(second)) weekendScore += 1; else if (!workedDates.has(first) || !workedDates.has(second)) weekendScore += 0.5;
+    }
+    if (weekendScore < input.settings.minimumWeekendScore) issues.push(issue(`weekend:${employee.employeeId}`, 'warning', `${employee.employeeName} has a ${weekendScore} weekend-Off score.`, `The configured minimum is ${input.settings.minimumWeekendScore}. Review fairness before approval.`, employee.employeeId));
+  });
+
+  input.requirements.forEach((requirement) => {
+    const assigned = input.assignments.filter((item) => item.date === requirement.date && item.shift === requirement.shift && item.workforceGroup === requirement.workforceGroup && item.unit === requirement.unit).length;
+    if (assigned < requirement.minimum) issues.push({ issueId: `coverage:${requirement.requirementId}`, severity: 'warning', title: `${requirement.unit} ${requirement.shift} on ${requirement.date} is short by ${requirement.minimum - assigned} staff.`, explanation: `Minimum needed is ${requirement.minimum}; ${assigned} are assigned. Availability, block rules, leave, plans, and restrictions limited safe assignments.`, actionLabel: 'Review Issues', step: 10, date: requirement.date, shift: requirement.shift, unit: requirement.unit, employeeId: null });
+    if (assigned > requirement.maximum) issues.push(issue(`over:${requirement.requirementId}`, 'warning', `${requirement.unit} exceeds its configured maximum.`, `${assigned} staff are assigned against a maximum of ${requirement.maximum}.`, null, requirement.date, requirement.unit));
+  });
+  return issues;
+}

@@ -1,0 +1,192 @@
+import { collection, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
+
+import { db } from './firebaseConfig';
+import { assertNoUndefinedSchedulingData, sanitizeSchedulingFirestoreData } from './schedulingFirestoreSerialization';
+import { normalizeCodeCatalogRecord } from './schedulingEngine/production/schedulingCodeCatalog';
+import { normalizeCoverageAdjustments, normalizeCoverageRanges } from './schedulingEngine/production/schedulingCoverage';
+import { normalizeSchedulingExceptions } from './schedulingEngine/production/schedulingExceptions';
+import { normalizePlannedBookings } from './schedulingEngine/production/schedulingLeave';
+import { normalizeOtherPlans } from './schedulingEngine/production/schedulingPlans';
+import { emptyPreviousScheduleContext, previousContextFromActiveSchedule } from './schedulingEngine/production/schedulingPreviousContext';
+import { normalizeSchedulingSettings } from './schedulingEngine/production/schedulingSettings';
+import type {
+  AuditActor,
+  CodeCatalogEntry,
+  CoverageAdjustment,
+  CoverageRange,
+  OtherPlan,
+  PlannedBooking,
+  PreviousScheduleContext,
+  ScheduleAssignment,
+  SchedulingException,
+  SchedulingSettings,
+} from './schedulingEngine/production/schedulingBusinessTypes';
+import type { DirectorySchedulingRecord } from './schedulingEngine/production/schedulingWorkforce';
+
+const READ_LIMIT = 1000;
+
+function stringValue(value: unknown): string {
+  return String(value ?? '').trim();
+}
+
+function religion(value: unknown): DirectorySchedulingRecord['religionGroup'] {
+  const normalized = stringValue(value).toLowerCase();
+  if (normalized === 'muslim') return 'Muslim';
+  if (['non-muslim', 'non muslim', 'nonmuslim'].includes(normalized)) return 'Non-Muslim';
+  return 'Unknown';
+}
+
+function overlaps(record: Record<string, any>, startDate: string, endDate: string): boolean {
+  const start = stringValue(record.startDate || record.periodStart || record.from || startDate).slice(0, 10);
+  const end = stringValue(record.endDate || record.periodEnd || record.to || endDate).slice(0, 10);
+  return start <= endDate && end >= startDate;
+}
+
+async function readCollection(name: string): Promise<Array<Record<string, any>>> {
+  const snap = await getDocs(query(collection(db, name), limit(READ_LIMIT)));
+  return snap.docs.map((item) => ({ id: item.id, ...item.data() }));
+}
+
+export type SchedulingRepositoryData = {
+  directory: DirectorySchedulingRecord[];
+  profiles: Record<string, Record<string, any>>;
+  settings: SchedulingSettings;
+  catalog: CodeCatalogEntry[];
+  coverageRanges: CoverageRange[];
+  coverageAdjustments: CoverageAdjustment[];
+  bookings: PlannedBooking[];
+  otherPlans: OtherPlan[];
+  exceptions: SchedulingException[];
+  activePreviousSchedule: PreviousScheduleContext;
+  rawUpdatedAtSignature: string;
+};
+
+export async function loadSchedulingRepositoryData(startDate: string, endDate: string): Promise<SchedulingRepositoryData> {
+  const periodId = `period_${startDate}_${endDate}`;
+  const [employees, profileRows, bookingRows, catalogRows, demandRows, overrideRows, availabilityRows, employeeExceptions, codeExceptions, periodSettingsSnap] = await Promise.all([
+    readCollection('employees'),
+    readCollection('employeeSchedulingProfiles'),
+    readCollection('bookings'),
+    readCollection('schedulingCodeCatalog'),
+    readCollection('schedulingDemandPlans'),
+    readCollection('schedulingPeriodOverrides'),
+    readCollection('schedulingAvailabilityBlocks'),
+    readCollection('schedulingEmployeeExceptions'),
+    readCollection('schedulingCodeExceptions'),
+    getDoc(doc(db, 'schedulingRuleSets', periodId)),
+  ]);
+
+  const directory: DirectorySchedulingRecord[] = employees.flatMap((record) => {
+    const profile = record.staffProfile || {};
+    if (!profile || record.staffActive === false || record.isActive === false) return [];
+    const employeeId = stringValue(profile.employeeId || record.employeeIdRaw || record.employeeId || record.id);
+    if (!employeeId) return [];
+    return [{
+      id: stringValue(record.id),
+      employeeId,
+      employeeName: stringValue(profile.displayName || record.fullName || record.employeeName || employeeId),
+      workingArea: stringValue(profile.workingAreas || profile.workingArea || record.workingArea),
+      religionGroup: religion(profile.religion || record.religion),
+      active: true,
+    }];
+  });
+
+  const profiles: Record<string, Record<string, any>> = {};
+  profileRows.forEach((profile) => {
+    const employeeId = stringValue(profile.employeeId || profile.id);
+    if (employeeId) profiles[employeeId] = profile;
+  });
+
+  const catalog = catalogRows.map((record) => normalizeCodeCatalogRecord(record.id, record)).filter((item): item is CodeCatalogEntry => Boolean(item));
+  const selectedDemand = demandRows.filter((record) => record.periodId === periodId || overlaps(record, startDate, endDate)).sort((a, b) => stringValue(b.updatedAt?.seconds || b.updatedAt || b.createdAt).localeCompare(stringValue(a.updatedAt?.seconds || a.updatedAt || a.createdAt)))[0];
+  const coverageRanges = normalizeCoverageRanges(selectedDemand?.coverageRanges || []);
+  const coverageAdjustments = normalizeCoverageAdjustments(overrideRows.filter((record) => overlaps(record, startDate, endDate)));
+  const bookings = normalizePlannedBookings(bookingRows, startDate, endDate);
+  const otherPlans = normalizeOtherPlans(availabilityRows.filter((record) => overlaps(record, startDate, endDate)), startDate, endDate);
+  const exceptions = normalizeSchedulingExceptions(employeeExceptions, codeExceptions);
+  const settings = normalizeSchedulingSettings(periodSettingsSnap.exists() ? (periodSettingsSnap.data().settings || periodSettingsSnap.data()) : null);
+  const activePreviousSchedule = await loadPreviousActiveSchedule(startDate, directory.map((item) => item.employeeId));
+  const signatureSource = [...employees, ...profileRows, ...bookingRows, ...catalogRows, ...demandRows, ...overrideRows, ...availabilityRows, ...employeeExceptions, ...codeExceptions]
+    .map((item) => `${item.id}:${stringValue(item.updatedAt?.seconds || item.updatedAt || item.createdAt?.seconds || item.createdAt)}`).sort().join('|');
+
+  return { directory, profiles, settings, catalog, coverageRanges, coverageAdjustments, bookings, otherPlans, exceptions, activePreviousSchedule, rawUpdatedAtSignature: signatureSource };
+}
+
+function parsePeriodId(periodId: string): { startDate: string; endDate: string } | null {
+  const match = /^period_(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})$/.exec(periodId);
+  return match ? { startDate: match[1], endDate: match[2] } : null;
+}
+
+export async function loadPreviousActiveSchedule(startDate: string, workforceEmployeeIds: string[]): Promise<PreviousScheduleContext> {
+  const pointers = await readCollection('scheduleActivePeriods');
+  const candidate = pointers.map((pointer) => ({ pointer, period: parsePeriodId(stringValue(pointer.periodId || pointer.id)) }))
+    .filter((item) => item.period && item.period.endDate < startDate && item.pointer.activeVersionId)
+    .sort((a, b) => b.period!.endDate.localeCompare(a.period!.endDate))[0];
+  if (!candidate) return emptyPreviousScheduleContext();
+  const versionSnap = await getDoc(doc(db, 'scheduleVersions', stringValue(candidate.pointer.activeVersionId)));
+  if (!versionSnap.exists()) return emptyPreviousScheduleContext();
+  const rows = Array.isArray(versionSnap.data().assignments) ? versionSnap.data().assignments : [];
+  const assignments: ScheduleAssignment[] = rows.map((item: any, index: number) => ({
+    assignmentId: stringValue(item.assignmentId || `active:${index}`), date: stringValue(item.date), shift: item.shift === 'Night' ? 'Night' : 'Day',
+    workforceGroup: item.workforceGroup === 'GC' || String(item.homeGroup || '').startsWith('GC') ? 'GC' : 'CC', unit: stringValue(item.unit || item.area), code: stringValue(item.code),
+    employeeId: stringValue(item.employeeId), employeeName: stringValue(item.employeeName || item.displayName || item.employeeId), source: 'generated', locked: false, overrideReason: null, updatedBy: null, updatedAt: null,
+  }));
+  return previousContextFromActiveSchedule(assignments, workforceEmployeeIds, `Active schedule ending ${candidate.period!.endDate}`);
+}
+
+export async function saveSchedulingBuilderInputs(input: {
+  startDate: string;
+  endDate: string;
+  settings: SchedulingSettings;
+  coverageRanges: CoverageRange[];
+  actor: AuditActor;
+}): Promise<void> {
+  const periodId = `period_${input.startDate}_${input.endDate}`;
+  const actorId = input.actor.employeeId || input.actor.email || 'authorized-user';
+  const settingsPayload = sanitizeSchedulingFirestoreData({ schemaVersion: 2, scope: 'period', periodId, startDate: input.startDate, endDate: input.endDate, settings: input.settings, updatedAt: serverTimestamp(), updatedBy: actorId });
+  const demandPayload = sanitizeSchedulingFirestoreData({ schemaVersion: 2, demandPlanId: periodId, periodId, periodStart: input.startDate, periodEnd: input.endDate, label: `${input.startDate} to ${input.endDate}`, status: 'ready', coverageRanges: input.coverageRanges, updatedAt: serverTimestamp(), updatedBy: actorId });
+  assertNoUndefinedSchedulingData(settingsPayload, `schedulingRuleSets/${periodId}`);
+  assertNoUndefinedSchedulingData(demandPayload, `schedulingDemandPlans/${periodId}`);
+  await Promise.all([
+    setDoc(doc(db, 'schedulingRuleSets', periodId), settingsPayload, { merge: true }),
+    setDoc(doc(db, 'schedulingDemandPlans', periodId), demandPayload, { merge: true }),
+  ]);
+}
+
+function safeDocumentId(value: string): string {
+  return String(value || '').trim().replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 120);
+}
+
+export async function saveSchedulingCoverageAdjustment(adjustment: CoverageAdjustment, actor: AuditActor): Promise<void> {
+  const actorId = actor.employeeId || actor.email || 'authorized-user';
+  const payload = sanitizeSchedulingFirestoreData({ ...adjustment, recordKind: 'coverageAdjustment', schemaVersion: 2, updatedAt: serverTimestamp(), updatedBy: actorId, createdAt: adjustment.createdAt || serverTimestamp(), createdBy: adjustment.createdBy || actorId });
+  assertNoUndefinedSchedulingData(payload, `schedulingPeriodOverrides/${adjustment.adjustmentId}`);
+  await setDoc(doc(db, 'schedulingPeriodOverrides', safeDocumentId(adjustment.adjustmentId)), payload, { merge: true });
+}
+
+export async function appendSchedulingOtherPlanSegment(plan: OtherPlan, actor: AuditActor): Promise<OtherPlan> {
+  const documentId = safeDocumentId(plan.planId);
+  const ref = doc(db, 'schedulingAvailabilityBlocks', documentId);
+  const existingSnap = await getDoc(ref);
+  const existing = existingSnap.exists() ? existingSnap.data() : null;
+  const existingSegments = Array.isArray(existing?.segments) ? existing.segments : [];
+  const merged = { ...plan, planId: documentId, recordKind: 'otherPlan', schemaVersion: 2, segments: [...existingSegments, ...plan.segments].filter((segment, index, values) => values.findIndex((item) => String(item.segmentId) === String(segment.segmentId)) === index), updatedAt: serverTimestamp(), updatedBy: actor.employeeId || actor.email || 'authorized-user', createdAt: existing?.createdAt || serverTimestamp(), createdBy: existing?.createdBy || actor.employeeId || actor.email || 'authorized-user' };
+  const payload = sanitizeSchedulingFirestoreData(merged);
+  assertNoUndefinedSchedulingData(payload, `schedulingAvailabilityBlocks/${documentId}`);
+  await setDoc(ref, payload, { merge: true });
+  return { ...plan, planId: documentId, segments: merged.segments };
+}
+
+export async function saveSchedulingExceptionRecord(exception: SchedulingException, actor: AuditActor): Promise<void> {
+  const collectionName = exception.scope === 'employee' ? 'schedulingEmployeeExceptions' : 'schedulingCodeExceptions';
+  const documentId = safeDocumentId(exception.exceptionId);
+  const payload = sanitizeSchedulingFirestoreData({ ...exception, schemaVersion: 2, updatedAt: serverTimestamp(), updatedBy: actor.employeeId || actor.email || 'authorized-user' });
+  assertNoUndefinedSchedulingData(payload, `${collectionName}/${documentId}`);
+  await setDoc(doc(db, collectionName, documentId), payload, { merge: true });
+}
+
+export async function loadLatestSchedulingDraftForPeriod(periodId: string): Promise<Record<string, any> | null> {
+  const snap = await getDocs(query(collection(db, 'schedulingDrafts'), where('periodId', '==', periodId), limit(30)));
+  const drafts: Array<Record<string, any>> = snap.docs.map((item) => ({ id: item.id, ...item.data() }));
+  return drafts.sort((a, b) => stringValue(b.generatedAt || b.savedAt?.seconds).localeCompare(stringValue(a.generatedAt || a.savedAt?.seconds)))[0] || null;
+}

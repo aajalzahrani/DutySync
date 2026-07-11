@@ -143,7 +143,7 @@ export default function SchedulingMasterDataScreen({ navigation, route }: any) {
         <PremiumCard style={s.actionCard}>
           <Text style={s.title}>Default RCA setup</Text>
           <Text style={s.body}>
-            Seed default Day, Night, Admin, Off codes, RCA groups, working areas, and the base scheduling rule set. Existing records are merged, not deleted.
+            Seed the accepted CC and GC Day/Night Code Catalog, workforce groups, working areas, and recommended base rules. Existing records are merged, not deleted.
           </Text>
           <TouchableOpacity style={[s.primaryButton, saving && s.disabledButton]} disabled={saving} onPress={seedDefaults} activeOpacity={0.88}>
             {saving ? <ActivityIndicator color="#fff" /> : <Ionicons name="cloud-upload-outline" size={18} color="#fff" />}
