@@ -219,7 +219,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
           try {
             const result = await syncSchedulingProfilesFromStaffDirectory(actorFromUser(user));
             await refreshSnapshot();
-            Alert.alert('Done', `${result.written} staff profile(s) synced from Staff Directory.`);
+            Alert.alert(result.writeResult.totalFailed ? 'Completed with failures' : 'Done', `${result.written} staff profile(s) synced from Staff Directory.${result.writeResult.totalFailed ? ` ${result.writeResult.totalFailed} profile(s) remain unchanged and can be retried.` : ''}`);
           } catch (error: any) {
             Alert.alert('Action failed', error?.message || 'Could not save staff profiles. Check Firestore access and try again.');
           } finally {
@@ -252,21 +252,21 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
     const preview = pendingPreview;
     setActionLoading(preview.actionName);
     try {
-      let written = 0;
+      let writeResult = { totalSucceeded: 0, totalFailed: 0, failedEmployeeIds: [] as string[] };
       if (preview.action === 'religion') {
         const value = preview.actionName.replace('Bulk Set Religion: ', '') as ReligionGroup;
-        written = await bulkSetSchedulingProfileReligion(preview.targetEmployeeIds, value, actorFromUser(user));
+        writeResult = await bulkSetSchedulingProfileReligion(preview.targetEmployeeIds, value, actorFromUser(user));
       } else if (preview.action === 'homeGroup') {
         const value = preview.actionName.replace('Bulk Set Assigned Team: ', '') as SchedulingHomeGroupValue;
-        written = await bulkSetSchedulingProfileHomeGroup(preview.targetEmployeeIds, value, actorFromUser(user));
+        writeResult = await bulkSetSchedulingProfileHomeGroup(preview.targetEmployeeIds, value, actorFromUser(user));
       } else if (preview.action === 'markReady') {
-        written = await bulkMarkSchedulingProfilesReady(preview.targetEmployeeIds, actorFromUser(user));
+        writeResult = await bulkMarkSchedulingProfilesReady(preview.targetEmployeeIds, actorFromUser(user));
       } else {
-        written = await autoFillMissingSchedulingProfiles(preview.targetEmployeeIds, actorFromUser(user));
+        writeResult = await autoFillMissingSchedulingProfiles(preview.targetEmployeeIds, actorFromUser(user));
       }
-      setPendingPreview(null);
+      setPendingPreview(writeResult.totalFailed ? { ...preview, targetEmployeeIds: writeResult.failedEmployeeIds, affectedCount: writeResult.failedEmployeeIds.length, skippedCount: 0 } : null);
       await refreshSnapshot();
-      Alert.alert('Done', `${written} staff profile(s) updated.`);
+      Alert.alert(writeResult.totalFailed ? 'Completed with failures' : 'Done', `${writeResult.totalSucceeded} staff profile(s) updated.${writeResult.totalFailed ? ` ${writeResult.totalFailed} profile(s) remain unchanged and can be retried.` : ''}`);
     } catch (error: any) {
       Alert.alert('Action failed', error?.message || 'Could not save staff profiles. Check Firestore access and try again.');
     } finally {
@@ -274,11 +274,11 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
     }
   }
 
-  function confirmStructuredBulk(label: string, run: () => Promise<number>, effect = 'The selected profiles will be re-evaluated before entering automatic generation.', affectedCount = targetIds.length) {
+  function confirmStructuredBulk(label: string, run: () => Promise<{ totalSucceeded: number; totalFailed: number }>, effect = 'The selected profiles will be re-evaluated before entering automatic generation.', affectedCount = targetIds.length) {
     if (!affectedCount) { Alert.alert('Nothing to update', 'No visible employee matches this action.'); return; }
     Alert.alert(label, `${affectedCount} visible employee profile(s) will be updated. ${effect} The change can be reversed from this screen or the Profile Editor.`, [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Confirm', onPress: async () => { setActionLoading(label); try { const written = await run(); await refreshSnapshot(); Alert.alert('Done', `${written} profile(s) updated.`); } catch (error: any) { Alert.alert('Action failed', error?.message || 'Could not update profiles.'); } finally { setActionLoading(null); } } },
+      { text: 'Confirm', onPress: async () => { setActionLoading(label); try { const result = await run(); await refreshSnapshot(); Alert.alert(result.totalFailed ? 'Completed with failures' : 'Done', `${result.totalSucceeded} profile(s) updated.${result.totalFailed ? ` ${result.totalFailed} profile(s) remain unchanged and can be retried.` : ''}`); } catch (error: any) { Alert.alert('Action failed', error?.message || 'Could not update profiles.'); } finally { setActionLoading(null); } } },
     ]);
   }
 

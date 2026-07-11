@@ -1,4 +1,4 @@
-import { collection, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
+import { collection, doc, documentId, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, startAfter } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { assertNoUndefinedSchedulingData, sanitizeSchedulingFirestoreData } from './schedulingFirestoreSerialization';
@@ -6,7 +6,7 @@ import { normalizeCodeCatalogRecord } from './schedulingEngine/production/schedu
 import { normalizeCoverageAdjustments, normalizeCoverageRanges } from './schedulingEngine/production/schedulingCoverage';
 import { normalizeSchedulingExceptions } from './schedulingEngine/production/schedulingExceptions';
 import { normalizePlannedBookings } from './schedulingEngine/production/schedulingLeave';
-import { normalizeOtherPlans } from './schedulingEngine/production/schedulingPlans';
+import { normalizeOtherPlans, validateOtherPlan } from './schedulingEngine/production/schedulingPlans';
 import { emptyPreviousScheduleContext, previousContextFromActiveSchedule } from './schedulingEngine/production/schedulingPreviousContext';
 import { normalizeSchedulingSettings } from './schedulingEngine/production/schedulingSettings';
 import { buildEmployeeIdMatcher } from './schedulingEngine/production/schedulingEmployeeIdentity';
@@ -24,8 +24,7 @@ import type {
 } from './schedulingEngine/production/schedulingBusinessTypes';
 import type { DirectorySchedulingRecord } from './schedulingEngine/production/schedulingWorkforce';
 import { loadSchedulingDraft, loadSchedulingVersionRecord } from './schedulingOwnerWorkflowRuntime';
-
-const READ_LIMIT = 1000;
+import { collectPaginatedResults } from './schedulingEngine/production/schedulingPagination';
 
 function stringValue(value: unknown): string {
   return String(value ?? '').trim();
@@ -45,8 +44,10 @@ function overlaps(record: Record<string, any>, startDate: string, endDate: strin
 }
 
 async function readCollection(name: string): Promise<Array<Record<string, any>>> {
-  const snap = await getDocs(query(collection(db, name), limit(READ_LIMIT)));
-  return snap.docs.map((item) => ({ id: item.id, ...item.data() }));
+  return collectPaginatedResults(async (cursor: Record<string, any> | null) => {
+    const snap = await getDocs(query(collection(db, name), orderBy(documentId()), ...(cursor ? [startAfter(cursor.id)] : []), limit(400)));
+    return snap.docs.map((item) => ({ id: item.id, ...item.data() }));
+  });
 }
 
 export type SchedulingRepositoryData = {
@@ -94,6 +95,7 @@ export async function loadSchedulingRepositoryData(startDate: string, endDate: s
       section: stringValue(profile.section || record.section),
       position: stringValue(profile.position || record.position),
       jobCategory: stringValue(profile.jobCategory || profile.leadershipPosition || record.jobCategory),
+      gender: stringValue(profile.gender || record.gender) || null,
       religionGroup: religion(profile.religion || record.religion),
       status,
       active: statusActive && record.staffActive !== false && record.isActive !== false,
@@ -177,17 +179,14 @@ export async function saveSchedulingCoverageAdjustment(adjustment: CoverageAdjus
   await setDoc(doc(db, 'schedulingPeriodOverrides', safeDocumentId(adjustment.adjustmentId)), payload, { merge: true });
 }
 
-export async function appendSchedulingOtherPlanSegment(plan: OtherPlan, actor: AuditActor): Promise<OtherPlan> {
+export async function saveSchedulingOtherPlan(plan: OtherPlan, actor: AuditActor, periodStart: string, periodEnd: string): Promise<OtherPlan> {
+  const validationIssues = validateOtherPlan(plan, periodStart, periodEnd);
+  if (validationIssues.length) throw new Error(validationIssues.join(' '));
   const documentId = safeDocumentId(plan.planId);
-  const ref = doc(db, 'schedulingAvailabilityBlocks', documentId);
-  const existingSnap = await getDoc(ref);
-  const existing = existingSnap.exists() ? existingSnap.data() : null;
-  const existingSegments = Array.isArray(existing?.segments) ? existing.segments : [];
-  const merged = { ...plan, planId: documentId, recordKind: 'otherPlan', schemaVersion: 2, segments: [...existingSegments, ...plan.segments].filter((segment, index, values) => values.findIndex((item) => String(item.segmentId) === String(segment.segmentId)) === index), updatedAt: serverTimestamp(), updatedBy: actor.employeeId || actor.email || 'authorized-user', createdAt: existing?.createdAt || serverTimestamp(), createdBy: existing?.createdBy || actor.employeeId || actor.email || 'authorized-user' };
-  const payload = sanitizeSchedulingFirestoreData(merged);
+  const payload = sanitizeSchedulingFirestoreData({ ...plan, planId: documentId, recordKind: 'otherPlan', schemaVersion: 2, updatedAt: serverTimestamp(), updatedBy: actor.employeeId || actor.email || 'authorized-user' });
   assertNoUndefinedSchedulingData(payload, `schedulingAvailabilityBlocks/${documentId}`);
-  await setDoc(ref, payload, { merge: true });
-  return { ...plan, planId: documentId, segments: merged.segments };
+  await setDoc(doc(db, 'schedulingAvailabilityBlocks', documentId), payload, { merge: false });
+  return { ...plan, planId: documentId };
 }
 
 export async function saveSchedulingExceptionRecord(exception: SchedulingException, actor: AuditActor): Promise<void> {
@@ -199,8 +198,7 @@ export async function saveSchedulingExceptionRecord(exception: SchedulingExcepti
 }
 
 export async function loadLatestSchedulingDraftForPeriod(periodId: string): Promise<Record<string, any> | null> {
-  const snap = await getDocs(query(collection(db, 'schedulingDrafts'), where('periodId', '==', periodId), limit(30)));
-  const drafts: Array<Record<string, any>> = snap.docs.map((item) => ({ id: item.id, ...item.data() }));
+  const drafts = (await readCollection('schedulingDrafts')).filter((item) => item.periodId === periodId);
   const latest = drafts.sort((a, b) => stringValue(b.generatedAt || b.savedAt?.seconds).localeCompare(stringValue(a.generatedAt || a.savedAt?.seconds)))[0] || null;
   return latest ? loadSchedulingDraft(stringValue(latest.draftId || latest.id)) : null;
 }

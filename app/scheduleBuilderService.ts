@@ -1,7 +1,7 @@
 import {
   loadLatestSchedulingDraftForPeriod,
   loadSchedulingRepositoryData,
-  appendSchedulingOtherPlanSegment,
+  saveSchedulingOtherPlan,
   saveSchedulingCoverageAdjustment,
   saveSchedulingBuilderInputs,
   saveSchedulingExceptionRecord,
@@ -25,7 +25,10 @@ import { schedulingInputSignature, isLegacySchedulingDraft } from './schedulingE
 import { generateProductionSchedule, PRODUCTION_GENERATOR_VERSION } from './schedulingEngine/production/schedulingGenerationEngine';
 import { addManualAssignment, applyManualAssignmentEdit, undoManualAssignmentEdit } from './schedulingEngine/production/schedulingManualEdits';
 import { findOverlappingPlanSegments } from './schedulingEngine/production/schedulingPlans';
+import { ledgerBlocksAssignment } from './schedulingEngine/production/schedulingAvailabilityLedger';
+import { evaluateAssignmentExceptions } from './schedulingEngine/production/schedulingExceptions';
 import { emptyPreviousScheduleContext, mergePreviousScheduleContexts, parsePreviousScheduleRows, parsePreviousScheduleWorkbook, type PreviousScheduleWorkbookSheet } from './schedulingEngine/production/schedulingPreviousContext';
+import { classifyPreviousContextIssues, type PreviousContextIssue } from './schedulingEngine/production/schedulingPreviousContextIssues';
 import { buildSchedulingReport } from './schedulingEngine/production/schedulingReport';
 import { normalizeSchedulingSettings, validateSchedulingSettings } from './schedulingEngine/production/schedulingSettings';
 import { isNonOverridableSchedulingIssue, validateProductionSchedule } from './schedulingEngine/production/schedulingValidation';
@@ -48,6 +51,7 @@ import type {
   CoverageAdjustment,
   OtherPlan,
   SchedulingException,
+  EmployeeAvailabilityLedger,
 } from './schedulingEngine/production/schedulingBusinessTypes';
 import { syncSchedulingProfilesFromStaffDirectory } from './schedulingProfileService';
 
@@ -64,9 +68,11 @@ export type ScheduleBuilderData = {
   coverageAdjustments: any[];
   bookings: any[];
   leaveImpacts: LeaveImpact[];
+  availabilityLedgers: Record<string, EmployeeAvailabilityLedger>;
   otherPlans: any[];
   exceptions: any[];
   previousSchedule: PreviousScheduleContext;
+  previousContextIssues: PreviousContextIssue[];
   activePreviousSchedule: PreviousScheduleContext;
   lockedAssignments: ScheduleAssignment[];
   manualEdits: ManualEdit[];
@@ -81,24 +87,20 @@ function friendlyIssue(id: string, severity: SchedulingIssue['severity'], title:
   return { issueId: id, severity, title, explanation, actionLabel, step, date: null, shift: null, unit: null, employeeId: null };
 }
 
-function calculateData(base: Omit<ScheduleBuilderData, 'capacities' | 'leaveImpacts' | 'requirements' | 'issues' | 'inputsChangedAfterDraft'>): ScheduleBuilderData {
-  const { capacities, leaveImpacts } = calculateEmployeeCapacities({ employees: base.workforce.included, settings: base.settings, bookings: base.bookings, otherPlans: base.otherPlans, startDate: base.startDate, endDate: base.endDate });
+function calculateData(base: Omit<ScheduleBuilderData, 'capacities' | 'leaveImpacts' | 'availabilityLedgers' | 'previousContextIssues' | 'requirements' | 'issues' | 'inputsChangedAfterDraft'>): ScheduleBuilderData {
+  const { capacities, leaveImpacts, availabilityLedgers } = calculateEmployeeCapacities({ employees: base.workforce.included, settings: base.settings, bookings: base.bookings, otherPlans: base.otherPlans, startDate: base.startDate, endDate: base.endDate });
   const requirements = buildDailyCoverageRequirements({ startDate: base.startDate, endDate: base.endDate, ranges: base.coverageRanges, adjustments: base.coverageAdjustments });
   const issues: SchedulingIssue[] = [];
+  const previousContextIssues = classifyPreviousContextIssues(base.previousSchedule, base.workforce.included.map((employee) => employee.employeeId));
   validateSchedulingSettings(base.settings).forEach((message, index) => issues.push(friendlyIssue(`settings:${index}`, 'blocker', 'Working hours and rules need attention.', message, 'Review Working Hours & Rules', 3)));
   validateCodeCatalog(base.catalog).forEach((message, index) => issues.push(friendlyIssue(`catalog:${index}`, 'blocker', 'The accepted Code Catalog is not ready.', message, 'Open Scheduling Settings', 3)));
   issues.push(...validateCoverageAdjustments(base.coverageAdjustments));
   if (!base.workforce.included.length) issues.push(friendlyIssue('workforce:none', 'blocker', 'No CC or GC employees were found.', 'Working Area in Employee Directory must resolve to CC or GC before a schedule can be built.', 'Review Employees', 2));
-  if (base.workforce.needsReview.length) issues.push(friendlyIssue('workforce:review', 'warning', `${base.workforce.needsReview.length} employees need Working Area review.`, 'They are excluded from automatic scheduling until their Working Area clearly resolves to CC or GC.', 'Review Employees', 2));
+  if (base.workforce.needsReview.length) issues.push(friendlyIssue('workforce:review', 'warning', `${base.workforce.needsReview.length} employee profile(s) have a recommended review.`, 'Employees with a valid Home Area remain available at Home. Unresolved Cross Coverage is excluded only from borrowing; records without a valid Home Area remain excluded.', 'Review Employees', 2));
   if (!base.coverageRanges.some((item) => item.dayMinimum > 0 || item.nightMinimum > 0)) issues.push(friendlyIssue('coverage:none', 'blocker', 'Coverage needs have not been entered.', 'Add minimum and maximum staff for Day and Night for each Unit before generating.', 'Set Coverage', 4));
-  if (base.previousSchedule.source === 'none') issues.push(friendlyIssue('previous:none', 'blocker', 'Previous schedule is not connected.', 'Connect the previous Excel schedule or use a compatible active schedule so first-day rotation and rest are correct.', 'Connect Previous Schedule', 7));
-  if (base.previousSchedule.unresolvedEmployeeIds.length) issues.push(friendlyIssue('previous:unresolved', 'warning', `${base.previousSchedule.unresolvedEmployeeIds.length} previous-schedule employees could not be matched.`, 'Review the unmatched IDs before generating. Leading zeros remain preserved during matching.', 'Review Previous Schedule', 7));
-  if (base.previousSchedule.ambiguousEmployeeIds?.length) issues.push(friendlyIssue('previous:ambiguous', 'blocker', `${base.previousSchedule.ambiguousEmployeeIds.length} previous-schedule employee ID(s) are ambiguous.`, 'Two Directory records share the same numeric comparison ID. Confirm the correct identity before generating.', 'Review Previous Schedule', 7));
-  if (base.previousSchedule.conflicts?.length) issues.push(friendlyIssue('previous:conflicts', 'blocker', `${base.previousSchedule.conflicts.length} previous-schedule Day/Night conflict(s) need review.`, 'The same employee has work recorded on both Day and Night for one date. Resolve the source before building the next schedule.', 'Review Previous Schedule', 7));
-  const previousReviewCount = Object.values(base.previousSchedule.employees).filter((employee) => employee.requiresManualReview).length;
-  if (previousReviewCount) issues.push(friendlyIssue('previous:activities', 'blocker', `${previousReviewCount} employees have final activities that need review.`, 'The previous schedule contains an activity in an employee\'s final days that needs review before the new schedule can be built.', 'Review Previous Schedule', 7));
+  previousContextIssues.forEach((item) => issues.push(friendlyIssue(item.issueId, item.severity, item.message, `${item.suggestedAction} ${item.blocksGeneration ? 'This must be resolved before generation.' : 'This does not block generation.'}`, item.requiresUserResolution ? 'Review Previous Schedule' : 'View Information', 7)));
   const graduationConflicts = base.workforce.included.filter((employee) => base.previousSchedule.employees[employee.employeeId]?.graduationDate && employee.schedulingCategory !== 'Trainee / Student');
-  if (graduationConflicts.length) issues.push(friendlyIssue('previous:graduation', 'blocker', `${graduationConflicts.length} employee(s) have a Graduation history conflict.`, 'Review the employee category and employment dates. Historical Graduation does not silently change Directory data.', 'Review Employees', 2));
+  if (graduationConflicts.length) issues.push(friendlyIssue('previous:graduation', 'warning', `${graduationConflicts.length} employee(s) have a Graduation history conflict.`, 'Review the employee category and employment dates. Historical Graduation does not silently change Directory data or block an otherwise valid current employee.', 'Review Employees', 2));
   findOverlappingPlanSegments(base.otherPlans).forEach((message, index) => issues.push(friendlyIssue(`plans:${index}`, 'warning', 'Overlapping Other Plan segments were found.', message, 'Review Other Plans', 5)));
   const totalCapacity = capacities.reduce((sum, item) => sum + item.roundedTargetShifts, 0);
   const minimumNeed = requirements.reduce((sum, item) => sum + item.minimum, 0);
@@ -107,9 +109,9 @@ function calculateData(base: Omit<ScheduleBuilderData, 'capacities' | 'leaveImpa
   const allocatedSurplus = base.surplusAllocation.plannedLeaveShifts + base.surplusAllocation.otherPlanShifts + base.surplusAllocation.bufferShifts;
   if (allocatedSurplus > availableSurplus) issues.push(friendlyIssue('surplus:over', 'blocker', 'Surplus allocation exceeds available capacity.', `Allocated ${allocatedSurplus} shifts, but only ${availableSurplus} surplus shifts are available.`, 'Review Planned Leave & Other Plans', 5));
   else if (availableSurplus > 0 && !base.surplusAllocation.confirmed) issues.push(friendlyIssue('surplus:confirm', 'warning', `${availableSurplus} surplus shifts need an allocation decision.`, 'Confirm how much is reserved for planned leave, Other Plans, and operational buffer.', 'Review Planned Leave & Other Plans', 5));
-  const signature = schedulingInputSignature({ schemaVersion: 2, period: { startDate: base.startDate, endDate: base.endDate }, generatorVersion: PRODUCTION_GENERATOR_VERSION, generationSeed: `schedule-${base.startDate}-${base.endDate}`, workforce: base.workforce, capacities, settings: base.settings, coverageRanges: base.coverageRanges, coverageRequirements: requirements, coverageAdjustments: base.coverageAdjustments, bookings: base.bookings, leaveImpacts, otherPlans: base.otherPlans, exceptions: base.exceptions, codeCatalog: base.catalog, previousSchedule: base.previousSchedule, lockedAssignments: base.lockedAssignments, surplusAllocation: base.surplusAllocation });
+  const signature = schedulingInputSignature({ schemaVersion: 2, period: { startDate: base.startDate, endDate: base.endDate }, generatorVersion: PRODUCTION_GENERATOR_VERSION, generationSeed: `schedule-${base.startDate}-${base.endDate}`, workforce: base.workforce, capacities, settings: base.settings, coverageRanges: base.coverageRanges, coverageRequirements: requirements, coverageAdjustments: base.coverageAdjustments, bookings: base.bookings, leaveImpacts, availabilityLedgers, otherPlans: base.otherPlans, exceptions: base.exceptions, codeCatalog: base.catalog, previousSchedule: base.previousSchedule, lockedAssignments: base.lockedAssignments, surplusAllocation: base.surplusAllocation });
   const oldSignature = base.latestDraft?.inputSnapshot?.inputSignature || base.latestDraft?.snapshot?.inputSignature;
-  return { ...base, capacities, leaveImpacts, requirements, issues, inputsChangedAfterDraft: Boolean(base.latestDraft && oldSignature && oldSignature !== signature) };
+  return { ...base, capacities, leaveImpacts, availabilityLedgers, previousContextIssues, requirements, issues, inputsChangedAfterDraft: Boolean(base.latestDraft && oldSignature && oldSignature !== signature) };
 }
 
 export async function loadScheduleBuilderData(startDate: string, endDate: string): Promise<ScheduleBuilderData> {
@@ -140,20 +142,11 @@ export function connectActivePreviousSchedule(data: ScheduleBuilderData): Schedu
   return updateScheduleBuilderData(data, { previousSchedule: data.activePreviousSchedule });
 }
 
-export function confirmPreviousScheduleEmployee(data: ScheduleBuilderData, employeeId: string, shift: 'Day' | 'Night'): ScheduleBuilderData {
+export function confirmPreviousScheduleEmployee(data: ScheduleBuilderData, employeeId: string, shift: 'Day' | 'Night' | 'No usable previous context'): ScheduleBuilderData {
   const current = data.previousSchedule.employees[employeeId];
   if (!current) throw new Error('The previous-schedule employee could not be found.');
-  return updateScheduleBuilderData(data, { previousSchedule: { ...data.previousSchedule, employees: { ...data.previousSchedule.employees, [employeeId]: { ...current, lastShift: shift, expectedNextShift: shift, unresolvedTrailingActivities: [], requiresManualReview: false, historyConfidence: 'user_confirmed', userConfirmedShift: true } } } });
-}
-
-export function matchPreviousScheduleEmployee(data: ScheduleBuilderData, sourceEmployeeId: string, targetEmployeeId: string): ScheduleBuilderData {
-  const unresolved = data.previousSchedule.unresolvedRecords?.find((item) => item.sourceEmployeeId === sourceEmployeeId);
-  const target = data.workforce.included.find((item) => item.employeeId === targetEmployeeId);
-  if (!unresolved || !target) throw new Error('Choose a valid unmatched schedule entry and employee.');
-  const parsed = parsePreviousScheduleRows({ rows: unresolved.activities.map((item) => ({ employeeId: target.employeeId, date: item.date, code: item.token, __sheetShift: item.sheetShift })), workforceEmployeeIds: [target.employeeId], sourceLabel: data.previousSchedule.sourceLabel });
-  const employeeContext = parsed.employees[target.employeeId];
-  if (!employeeContext) throw new Error('The previous schedule entry has no usable dates.');
-  return updateScheduleBuilderData(data, { previousSchedule: { ...data.previousSchedule, employees: { ...data.previousSchedule.employees, [target.employeeId]: employeeContext }, unresolvedEmployeeIds: data.previousSchedule.unresolvedEmployeeIds.filter((id) => id !== sourceEmployeeId), unresolvedRecords: (data.previousSchedule.unresolvedRecords || []).filter((item) => item.sourceEmployeeId !== sourceEmployeeId) } });
+  const noContext = shift === 'No usable previous context';
+  return updateScheduleBuilderData(data, { previousSchedule: { ...data.previousSchedule, employees: { ...data.previousSchedule.employees, [employeeId]: { ...current, lastShift: noContext ? null : shift, expectedNextShift: noContext ? null : shift, unresolvedTrailingActivities: [], requiresManualReview: false, historyConfidence: noContext ? 'no_usable_context' : 'user_confirmed', userConfirmedShift: !noContext, userConfirmedNoContext: noContext } } } });
 }
 
 export async function saveScheduleBuilderInputs(data: ScheduleBuilderData, actor: AuditActor): Promise<void> {
@@ -165,8 +158,8 @@ export async function addScheduleBuilderCoverageAdjustment(data: ScheduleBuilder
   return updateScheduleBuilderData(data, { coverageAdjustments: [...data.coverageAdjustments.filter((item) => item.adjustmentId !== adjustment.adjustmentId), adjustment] });
 }
 
-export async function addScheduleBuilderOtherPlan(data: ScheduleBuilderData, plan: OtherPlan, actor: AuditActor): Promise<ScheduleBuilderData> {
-  const saved = await appendSchedulingOtherPlanSegment(plan, actor);
+export async function replaceScheduleBuilderOtherPlan(data: ScheduleBuilderData, plan: OtherPlan, actor: AuditActor): Promise<ScheduleBuilderData> {
+  const saved = await saveSchedulingOtherPlan(plan, actor, data.startDate, data.endDate);
   return updateScheduleBuilderData(data, { otherPlans: [...data.otherPlans.filter((item) => item.planId !== saved.planId), saved] });
 }
 
@@ -178,14 +171,14 @@ export async function addScheduleBuilderException(data: ScheduleBuilderData, exc
 export function generateScheduleBuilderDraft(data: ScheduleBuilderData, seed = `schedule-${data.startDate}-${data.endDate}`): ProductionScheduleDraft {
   const blockers = data.issues.filter((item) => item.severity === 'blocker');
   if (blockers.length) throw new Error(blockers[0].explanation);
-  const generated = generateProductionSchedule({ startDate: data.startDate, endDate: data.endDate, seed, settings: data.settings, employees: data.workforce.included, capacities: data.capacities, requirements: data.requirements, catalog: data.catalog, leaveImpacts: data.leaveImpacts, otherPlans: data.otherPlans, exceptions: data.exceptions, previousSchedule: data.previousSchedule, lockedAssignments: data.lockedAssignments });
-  const validationIssues = validateProductionSchedule({ assignments: generated.assignments, employees: data.workforce.included, requirements: data.requirements, leaveImpacts: data.leaveImpacts, otherPlans: data.otherPlans, exceptions: data.exceptions, settings: data.settings, catalog: data.catalog, previousSchedule: data.previousSchedule, startDate: data.startDate, endDate: data.endDate });
+  const generated = generateProductionSchedule({ startDate: data.startDate, endDate: data.endDate, seed, settings: data.settings, employees: data.workforce.included, capacities: data.capacities, requirements: data.requirements, catalog: data.catalog, leaveImpacts: data.leaveImpacts, availabilityLedgers: data.availabilityLedgers, otherPlans: data.otherPlans, exceptions: data.exceptions, previousSchedule: data.previousSchedule, lockedAssignments: data.lockedAssignments });
+  const validationIssues = validateProductionSchedule({ assignments: generated.assignments, employees: data.workforce.included, requirements: data.requirements, leaveImpacts: data.leaveImpacts, otherPlans: data.otherPlans, exceptions: data.exceptions, settings: data.settings, catalog: data.catalog, previousSchedule: data.previousSchedule, startDate: data.startDate, endDate: data.endDate, availabilityLedgers: data.availabilityLedgers });
   generated.warnings.forEach((message, index) => validationIssues.push(friendlyIssue(`generator:${index}`, 'warning', 'An employee could not receive all expected shifts.', message, 'Review by Employee', 10)));
   const generatedAt = new Date().toISOString();
-  const snapshotWithoutSignature: any = { schemaVersion: 2, period: { startDate: data.startDate, endDate: data.endDate }, generatorVersion: PRODUCTION_GENERATOR_VERSION, generationSeed: seed, workforce: data.workforce, capacities: data.capacities, settings: data.settings, coverageRanges: data.coverageRanges, coverageRequirements: data.requirements, coverageAdjustments: data.coverageAdjustments, bookings: data.bookings, leaveImpacts: data.leaveImpacts, otherPlans: data.otherPlans, exceptions: data.exceptions, codeCatalog: data.catalog, previousSchedule: data.previousSchedule, lockedAssignments: data.lockedAssignments, manualEdits: data.manualEdits, surplusAllocation: data.surplusAllocation, sourceRevision: data.rawUpdatedAtSignature };
+  const snapshotWithoutSignature: any = { schemaVersion: 2, period: { startDate: data.startDate, endDate: data.endDate }, generatorVersion: PRODUCTION_GENERATOR_VERSION, generationSeed: seed, workforce: data.workforce, capacities: data.capacities, settings: data.settings, coverageRanges: data.coverageRanges, coverageRequirements: data.requirements, coverageAdjustments: data.coverageAdjustments, bookings: data.bookings, leaveImpacts: data.leaveImpacts, availabilityLedgers: data.availabilityLedgers, otherPlans: data.otherPlans, exceptions: data.exceptions, codeCatalog: data.catalog, previousSchedule: data.previousSchedule, lockedAssignments: data.lockedAssignments, manualEdits: data.manualEdits, surplusAllocation: data.surplusAllocation, sourceRevision: data.rawUpdatedAtSignature };
   const { sourceRevision: _sourceRevision, manualEdits: _manualEdits, ...signatureFields } = snapshotWithoutSignature;
   const snapshot = { ...snapshotWithoutSignature, generatedAt, inputSignature: schedulingInputSignature(signatureFields) };
-  const report = buildSchedulingReport({ workforce: data.workforce, capacities: data.capacities, assignments: generated.assignments, requirements: data.requirements, settings: data.settings, issues: validationIssues, manualEdits: data.manualEdits, startDate: data.startDate, endDate: data.endDate, surplusAllocation: data.surplusAllocation, rejectedCrossCoverageReasons: generated.crossCoverage.rejectedCandidateReasons });
+  const report = buildSchedulingReport({ workforce: data.workforce, capacities: data.capacities, assignments: generated.assignments, requirements: data.requirements, settings: data.settings, issues: validationIssues, manualEdits: data.manualEdits, startDate: data.startDate, endDate: data.endDate, availabilityLedgers: data.availabilityLedgers, surplusAllocation: data.surplusAllocation, rejectedCrossCoverageReasons: generated.crossCoverage.rejectedCandidateReasons });
   return { schemaVersion: 2, generatorVersion: PRODUCTION_GENERATOR_VERSION, generationSeed: seed, assignments: generated.assignments, report, snapshot, manualEdits: data.manualEdits, createdAt: generatedAt };
 }
 
@@ -198,15 +191,15 @@ export function applyScheduleBuilderManualEdit(input: { data: ScheduleBuilderDat
   const crossCoverage = employee.homeArea !== assignedArea;
   const patch = { ...input.patch, employeeName: input.patch.employeeName || employee.employeeName, homeArea: employee.homeArea, assignedArea, workforceGroup: assignedArea, isCrossCoverage: crossCoverage, crossCoverageDirection: crossCoverage ? `${employee.homeArea} to ${assignedArea}` as ScheduleAssignment['crossCoverageDirection'] : null, crossCoverageReason: crossCoverage ? input.reason.trim() || 'Manual Cross Coverage' : null };
   const previewAssignments = input.draft.assignments.map((item) => item.assignmentId === input.assignmentId ? { ...item, ...patch } : item);
-  const previewIssues = validateProductionSchedule({ assignments: previewAssignments, employees: input.data.workforce.included, requirements: input.data.requirements, leaveImpacts: input.data.leaveImpacts, otherPlans: input.data.otherPlans, exceptions: input.data.exceptions, settings: input.data.settings, catalog: input.data.catalog, previousSchedule: input.data.previousSchedule, startDate: input.data.startDate, endDate: input.data.endDate });
+  const previewIssues = validateProductionSchedule({ assignments: previewAssignments, employees: input.data.workforce.included, requirements: input.data.requirements, leaveImpacts: input.data.leaveImpacts, otherPlans: input.data.otherPlans, exceptions: input.data.exceptions, settings: input.data.settings, catalog: input.data.catalog, previousSchedule: input.data.previousSchedule, startDate: input.data.startDate, endDate: input.data.endDate, availabilityLedgers: input.data.availabilityLedgers });
   const newBlockers = previewIssues.filter((item) => item.severity === 'blocker' && !input.draft.report.issues.some((existing) => existing.issueId === item.issueId));
   const hardBlocker = newBlockers.find(isNonOverridableSchedulingIssue);
   if (hardBlocker) throw new Error(hardBlocker.title);
   if (newBlockers.length && !input.reason.trim()) throw new Error('This change breaks a scheduling rule. Choose an override reason before applying it.');
   const changed = applyManualAssignmentEdit({ assignments: input.draft.assignments, assignmentId: input.assignmentId, patch, reason: input.reason.trim() || 'Schedule adjustment', actor: input.actor });
   const manualEdits = [...input.draft.manualEdits, changed.edit];
-  const issues = validateProductionSchedule({ assignments: changed.assignments, employees: input.data.workforce.included, requirements: input.data.requirements, leaveImpacts: input.data.leaveImpacts, otherPlans: input.data.otherPlans, exceptions: input.data.exceptions, settings: input.data.settings, catalog: input.data.catalog, previousSchedule: input.data.previousSchedule, startDate: input.data.startDate, endDate: input.data.endDate });
-  return { ...input.draft, assignments: changed.assignments, manualEdits, snapshot: { ...input.draft.snapshot, manualEdits }, report: buildSchedulingReport({ workforce: input.data.workforce, capacities: input.data.capacities, assignments: changed.assignments, requirements: input.data.requirements, settings: input.data.settings, issues, manualEdits, startDate: input.data.startDate, endDate: input.data.endDate, surplusAllocation: input.data.surplusAllocation, rejectedCrossCoverageReasons: input.draft.report.crossCoverage?.rejectedCandidateReasons }) };
+  const issues = validateProductionSchedule({ assignments: changed.assignments, employees: input.data.workforce.included, requirements: input.data.requirements, leaveImpacts: input.data.leaveImpacts, otherPlans: input.data.otherPlans, exceptions: input.data.exceptions, settings: input.data.settings, catalog: input.data.catalog, previousSchedule: input.data.previousSchedule, startDate: input.data.startDate, endDate: input.data.endDate, availabilityLedgers: input.data.availabilityLedgers });
+  return { ...input.draft, assignments: changed.assignments, manualEdits, snapshot: { ...input.draft.snapshot, manualEdits }, report: buildSchedulingReport({ workforce: input.data.workforce, capacities: input.data.capacities, assignments: changed.assignments, requirements: input.data.requirements, settings: input.data.settings, issues, manualEdits, startDate: input.data.startDate, endDate: input.data.endDate, availabilityLedgers: input.data.availabilityLedgers, surplusAllocation: input.data.surplusAllocation, rejectedCrossCoverageReasons: input.draft.report.crossCoverage?.rejectedCandidateReasons }) };
 }
 
 export type ScheduleBuilderCandidate = {
@@ -224,15 +217,19 @@ export function getScheduleBuilderCandidates(data: ScheduleBuilderData, draft: P
     const capacity = data.capacities.find((item) => item.employeeId === employee.employeeId);
     const current = draft.assignments.filter((item) => item.employeeId === employee.employeeId);
     if (current.some((item) => item.date === requirement.date)) return { employeeId: employee.employeeId, employeeName: employee.employeeName, status: 'Not available' as const, explanation: 'Already assigned on this date.', eligible: false };
-    if (data.leaveImpacts.find((item) => item.employeeId === employee.employeeId)?.dates.includes(requirement.date)) return { employeeId: employee.employeeId, employeeName: employee.employeeName, status: 'Not available' as const, explanation: 'Planned leave.', eligible: false };
+    if (!data.availabilityLedgers[employee.employeeId] && data.leaveImpacts.find((item) => item.employeeId === employee.employeeId)?.dates.includes(requirement.date)) return { employeeId: employee.employeeId, employeeName: employee.employeeName, status: 'Not available' as const, explanation: 'Planned leave.', eligible: false };
     if (requirement.date < employee.activeStart || requirement.date > employee.activeEnd) return { employeeId: employee.employeeId, employeeName: employee.employeeName, status: 'Not available' as const, explanation: 'Outside active employment dates.', eligible: false };
-    const crossCoverage = employee.homeArea !== requirement.workforceGroup;
-    if (crossCoverage && (employee.crossCoverageEligible !== 'Yes' || !employee.allowedCoverageAreas.includes(requirement.workforceGroup))) return { employeeId: employee.employeeId, employeeName: employee.employeeName, status: 'Restricted' as const, explanation: 'Cross Coverage is not approved for this employee and receiving area.', eligible: false };
     const catalog = data.catalog.find((item) => item.workforceGroup === requirement.workforceGroup && item.unit === requirement.unit && item.active && item.roleType === 'normal_coverage');
     if (!catalog) return { employeeId: employee.employeeId, employeeName: employee.employeeName, status: 'Restricted' as const, explanation: 'No active normal coverage code is available for this Unit.', eligible: false };
     const code = requirement.shift === 'Day' ? catalog.dayCode : catalog.nightCode;
+    const exception = evaluateAssignmentExceptions({ exceptions: data.exceptions, employeeId: employee.employeeId, employeeGender: employee.gender, employeeQualifications: employee.qualifications, employeePatientAgeGroups: employee.patientAgeGroups, workforceGroup: requirement.workforceGroup, date: requirement.date, shift: requirement.shift, code, unit: requirement.unit });
+    if (exception.blocked) return { employeeId: employee.employeeId, employeeName: employee.employeeName, status: 'Not available' as const, explanation: exception.reason || 'An explicit scheduling restriction blocks this assignment.', eligible: false };
+    const scopedLedgerReason = ledgerBlocksAssignment({ ledger: data.availabilityLedgers[employee.employeeId], date: requirement.date, shift: requirement.shift, code, unit: requirement.unit });
+    if (scopedLedgerReason) return { employeeId: employee.employeeId, employeeName: employee.employeeName, status: 'Not available' as const, explanation: scopedLedgerReason, eligible: false };
+    const crossCoverage = employee.homeArea !== requirement.workforceGroup;
+    if (crossCoverage && (employee.crossCoverageEligible !== 'Yes' || !employee.allowedCoverageAreas.includes(requirement.workforceGroup))) return { employeeId: employee.employeeId, employeeName: employee.employeeName, status: 'Restricted' as const, explanation: 'Cross Coverage is not approved for this employee and receiving area.', eligible: false };
     const assignment: ScheduleAssignment = { assignmentId: 'candidate', date: requirement.date, shift: requirement.shift, workforceGroup: requirement.workforceGroup, homeArea: employee.homeArea, assignedArea: requirement.workforceGroup, isCrossCoverage: crossCoverage, crossCoverageDirection: crossCoverage ? `${employee.homeArea} to ${requirement.workforceGroup}` as ScheduleAssignment['crossCoverageDirection'] : null, crossCoverageReason: crossCoverage ? 'Manual Cross Coverage' : null, unit: requirement.unit, code, employeeId: employee.employeeId, employeeName: employee.employeeName, source: 'manual', locked: false, overrideReason: null, updatedBy: null, updatedAt: null };
-    const issues = validateProductionSchedule({ assignments: [...draft.assignments, assignment], employees: data.workforce.included, requirements: data.requirements, leaveImpacts: data.leaveImpacts, otherPlans: data.otherPlans, exceptions: data.exceptions, settings: data.settings, catalog: data.catalog, previousSchedule: data.previousSchedule, startDate: data.startDate, endDate: data.endDate });
+    const issues = validateProductionSchedule({ assignments: [...draft.assignments, assignment], employees: data.workforce.included, requirements: data.requirements, leaveImpacts: data.leaveImpacts, otherPlans: data.otherPlans, exceptions: data.exceptions, settings: data.settings, catalog: data.catalog, previousSchedule: data.previousSchedule, startDate: data.startDate, endDate: data.endDate, availabilityLedgers: data.availabilityLedgers });
     const blockers = issues.filter((item) => item.severity === 'blocker' && item.employeeId === employee.employeeId && !draft.report.issues.some((existing) => existing.issueId === item.issueId));
     if (blockers.length || (crossCoverage && data.settings.crossCoverageMode === 'Disabled')) return { employeeId: employee.employeeId, employeeName: employee.employeeName, status: 'Override required' as const, explanation: blockers[0]?.title || 'Cross Coverage is disabled for automatic generation.', eligible: true };
     const underTarget = current.length < (capacity?.roundedTargetShifts || 0);
@@ -253,15 +250,15 @@ export function addScheduleBuilderManualAssignment(input: { data: ScheduleBuilde
   const assignment: ScheduleAssignment = { assignmentId: `manual:${requirement.requirementId}:${employee.employeeId}:${Date.now()}`, date: requirement.date, shift: requirement.shift, workforceGroup: requirement.workforceGroup, homeArea: employee.homeArea, assignedArea: requirement.workforceGroup, isCrossCoverage: crossCoverage, crossCoverageDirection: crossCoverage ? `${employee.homeArea} to ${requirement.workforceGroup}` as ScheduleAssignment['crossCoverageDirection'] : null, crossCoverageReason: crossCoverage ? `Manual coverage for ${requirement.requirementId}` : null, unit: requirement.unit, code, employeeId: employee.employeeId, employeeName: employee.employeeName, source: 'manual', locked: input.locked, overrideReason: null, updatedBy: null, updatedAt: null };
   const changed = addManualAssignment({ assignments: input.draft.assignments, assignment, reason: input.reason.trim() || 'Schedule adjustment', actor: input.actor });
   const manualEdits = [...input.draft.manualEdits, changed.edit];
-  const issues = validateProductionSchedule({ assignments: changed.assignments, employees: input.data.workforce.included, requirements: input.data.requirements, leaveImpacts: input.data.leaveImpacts, otherPlans: input.data.otherPlans, exceptions: input.data.exceptions, settings: input.data.settings, catalog: input.data.catalog, previousSchedule: input.data.previousSchedule, startDate: input.data.startDate, endDate: input.data.endDate });
-  return { ...input.draft, assignments: changed.assignments, manualEdits, snapshot: { ...input.draft.snapshot, manualEdits }, report: buildSchedulingReport({ workforce: input.data.workforce, capacities: input.data.capacities, assignments: changed.assignments, requirements: input.data.requirements, settings: input.data.settings, issues, manualEdits, startDate: input.data.startDate, endDate: input.data.endDate, surplusAllocation: input.data.surplusAllocation, rejectedCrossCoverageReasons: input.draft.report.crossCoverage?.rejectedCandidateReasons }) };
+  const issues = validateProductionSchedule({ assignments: changed.assignments, employees: input.data.workforce.included, requirements: input.data.requirements, leaveImpacts: input.data.leaveImpacts, otherPlans: input.data.otherPlans, exceptions: input.data.exceptions, settings: input.data.settings, catalog: input.data.catalog, previousSchedule: input.data.previousSchedule, startDate: input.data.startDate, endDate: input.data.endDate, availabilityLedgers: input.data.availabilityLedgers });
+  return { ...input.draft, assignments: changed.assignments, manualEdits, snapshot: { ...input.draft.snapshot, manualEdits }, report: buildSchedulingReport({ workforce: input.data.workforce, capacities: input.data.capacities, assignments: changed.assignments, requirements: input.data.requirements, settings: input.data.settings, issues, manualEdits, startDate: input.data.startDate, endDate: input.data.endDate, availabilityLedgers: input.data.availabilityLedgers, surplusAllocation: input.data.surplusAllocation, rejectedCrossCoverageReasons: input.draft.report.crossCoverage?.rejectedCandidateReasons }) };
 }
 
 export function undoScheduleBuilderManualEdit(data: ScheduleBuilderData, draft: ProductionScheduleDraft): ProductionScheduleDraft {
   const edit = draft.manualEdits[draft.manualEdits.length - 1]; if (!edit) return draft;
   const assignments = undoManualAssignmentEdit(draft.assignments, edit); const manualEdits = draft.manualEdits.slice(0, -1);
-  const issues = validateProductionSchedule({ assignments, employees: data.workforce.included, requirements: data.requirements, leaveImpacts: data.leaveImpacts, otherPlans: data.otherPlans, exceptions: data.exceptions, settings: data.settings, catalog: data.catalog, previousSchedule: data.previousSchedule, startDate: data.startDate, endDate: data.endDate });
-  return { ...draft, assignments, manualEdits, snapshot: { ...draft.snapshot, manualEdits }, report: buildSchedulingReport({ workforce: data.workforce, capacities: data.capacities, assignments, requirements: data.requirements, settings: data.settings, issues, manualEdits, startDate: data.startDate, endDate: data.endDate, surplusAllocation: data.surplusAllocation, rejectedCrossCoverageReasons: draft.report.crossCoverage?.rejectedCandidateReasons }) };
+  const issues = validateProductionSchedule({ assignments, employees: data.workforce.included, requirements: data.requirements, leaveImpacts: data.leaveImpacts, otherPlans: data.otherPlans, exceptions: data.exceptions, settings: data.settings, catalog: data.catalog, previousSchedule: data.previousSchedule, startDate: data.startDate, endDate: data.endDate, availabilityLedgers: data.availabilityLedgers });
+  return { ...draft, assignments, manualEdits, snapshot: { ...draft.snapshot, manualEdits }, report: buildSchedulingReport({ workforce: data.workforce, capacities: data.capacities, assignments, requirements: data.requirements, settings: data.settings, issues, manualEdits, startDate: data.startDate, endDate: data.endDate, availabilityLedgers: data.availabilityLedgers, surplusAllocation: data.surplusAllocation, rejectedCrossCoverageReasons: draft.report.crossCoverage?.rejectedCandidateReasons }) };
 }
 
 export async function syncScheduleBuilderStaff(actor: AuditActor): Promise<number> {
@@ -283,9 +280,9 @@ export async function saveScheduleBuilderDraft(input: { data: ScheduleBuilderDat
   return saveSchedulingDraft(record, input.actor as SchedulingOwnerActor, { allowConflictsForReview: true });
 }
 
-export async function publishScheduleBuilderDraft(draftId: string, actor: AuditActor, typedConfirmation: string): Promise<string> {
+export async function publishScheduleBuilderDraft(draftId: string, actor: AuditActor, typedConfirmation: string, replaceOverlappingActivePeriods = false): Promise<string> {
   if (actor.role !== 'owner') throw new Error('Waiting for Owner approval. Only an Owner can approve and publish this schedule.');
-  return publishSchedulingDraft(draftId, actor as SchedulingOwnerActor, typedConfirmation);
+  return publishSchedulingDraft(draftId, actor as SchedulingOwnerActor, typedConfirmation, replaceOverlappingActivePeriods);
 }
 
 export async function submitScheduleBuilderForOwnerReview(draftId: string, actor: AuditActor): Promise<void> {

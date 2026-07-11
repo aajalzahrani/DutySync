@@ -111,6 +111,7 @@ import { runSchedulingWorkbenchReadinessSmokeTest } from './schedulingWorkbenchR
 import { runSchedulingProductionEngineSmokeTest } from './schedulingProductionEngineSmokeTest';
 import { runScheduleBuilderModelSmokeTest } from './scheduleBuilderModelSmokeTest';
 import { runSchedulingProductionV2SmokeTest } from './schedulingProductionV2SmokeTest';
+import { runSchedulingFinalIntegritySmokeTest } from './schedulingFinalIntegritySmokeTest';
 export type SchedulingSmokeTestStatus = "passed" | "failed";
 
 export interface SchedulingSmokeTestResult {
@@ -133,6 +134,10 @@ export interface SchedulingSmokeTestDefinition {
 }
 
 export const SCHEDULING_SMOKE_TESTS: readonly SchedulingSmokeTestDefinition[] = [
+  {
+    name: "schedulingFinalIntegrity",
+    run: runSchedulingFinalIntegritySmokeTest,
+  },
   {
     name: "schedulingProductionV2",
     run: runSchedulingProductionV2SmokeTest,

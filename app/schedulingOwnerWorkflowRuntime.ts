@@ -2,12 +2,15 @@ import {
   addDoc,
   collection,
   doc,
+  documentId,
   getDoc,
   getDocs,
   limit,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
   writeBatch,
@@ -30,9 +33,9 @@ import { buildSchedulingFeasibilityReport } from './schedulingEngine/schedulingF
 import { formatLocalIsoDate } from './schedulingEngine/schedulingPeriodUtils';
 import type { EmployeeSchedulingProfile } from './schedulingEngine/types';
 import { assertNoUndefinedSchedulingData, sanitizeSchedulingFirestoreData } from './schedulingFirestoreSerialization';
-import { assertSchedulingLifecycleTransition, buildSchedulingReviewSnapshotHash, isSchedulingPublicationAlreadyActive } from './schedulingEngine/production/schedulingReviewLifecycle';
+import { assertSchedulingLifecycleTransition, buildImmutableApprovedExportRecord, buildSchedulingReviewSnapshotHash, findOverlappingActiveSchedulingPointers, isSchedulingPublicationAlreadyActive } from './schedulingEngine/production/schedulingReviewLifecycle';
 import { schedulingEmployeeProjectionId } from './schedulingEngine/production/schedulingCalendarProjection';
-import { chunkSchedulingJsonPayload } from './schedulingEngine/production/schedulingChunking';
+import { chunkSchedulingJsonPayload, schedulingUtf8ByteLength } from './schedulingEngine/production/schedulingChunking';
 
 export type SchedulingWorkflowMode =
   | 'availability'
@@ -241,6 +244,13 @@ export type SchedulingActivePointerRecord = {
   periodId: string;
   activeVersionId?: string | null;
   previousVersionId?: string | null;
+  startDate?: string | null;
+  endDate?: string | null;
+  status?: 'active' | 'superseded';
+  inactive?: boolean;
+  lastRollbackTargetVersionId?: string | null;
+  rollbackCompleted?: boolean;
+  replacedPointers?: Array<{ id: string; periodId: string; activeVersionId: string; previousVersionId?: string | null; startDate?: string | null; endDate?: string | null }>;
   updatedAt?: any;
   updatedBy?: string | null;
 };
@@ -254,7 +264,7 @@ export type SchedulingWorkflowSnapshot = {
 };
 
 const ENGINE_VERSION = 'owner-workflow-v1';
-const READ_LIMIT = 500;
+const READ_PAGE_SIZE = 400;
 
 function actorId(actor: SchedulingOwnerActor) {
   return actor.employeeId || actor.email || null;
@@ -262,6 +272,17 @@ function actorId(actor: SchedulingOwnerActor) {
 
 function requireOwner(actor: SchedulingOwnerActor) {
   if (String(actor.role || '').trim().toLowerCase() !== 'owner') throw new Error('Only an Owner can complete this action.');
+}
+
+async function readAllSchedulingDocuments(name: string, constraints: any[] = []): Promise<any[]> {
+  const rows: any[] = [];
+  let cursor: any = null;
+  for (;;) {
+    const snap = await getDocs(query(collection(db, name), ...constraints, orderBy(documentId()), ...(cursor ? [startAfter(cursor)] : []), limit(READ_PAGE_SIZE)));
+    rows.push(...snap.docs);
+    if (snap.docs.length < READ_PAGE_SIZE) return rows;
+    cursor = snap.docs[snap.docs.length - 1];
+  }
 }
 
 function safeVersionId(value: string): string {
@@ -285,10 +306,12 @@ async function writeChunkDocuments(parentCollection: 'schedulingDrafts' | 'sched
   return { format: 'json-chunks-v1', chunkCount: encoded.chunks.length, byteLength: encoded.byteLength };
 }
 
-async function readChunkDocuments(parentCollection: 'schedulingDrafts' | 'scheduleVersions', parentId: string, manifest: { chunkCount: number }): Promise<any> {
+async function readChunkDocuments(parentCollection: 'schedulingDrafts' | 'scheduleVersions', parentId: string, manifest: { chunkCount: number; byteLength?: number }): Promise<any> {
+  if (!Number.isInteger(manifest.chunkCount) || manifest.chunkCount < 1) throw new Error('The saved schedule manifest is invalid. No schedule data was changed.');
   const snapshots = await Promise.all(Array.from({ length: manifest.chunkCount }, (_, index) => getDoc(doc(db, parentCollection, parentId, 'chunks', String(index).padStart(4, '0')))));
   const json = snapshots.map((item) => item.exists() ? String(item.data().data || '') : '').join('');
   if (!json || snapshots.some((item) => !item.exists())) throw new Error('The saved schedule payload is incomplete. No schedule data was changed.');
+  if (typeof manifest.byteLength === 'number' && schedulingUtf8ByteLength(json) !== manifest.byteLength) throw new Error('The saved schedule payload byte length does not match its manifest. No schedule data was changed.');
   return JSON.parse(json);
 }
 
@@ -437,33 +460,30 @@ export async function addSchedulingPeriodOverride(
 }
 
 async function loadSchedulingProfiles(): Promise<EmployeeSchedulingProfile[]> {
-  const snap = await getDocs(query(collection(db, 'employeeSchedulingProfiles'), limit(READ_LIMIT)));
-  return snap.docs.map((item) => item.data() as EmployeeSchedulingProfile);
+  const docs = await readAllSchedulingDocuments('employeeSchedulingProfiles');
+  return docs.map((item) => item.data() as EmployeeSchedulingProfile);
 }
 
 async function loadLatestDemandPlan(periodId?: string): Promise<SchedulingDemandPlanRecord | null> {
-  const q = periodId
-    ? query(collection(db, 'schedulingDemandPlans'), where('periodId', '==', periodId), limit(25))
-    : query(collection(db, 'schedulingDemandPlans'), limit(25));
-  const snap = await getDocs(q);
-  const plans = snap.docs.map((item) => item.data() as SchedulingDemandPlanRecord);
+  const docs = await readAllSchedulingDocuments('schedulingDemandPlans', periodId ? [where('periodId', '==', periodId)] : []);
+  const plans = docs.map((item) => item.data() as SchedulingDemandPlanRecord);
   return plans.sort((a, b) => String(b.updatedAt?.seconds || b.createdAt?.seconds || '').localeCompare(String(a.updatedAt?.seconds || a.createdAt?.seconds || '')))[0] || null;
 }
 
 async function loadAvailabilityBlocks(periodStart?: string, periodEnd?: string): Promise<SchedulingAvailabilityBlockRecord[]> {
-  const snap = await getDocs(query(collection(db, 'schedulingAvailabilityBlocks'), limit(READ_LIMIT)));
-  return snap.docs
+  const docs = await readAllSchedulingDocuments('schedulingAvailabilityBlocks');
+  return docs
     .map((item) => item.data() as SchedulingAvailabilityBlockRecord)
     .filter((item) => item.active !== false)
     .filter((item) => !periodStart || !periodEnd || isDateInRange(item.date, periodStart, periodEnd));
 }
 
 async function loadExceptions(periodStart?: string, periodEnd?: string): Promise<SchedulingExceptionRecord[]> {
-  const [employeeSnap, codeSnap] = await Promise.all([
-    getDocs(query(collection(db, 'schedulingEmployeeExceptions'), limit(READ_LIMIT))),
-    getDocs(query(collection(db, 'schedulingCodeExceptions'), limit(READ_LIMIT))),
+  const [employeeDocs, codeDocs] = await Promise.all([
+    readAllSchedulingDocuments('schedulingEmployeeExceptions'),
+    readAllSchedulingDocuments('schedulingCodeExceptions'),
   ]);
-  return [...employeeSnap.docs, ...codeSnap.docs]
+  return [...employeeDocs, ...codeDocs]
     .map((item) => item.data() as SchedulingExceptionRecord)
     .filter((item) => item.active !== false)
     .filter((item) => {
@@ -474,8 +494,8 @@ async function loadExceptions(periodStart?: string, periodEnd?: string): Promise
 }
 
 async function loadPeriodOverrides(periodStart?: string, periodEnd?: string): Promise<SchedulingPeriodOverrideRecord[]> {
-  const snap = await getDocs(query(collection(db, 'schedulingPeriodOverrides'), limit(READ_LIMIT)));
-  return snap.docs
+  const docs = await readAllSchedulingDocuments('schedulingPeriodOverrides');
+  return docs
     .map((item) => item.data() as SchedulingPeriodOverrideRecord)
     .filter((item) => item.active !== false)
     .filter((item) => {
@@ -790,8 +810,8 @@ export async function saveSchedulingDraft(
   const existing = await getDoc(ref);
   let revisionNumber = Number(existing.data()?.revisionNumber) || Number(draft.revisionNumber) || 0;
   if (!revisionNumber) {
-    const periodDrafts = await getDocs(query(collection(db, 'schedulingDrafts'), where('periodId', '==', draft.periodId), limit(100)));
-    revisionNumber = periodDrafts.docs.reduce((maximum, item) => Math.max(maximum, Number(item.data().revisionNumber) || 0), 0) + 1;
+    const periodDrafts = await readAllSchedulingDocuments('schedulingDrafts', [where('periodId', '==', draft.periodId)]);
+    revisionNumber = periodDrafts.reduce((maximum, item) => Math.max(maximum, Number(item.data().revisionNumber) || 0), 0) + 1;
   }
   const nextDraft: SchedulingDraftRecord & Record<string, any> = {
     ...draft,
@@ -830,9 +850,20 @@ export async function loadSchedulingVersionRecord(versionId: string): Promise<Re
   return { versionId: snap.id, ...record, ...payload };
 }
 
+export async function loadApprovedVersionForExport(draftId: string, actor: SchedulingOwnerActor): Promise<SchedulingDraftRecord> {
+  requireOwner(actor);
+  const draftSnap = await getDoc(doc(db, 'schedulingDrafts', draftId));
+  if (!draftSnap.exists()) throw new Error('The approved schedule draft was not found.');
+  const draftMetadata = { draftId: draftSnap.id, ...draftSnap.data() } as SchedulingDraftRecord;
+  if (!draftMetadata.approvedVersionId) throw new Error('Only the exact approved schedule can be exported as final.');
+  const version = await loadSchedulingVersionRecord(draftMetadata.approvedVersionId);
+  if (!version) throw new Error('The immutable approved schedule version was not found.');
+  return buildImmutableApprovedExportRecord({ draftMetadata, version }) as SchedulingDraftRecord;
+}
+
 export async function loadLatestSchedulingDraft(): Promise<SchedulingDraftRecord | null> {
-  const snap = await getDocs(query(collection(db, 'schedulingDrafts'), limit(25)));
-  const drafts = snap.docs.map((item) => ({ id: item.id, ...(item.data() as SchedulingDraftRecord) }));
+  const docs = await readAllSchedulingDocuments('schedulingDrafts');
+  const drafts = docs.map((item) => ({ id: item.id, ...(item.data() as SchedulingDraftRecord) }));
   const latest = drafts.sort((a, b) => String(b.generatedAt || '').localeCompare(String(a.generatedAt || '')))[0] || null;
   return latest ? loadSchedulingDraft(String(latest.draftId || latest.id)) : null;
 }
@@ -932,6 +963,7 @@ export async function publishSchedulingDraft(
   draftId: string,
   actor: SchedulingOwnerActor,
   typedConfirmation: string,
+  replaceOverlappingActivePeriods = false,
 ): Promise<string> {
   requireOwner(actor);
   if (typedConfirmation !== 'ISSUE SCHEDULE') {
@@ -946,6 +978,16 @@ export async function publishSchedulingDraft(
   const snapshotHash = buildSchedulingReviewSnapshotHash(draft);
   if (!draft.approvedSnapshotHash || draft.approvedSnapshotHash !== snapshotHash || !draft.approvedVersionId) throw new Error('This schedule changed after approval. Send it to the Owner for approval again.');
   const versionId = draft.approvedVersionId;
+  const startDate = String(draft.inputSnapshot?.period?.startDate || '');
+  const endDate = String(draft.inputSnapshot?.period?.endDate || '');
+  const activeDocs = await readAllSchedulingDocuments('scheduleActivePeriods');
+  const activePointers = activeDocs.map((item) => ({ id: item.id, ...item.data() }));
+  const overlap = findOverlappingActiveSchedulingPointers(activePointers, startDate, endDate, versionId);
+  if (overlap.sameVersion.length && !overlap.conflicting.length) return versionId;
+  if (overlap.conflicting.length && !replaceOverlappingActivePeriods) {
+    const periods = overlap.conflicting.map((item) => `${item.startDate} to ${item.endDate}`).join(', ');
+    throw new Error(`Another active schedule overlaps this period (${periods}). Confirm replacement before publishing.`);
+  }
   const activeRef = doc(db, 'scheduleActivePeriods', draft.periodId);
   const activeSnap = await getDoc(activeRef);
   const previousPointer = activeSnap.exists() ? activeSnap.data() : null;
@@ -953,11 +995,17 @@ export async function publishSchedulingDraft(
   const rollbackId = `${draft.periodId}_${Date.now()}`;
   const batch = writeBatch(db);
 
+  overlap.conflicting.forEach((pointer) => {
+    if (String(pointer.id) !== draft.periodId) batch.set(doc(db, 'scheduleActivePeriods', String(pointer.id)), sanitizeSchedulingFirestoreData({ status: 'superseded', inactive: true, supersededAt: serverTimestamp(), supersededByVersionId: versionId, updatedAt: serverTimestamp(), updatedBy: actorId(actor) }), { merge: true });
+    if (pointer.activeVersionId) batch.set(doc(db, 'scheduleVersions', String(pointer.activeVersionId)), sanitizeSchedulingFirestoreData({ status: 'superseded', supersededAt: serverTimestamp(), supersededByVersionId: versionId }), { merge: true });
+  });
+
   batch.set(doc(db, 'schedulingRollbackSnapshots', rollbackId), sanitizeSchedulingFirestoreData({
     rollbackId,
     periodId: draft.periodId,
     previousPointer,
     previousVersionId: previousPointer?.activeVersionId || null,
+    replacedPointers: overlap.conflicting,
     createdAt: serverTimestamp(),
     createdBy: actorId(actor),
   }));
@@ -987,8 +1035,12 @@ export async function publishSchedulingDraft(
     periodId: draft.periodId,
     activeVersionId: versionId,
     previousVersionId: previousPointer?.activeVersionId || null,
-    startDate: draft.inputSnapshot?.period?.startDate || null,
-    endDate: draft.inputSnapshot?.period?.endDate || null,
+    startDate: startDate || null,
+    endDate: endDate || null,
+    status: 'active',
+    inactive: false,
+    replacedPointers: overlap.conflicting.filter((pointer) => String(pointer.id) !== draft.periodId).map((pointer) => ({ id: String(pointer.id), periodId: String(pointer.periodId || pointer.id), activeVersionId: String(pointer.activeVersionId), previousVersionId: pointer.previousVersionId || null, startDate: pointer.startDate || null, endDate: pointer.endDate || null })),
+    rollbackCompleted: false,
     updatedAt: serverTimestamp(),
     updatedBy: actorId(actor),
   }));
@@ -1028,27 +1080,51 @@ export async function rollbackActiveSchedule(
   const pointerSnap = await getDoc(doc(db, 'scheduleActivePeriods', periodId));
   if (!pointerSnap.exists()) throw new Error('No active schedule pointer exists.');
   const pointer = pointerSnap.data() as SchedulingActivePointerRecord;
-  if (!pointer.previousVersionId) throw new Error('No previous version is available for rollback.');
+  if (pointer.rollbackCompleted && pointer.lastRollbackTargetVersionId) return pointer.lastRollbackTargetVersionId;
+  const replacedPointers = pointer.replacedPointers || [];
+  if (!pointer.previousVersionId && !replacedPointers.length) throw new Error('No previous version is available for rollback.');
+
+  const [targetVersion, currentVersion, replacedVersions] = await Promise.all([
+    pointer.previousVersionId ? loadSchedulingVersionRecord(pointer.previousVersionId) : Promise.resolve(null),
+    pointer.activeVersionId ? loadSchedulingVersionRecord(pointer.activeVersionId) : Promise.resolve(null),
+    Promise.all(replacedPointers.map((item) => loadSchedulingVersionRecord(item.activeVersionId))),
+  ]);
+  if (pointer.previousVersionId && (!targetVersion || String(targetVersion.periodId || '') !== periodId)) throw new Error('The rollback target is incomplete or belongs to another schedule period.');
+  if (pointer.activeVersionId && (!currentVersion || String(currentVersion.periodId || '') !== periodId)) throw new Error('The current active version is incomplete or belongs to another schedule period.');
+  replacedVersions.forEach((version, index) => { if (!version || String(version.periodId || '') !== replacedPointers[index].periodId) throw new Error('A replaced rollback version is incomplete or belongs to another schedule period.'); });
+  const projectionVersions = [...(targetVersion ? [targetVersion] : []), ...replacedVersions];
+  const projectionChecks = await Promise.all(projectionVersions.map((version) => getDocs(query(collection(db, 'scheduleVersions', String(version!.versionId), 'employees'), limit(1)))));
+  projectionVersions.forEach((version, index) => { if (!projectionChecks[index].docs.length && Number(version!.employeeProjectionCount || 0) > 0) throw new Error('A rollback target employee projection is incomplete.'); });
+  const restoredVersionId = pointer.previousVersionId || replacedPointers[0].activeVersionId;
 
   const batch = writeBatch(db);
-  batch.update(doc(db, 'scheduleActivePeriods', periodId), sanitizeSchedulingFirestoreData({ activeVersionId: pointer.previousVersionId, previousVersionId: pointer.activeVersionId || null, rolledBackAt: serverTimestamp(), rolledBackBy: actorId(actor) }));
-  batch.set(doc(db, 'scheduleVersions', pointer.previousVersionId), sanitizeSchedulingFirestoreData({ status: 'published', restoredAt: serverTimestamp(), restoredBy: actorId(actor) }), { merge: true });
+  batch.update(doc(db, 'scheduleActivePeriods', periodId), sanitizeSchedulingFirestoreData({ activeVersionId: pointer.previousVersionId || null, previousVersionId: pointer.activeVersionId || null, status: pointer.previousVersionId ? 'active' : 'superseded', inactive: !pointer.previousVersionId, lastRollbackTargetVersionId: restoredVersionId, rollbackCompleted: true, rolledBackAt: serverTimestamp(), rolledBackBy: actorId(actor) }));
+  if (pointer.previousVersionId) batch.set(doc(db, 'scheduleVersions', pointer.previousVersionId), sanitizeSchedulingFirestoreData({ status: 'published', restoredAt: serverTimestamp(), restoredBy: actorId(actor) }), { merge: true });
   if (pointer.activeVersionId) batch.set(doc(db, 'scheduleVersions', pointer.activeVersionId), sanitizeSchedulingFirestoreData({ status: 'rolledBack', rolledBackAt: serverTimestamp(), rolledBackBy: actorId(actor) }), { merge: true });
-  batch.set(doc(collection(db, 'schedulingPublishes')), sanitizeSchedulingFirestoreData({ action: 'rollback', periodId, restoredVersionId: pointer.previousVersionId, replacedVersionId: pointer.activeVersionId || null, createdAt: serverTimestamp(), createdBy: actorId(actor) }));
+  replacedPointers.forEach((restored, index) => {
+    batch.set(doc(db, 'scheduleActivePeriods', restored.id), sanitizeSchedulingFirestoreData({ periodId: restored.periodId, activeVersionId: restored.activeVersionId, previousVersionId: restored.previousVersionId || null, startDate: restored.startDate || null, endDate: restored.endDate || null, status: 'active', inactive: false, restoredAt: serverTimestamp(), restoredBy: actorId(actor) }), { merge: true });
+    batch.set(doc(db, 'scheduleVersions', restored.activeVersionId), sanitizeSchedulingFirestoreData({ status: 'published', restoredAt: serverTimestamp(), restoredBy: actorId(actor) }), { merge: true });
+    const restoredVersion = replacedVersions[index];
+    if (restoredVersion?.draftId) batch.set(doc(db, 'schedulingDrafts', String(restoredVersion.draftId)), sanitizeSchedulingFirestoreData({ status: 'published', publishStatus: 'published', publishedVersionId: restored.activeVersionId, restoredAt: serverTimestamp(), restoredBy: actorId(actor) }), { merge: true });
+  });
+  if (targetVersion?.draftId && pointer.previousVersionId) batch.set(doc(db, 'schedulingDrafts', String(targetVersion.draftId)), sanitizeSchedulingFirestoreData({ status: 'published', publishStatus: 'published', publishedVersionId: pointer.previousVersionId, restoredAt: serverTimestamp(), restoredBy: actorId(actor) }), { merge: true });
+  if (currentVersion?.draftId) batch.set(doc(db, 'schedulingDrafts', String(currentVersion.draftId)), sanitizeSchedulingFirestoreData({ status: 'rolledBack', publishStatus: 'notPublished', rolledBackAt: serverTimestamp(), rolledBackBy: actorId(actor) }), { merge: true });
+  batch.set(doc(collection(db, 'schedulingPublishes')), sanitizeSchedulingFirestoreData({ action: 'rollback', periodId, restoredVersionId, restoredPointerIds: replacedPointers.map((item) => item.id), replacedVersionId: pointer.activeVersionId || null, immutableAssignmentsChanged: false, createdAt: serverTimestamp(), createdBy: actorId(actor) }));
   await batch.commit();
+  return restoredVersionId;
 }
 
-export async function recordSchedulingApprovedExport(input: { draftId: string; actor: SchedulingOwnerActor; format: 'excel' | 'pdf'; scope: 'schedule' | 'summary' | 'full' }): Promise<void> {
+export async function recordSchedulingApprovedExport(input: { draftId: string; approvedVersionId: string; approvedSnapshotHash: string; actor: SchedulingOwnerActor; format: 'excel' | 'pdf'; scope: 'schedule' | 'summary' | 'full' }): Promise<void> {
   requireOwner(input.actor);
-  const draft = await loadSchedulingDraft(input.draftId);
-  if (!draft || !['approvedNotPublished', 'published'].includes(draft.status) || !draft.approvedVersionId) throw new Error('Only the exact approved schedule can be exported as final.');
-  await addDoc(collection(doc(db, 'schedulingDrafts', input.draftId), 'audit'), sanitizeSchedulingFirestoreData({ action: 'export_approved_schedule', actor: actorId(input.actor), approvedVersionId: draft.approvedVersionId, format: input.format, scope: input.scope, createdAt: serverTimestamp() }));
+  const approved = await loadApprovedVersionForExport(input.draftId, input.actor);
+  if (approved.approvedVersionId !== input.approvedVersionId || approved.approvedSnapshotHash !== input.approvedSnapshotHash) throw new Error('The approved schedule changed before the export audit could be recorded.');
+  await addDoc(collection(doc(db, 'schedulingDrafts', input.draftId), 'audit'), sanitizeSchedulingFirestoreData({ action: 'export_approved_schedule', actor: actorId(input.actor), approvedVersionId: input.approvedVersionId, approvedSnapshotHash: input.approvedSnapshotHash, format: input.format, scope: input.scope, createdAt: serverTimestamp() }));
 }
 
 export async function hydrateProfilesFromStaffDirectoryIfEmpty(actor: SchedulingOwnerActor) {
   const existing = await loadSchedulingProfiles();
   if (existing.length > 0) return existing.length;
-  const staff = await loadStaffDirectoryForSchedulingPreview(READ_LIMIT);
+  const staff = await loadStaffDirectoryForSchedulingPreview(READ_PAGE_SIZE);
   const batch = writeBatch(db);
   let count = 0;
   staff.forEach((record) => {

@@ -25,6 +25,8 @@ export function normalizeSchedulingExceptions(
         allowedEmployeeIds: strings(record.allowedEmployeeIds),
         allowedWorkforceGroups: strings(record.allowedWorkforceGroups).filter((item) => item === 'CC' || item === 'GC') as WorkforceGroup[],
         requiredGender: record.requiredGender == null ? null : String(record.requiredGender),
+        requiredQualification: record.requiredQualification == null ? null : String(record.requiredQualification),
+        requiredPatientAgeGroup: record.requiredPatientAgeGroup == null ? null : String(record.requiredPatientAgeGroup),
         startDate: record.startDate || record.periodStart || null,
         endDate: record.endDate || record.periodEnd || null,
         shift: record.shift === 'Day' || record.shift === 'Night' ? record.shift : 'Both',
@@ -46,6 +48,9 @@ function applies(exception: SchedulingException, date: IsoDate, shift: Schedulin
 export function evaluateAssignmentExceptions(input: {
   exceptions: SchedulingException[];
   employeeId: string;
+  employeeGender?: string | null;
+  employeeQualifications?: string[];
+  employeePatientAgeGroups?: string[];
   workforceGroup: WorkforceGroup;
   date: IsoDate;
   shift: SchedulingShift;
@@ -58,8 +63,27 @@ export function evaluateAssignmentExceptions(input: {
     (!exception.codeIds.length || exception.codeIds.includes(input.code)) && (!exception.areaIds.length || exception.areaIds.includes(input.unit)));
   if (employeeProhibition) return { blocked: true, warnings: [], reason: employeeProhibition.reason };
 
-  const codeProhibition = active.find((exception) => exception.scope === 'code' && exception.restriction !== 'warn' &&
-    (exception.codeIds.includes(input.code) || exception.areaIds.includes(input.unit)) &&
+  const targetsAssignment = (exception: SchedulingException) => exception.scope === 'code'
+    && (!exception.codeIds.length || exception.codeIds.includes(input.code))
+    && (!exception.areaIds.length || exception.areaIds.includes(input.unit));
+  const normalizedGender = String(input.employeeGender || '').trim().toLowerCase();
+  const mandatoryRequirement = active.find((exception) => {
+    if (!targetsAssignment(exception) || exception.restriction === 'warn') return false;
+    if (exception.requiredGender && normalizedGender !== String(exception.requiredGender).trim().toLowerCase()) return true;
+    const qualifications = (input.employeeQualifications || []).map((value) => String(value).trim().toLowerCase());
+    if (exception.requiredQualification && !qualifications.includes(String(exception.requiredQualification).trim().toLowerCase())) return true;
+    const ageGroups = (input.employeePatientAgeGroups || []).map((value) => String(value).trim().toLowerCase());
+    if (exception.requiredPatientAgeGroup && !ageGroups.includes(String(exception.requiredPatientAgeGroup).trim().toLowerCase())) return true;
+    return false;
+  });
+  if (mandatoryRequirement) {
+    if (mandatoryRequirement.requiredGender && !normalizedGender) return { blocked: true, warnings: [], reason: `${mandatoryRequirement.reason}: employee gender is not available.` };
+    if (mandatoryRequirement.requiredQualification && !(input.employeeQualifications || []).length) return { blocked: true, warnings: [], reason: `${mandatoryRequirement.reason}: required qualification data is not available.` };
+    if (mandatoryRequirement.requiredPatientAgeGroup && !(input.employeePatientAgeGroups || []).length) return { blocked: true, warnings: [], reason: `${mandatoryRequirement.reason}: patient age-group eligibility data is not available.` };
+    return { blocked: true, warnings: [], reason: mandatoryRequirement.reason };
+  }
+
+  const codeProhibition = active.find((exception) => targetsAssignment(exception) && exception.restriction !== 'warn' &&
     ((exception.allowedEmployeeIds.length && !exception.allowedEmployeeIds.includes(input.employeeId)) ||
       (exception.allowedWorkforceGroups.length && !exception.allowedWorkforceGroups.includes(input.workforceGroup))));
   if (codeProhibition) return { blocked: true, warnings: [], reason: codeProhibition.reason };

@@ -1,10 +1,12 @@
 import { evaluateAssignmentExceptions } from './schedulingExceptions';
+import { calculateLedgerWeekendFairness, ledgerBlocksAssignment } from './schedulingAvailabilityLedger';
 import { dateRange } from './schedulingLeave';
 import { planBlocksAssignment } from './schedulingPlans';
 import type {
   CodeCatalogEntry,
   DailyCoverageRequirement,
   EmployeeCapacity,
+  EmployeeAvailabilityLedger,
   LeaveImpact,
   OtherPlan,
   PreviousScheduleContext,
@@ -32,6 +34,7 @@ export type ProductionGenerationInput = {
   exceptions: SchedulingException[];
   previousSchedule: PreviousScheduleContext;
   lockedAssignments: ScheduleAssignment[];
+  availabilityLedgers?: Record<string, EmployeeAvailabilityLedger>;
 };
 
 export type ProductionGenerationOutput = {
@@ -117,8 +120,10 @@ function blockCanFit(existingDates: string[], candidate: string[], offMinimum: n
 }
 
 function availableForBasicBlock(input: ProductionGenerationInput, employee: WorkforceEmployee, mode: SchedulingShift, dates: string[]): boolean {
+  const ledger = input.availabilityLedgers?.[employee.employeeId];
   const leave = input.leaveImpacts.find((item) => item.employeeId === employee.employeeId);
   return dates.every((date) => {
+    if (ledger && ledgerBlocksAssignment({ ledger, date, shift: mode })) return false;
     if (date < employee.activeStart || date > employee.activeEnd) return false;
     if (employee.participationExcludedDates?.includes(date)) return false;
     if (leave?.dates.includes(date)) return false;
@@ -151,8 +156,9 @@ function chooseUnitAndCode(input: ProductionGenerationInput, employee: Workforce
       const code = mode === 'Day' ? entry.dayCode : entry.nightCode;
       const safe = dates.every((date) => {
         if (usedCodes.has(`${date}:${mode}:${employee.workforceGroup}:${code}`)) return false;
+        if (ledgerBlocksAssignment({ ledger: input.availabilityLedgers?.[employee.employeeId], date, shift: mode, code, unit: candidate.unit })) return false;
         if (planBlocksAssignment({ plans: input.otherPlans, employeeId: employee.employeeId, date, shift: mode, code, unit: candidate.unit })) return false;
-        return !evaluateAssignmentExceptions({ exceptions: input.exceptions, employeeId: employee.employeeId, workforceGroup: employee.workforceGroup, date, shift: mode, code, unit: candidate.unit }).blocked;
+        return !evaluateAssignmentExceptions({ exceptions: input.exceptions, employeeId: employee.employeeId, employeeGender: employee.gender, employeeQualifications: employee.qualifications, employeePatientAgeGroups: employee.patientAgeGroups, workforceGroup: employee.workforceGroup, date, shift: mode, code, unit: candidate.unit }).blocked;
       });
       if (safe) return { unit: candidate.unit, code };
     }
@@ -170,7 +176,10 @@ function scoreBlock(input: ProductionGenerationInput, employee: WorkforceEmploye
       else if (assigned < requirement.maximum) score += 10;
     });
   });
-  const projectedWeekendScore = weekendOffScore([...existingDates, ...dates], input.startDate, input.endDate, input.settings.weekendDays, employee.participationExcludedDates);
+  const ledger = input.availabilityLedgers?.[employee.employeeId];
+  const projectedWeekendScore = ledger
+    ? calculateLedgerWeekendFairness({ ledger, workedDates: [...existingDates, ...dates], weekendDays: input.settings.weekendDays }).score
+    : weekendOffScore([...existingDates, ...dates], input.startDate, input.endDate, input.settings.weekendDays, employee.participationExcludedDates);
   const fairnessValue = projectedWeekendScore + previousWeekendScore * input.settings.previousWeekendWeight;
   score += fairnessValue * input.settings.fairnessWeight * 120;
   if (projectedWeekendScore < input.settings.minimumWeekendScore) score -= (input.settings.minimumWeekendScore - projectedWeekendScore) * 240;
@@ -264,8 +273,9 @@ export function generateProductionSchedule(input: ProductionGenerationInput): Pr
             for (const entry of entries) {
               const code = mode === 'Day' ? entry.dayCode : entry.nightCode;
               const safe = dates.every((date) => !usedCodes.has(`${date}:${mode}:${requirement.workforceGroup}:${code}`)
+                && !ledgerBlocksAssignment({ ledger: input.availabilityLedgers?.[employee.employeeId], date, shift: mode, code, unit: requirement.unit })
                 && !planBlocksAssignment({ plans: input.otherPlans, employeeId: employee.employeeId, date, shift: mode, code, unit: requirement.unit })
-                && !evaluateAssignmentExceptions({ exceptions: input.exceptions, employeeId: employee.employeeId, workforceGroup: requirement.workforceGroup, date, shift: mode, code, unit: requirement.unit }).blocked);
+                && !evaluateAssignmentExceptions({ exceptions: input.exceptions, employeeId: employee.employeeId, employeeGender: employee.gender, employeeQualifications: employee.qualifications, employeePatientAgeGroups: employee.patientAgeGroups, workforceGroup: requirement.workforceGroup, date, shift: mode, code, unit: requirement.unit }).blocked);
               if (safe) { placement = { dates, code }; break; }
             }
           }
@@ -297,8 +307,9 @@ export function generateProductionSchedule(input: ProductionGenerationInput): Pr
             const entry = entries.find((candidate) => {
               const code = mode === 'Day' ? candidate.dayCode : candidate.nightCode;
               return block.every((row) => !usedCodes.has(`${row.date}:${mode}:${requirement.workforceGroup}:${code}`)
+                && !ledgerBlocksAssignment({ ledger: input.availabilityLedgers?.[employee.employeeId], date: row.date, shift: mode, code, unit: requirement.unit })
                 && !planBlocksAssignment({ plans: input.otherPlans, employeeId: employee.employeeId, date: row.date, shift: mode, code, unit: requirement.unit })
-                && !evaluateAssignmentExceptions({ exceptions: input.exceptions, employeeId: employee.employeeId, workforceGroup: requirement.workforceGroup, date: row.date, shift: mode, code, unit: requirement.unit }).blocked);
+                && !evaluateAssignmentExceptions({ exceptions: input.exceptions, employeeId: employee.employeeId, employeeGender: employee.gender, employeeQualifications: employee.qualifications, employeePatientAgeGroups: employee.patientAgeGroups, workforceGroup: requirement.workforceGroup, date: row.date, shift: mode, code, unit: requirement.unit }).blocked);
             });
             if (!entry) { reject('Receiving Unit or code restriction'); return []; }
             const crossCount = assignments.filter((item) => item.employeeId === employee.employeeId && item.isCrossCoverage).length;

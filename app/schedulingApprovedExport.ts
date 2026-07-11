@@ -4,7 +4,7 @@ import * as Sharing from 'expo-sharing';
 import * as XLSX from 'xlsx';
 
 import {
-  loadSchedulingDraft,
+  loadApprovedVersionForExport,
   recordSchedulingApprovedExport,
   type SchedulingDraftRecord,
   type SchedulingOwnerActor,
@@ -22,13 +22,6 @@ function datesForDraft(draft: SchedulingDraftRecord): string[] {
   const dates: string[] = [];
   for (let time = Date.parse(`${start}T12:00:00Z`); time <= Date.parse(`${end}T12:00:00Z`); time += 86_400_000) dates.push(new Date(time).toISOString().slice(0, 10));
   return dates;
-}
-
-function approvedDraft(draft: SchedulingDraftRecord | null): SchedulingDraftRecord {
-  if (!draft || !['approvedNotPublished', 'published'].includes(draft.status) || !draft.approvedVersionId || !draft.approvedSnapshotHash) {
-    throw new Error('Only the exact approved schedule can be exported as final.');
-  }
-  return draft;
 }
 
 function safeFilePart(value: unknown): string {
@@ -119,9 +112,9 @@ async function createPdf(draft: SchedulingDraftRecord, scope: SchedulingExportSc
 }
 
 export async function exportApprovedSchedule(input: { draftId: string; actor: SchedulingOwnerActor; format: SchedulingExportFormat; scope: SchedulingExportScope }): Promise<string> {
-  const draft = approvedDraft(await loadSchedulingDraft(input.draftId));
+  const draft = await loadApprovedVersionForExport(input.draftId, input.actor);
   const uri = input.format === 'excel' ? await createExcel(draft, input.scope) : await createPdf(draft, input.scope);
-  await recordSchedulingApprovedExport({ draftId: input.draftId, actor: input.actor, format: input.format, scope: input.scope });
+  await recordSchedulingApprovedExport({ draftId: input.draftId, approvedVersionId: String(draft.approvedVersionId), approvedSnapshotHash: String(draft.approvedSnapshotHash), actor: input.actor, format: input.format, scope: input.scope });
   if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(uri);
   return uri;
 }

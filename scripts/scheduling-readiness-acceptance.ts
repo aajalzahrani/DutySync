@@ -20,7 +20,7 @@ const sourceRow = {
 const repositoryRoot = path.resolve(__dirname, '..');
 const readinessServiceSource = fs.readFileSync(path.join(repositoryRoot, 'app', 'schedulingProfileService.ts'), 'utf8');
 const builderSource = fs.readFileSync(path.join(repositoryRoot, 'app', 'ScheduleBuilderScreen.tsx'), 'utf8');
-assert(readinessServiceSource.includes("query(collection(db, 'employees'), limit(maxResults))") && !readinessServiceSource.includes("where('staffActive', '==', true)"), 'Readiness must load all Directory records and classify status after loading.');
+assert(readinessServiceSource.includes("orderBy(documentId())") && readinessServiceSource.includes('collectPaginatedResults') && !readinessServiceSource.includes("where('staffActive', '==', true)"), 'Readiness must page through all Directory records and classify status after loading.');
 assert(builderSource.includes("{ user, startDate, endDate, fullExclusionEmployeeIds:") && builderSource.includes('historicalWorkbookOnlyCount:'), 'Schedule Builder must pass selected-period exclusion and historical context into Scheduling Readiness.');
 const initial = createInitialSchedulingProfileFromStaffDirectory(sourceRow);
 const suggestions = suggestSchedulingProfileFromDirectory(mapStaffDirectoryRowToEmployeeMaster(sourceRow));

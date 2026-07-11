@@ -14,6 +14,7 @@ export type ApprovedScheduleExportModel = {
     rows: Array<{ employeeName: string; employeeId: string; homeArea: string; crossCoverageShifts: number; assignments: string[] }>;
   }>;
   issues: Array<{ category: string; issue: string; explanation: string }>;
+  otherPlans: Array<{ employeeId: string; title: string; reason: string; segmentId: string; startDate: string; endDate: string; shift: string; effectType: string; effectScope: string; active: boolean }>;
 };
 
 function dateRange(startDate: string, endDate: string): string[] {
@@ -64,9 +65,11 @@ export function buildApprovedScheduleExportModel(draft: any, scope: ApprovedSche
     ['CC to GC assignments', Number(report.crossCoverage?.ccToGcAssignments) || 0],
     ['GC to CC assignments', Number(report.crossCoverage?.gcToCcAssignments) || 0],
     ['Manual overrides', Array.isArray(draft.manualEdits) ? draft.manualEdits.length : 0],
+    ['Other Plan segments', Array.isArray(draft.inputSnapshot?.otherPlans) ? draft.inputSnapshot.otherPlans.reduce((sum: number, plan: any) => sum + (Array.isArray(plan.segments) ? plan.segments.length : 0), 0) : 0],
   ];
   const issues = scope === 'full' && Array.isArray(report.issues) ? report.issues.map((item: any) => ({ category: item.severity === 'blocker' ? 'Must Fix' : item.severity === 'warning' ? 'Review Recommended' : 'Information', issue: String(item.title || ''), explanation: String(item.explanation || '') })) : [];
-  return { title: 'DutySync Approved Schedule', startDate, endDate, revisionNumber: Number(draft.revisionNumber) || 1, summaryRows, scheduleSections, issues };
+  const otherPlans = scope === 'full' && Array.isArray(draft.inputSnapshot?.otherPlans) ? draft.inputSnapshot.otherPlans.flatMap((plan: any) => (Array.isArray(plan.segments) ? plan.segments : []).map((segment: any) => ({ employeeId: String(plan.employeeId || ''), title: String(plan.title || ''), reason: String(plan.reason || ''), segmentId: String(segment.segmentId || ''), startDate: String(segment.startDate || ''), endDate: String(segment.endDate || ''), shift: String(segment.shift || ''), effectType: String(segment.effectType || ''), effectScope: [...(segment.affectedCodes || []), ...(segment.affectedAreas || [])].join(', '), active: plan.active !== false && segment.active !== false }))) : [];
+  return { title: 'DutySync Approved Schedule', startDate, endDate, revisionNumber: Number(draft.revisionNumber) || 1, summaryRows, scheduleSections, issues, otherPlans };
 }
 
 function escapeHtml(value: unknown): string {
@@ -85,5 +88,6 @@ export function buildApprovedSchedulePdfHtml(model: ApprovedScheduleExportModel)
     return pages;
   }).join('');
   const issues = model.issues.length ? `<section class="page"><h2>Issues and Overrides</h2><table><thead><tr><th>Category</th><th>Issue</th><th>Explanation</th></tr></thead><tbody>${model.issues.map((item) => `<tr><td>${escapeHtml(item.category)}</td><td>${escapeHtml(item.issue)}</td><td>${escapeHtml(item.explanation)}</td></tr>`).join('')}</tbody></table></section>` : '';
-  return `<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4 landscape;margin:10mm}body{font-family:Arial,sans-serif;color:#10213d}section.page{page-break-after:always}h1,h2{margin:0 0 12px}table{border-collapse:collapse;width:100%;font-size:8px}th,td{border:1px solid #aeb8c4;padding:4px;text-align:center}th{background:#10213d;color:white}.summary{font-size:11px;max-width:760px}.summary th{text-align:left;width:45%}.summary td{text-align:left}</style></head><body>${summary}${schedule}${issues}</body></html>`;
+  const plans = model.otherPlans.length ? `<section class="page"><h2>Other Plans</h2><table><thead><tr><th>Employee ID</th><th>Plan</th><th>Reason</th><th>Dates</th><th>Shift</th><th>Effect</th><th>Scope</th><th>Status</th></tr></thead><tbody>${model.otherPlans.map((item) => `<tr><td>${escapeHtml(item.employeeId)}</td><td>${escapeHtml(item.title)}</td><td>${escapeHtml(item.reason)}</td><td>${escapeHtml(`${item.startDate} to ${item.endDate}`)}</td><td>${escapeHtml(item.shift)}</td><td>${escapeHtml(item.effectType)}</td><td>${escapeHtml(item.effectScope)}</td><td>${item.active ? 'Active' : 'Inactive'}</td></tr>`).join('')}</tbody></table></section>` : '';
+  return `<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4 landscape;margin:10mm}body{font-family:Arial,sans-serif;color:#10213d}section.page{page-break-after:always}h1,h2{margin:0 0 12px}table{border-collapse:collapse;width:100%;font-size:8px}th,td{border:1px solid #aeb8c4;padding:4px;text-align:center}th{background:#10213d;color:white}.summary{font-size:11px;max-width:760px}.summary th{text-align:left;width:45%}.summary td{text-align:left}</style></head><body>${summary}${schedule}${plans}${issues}</body></html>`;
 }

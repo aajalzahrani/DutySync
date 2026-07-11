@@ -3,6 +3,9 @@ export type SchedulingCalendarPointer = {
   activeVersionId?: string | null;
   startDate?: string | null;
   endDate?: string | null;
+  status?: string | null;
+  inactive?: boolean;
+  updatedAt?: any;
 };
 
 export type SchedulingCalendarItem = {

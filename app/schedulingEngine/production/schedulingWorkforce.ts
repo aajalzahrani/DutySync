@@ -10,6 +10,7 @@ export type DirectorySchedulingRecord = {
   section: string;
   position: string;
   jobCategory: string;
+  gender?: string | null;
   religionGroup: ReligionGroup;
   status: string;
   active: boolean;
@@ -126,8 +127,9 @@ export function classifySchedulingWorkforce(input: {
       if (category === 'Needs Review') review(reason, category, homeArea); else { excluded.push({ employeeId, employeeName: employee.employeeName, sourceWorkingArea: employee.workingArea, reason, category, homeArea }); countExclusion(category); }
       return;
     }
-    if (crossCoverageEligible === 'Needs Review') { review('Cross Coverage eligibility needs review.', category, homeArea); return; }
-    if (profile?.reviewStatus && profile.reviewStatus !== 'confirmed') { review('Scheduling profile needs confirmation.', category, homeArea); return; }
+    const crossCoverageNeedsReview = crossCoverageEligible === 'Needs Review';
+    if (crossCoverageNeedsReview) needsReview.push({ employeeId, employeeName: employee.employeeName, sourceWorkingArea: employee.workingArea, reason: 'Cross Coverage eligibility needs review; Home Area scheduling remains available.', category, homeArea });
+    if (profile?.reviewStatus && profile.reviewStatus !== 'confirmed' && !crossCoverageNeedsReview) { review('Scheduling profile needs confirmation.', category, homeArea); return; }
 
     const overrideDate = validIsoDate(profile?.firstWorkingDateOverride);
     const hiringDate = validIsoDate(employee.respiratoryHiringDate);
@@ -172,15 +174,19 @@ export function classifySchedulingWorkforce(input: {
     if (aliasMatches(employee.workingArea, input.settings.ccWorkingAreaAliases)) allowedCoverageAreas.push('CC');
     if (aliasMatches(employee.workingArea, input.settings.gcWorkingAreaAliases)) allowedCoverageAreas.push('GC');
     if (!allowedCoverageAreas.includes(homeArea)) allowedCoverageAreas.push(homeArea);
-    const employmentWarnings = hiringDate || overrideDate ? [] : ['First Working Date uses the schedule start because no hiring date is available.'];
+    const employmentWarnings = [
+      ...(hiringDate || overrideDate ? [] : ['First Working Date uses the schedule start because no hiring date is available.']),
+      ...(crossCoverageNeedsReview ? ['Cross Coverage is not approved; Home Area scheduling remains available.'] : []),
+    ];
     included.push({
       employeeId, employeeName: employee.employeeName || employeeId, workforceGroup: homeArea, homeArea,
-      sourceWorkingArea: employee.workingArea, classificationReason: `Confirmed Home Schedule Area is ${homeArea}.`, religionGroup: employee.religionGroup,
+      sourceWorkingArea: employee.workingArea, classificationReason: `Confirmed Home Schedule Area is ${homeArea}.`, religionGroup: employee.religionGroup, gender: employee.gender || null,
+      qualifications: Array.isArray(profile?.qualifications) ? profile.qualifications.map(String) : [], patientAgeGroups: Array.isArray(profile?.patientAgeGroups) ? profile.patientAgeGroups.map(String) : [],
       defaultShift: profile?.defaultShift === 'Day' || profile?.defaultShift === 'Night' ? profile.defaultShift : null,
       scheduleType: String(profile?.scheduleType || '12H'), schedulingCategory: category, crossCoverageEligible, allowedCoverageAreas,
       effectiveFirstWorkingDate: firstWorkingDate, lastWorkingDate, activeStart, activeEnd, activeCalendarDays: inclusiveDays(activeStart, activeEnd), participationStatus, participationExcludedDates, participationExclusionReason, employmentDateSource: dateSource, employmentWarnings,
       targetHoursOverride: typeof profile?.quota?.targetHoursOverride === 'number' ? profile.quota.targetHoursOverride : null,
-      included: true, reviewStatus: employee.religionGroup === 'Unknown' && input.settings.ramadanActive ? 'needs_review' : 'ready', profile,
+      included: true, reviewStatus: crossCoverageNeedsReview || employee.religionGroup === 'Unknown' && input.settings.ramadanActive ? 'needs_review' : 'ready', profile,
     });
   });
 

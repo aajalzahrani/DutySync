@@ -4,6 +4,24 @@ import type { IsoDate, OtherPlan, OtherPlanSegment, SchedulingShift } from './sc
 function textList(value: unknown): string[] {
   return Array.isArray(value) ? value.map((item) => String(item || '').trim()).filter(Boolean) : [];
 }
+
+export function validateOtherPlan(plan: OtherPlan, periodStart: IsoDate, periodEnd: IsoDate): string[] {
+  const issues: string[] = [];
+  if (!String(plan.employeeId || '').trim()) issues.push('Select an employee so the plan has a scheduling subject.');
+  if (!String(plan.title || '').trim()) issues.push('Name the plan so its segments can be reviewed together.');
+  if (!String(plan.reason || '').trim()) issues.push('Choose a structured operational reason.');
+  if (!plan.segments.length) issues.push('Add at least one segment; an empty plan has no scheduling effect.');
+  if (!plan.active && !plan.segments.some((segment) => segment.active)) issues.push('An inactive plan with no active segment has no scheduling effect.');
+  plan.segments.forEach((segment, index) => {
+    const label = `Segment ${index + 1}`;
+    if (!dateRange(segment.startDate, segment.endDate).length) issues.push(`${label}: end date must be on or after the start date.`);
+    if (segment.startDate > periodEnd || segment.endDate < periodStart) issues.push(`${label}: choose dates that overlap the selected schedule period.`);
+    if (segment.effectType === 'CAPACITY_REDUCTION' && !((segment.deductedHours || 0) > 0 || (segment.deductedShifts || 0) > 0)) issues.push(`${label}: enter positive reduction hours or shifts.`);
+    if (segment.effectType === 'CODE_RESTRICTION' && !segment.affectedCodes.length && !segment.affectedAreas.length) issues.push(`${label}: select at least one code or Unit so the restriction has an effect.`);
+    if (segment.effectType === 'SHIFT_RESTRICTION' && !['Day', 'Night', 'Both'].includes(segment.shift)) issues.push(`${label}: select Day, Night, or Both.`);
+  });
+  return issues;
+}
 export function normalizeOtherPlans(records: Array<Record<string, any>>, periodStart: IsoDate, periodEnd: IsoDate): OtherPlan[] {
   return records.flatMap((record) => {
     const employeeId = String(record.employeeId || '').trim();

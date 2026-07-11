@@ -49,7 +49,54 @@ export function isSchedulingPublicationAlreadyActive(input: { status: unknown; a
     && String(input.approvedVersionId) === String(input.activeVersionId || '');
 }
 
+export function schedulingDateRangesOverlap(aStart: string, aEnd: string, bStart: string, bEnd: string): boolean {
+  return Boolean(aStart && aEnd && bStart && bEnd && aStart <= bEnd && aEnd >= bStart);
+}
+
+export function findOverlappingActiveSchedulingPointers(pointers: any[], startDate: string, endDate: string, versionId: string): { sameVersion: any[]; conflicting: any[] } {
+  const overlapping = pointers.filter((pointer) => pointer?.activeVersionId && pointer?.status !== 'superseded' && pointer?.inactive !== true && schedulingDateRangesOverlap(String(pointer.startDate || ''), String(pointer.endDate || ''), startDate, endDate));
+  return {
+    sameVersion: overlapping.filter((pointer) => String(pointer.activeVersionId) === versionId),
+    conflicting: overlapping.filter((pointer) => String(pointer.activeVersionId) !== versionId),
+  };
+}
+
 export function buildSchedulingReviewSnapshotHash(draft: any): string {
   return schedulingInputSignature({ schemaVersion: draft?.schemaVersion || 1, assignments: draft?.assignments || [], inputSnapshot: draft?.inputSnapshot || null, productionReport: draft?.productionReport || null, generationSeed: draft?.generationSeed || null, manualEdits: draft?.manualEdits || [] });
+}
+
+export function buildImmutableApprovedExportRecord(input: { draftMetadata: any; version: any }): any {
+  const draft = input.draftMetadata;
+  const version = input.version;
+  if (!draft || !version || !['approvedNotPublished', 'published'].includes(String(draft.status || ''))) {
+    throw new Error('Only an approved schedule version can be exported as final.');
+  }
+  const approvedVersionId = String(draft.approvedVersionId || '');
+  const approvedHash = String(draft.approvedSnapshotHash || '');
+  if (!approvedVersionId || !approvedHash || String(version.versionId || '') !== approvedVersionId || String(version.draftId || '') !== String(draft.draftId || '')) {
+    throw new Error('The approved schedule version does not match this draft.');
+  }
+  if (!['approvedNotPublished', 'published'].includes(String(version.status || ''))) {
+    throw new Error('The approved schedule version is not export eligible.');
+  }
+  if (String(version.snapshotHash || '') !== approvedHash) {
+    throw new Error('The approved schedule version hash does not match the approval record.');
+  }
+  const record = {
+    ...version,
+    draftId: draft.draftId,
+    periodId: version.periodId || draft.periodId,
+    status: version.status,
+    publishStatus: version.status === 'published' ? 'published' : 'notPublished',
+    approvedVersionId,
+    approvedSnapshotHash: approvedHash,
+    approvedBy: version.approvedBy || draft.approvedBy || null,
+    approvedByName: version.approvedByName || draft.approvedByName || null,
+    approvedAt: version.approvedAt || draft.approvedAt || null,
+  };
+  if (buildSchedulingReviewSnapshotHash(record) !== approvedHash) {
+    throw new Error('The immutable approved schedule payload failed hash verification.');
+  }
+  return record;
 }
 import { schedulingInputSignature } from './schedulingDraftSnapshot';

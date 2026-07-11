@@ -26,6 +26,7 @@ export const RECOMMENDED_SCHEDULING_SETTINGS: SchedulingSettings = {
   ccWorkingAreaAliases: ['CC', 'CRITICAL CARE', 'RESPIRATORY CRITICAL CARE'],
   gcWorkingAreaAliases: ['GC', 'GENERAL CARE', 'RESPIRATORY GENERAL CARE'],
   groupOverrides: {},
+  areaUnitOverrides: {},
   periodOverride: null,
   employeeOverrides: {},
 };
@@ -33,6 +34,18 @@ export const RECOMMENDED_SCHEDULING_SETTINGS: SchedulingSettings = {
 function finite(value: unknown, fallback: number): number {
   const next = Number(value);
   return Number.isFinite(next) ? next : fallback;
+}
+
+function activeOverride(value: any, effectiveDate?: string): boolean {
+  if (!value || value.active === false) return false;
+  if (!effectiveDate) return true;
+  const start = String(value.effectiveStartDate || value.startDate || '').slice(0, 10);
+  const end = String(value.effectiveEndDate || value.endDate || '').slice(0, 10);
+  return (!start || start <= effectiveDate) && (!end || end >= effectiveDate);
+}
+
+function provenance(value: any, fallbackId: string) {
+  return { sourceId: String(value?.sourceId || value?.overrideId || fallbackId), effectivePeriod: { startDate: value?.effectiveStartDate || value?.startDate || null, endDate: value?.effectiveEndDate || value?.endDate || null } };
 }
 export function normalizeSchedulingSettings(value: Partial<SchedulingSettings> | null | undefined): SchedulingSettings {
   const source = value || {};
@@ -47,11 +60,14 @@ export function normalizeSchedulingSettings(value: Partial<SchedulingSettings> |
     muslimWeeklyTargetHours: finite(source.muslimWeeklyTargetHours, base.muslimWeeklyTargetHours),
     nonMuslimWeeklyTargetHours: finite(source.nonMuslimWeeklyTargetHours, base.nonMuslimWeeklyTargetHours),
     ramadanWeeklyTargetHours: finite(source.ramadanWeeklyTargetHours, base.ramadanWeeklyTargetHours),
-    workBlockMinimum: Math.max(2, Math.round(finite(source.workBlockMinimum, base.workBlockMinimum))),
-    workBlockMaximum: Math.max(2, Math.round(finite(source.workBlockMaximum, base.workBlockMaximum))),
+    workBlockMinimum: Math.min(4, Math.max(2, Math.round(finite(source.workBlockMinimum, base.workBlockMinimum)))),
+    workBlockMaximum: Math.min(4, Math.max(2, Math.round(finite(source.workBlockMaximum, base.workBlockMaximum)))),
     offBlockMinimum: Math.max(2, Math.round(finite(source.offBlockMinimum, base.offBlockMinimum))),
+    nightToDayRestDays: Math.max(3, Math.round(finite(source.nightToDayRestDays, base.nightToDayRestDays))),
+    dayToNightRestDays: Math.max(2, Math.round(finite(source.dayToNightRestDays, base.dayToNightRestDays))),
     crossCoverageMode: source.crossCoverageMode === 'Disabled' || source.crossCoverageMode === 'Minimum and Maximum Coverage' ? source.crossCoverageMode : 'Minimum Coverage Only',
     groupOverrides: source.groupOverrides || {},
+    areaUnitOverrides: source.areaUnitOverrides || {},
     periodOverride: source.periodOverride || null,
     employeeOverrides: source.employeeOverrides || {},
     ccWorkingAreaAliases: source.ccWorkingAreaAliases?.length ? source.ccWorkingAreaAliases.map(String) : base.ccWorkingAreaAliases,
@@ -64,18 +80,44 @@ export function effectiveWeeklyTarget(input: {
   employeeId: string;
   workforceGroup: WorkforceGroup;
   religionGroup: ReligionGroup;
+  areaUnitKey?: string | null;
+  effectiveDate?: string;
 }): EffectiveSetting<number> {
   const { settings, employeeId, workforceGroup, religionGroup } = input;
-  const employeeValue = settings.employeeOverrides[employeeId]?.weeklyTargetHours;
-  if (typeof employeeValue === 'number') return { value: employeeValue, source: 'Employee override' };
-  const periodValue = settings.periodOverride?.weeklyTargetHours;
-  if (typeof periodValue === 'number') return { value: periodValue, source: 'Period override' };
-  const groupValue = settings.groupOverrides[workforceGroup]?.weeklyTargetHours;
-  if (typeof groupValue === 'number') return { value: groupValue, source: 'Group override' };
-  if (settings.ramadanActive) return { value: settings.ramadanWeeklyTargetHours, source: 'Period override' };
-  if (religionGroup === 'Muslim') return { value: settings.muslimWeeklyTargetHours, source: 'Global default' };
-  if (religionGroup === 'Non-Muslim') return { value: settings.nonMuslimWeeklyTargetHours, source: 'Global default' };
-  return { value: settings.weeklyTargetHours, source: 'Global default' };
+  const fallbackPath: EffectiveSetting<number>['fallbackPath'] = ['Employee override', 'Period override', 'Area override', 'Group override', 'Global default'];
+  const employeeOverride = settings.employeeOverrides[employeeId];
+  const employeeValue = activeOverride(employeeOverride, input.effectiveDate) ? employeeOverride?.weeklyTargetHours : undefined;
+  if (typeof employeeValue === 'number') return { value: employeeValue, source: 'Employee override', ...provenance(employeeOverride, employeeId), fallbackPath };
+  const periodOverride = settings.periodOverride;
+  const periodValue = activeOverride(periodOverride, input.effectiveDate) ? periodOverride?.weeklyTargetHours : undefined;
+  if (typeof periodValue === 'number') return { value: periodValue, source: 'Period override', ...provenance(periodOverride, 'selected-period'), fallbackPath };
+  const areaOverride = input.areaUnitKey ? settings.areaUnitOverrides?.[input.areaUnitKey] : undefined;
+  const areaValue = activeOverride(areaOverride, input.effectiveDate) ? areaOverride?.weeklyTargetHours : undefined;
+  if (typeof areaValue === 'number') return { value: areaValue, source: 'Area override', ...provenance(areaOverride, input.areaUnitKey || 'area'), fallbackPath };
+  const groupOverride = settings.groupOverrides[workforceGroup];
+  const groupValue = activeOverride(groupOverride, input.effectiveDate) ? groupOverride?.weeklyTargetHours : undefined;
+  if (typeof groupValue === 'number') return { value: groupValue, source: 'Group override', ...provenance(groupOverride, workforceGroup), fallbackPath };
+  if (settings.ramadanActive && religionGroup === 'Muslim') return { value: settings.ramadanWeeklyTargetHours, source: 'Period override', sourceId: 'ramadan-muslim', fallbackPath };
+  if (religionGroup === 'Muslim') return { value: settings.muslimWeeklyTargetHours, source: 'Global default', sourceId: 'muslim-target', fallbackPath };
+  if (religionGroup === 'Non-Muslim') return { value: settings.nonMuslimWeeklyTargetHours, source: 'Global default', sourceId: 'non-muslim-target', fallbackPath };
+  return { value: settings.weeklyTargetHours, source: 'Global default', sourceId: 'unknown-religion-fallback', fallbackPath };
+}
+
+export function resolveSchedulingSetting<K extends keyof SchedulingSettings>(input: { settings: SchedulingSettings; key: K; employeeId?: string; workforceGroup?: WorkforceGroup; areaUnitKey?: string; effectiveDate?: string }): EffectiveSetting<SchedulingSettings[K]> {
+  const path: EffectiveSetting<SchedulingSettings[K]>['fallbackPath'] = ['Employee override', 'Period override', 'Area override', 'Group override', 'Global default'];
+  const employeeOverride = input.employeeId ? input.settings.employeeOverrides[input.employeeId] : undefined;
+  const employee = activeOverride(employeeOverride, input.effectiveDate) ? employeeOverride?.[input.key] : undefined;
+  if (employee !== undefined) return { value: employee as SchedulingSettings[K], source: 'Employee override', ...provenance(employeeOverride, input.employeeId || 'employee'), fallbackPath: path };
+  const periodOverride = input.settings.periodOverride;
+  const period = activeOverride(periodOverride, input.effectiveDate) ? periodOverride?.[input.key] : undefined;
+  if (period !== undefined) return { value: period as SchedulingSettings[K], source: 'Period override', ...provenance(periodOverride, 'selected-period'), fallbackPath: path };
+  const areaOverride = input.areaUnitKey ? input.settings.areaUnitOverrides?.[input.areaUnitKey] : undefined;
+  const area = activeOverride(areaOverride, input.effectiveDate) ? areaOverride?.[input.key] : undefined;
+  if (area !== undefined) return { value: area as SchedulingSettings[K], source: 'Area override', ...provenance(areaOverride, input.areaUnitKey || 'area'), fallbackPath: path };
+  const groupOverride = input.workforceGroup ? input.settings.groupOverrides[input.workforceGroup] : undefined;
+  const group = activeOverride(groupOverride, input.effectiveDate) ? groupOverride?.[input.key] : undefined;
+  if (group !== undefined) return { value: group as SchedulingSettings[K], source: 'Group override', ...provenance(groupOverride, input.workforceGroup || 'group'), fallbackPath: path };
+  return { value: input.settings[input.key], source: 'Global default', sourceId: 'global', fallbackPath: path };
 }
 
 export function validateSchedulingSettings(settings: SchedulingSettings): string[] {

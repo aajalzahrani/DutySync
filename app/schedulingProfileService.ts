@@ -1,4 +1,4 @@
-import { collection, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc } from 'firebase/firestore';
+import { collection, doc, documentId, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, startAfter, writeBatch } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import {
@@ -53,6 +53,7 @@ import type {
   SchedulingPeriodExclusionReason,
   SchedulingPeriodParticipation,
 } from './schedulingEngine/types';
+import { collectPaginatedResults, executeSchedulingWriteBatches } from './schedulingEngine/production/schedulingPagination';
 
 export type SchedulingProfileEditorBundle = {
   staff: StaffDirectoryRecord;
@@ -200,14 +201,15 @@ function fromEmployeeDoc(snap: any): StaffDirectoryRecord | null {
   };
 }
 
-async function loadStaffDirectoryForScheduling(maxResults = 800): Promise<StaffDirectoryRecord[]> {
-  const snap = await getDocs(query(collection(db, 'employees'), limit(maxResults)));
-  const rows: StaffDirectoryRecord[] = [];
-  snap.docs.forEach((item) => {
-    const record = fromEmployeeDoc(item);
-    if (record) rows.push(record);
+async function loadStaffDirectoryForScheduling(): Promise<StaffDirectoryRecord[]> {
+  const docs = await collectPaginatedResults(async (cursor: any | null) => {
+    const snap = await getDocs(query(collection(db, 'employees'), orderBy(documentId()), ...(cursor ? [startAfter(cursor)] : []), limit(400)));
+    return snap.docs;
   });
-  return rows;
+  return docs.flatMap((item) => {
+    const record = fromEmployeeDoc(item);
+    return record ? [record] : [];
+  });
 }
 
 function isActiveDirectoryRecord(staff: StaffDirectoryRecord): boolean {
@@ -217,9 +219,12 @@ function isActiveDirectoryRecord(staff: StaffDirectoryRecord): boolean {
 }
 
 async function loadSchedulingProfilesMap(): Promise<Map<string, EmployeeSchedulingProfile>> {
-  const snap = await getDocs(query(collection(db, 'employeeSchedulingProfiles'), limit(1000)));
+  const docs = await collectPaginatedResults(async (cursor: any | null) => {
+    const snap = await getDocs(query(collection(db, 'employeeSchedulingProfiles'), orderBy(documentId()), ...(cursor ? [startAfter(cursor)] : []), limit(400)));
+    return snap.docs;
+  });
   const profiles = new Map<string, EmployeeSchedulingProfile>();
-  snap.docs.forEach((item) => {
+  docs.forEach((item) => {
     const profile = item.data() as EmployeeSchedulingProfile;
     const ids = [
       item.id,
@@ -265,7 +270,12 @@ function rowFromProfile(staff: StaffDirectoryRecord | null, profile: EmployeeSch
   const participationExcluded = normalizedProfile.periodParticipation?.status === 'Excluded';
   if (participationExcluded) issues.push('Period Excluded');
   if (fullExclusionPlan) issues.push('Full-Exclusion Plan');
-  const blockingIssues = issues.filter((issue) => issue !== 'Unknown Religion / Ramadan Category');
+  const crossOnlyReview = schedulingProfileCategory(normalizedProfile) === '12-Hour Shift Staff'
+    && schedulingProfileHomeArea(normalizedProfile) !== 'Needs Review'
+    && schedulingProfileCrossCoverage(normalizedProfile) === 'Needs Review';
+  const blockingIssues = issues.filter((issue) => issue !== 'Unknown Religion / Ramadan Category'
+    && issue !== 'Cross Coverage Needs Review'
+    && !(crossOnlyReview && issue === 'Needs Review'));
 
   return {
     id: normalizedProfile.employeeId,
@@ -318,18 +328,33 @@ export function buildSchedulingProfileFirestorePayload(
   return payload;
 }
 
+export type SchedulingProfileBulkWriteResult = {
+  totalRequested: number;
+  totalSucceeded: number;
+  totalFailed: number;
+  failedEmployeeIds: string[];
+  completedBatchCount: number;
+  failedBatchCount: number;
+};
+
 async function saveSchedulingProfilesBulk(
   profiles: EmployeeSchedulingProfile[],
   actor: { employeeId?: string | null; email?: string | null },
-): Promise<number> {
-  let written = 0;
-  for (const profile of profiles) {
-    const documentId = profile.employeeId.trim();
-    if (!documentId) continue;
-    await setDoc(doc(db, 'employeeSchedulingProfiles', documentId), buildSchedulingProfileFirestorePayload(profile, actor), { merge: true });
-    written += 1;
-  }
-  return written;
+): Promise<SchedulingProfileBulkWriteResult> {
+  const valid = profiles.filter((profile) => Boolean(profile.employeeId.trim())).sort((a, b) => a.employeeId.localeCompare(b.employeeId));
+  const executed = await executeSchedulingWriteBatches({
+    items: valid,
+    key: (profile) => profile.employeeId,
+    commit: async (group) => {
+      const batch = writeBatch(db);
+      group.forEach((profile) => {
+        const documentId = profile.employeeId.trim();
+        batch.set(doc(db, 'employeeSchedulingProfiles', documentId), buildSchedulingProfileFirestorePayload(profile, actor, { lastSchedulingAction: 'bulk_profile_update' }), { merge: true });
+      });
+      await batch.commit();
+    },
+  });
+  return { ...executed, failedEmployeeIds: executed.failedKeys };
 }
 
 export async function loadSchedulingProfileReadinessSnapshot(context: SchedulingProfileReadinessContext = {}): Promise<SchedulingProfileReadinessSnapshot> {
@@ -372,22 +397,22 @@ export async function loadSchedulingProfileReadinessSnapshot(context: Scheduling
 
 export async function syncSchedulingProfilesFromStaffDirectory(
   actor: { employeeId?: string | null; email?: string | null },
-): Promise<{ written: number; snapshot: SchedulingProfileReadinessSnapshot }> {
+): Promise<{ written: number; writeResult: SchedulingProfileBulkWriteResult; snapshot: SchedulingProfileReadinessSnapshot }> {
   const staffRows = await loadStaffDirectoryForScheduling();
   const profiles = await loadSchedulingProfilesMap();
   const merged = staffRows.map((staff) => {
     const row = staffToSchedulingRow(staff);
     return mergeStaffDirectorySchedulingProfile(row, findExistingProfile(staff, profiles));
   });
-  const written = await saveSchedulingProfilesBulk(merged, actor);
+  const writeResult = await saveSchedulingProfilesBulk(merged, actor);
   const snapshot = await loadSchedulingProfileReadinessSnapshot();
-  return { written, snapshot };
+  return { written: writeResult.totalSucceeded, writeResult, snapshot };
 }
 
 export async function autoFillMissingSchedulingProfiles(
   profileIds: string[],
   actor: { employeeId?: string | null; email?: string | null },
-): Promise<number> {
+): Promise<SchedulingProfileBulkWriteResult> {
   const snapshot = await loadSchedulingProfileReadinessSnapshot();
   const targets = new Set(profileIds);
   const updates = snapshot.rows
@@ -400,7 +425,7 @@ export async function bulkSetSchedulingProfileReligion(
   profileIds: string[],
   religion: ReligionGroup,
   actor: { employeeId?: string | null; email?: string | null },
-): Promise<number> {
+): Promise<SchedulingProfileBulkWriteResult> {
   const snapshot = await loadSchedulingProfileReadinessSnapshot();
   const targets = new Set(profileIds);
   return saveSchedulingProfilesBulk(
@@ -413,7 +438,7 @@ export async function bulkSetSchedulingProfileHomeGroup(
   profileIds: string[],
   homeGroup: SchedulingHomeGroupValue,
   actor: { employeeId?: string | null; email?: string | null },
-): Promise<number> {
+): Promise<SchedulingProfileBulkWriteResult> {
   const snapshot = await loadSchedulingProfileReadinessSnapshot();
   const targets = new Set(profileIds);
   return saveSchedulingProfilesBulk(
@@ -426,7 +451,7 @@ export async function bulkSetSchedulingProfileCategory(
   profileIds: string[],
   category: SchedulingCategory,
   actor: { employeeId?: string | null; email?: string | null },
-): Promise<number> {
+): Promise<SchedulingProfileBulkWriteResult> {
   const snapshot = await loadSchedulingProfileReadinessSnapshot();
   const targets = new Set(profileIds);
   return saveSchedulingProfilesBulk(snapshot.rows.filter((row) => targets.has(row.profile.employeeId)).map((row) => setSchedulingProfileCategory(row.profile, category)), actor);
@@ -436,7 +461,7 @@ export async function bulkSetSchedulingProfileCrossCoverage(
   profileIds: string[],
   eligibility: CrossCoverageEligibility,
   actor: { employeeId?: string | null; email?: string | null },
-): Promise<number> {
+): Promise<SchedulingProfileBulkWriteResult> {
   const snapshot = await loadSchedulingProfileReadinessSnapshot();
   const targets = new Set(profileIds);
   return saveSchedulingProfilesBulk(snapshot.rows.filter((row) => targets.has(row.profile.employeeId)).map((row) => setSchedulingProfileCrossCoverage(row.profile, eligibility)), actor);
@@ -446,7 +471,7 @@ export async function bulkConfirmSuggestedSchedulingProfileHomeArea(
   profileIds: string[],
   homeArea: 'CC' | 'GC',
   actor: { employeeId?: string | null; email?: string | null },
-): Promise<number> {
+): Promise<SchedulingProfileBulkWriteResult> {
   const snapshot = await loadSchedulingProfileReadinessSnapshot();
   const targets = new Set(profileIds);
   const homeGroup: SchedulingHomeGroupValue = homeArea === 'CC' ? 'CC_SHIFTS' : 'GC_SHIFTS';
@@ -459,7 +484,7 @@ export async function bulkSetSchedulingProfilePeriodParticipation(
   profileIds: string[],
   participation: SchedulingPeriodParticipation,
   actor: { employeeId?: string | null; email?: string | null },
-): Promise<number> {
+): Promise<SchedulingProfileBulkWriteResult> {
   if (participation.status === 'Excluded' && !participation.reason) throw new Error('A structured exclusion reason is required.');
   if (participation.status === 'Excluded' && participation.reason === 'Other' && !String(participation.note || '').trim()) throw new Error('Other exclusion requires a note.');
   if (participation.startDate && participation.endDate && participation.endDate < participation.startDate) throw new Error('Exclusion end date must be on or after the start date.');
@@ -471,7 +496,7 @@ export async function bulkSetSchedulingProfilePeriodParticipation(
 export async function bulkMarkSchedulingProfilesReady(
   profileIds: string[],
   actor: { employeeId?: string | null; email?: string | null },
-): Promise<number> {
+): Promise<SchedulingProfileBulkWriteResult> {
   const snapshot = await loadSchedulingProfileReadinessSnapshot();
   const targets = new Set(profileIds);
   const updates = snapshot.rows

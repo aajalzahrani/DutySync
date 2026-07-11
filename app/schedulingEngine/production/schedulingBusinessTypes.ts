@@ -48,6 +48,9 @@ export type SettingSource = 'Employee override' | 'Period override' | 'Area over
 export type EffectiveSetting<T> = {
   value: T;
   source: SettingSource;
+  sourceId?: string | null;
+  effectivePeriod?: { startDate: IsoDate | null; endDate: IsoDate | null } | null;
+  fallbackPath?: SettingSource[];
 };
 
 export type SchedulingSettings = {
@@ -76,6 +79,7 @@ export type SchedulingSettings = {
   ccWorkingAreaAliases: string[];
   gcWorkingAreaAliases: string[];
   groupOverrides: Partial<Record<WorkforceGroup, Partial<SchedulingSettings>>>;
+  areaUnitOverrides?: Record<string, Partial<SchedulingSettings>>;
   periodOverride: Partial<SchedulingSettings> | null;
   employeeOverrides: Record<string, Partial<SchedulingSettings>>;
 };
@@ -104,6 +108,9 @@ export type WorkforceEmployee = {
   sourceWorkingArea: string;
   classificationReason: string;
   religionGroup: ReligionGroup;
+  gender?: string | null;
+  qualifications?: string[];
+  patientAgeGroups?: string[];
   defaultShift: SchedulingShift | null;
   scheduleType: string;
   schedulingCategory: SchedulingCategory;
@@ -200,6 +207,9 @@ export type LeaveImpact = {
   completeWeeks: number;
   partialDays: number;
   deductedHours: number;
+  requestedHours?: number;
+  appliedHours?: number;
+  overlapSuppressedHours?: number;
   shiftEquivalent: number;
   bookingIds: string[];
 };
@@ -243,6 +253,8 @@ export type SchedulingException = {
   allowedEmployeeIds: string[];
   allowedWorkforceGroups: WorkforceGroup[];
   requiredGender: string | null;
+  requiredQualification?: string | null;
+  requiredPatientAgeGroup?: string | null;
   startDate: IsoDate | null;
   endDate: IsoDate | null;
   shift: ShiftScope;
@@ -250,6 +262,53 @@ export type SchedulingException = {
   reason: string;
   details: string;
   active: boolean;
+};
+
+export type AvailabilityState =
+  | 'OUTSIDE_EMPLOYMENT_WINDOW'
+  | 'PERIOD_PARTICIPATION_EXCLUDED'
+  | 'OTHER_PLAN_FULL_EXCLUSION'
+  | 'PLANNED_LEAVE'
+  | 'AVAILABLE'
+  | 'AVAILABLE_WITH_CAPACITY_REDUCTION'
+  | 'AVAILABLE_WITH_SHIFT_RESTRICTION'
+  | 'AVAILABLE_WITH_CODE_RESTRICTION';
+
+export type AvailabilityLedgerDay = {
+  date: IsoDate;
+  activeEmployment: boolean;
+  primaryAvailabilityState: AvailabilityState;
+  sourceReasons: string[];
+  assignmentEligible: boolean;
+  dayEligible: boolean;
+  nightEligible: boolean;
+  codeRestrictions: string[];
+  areaRestrictions: string[];
+  fullExclusionOwner: string | null;
+  requestedDeductionHours: number;
+  appliedDeductionHours: number;
+  overlapSuppressedHours: number;
+  fairnessEligible: boolean;
+};
+
+export type EmployeeAvailabilityLedger = {
+  employeeId: string;
+  startDate: IsoDate;
+  endDate: IsoDate;
+  weeklyTargetHours: number;
+  shiftDurationHours: number;
+  days: AvailabilityLedgerDay[];
+  baseEmploymentWindowHours: number;
+  periodParticipationHours: number;
+  fullExclusionHours: number;
+  plannedLeaveRequestedHours: number;
+  plannedLeaveAppliedHours: number;
+  capacityReductionRequestedHours: number;
+  capacityReductionAppliedHours: number;
+  capacityReductionUnappliedHours: number;
+  overlapSuppressedHours: number;
+  finalExactTargetHours: number;
+  warnings: string[];
 };
 
 export type PreviousEmployeeContext = {
@@ -268,8 +327,9 @@ export type PreviousEmployeeContext = {
   unresolvedTrailingActivities?: string[];
   transitionRestSatisfied?: boolean | null;
   requiresManualReview?: boolean;
-  historyConfidence?: 'workbook_period_only' | 'active_schedule' | 'user_confirmed';
+  historyConfidence?: 'workbook_period_only' | 'active_schedule' | 'user_confirmed' | 'no_usable_context';
   userConfirmedShift?: boolean;
+  userConfirmedNoContext?: boolean;
   historicalCategorySuggestion?: SchedulingCategory | null;
   graduationDate?: IsoDate | null;
 };
@@ -315,6 +375,7 @@ export type EmployeeCapacity = {
   workforceGroup: WorkforceGroup;
   weeklyTargetHours: number;
   weeklyTargetSource: SettingSource;
+  weeklyTargetSetting?: EffectiveSetting<number>;
   exactPeriodHours: number;
   activeStart: IsoDate;
   activeEnd: IsoDate;
@@ -322,6 +383,13 @@ export type EmployeeCapacity = {
   availableCalendarDays: number;
   exactEmploymentWindowHours: number;
   periodExclusionHours: number;
+  fullExclusionHours?: number;
+  plannedLeaveRequestedHours?: number;
+  plannedLeaveAppliedHours?: number;
+  capacityReductionRequestedHours?: number;
+  capacityReductionAppliedHours?: number;
+  capacityReductionUnappliedHours?: number;
+  overlapSuppressedHours?: number;
   leaveHours: number;
   otherPlanHours: number;
   exactTargetHours: number;
@@ -405,6 +473,8 @@ export type EmployeeScheduleSummary = {
   activeEnd?: IsoDate;
   crossCoverageShifts?: number;
   exactTargetHours: number;
+  weeklyTargetSource?: SettingSource;
+  weeklyTargetSetting?: EffectiveSetting<number>;
   roundedTargetShifts: number;
   scheduledShifts: number;
   scheduledHours: number;
@@ -412,6 +482,16 @@ export type EmployeeScheduleSummary = {
   leaveHours: number;
   otherPlanHours: number;
   periodExclusionHours?: number;
+  fullExclusionHours?: number;
+  plannedLeaveRequestedHours?: number;
+  plannedLeaveAppliedHours?: number;
+  capacityReductionRequestedHours?: number;
+  capacityReductionAppliedHours?: number;
+  overlapSuppressedHours?: number;
+  weekendOpportunities?: number;
+  earnedFullWeekends?: number;
+  earnedHalfWeekends?: number;
+  neutralWeekends?: number;
   weekendScore: number;
   shiftMode: SchedulingShift;
   codes: string[];
@@ -422,7 +502,7 @@ export type EmployeeScheduleSummary = {
 
 export type SchedulingReport = {
   workforce: { cc: number; gc: number; excluded: number; needsReview: number };
-  capacity: { exactHours: number; roundedShifts: number; roundingBalanceHours: number; periodExclusionHours?: number };
+  capacity: { exactHours: number; roundedShifts: number; roundingBalanceHours: number; periodExclusionHours?: number; fullExclusionHours?: number; plannedLeaveRequestedHours?: number; plannedLeaveAppliedHours?: number; capacityReductionRequestedHours?: number; capacityReductionAppliedHours?: number; overlapSuppressedHours?: number };
   coverage: CoverageResult[];
   minimumRequiredShifts: number;
   maximumDesiredShifts: number;
@@ -461,6 +541,7 @@ export type SchedulingInputSnapshot = {
   coverageAdjustments: CoverageAdjustment[];
   bookings: PlannedBooking[];
   leaveImpacts: LeaveImpact[];
+  availabilityLedgers?: Record<string, EmployeeAvailabilityLedger>;
   otherPlans: OtherPlan[];
   exceptions: SchedulingException[];
   codeCatalog: CodeCatalogEntry[];

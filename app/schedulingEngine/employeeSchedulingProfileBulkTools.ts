@@ -135,7 +135,7 @@ export function getSchedulingProfileIssues(profile: EmployeeSchedulingProfile): 
 }
 
 export function isSchedulingProfileReady(profile: EmployeeSchedulingProfile): boolean {
-  return getSchedulingProfileIssues(profile).length === 0;
+  return getSchedulingProfileIssues(profile).every((issue) => issue === "cross_coverage_needs_review");
 }
 
 export function summarizeSchedulingProfiles(profiles: EmployeeSchedulingProfile[]): SchedulingProfileBulkSummary {
@@ -143,7 +143,7 @@ export function summarizeSchedulingProfiles(profiles: EmployeeSchedulingProfile[
     (summary, profile) => {
       const issues = getSchedulingProfileIssues(profile);
       summary.totalProfiles += 1;
-      if (issues.length === 0) summary.ready += 1;
+      if (issues.every((issue) => issue === "cross_coverage_needs_review")) summary.ready += 1;
       if (issues.includes("needs_review")) summary.needsReview += 1;
       if (issues.includes("missing_home_group")) summary.missingHomeGroup += 1;
       if (issues.includes("missing_schedule_type")) summary.missingScheduleType += 1;
