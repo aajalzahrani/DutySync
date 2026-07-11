@@ -15,6 +15,7 @@ import { colors, shadow } from './theme';
 import { AppHeader, EmptyBox, PremiumCard, StatusBadge, formatHumanDate, ui } from './DutySyncUI';
 import { RosterItem, toIsoDate } from './useRoster';
 import { getMonthGridDays, useRosterCalendar } from './useRosterCalendar';
+import { staffDisplayId } from './staffDirectoryService';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -28,7 +29,7 @@ function monthLabel(date: Date) {
 
 export default function CalendarScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
-  const employeeId = user?.employeeId || user?.id || '';
+  const employeeId = staffDisplayId(user);
   const [visibleMonth, setVisibleMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1, 12, 0, 0, 0));
   const [selectedDate, setSelectedDate] = useState(() => toIsoDate(new Date()));
   const { daily, byDate, loading, fromCache, refresh } = useRosterCalendar(employeeId, visibleMonth);

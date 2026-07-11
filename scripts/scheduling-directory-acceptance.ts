@@ -2,6 +2,8 @@ import * as XLSX from 'xlsx';
 
 import { buildEmployeeIdMatcher, employeeIdText } from '../app/schedulingEngine/production/schedulingEmployeeIdentity';
 
+const rosterSync: { __debug: { parseEmployeeCell: (value: unknown) => { employeeId: string; employeeIdNormalized: string } } } = require('../functions/rosterSync');
+
 function argument(name: string): string {
   const index = process.argv.indexOf(name);
   return index >= 0 ? String(process.argv[index + 1] || '').trim() : '';
@@ -32,13 +34,26 @@ function countValues(rows: unknown[][], index: number): Record<string, number> {
   return Object.fromEntries([...rows.reduce((map, row) => { const value = String(row[index] ?? '').trim() || '(blank)'; map.set(value, (map.get(value) || 0) + 1); return map; }, new Map<string, number>())].sort((a, b) => b[1] - a[1]));
 }
 
-function scheduleIds(path: string): string[] {
+function existingFlowEmployeeId(value: unknown): string {
+  const compact = String(value ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!compact) return '';
+  return /^\d+$/.test(compact) ? compact.replace(/^0+/, '') || compact : compact;
+}
+
+function scheduleIdentities(path: string) {
   const workbook = XLSX.readFile(path, { cellText: true, cellNF: true });
-  return workbook.SheetNames.filter((name) => !/supervisor/i.test(name)).flatMap((name) => XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[name], { header: 1, raw: false, defval: '' }).flatMap((row) => {
-    const identity = row.map((value) => String(value ?? '')).find((value) => /\([A-Za-z0-9]{4,12}\)/.test(value));
-    const match = identity?.match(/\(\s*([A-Za-z0-9]{4,12})\s*\)/);
-    return match ? [match[1]] : [];
-  }));
+  const sheets = workbook.SheetNames.map((name) => {
+    const values = new Map<string, string>();
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[name], { header: 1, raw: false, defval: '' });
+    rows.forEach((row) => row.forEach((cell) => {
+      const parsed = rosterSync.__debug.parseEmployeeCell(cell);
+      if (parsed.employeeIdNormalized) values.set(parsed.employeeIdNormalized, parsed.employeeId);
+    }));
+    return { name, values };
+  });
+  const unique = new Map<string, string>();
+  sheets.forEach((sheet) => sheet.values.forEach((raw, normalized) => unique.set(normalized, raw)));
+  return { sheets, unique };
 }
 
 function inspectStaffData(path: string, ccPath: string, gcPath: string) {
@@ -51,7 +66,37 @@ function inspectStaffData(path: string, ccPath: string, gcPath: string) {
   const exactCounts = ids.reduce((map, id) => { map.set(id, (map.get(id) || 0) + 1); return map; }, new Map<string, number>());
   const comparison = ids.reduce((map, id) => { const key = /^\d+$/.test(id) ? id.replace(/^0+(?=\d)/, '') || '0' : id.toUpperCase(); const values = map.get(key) || new Set<string>(); values.add(id); map.set(key, values); return map; }, new Map<string, Set<string>>());
   const match = buildEmployeeIdMatcher(ids);
-  const workbookMatches = (values: string[]) => values.reduce((summary, value) => { const result = match(value); summary[result.status] += 1; return summary; }, { matched_exact: 0, matched_numeric_alias: 0, ambiguous: 0, unmatched: 0, invalid: 0 });
+  const directoryByExistingKey = ids.reduce((map, id) => { const key = existingFlowEmployeeId(id); const values = map.get(key) || new Set<string>(); values.add(id); map.set(key, values); return map; }, new Map<string, Set<string>>());
+  const reconcile = (path: string) => {
+    const source = scheduleIdentities(path);
+    const summarize = (values: Map<string, string>) => {
+      const summary = { totalUniqueScheduleIds: values.size, exactExistingFlowMatches: 0, paddedUnpaddedExistingFlowMatches: 0, ambiguous: 0, genuinelyUnmatched: 0, totalReconciled: 0, newResolverDiffersFromExisting: 0 };
+      let unmatchedDigitOnly = 0;
+      let unmatchedNonNumeric = 0;
+      values.forEach((raw, normalized) => {
+        const candidates = directoryByExistingKey.get(existingFlowEmployeeId(normalized)) || new Set<string>();
+        const existingStatus = candidates.size > 1 ? 'ambiguous' : candidates.size === 1 ? (candidates.has(raw) ? 'exact' : 'normalized') : 'unmatched';
+        if (existingStatus === 'ambiguous') summary.ambiguous += 1;
+        else if (existingStatus === 'exact') summary.exactExistingFlowMatches += 1;
+        else if (existingStatus === 'normalized') summary.paddedUnpaddedExistingFlowMatches += 1;
+        else {
+          summary.genuinelyUnmatched += 1;
+          if (/^\d+$/.test(raw)) unmatchedDigitOnly += 1; else unmatchedNonNumeric += 1;
+        }
+        const newResult = match(raw);
+        const existingMatched = existingStatus === 'exact' || existingStatus === 'normalized';
+        const newMatched = newResult.status === 'matched_exact' || newResult.status === 'matched_numeric_alias';
+        if (existingMatched !== newMatched || (existingStatus === 'ambiguous') !== (newResult.status === 'ambiguous')) summary.newResolverDiffersFromExisting += 1;
+      });
+      summary.totalReconciled = summary.exactExistingFlowMatches + summary.paddedUnpaddedExistingFlowMatches + summary.ambiguous + summary.genuinelyUnmatched;
+      return { ...summary, unmatchedReasonCategories: { notPresentInCurrentStaffData: summary.genuinelyUnmatched, digitOnly: unmatchedDigitOnly, nonNumeric: unmatchedNonNumeric, currentProductionResolverAlsoCannotMatch: summary.genuinelyUnmatched } };
+    };
+    return {
+      ...summarize(source.unique),
+      specialRoleOrExcludedHistoricalRows: source.sheets.filter((sheet) => /supervisor/i.test(sheet.name)).reduce((sum, sheet) => sum + sheet.values.size, 0),
+      sheets: source.sheets.map((sheet) => ({ name: sheet.name, ...summarize(sheet.values) })),
+    };
+  };
   const hiringIndex = column('Respiratory Hiring Date');
   const lastIndex = column('Last Working Date');
   const hiringValues = dataRows.map((row) => row[hiringIndex]).filter((value) => value != null && String(value).trim());
@@ -83,8 +128,8 @@ function inspectStaffData(path: string, ccPath: string, gcPath: string) {
     departmentSuggestionCounts,
     leadershipOrSpecialRoleSuggestionCount: leadershipSuggestionCount,
     recordsRequiringExplicitHomeAreaReview: dataRows.length,
-    ccWorkbookIdMatches: workbookMatches(scheduleIds(ccPath)),
-    gcWorkbookIdMatches: workbookMatches(scheduleIds(gcPath)),
+    ccWorkbookReconciliation: reconcile(ccPath),
+    gcWorkbookReconciliation: reconcile(gcPath),
   };
 }
 

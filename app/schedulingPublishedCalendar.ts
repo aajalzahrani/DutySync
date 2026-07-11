@@ -1,7 +1,7 @@
 import { collection, doc, getDoc, getDocs, limit, query } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
-import { employeeDirectoryDocumentId, employeeIdText } from './schedulingEngine/production/schedulingEmployeeIdentity';
+import { normalizeEmployeeId } from './useRoster';
 import {
   buildPublishedScheduleCalendarProjection,
   mergePublishedScheduleCalendar,
@@ -13,13 +13,19 @@ import {
 
 export { buildPublishedScheduleCalendarProjection, mergePublishedScheduleCalendar };
 
+async function loadEmployeeProjection(versionId: string, canonicalEmployeeId: string) {
+  const candidates = [...new Set([canonicalEmployeeId, normalizeEmployeeId(canonicalEmployeeId)].filter(Boolean))];
+  for (const employeeId of candidates) {
+    const snap = await getDoc(doc(db, 'scheduleVersions', versionId, 'employees', schedulingEmployeeProjectionId(employeeId)));
+    if (snap.exists()) return snap.data();
+  }
+  return null;
+}
+
 export async function loadPublishedSchedulingCalendar(input: { employeeId: string; startDate: string; endDate: string }): Promise<PublishedCalendarProjection> {
   const empty: PublishedCalendarProjection = { items: [], coveredDates: new Set(), activeVersionIds: [], conflicts: [] };
-  if (!String(input.employeeId || '').trim()) return empty;
-  const employeeDocumentId = employeeDirectoryDocumentId(input.employeeId);
-  const directorySnap = employeeDocumentId ? await getDoc(doc(db, 'employees', employeeDocumentId)) : null;
-  const directoryData = directorySnap?.exists() ? directorySnap.data() : null;
-  const canonicalEmployeeId = employeeIdText(directoryData?.staffProfile?.employeeId || directoryData?.employeeIdRaw || directoryData?.employeeId || input.employeeId) || String(input.employeeId).trim();
+  const canonicalEmployeeId = String(input.employeeId || '').trim();
+  if (!canonicalEmployeeId) return empty;
   const pointerSnaps = await getDocs(query(collection(db, 'scheduleActivePeriods'), limit(80)));
   const pointers = pointerSnaps.docs.map((item) => ({ periodId: item.id, ...item.data() } as SchedulingCalendarPointer)).filter((pointer) => {
     const period = schedulingPointerDates(pointer);
@@ -29,8 +35,7 @@ export async function loadPublishedSchedulingCalendar(input: { employeeId: strin
     const snap = await getDoc(doc(db, 'scheduleVersions', String(pointer.activeVersionId)));
     if (!snap.exists()) return null;
     const main = snap.data();
-    const employeeSnap = await getDoc(doc(db, 'scheduleVersions', snap.id, 'employees', schedulingEmployeeProjectionId(canonicalEmployeeId)));
-    const employee = employeeSnap.exists() ? employeeSnap.data() : null;
+    const employee = await loadEmployeeProjection(snap.id, canonicalEmployeeId);
     const version = employee ? {
       versionId: snap.id,
       assignments: Array.isArray(employee.assignments) ? employee.assignments : [],

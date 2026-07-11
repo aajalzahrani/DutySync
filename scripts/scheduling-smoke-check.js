@@ -191,6 +191,13 @@ const profileSource = fs.readFileSync(path.join(root, "app", "ProfileScreen.tsx"
 const builderSource = fs.readFileSync(path.join(root, "app", "ScheduleBuilderScreen.tsx"), "utf8");
 const builderServiceSource = fs.readFileSync(path.join(root, "app", "scheduleBuilderService.ts"), "utf8");
 const mapperSmokeSource = fs.readFileSync(path.join(engineRoot, "staffDirectoryMapperSmokeTest.ts"), "utf8");
+const loginSource = fs.readFileSync(path.join(root, "app", "LoginScreen.tsx"), "utf8");
+const calendarSource = fs.readFileSync(path.join(root, "app", "CalendarScreen.tsx"), "utf8");
+const rosterCalendarSource = fs.readFileSync(path.join(root, "app", "useRosterCalendar.ts"), "utf8");
+const publishedCalendarSource = fs.readFileSync(path.join(root, "app", "schedulingPublishedCalendar.ts"), "utf8");
+const staffDirectorySyncSource = fs.readFileSync(path.join(root, "functions", "staffDirectorySync.js"), "utf8");
+const rosterSyncSource = fs.readFileSync(path.join(root, "functions", "rosterSync.js"), "utf8");
+const ownerWorkflowRuntimeSource = fs.readFileSync(path.join(root, "app", "schedulingOwnerWorkflowRuntime.ts"), "utf8");
 
 if (!appSource.includes('name="ScheduleBuilder"') || !appSource.includes("component={ScheduleBuilderScreen}")) {
   throw new Error("ScheduleBuilder is not registered as the production scheduling route.");
@@ -216,6 +223,34 @@ if (!profileSource.includes("canOwnerPreviewSchedulingEngine(ownerOrOperation)")
 
 if (!builderSource.includes("publishText !== 'ISSUE SCHEDULE'") || !builderServiceSource.includes("actor.role !== 'owner'")) {
   throw new Error("Owner-only publish confirmation changed.");
+}
+
+if (!loginSource.includes("where('email', '==', workEmail.trim().toLowerCase())") || !loginSource.includes("AsyncStorage.setItem('currentUser', JSON.stringify(user))")) {
+  throw new Error("Existing login-to-employee resolution changed.");
+}
+
+if (!calendarSource.includes("staffDisplayId(user)") || !rosterCalendarSource.includes("normalizeEmployeeId(employeeId)") || !rosterCalendarSource.includes("loadPublishedSchedulingCalendar({ employeeId: schedulingEmployeeId")) {
+  throw new Error("Schedule Calendar is not reusing the resolved employee record for legacy and published schedules.");
+}
+
+if (/doc\(db, ['"]employees['"]/.test(publishedCalendarSource) || /collection\(db, ['"]employees['"]/.test(publishedCalendarSource)) {
+  throw new Error("Published Schedule Calendar must not rediscover the signed-in employee from employees.");
+}
+
+if (!publishedCalendarSource.includes("loadEmployeeProjection") || /versionId:\s*snap\.id,\s*\.\.\.main/.test(publishedCalendarSource)) {
+  throw new Error("Published Schedule Calendar must use a focused employee projection without a whole-version fallback.");
+}
+
+if (!staffDirectorySyncSource.includes('doc(record.employeeIdNormalized)') || !staffDirectorySyncSource.includes('employeeId: employeeIdRaw')) {
+  throw new Error("Staff Data must preserve the padded source ID while using the established normalized employee document key.");
+}
+
+if (!rosterSyncSource.includes('`${row.rosterType}_${row.employeeIdNormalized}_${row.year}_p${row.period}`') || !ownerWorkflowRuntimeSource.includes('schedulingEmployeeProjectionId(employeeId)')) {
+  throw new Error("Legacy rosters and Scheduling Engine projections are not using their established employee keys.");
+}
+
+if (!rosterCalendarSource.includes("cacheKey(normalizedId") || !rosterCalendarSource.includes("refresh: loadCalendar")) {
+  throw new Error("Calendar cache and refresh must remain keyed by the resolved employee identity.");
 }
 
 if (!mapperSmokeSource.includes('result.employee.employeeId === "001306"')) {
