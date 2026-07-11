@@ -11,6 +11,10 @@ export type ProfileValidationCode =
   | "employee_id_mismatch"
   | "missing_created_from"
   | "home_group_unassigned"
+  | "home_area_needs_review"
+  | "scheduling_category_needs_review"
+  | "cross_coverage_needs_review"
+  | "invalid_employment_dates"
   | "needs_review"
   | "unknown_religion"
   | "no_suggested_work_groups"
@@ -85,6 +89,12 @@ export function validateSchedulingProfile(
   if (profile.homeGroup === "UNASSIGNED") {
     issues.push(issue("home_group_unassigned", "warning", "Home Group is unassigned and requires review."));
   }
+
+  if (!profile.homeScheduleArea || profile.homeScheduleArea === "Needs Review") issues.push(issue("home_area_needs_review", "warning", "Home Schedule Area requires confirmation."));
+  if (!profile.schedulingCategory || profile.schedulingCategory === "Needs Review") issues.push(issue("scheduling_category_needs_review", "warning", "Scheduling Category requires confirmation."));
+  if (!profile.crossCoverageEligible || profile.crossCoverageEligible === "Needs Review") issues.push(issue("cross_coverage_needs_review", "warning", "Cross Coverage eligibility requires confirmation."));
+  const firstWorkingDate = profile.firstWorkingDateOverride || employee?.respiratoryHiringDate;
+  if (employee?.lastWorkingDate && firstWorkingDate && employee.lastWorkingDate < firstWorkingDate) issues.push(issue("invalid_employment_dates", "error", "Last Working Date is before First Working Date."));
 
   if (profile.reviewStatus === "needs_review") {
     issues.push(issue("needs_review", "warning", "Profile review status is needs_review."));

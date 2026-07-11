@@ -1,6 +1,6 @@
 import type { AuditActor, ManualEdit, ScheduleAssignment } from './schedulingBusinessTypes';
 
-export function applyManualAssignmentEdit(input: { assignments: ScheduleAssignment[]; assignmentId: string; patch: Partial<Pick<ScheduleAssignment, 'employeeId' | 'employeeName' | 'workforceGroup' | 'unit' | 'code' | 'shift' | 'date' | 'locked'>>; reason: string; actor: AuditActor }): { assignments: ScheduleAssignment[]; edit: ManualEdit } {
+export function applyManualAssignmentEdit(input: { assignments: ScheduleAssignment[]; assignmentId: string; patch: Partial<Pick<ScheduleAssignment, 'employeeId' | 'employeeName' | 'workforceGroup' | 'homeArea' | 'assignedArea' | 'isCrossCoverage' | 'crossCoverageDirection' | 'crossCoverageReason' | 'unit' | 'code' | 'shift' | 'date' | 'locked'>>; reason: string; actor: AuditActor }): { assignments: ScheduleAssignment[]; edit: ManualEdit } {
   const reason = String(input.reason || '').trim();
   if (!reason) throw new Error('Explain why this scheduling rule override is needed.');
   const index = input.assignments.findIndex((item) => item.assignmentId === input.assignmentId);

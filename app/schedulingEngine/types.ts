@@ -31,6 +31,9 @@ export type ScheduleHomeGroup =
   | "ADMIN";
 
 export type SchedulingHomeGroupValue = ScheduleHomeGroup | "UNASSIGNED";
+export type HomeScheduleArea = "CC" | "GC" | "None" | "Needs Review";
+export type SchedulingCategory = "12-Hour Shift Staff" | "9-Hour Staff" | "Trainee / Student" | "Special Role" | "Not Scheduled" | "Needs Review";
+export type CrossCoverageEligibility = "Yes" | "No" | "Needs Review";
 
 export type ScheduleGroupType =
   | "admin"
@@ -136,6 +139,7 @@ export interface EmployeeMasterSnapshot {
   secondLevelManagerEmployeeId?: string;
 
   respiratoryHiringDate?: string;
+  lastWorkingDate?: string | null;
   validFrom?: string;
   validTo?: string | null;
 
@@ -153,6 +157,10 @@ export interface EmployeeSchedulingProfile {
    * Department/section must not be used to infer homeGroup automatically.
    */
   homeGroup: SchedulingHomeGroupValue;
+  homeScheduleArea?: HomeScheduleArea;
+  schedulingCategory?: SchedulingCategory;
+  crossCoverageEligible?: CrossCoverageEligibility;
+  firstWorkingDateOverride?: string | null;
   canWorkGroupsSuggested: ScheduleHomeGroup[];
 
   role: EmployeeRole;

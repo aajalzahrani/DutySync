@@ -35,7 +35,7 @@ function rowsForSheet(sheet: XLSX.WorkSheet): unknown[][] {
   const range = XLSX.utils.decode_range(effectiveRange(sheet));
   return XLSX.utils.sheet_to_json<unknown[]>(sheet, {
     header: 1,
-    raw: true,
+    raw: false,
     defval: null,
     range,
   });

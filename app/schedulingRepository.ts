@@ -9,6 +9,7 @@ import { normalizePlannedBookings } from './schedulingEngine/production/scheduli
 import { normalizeOtherPlans } from './schedulingEngine/production/schedulingPlans';
 import { emptyPreviousScheduleContext, previousContextFromActiveSchedule } from './schedulingEngine/production/schedulingPreviousContext';
 import { normalizeSchedulingSettings } from './schedulingEngine/production/schedulingSettings';
+import { buildEmployeeIdMatcher } from './schedulingEngine/production/schedulingEmployeeIdentity';
 import type {
   AuditActor,
   CodeCatalogEntry,
@@ -79,16 +80,25 @@ export async function loadSchedulingRepositoryData(startDate: string, endDate: s
 
   const directory: DirectorySchedulingRecord[] = employees.flatMap((record) => {
     const profile = record.staffProfile || {};
-    if (!profile || record.staffActive === false || record.isActive === false) return [];
+    if (!profile) return [];
     const employeeId = stringValue(profile.employeeId || record.employeeIdRaw || record.employeeId || record.id);
     if (!employeeId) return [];
+    const status = stringValue(profile.status || record.status);
+    const statusActive = status.toLowerCase() === 'active';
     return [{
       id: stringValue(record.id),
       employeeId,
       employeeName: stringValue(profile.displayName || record.fullName || record.employeeName || employeeId),
       workingArea: stringValue(profile.workingAreas || profile.workingArea || record.workingArea),
+      department: stringValue(profile.department || record.department),
+      section: stringValue(profile.section || record.section),
+      position: stringValue(profile.position || record.position),
+      jobCategory: stringValue(profile.jobCategory || profile.leadershipPosition || record.jobCategory),
       religionGroup: religion(profile.religion || record.religion),
-      active: true,
+      status,
+      active: statusActive && record.staffActive !== false && record.isActive !== false,
+      respiratoryHiringDate: stringValue(profile.hiringDate || profile.respiratoryHiringDate).slice(0, 10) || null,
+      lastWorkingDate: stringValue(profile.lastWorkingDate).slice(0, 10) || null,
     }];
   });
 
@@ -102,9 +112,11 @@ export async function loadSchedulingRepositoryData(startDate: string, endDate: s
   const selectedDemand = demandRows.filter((record) => record.periodId === periodId || overlaps(record, startDate, endDate)).sort((a, b) => stringValue(b.updatedAt?.seconds || b.updatedAt || b.createdAt).localeCompare(stringValue(a.updatedAt?.seconds || a.updatedAt || a.createdAt)))[0];
   const coverageRanges = normalizeCoverageRanges(selectedDemand?.coverageRanges || []);
   const coverageAdjustments = normalizeCoverageAdjustments(overrideRows.filter((record) => overlaps(record, startDate, endDate)));
-  const bookings = normalizePlannedBookings(bookingRows, startDate, endDate);
-  const otherPlans = normalizeOtherPlans(availabilityRows.filter((record) => overlaps(record, startDate, endDate)), startDate, endDate);
-  const exceptions = normalizeSchedulingExceptions(employeeExceptions, codeExceptions);
+  const matchEmployeeId = buildEmployeeIdMatcher(directory.map((item) => item.employeeId));
+  const canonicalId = (value: unknown) => matchEmployeeId(value).canonicalEmployeeId || stringValue(value);
+  const bookings = normalizePlannedBookings(bookingRows, startDate, endDate).map((item) => ({ ...item, employeeId: canonicalId(item.employeeId) }));
+  const otherPlans = normalizeOtherPlans(availabilityRows.filter((record) => overlaps(record, startDate, endDate)), startDate, endDate).map((item) => ({ ...item, employeeId: canonicalId(item.employeeId) }));
+  const exceptions = normalizeSchedulingExceptions(employeeExceptions, codeExceptions).map((item) => ({ ...item, employeeId: item.employeeId ? canonicalId(item.employeeId) : null, allowedEmployeeIds: item.allowedEmployeeIds.map(canonicalId) }));
   const settings = normalizeSchedulingSettings(periodSettingsSnap.exists() ? (periodSettingsSnap.data().settings || periodSettingsSnap.data()) : null);
   const activePreviousSchedule = await loadPreviousActiveSchedule(startDate, directory.map((item) => item.employeeId));
   const signatureSource = [...employees, ...profileRows, ...bookingRows, ...catalogRows, ...demandRows, ...overrideRows, ...availabilityRows, ...employeeExceptions, ...codeExceptions]

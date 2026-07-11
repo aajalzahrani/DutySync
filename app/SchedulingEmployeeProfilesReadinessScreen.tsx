@@ -16,7 +16,6 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
-import { canOwnerPreviewSchedulingEngine } from './schedulingEngine/features';
 import {
   buildBulkActionPreview,
   buildPrepareStaffRepairPlan,
@@ -27,11 +26,15 @@ import {
 } from './schedulingEngine/prepareStaffRepairModel';
 import {
   SCHEDULING_HOME_GROUP_OPTIONS,
+  SCHEDULING_CATEGORY_OPTIONS,
+  SCHEDULING_CROSS_COVERAGE_OPTIONS,
   SCHEDULING_RELIGION_OPTIONS,
   autoFillMissingSchedulingProfiles,
   bulkMarkSchedulingProfilesReady,
   bulkSetSchedulingProfileHomeGroup,
   bulkSetSchedulingProfileReligion,
+  bulkSetSchedulingProfileCategory,
+  bulkSetSchedulingProfileCrossCoverage,
   loadSchedulingProfileReadinessSnapshot,
   syncSchedulingProfilesFromStaffDirectory,
   type SchedulingProfileReadinessRow,
@@ -39,15 +42,25 @@ import {
 } from './schedulingProfileService';
 import { colors, shadow } from './theme';
 import type { ReligionGroup, SchedulingHomeGroupValue } from './schedulingEngine/types';
+import type { CrossCoverageEligibility, SchedulingCategory } from './schedulingEngine/types';
+import { schedulingProfileCategory, schedulingProfileCrossCoverage, schedulingProfileHomeArea } from './schedulingEngine/employeeSchedulingProfileBulkTools';
 
-type ProfileFilter = 'all' | 'needsReview' | 'missingHomeGroup' | 'unknownReligion' | 'ready';
+type ProfileFilter = 'all' | 'needsReview' | 'missingHomeGroup' | 'missingCategory' | 'crossCoverageReview' | 'missingFirstDate' | 'invalidDates' | 'unmatchedId' | 'ambiguousId' | 'statusConflict' | 'historicalTokenConflict' | 'unknownReligion' | 'ready';
 
 const FILTERS: Array<{ key: ProfileFilter; label: string }> = [
   { key: 'all', label: 'All' },
   { key: 'needsReview', label: 'Needs Review' },
-  { key: 'missingHomeGroup', label: 'Missing Assigned Team' },
+  { key: 'missingHomeGroup', label: 'Missing Home Area' },
+  { key: 'missingCategory', label: 'Missing Scheduling Category' },
+  { key: 'crossCoverageReview', label: 'Cross Coverage Needs Review' },
+  { key: 'missingFirstDate', label: 'Missing First/Hiring Date' },
+  { key: 'invalidDates', label: 'Invalid Employment Dates' },
+  { key: 'unmatchedId', label: 'Unmatched Employee ID' },
+  { key: 'ambiguousId', label: 'Ambiguous Employee ID' },
+  { key: 'statusConflict', label: 'Status Conflict' },
+  { key: 'historicalTokenConflict', label: 'Historical Token Conflict' },
   { key: 'unknownReligion', label: 'Unknown Religion / Ramadan' },
-  { key: 'ready', label: 'Ready' },
+  { key: 'ready', label: 'Ready for Scheduling' },
 ];
 
 function homeGroupLabel(value: SchedulingHomeGroupValue): string {
@@ -65,7 +78,15 @@ function rowMatchesFilter(row: SchedulingProfileReadinessRow, filter: ProfileFil
   if (filter === 'all') return true;
   if (filter === 'ready') return row.ready;
   if (filter === 'needsReview') return row.profile.reviewStatus !== 'confirmed';
-  if (filter === 'missingHomeGroup') return row.profile.homeGroup === 'UNASSIGNED';
+  if (filter === 'missingHomeGroup') return schedulingProfileHomeArea(row.profile) === 'Needs Review';
+  if (filter === 'missingCategory') return schedulingProfileCategory(row.profile) === 'Needs Review';
+  if (filter === 'crossCoverageReview') return schedulingProfileCrossCoverage(row.profile) === 'Needs Review';
+  if (filter === 'missingFirstDate') return !row.profile.firstWorkingDateOverride && !row.employee?.respiratoryHiringDate;
+  if (filter === 'invalidDates') return Boolean(row.employee?.lastWorkingDate && (row.profile.firstWorkingDateOverride || row.employee.respiratoryHiringDate) && row.employee.lastWorkingDate < (row.profile.firstWorkingDateOverride || row.employee.respiratoryHiringDate || ''));
+  if (filter === 'unmatchedId') return row.issues.includes('Unmatched Employee ID');
+  if (filter === 'ambiguousId') return row.issues.includes('Ambiguous Employee ID');
+  if (filter === 'historicalTokenConflict') return row.issues.includes('Historical Token Conflict');
+  if (filter === 'statusConflict') return row.issues.includes('Status Conflict');
   if (filter === 'unknownReligion') return row.religionGroup === 'Unknown';
   return true;
 }
@@ -87,7 +108,7 @@ function rowMatchesSearch(row: SchedulingProfileReadinessRow, query: string): bo
 export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
   const insets = useSafeAreaInsets();
-  const allowed = canOwnerPreviewSchedulingEngine(roleKey(user?.role) === 'owner');
+  const allowed = ['owner', 'operation'].includes(roleKey(user?.role));
   const [snapshot, setSnapshot] = useState<SchedulingProfileReadinessSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
@@ -103,6 +124,8 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
     needsReview: 0,
     missingHomeGroup: 0,
     missingScheduleType: 0,
+    missingSchedulingCategory: 0,
+    crossCoverageNeedsReview: 0,
     unknownReligion: 0,
     inactive: 0,
   };
@@ -201,6 +224,14 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
     } finally {
       setActionLoading(null);
     }
+  }
+
+  function confirmStructuredBulk(label: string, run: () => Promise<number>) {
+    if (!targetIds.length) return;
+    Alert.alert(label, `${targetIds.length} visible employee profile(s) will be reviewed and updated.`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Confirm', onPress: async () => { setActionLoading(label); try { const written = await run(); await refreshSnapshot(); Alert.alert('Done', `${written} profile(s) updated.`); } catch (error: any) { Alert.alert('Action failed', error?.message || 'Could not update profiles.'); } finally { setActionLoading(null); } } },
+    ]);
   }
 
   function runContinueStaffRepair() {
@@ -302,6 +333,9 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
         </View>
         <View style={s.profileMetaGrid}>
           <Text style={s.profileMeta}>Assigned Team: {homeGroupLabel(row.profile.homeGroup)}</Text>
+          <Text style={s.profileMeta}>Home Area: {schedulingProfileHomeArea(row.profile)}</Text>
+          <Text style={s.profileMeta}>Category: {schedulingProfileCategory(row.profile)}</Text>
+          <Text style={s.profileMeta}>Cross Coverage: {schedulingProfileCrossCoverage(row.profile)}</Text>
           <Text style={s.profileMeta}>Schedule Type: {row.profile.scheduleType || 'Missing'}</Text>
           <Text style={s.profileMeta}>Religion / Ramadan: {row.religionGroup}</Text>
           <Text style={s.profileMeta}>Review Status: {row.profile.reviewStatus.replace(/_/g, ' ')}</Text>
@@ -325,9 +359,9 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
         <View style={s.blockedWrap}>
           <PremiumCard style={s.blockedCard}>
             <Ionicons name="lock-closed-outline" size={30} color={colors.red} />
-            <Text style={s.blockedTitle}>Owner access only</Text>
+            <Text style={s.blockedTitle}>Scheduling access required</Text>
             <Text style={s.blockedText}>
-              Employee Scheduling Profiles are restricted to the Owner preview while the real scheduling workflow is being validated.
+              Employee Scheduling Profiles are available to Owner and Operation roles.
             </Text>
             <TouchableOpacity style={s.primaryButton} activeOpacity={0.88} onPress={() => navigation.goBack()}>
               <Text style={s.primaryButtonText}>Back</Text>
@@ -435,6 +469,8 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
           {renderSummaryCard('Need Review', summary.needsReview, 'warn')}
           {renderSummaryCard('Missing Team', summary.missingHomeGroup, 'blocked')}
           {renderSummaryCard('Missing Type', summary.missingScheduleType, 'blocked')}
+          {renderSummaryCard('Missing Category', summary.missingSchedulingCategory, 'blocked')}
+          {renderSummaryCard('Cross Cover Review', summary.crossCoverageNeedsReview, 'warn')}
           {renderSummaryCard('Unknown Ramadan', summary.unknownReligion, 'warn')}
           {renderSummaryCard('Inactive', summary.inactive)}
         </View>
@@ -475,6 +511,10 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
           <View style={s.pillWrap}>
             {SCHEDULING_HOME_GROUP_OPTIONS.map((group) => renderPill(homeGroupLabel(group), false, () => openBulkPreview('homeGroup', group)))}
           </View>
+          <Text style={[s.workflowTitle, s.bulkSubTitle]}>Bulk Set Scheduling Category</Text>
+          <View style={s.pillWrap}>{SCHEDULING_CATEGORY_OPTIONS.map((category) => renderPill(category, false, () => confirmStructuredBulk(`Set ${category}`, () => bulkSetSchedulingProfileCategory(targetIds, category as SchedulingCategory, actorFromUser(user)))))}</View>
+          <Text style={[s.workflowTitle, s.bulkSubTitle]}>Bulk Set Cross Coverage</Text>
+          <View style={s.pillWrap}>{SCHEDULING_CROSS_COVERAGE_OPTIONS.map((value) => renderPill(value, false, () => confirmStructuredBulk(`Set Cross Coverage ${value}`, () => bulkSetSchedulingProfileCrossCoverage(targetIds, value as CrossCoverageEligibility, actorFromUser(user)))))}</View>
         </PremiumCard>
 
         <PremiumCard style={s.filterCard}>

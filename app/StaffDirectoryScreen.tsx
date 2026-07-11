@@ -114,7 +114,7 @@ export default function StaffDirectoryScreen({ navigation, route }: any) {
               </PremiumCard>
             )}
 
-            {selected && <StaffDetails record={selected} />}
+            {selected && <StaffDetails record={selected} navigation={navigation} user={user} />}
           </>
         )}
       </ScrollView>
@@ -122,7 +122,7 @@ export default function StaffDirectoryScreen({ navigation, route }: any) {
   );
 }
 
-function StaffDetails({ record }: { record: StaffDirectoryRecord }) {
+function StaffDetails({ record, navigation, user }: { record: StaffDirectoryRecord; navigation: any; user: any }) {
   const profile = record.staffProfile || {};
   const phone = String(profile.mobile || '').trim();
   const email = String(profile.email || '').trim();
@@ -153,6 +153,7 @@ function StaffDetails({ record }: { record: StaffDirectoryRecord }) {
         <ContactButton icon="call-outline" label="Call" disabled={!phone} onPress={() => Linking.openURL(`tel:${phone}`)} />
         <ContactButton icon="mail-outline" label="Email" disabled={!email} onPress={() => Linking.openURL(`mailto:${email}`)} />
       </View>
+      {['owner', 'operation'].includes(String(user?.role || '').trim().toLowerCase()) ? <TouchableOpacity style={s.scheduleProfileButton} onPress={() => navigation.navigate('SchedulingEmployeeProfileEditor', { user, employeeId: staffDisplayId(record) })}><Ionicons name="calendar-outline" size={19} color={colors.navy} /><Text style={s.scheduleProfileText}>Review Scheduling Eligibility</Text></TouchableOpacity> : null}
     </PremiumCard>
   );
 }
@@ -203,4 +204,6 @@ const s = StyleSheet.create({
   contactRow: { flexDirection: 'row', gap: 10, marginTop: 14 },
   contactBtn: { flex: 1, minHeight: 50, borderRadius: 18, backgroundColor: colors.navy, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   contactText: { color: '#fff', fontSize: 14, fontWeight: '900' },
+  scheduleProfileButton: { minHeight: 50, borderRadius: 8, borderWidth: 1, borderColor: colors.lightBorder, marginTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  scheduleProfileText: { color: colors.navy, fontSize: 14, fontWeight: '900' },
 });

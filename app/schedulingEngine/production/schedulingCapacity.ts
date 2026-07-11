@@ -18,21 +18,21 @@ export function calculateEmployeeCapacities(input: {
   startDate: string;
   endDate: string;
 }): { capacities: EmployeeCapacity[]; leaveImpacts: LeaveImpact[] } {
-  const weeks = exactPeriodWeeks(input.startDate, input.endDate);
   const leaveImpacts: LeaveImpact[] = [];
   const capacities = input.employees.map((employee) => {
     const effective = effectiveWeeklyTarget({ settings: input.settings, employeeId: employee.employeeId, workforceGroup: employee.workforceGroup, religionGroup: employee.religionGroup });
     const weeklyTarget = employee.targetHoursOverride ?? effective.value;
     const weeklyTargetSource = employee.targetHoursOverride == null ? effective.source : 'Employee override';
-    const exactPeriodHours = weeklyTarget * weeks;
-    const leave = calculateLeaveImpact({ bookings: input.bookings, employeeId: employee.employeeId, periodStart: input.startDate, periodEnd: input.endDate, weeklyTargetHours: weeklyTarget, plannedWorkingDays: input.settings.plannedWorkingDays, shiftDurationHours: input.settings.shiftDurationHours });
+    const exactPeriodHours = weeklyTarget * exactPeriodWeeks(input.startDate, input.endDate);
+    const exactEmploymentWindowHours = weeklyTarget * employee.activeCalendarDays / 7;
+    const leave = calculateLeaveImpact({ bookings: input.bookings, employeeId: employee.employeeId, periodStart: employee.activeStart, periodEnd: employee.activeEnd, weeklyTargetHours: weeklyTarget, plannedWorkingDays: input.settings.plannedWorkingDays, shiftDurationHours: input.settings.shiftDurationHours });
     leaveImpacts.push(leave);
-    const otherPlanHours = calculateOtherPlanHours({ plans: input.otherPlans, employeeId: employee.employeeId, periodStart: input.startDate, periodEnd: input.endDate, dailyTargetHours: weeklyTarget / input.settings.plannedWorkingDays, shiftDurationHours: input.settings.shiftDurationHours });
-    const exactTargetHours = Math.max(0, exactPeriodHours - leave.deductedHours - otherPlanHours);
+    const otherPlanHours = calculateOtherPlanHours({ plans: input.otherPlans, employeeId: employee.employeeId, periodStart: employee.activeStart, periodEnd: employee.activeEnd, dailyTargetHours: weeklyTarget / input.settings.plannedWorkingDays, shiftDurationHours: input.settings.shiftDurationHours });
+    const exactTargetHours = Math.max(0, exactEmploymentWindowHours - leave.deductedHours - otherPlanHours);
     const exactTargetShifts = exactTargetHours / input.settings.shiftDurationHours;
     const roundedTargetShifts = Math.ceil(exactTargetShifts - 1e-9);
-    const warnings = employee.religionGroup === 'Unknown' && input.settings.ramadanActive ? ['Religion is Unknown while Ramadan working hours are active.'] : [];
-    return { employeeId: employee.employeeId, employeeName: employee.employeeName, workforceGroup: employee.workforceGroup, weeklyTargetHours: weeklyTarget, weeklyTargetSource, exactPeriodHours, leaveHours: leave.deductedHours, otherPlanHours, exactTargetHours, exactTargetShifts, roundedTargetShifts, roundingBalanceHours: roundedTargetShifts * input.settings.shiftDurationHours - exactTargetHours, warnings };
+    const warnings = [...employee.employmentWarnings, ...(employee.religionGroup === 'Unknown' && input.settings.ramadanActive ? ['Religion is Unknown while Ramadan working hours are active.'] : [])];
+    return { employeeId: employee.employeeId, employeeName: employee.employeeName, workforceGroup: employee.workforceGroup, weeklyTargetHours: weeklyTarget, weeklyTargetSource, exactPeriodHours, activeStart: employee.activeStart, activeEnd: employee.activeEnd, activeCalendarDays: employee.activeCalendarDays, exactEmploymentWindowHours, leaveHours: leave.deductedHours, otherPlanHours, exactTargetHours, exactTargetShifts, roundedTargetShifts, roundingBalanceHours: roundedTargetShifts * input.settings.shiftDurationHours - exactTargetHours, warnings };
   });
   return { capacities, leaveImpacts };
 }

@@ -49,10 +49,10 @@ export function toOptionalString(value: unknown): string | undefined {
 }
 
 export function normalizeEmployeeIdForSearch(employeeId: unknown): string {
-  const raw = toOptionalString(employeeId) ?? "";
-  const digits = raw.replace(/\D/g, "");
-  const normalized = digits.replace(/^0+/, "");
-  return normalized.length > 0 ? normalized : digits;
+  const raw = (toOptionalString(employeeId) ?? "").replace(/\s+/g, "");
+  if (!raw) return "";
+  if (/^\d+$/.test(raw)) return raw.replace(/^0+(?=\d)/, "") || "0";
+  return raw.toUpperCase();
 }
 
 export function mapReligionGroup(value: unknown): ReligionGroup {
@@ -271,6 +271,7 @@ export function mapStaffDirectoryRowToEmployeeMaster(row: StaffDirectoryRow): Em
     secondLevelManagerName: toOptionalString(row["2nd Level Line Manager"]),
 
     respiratoryHiringDate: toOptionalString(row["Respiratory Hiring Date"]),
+    lastWorkingDate: lastWorkingDate ?? null,
     validFrom: toOptionalString(row["Respiratory Hiring Date"]),
     validTo: lastWorkingDate ?? null,
 
@@ -333,6 +334,10 @@ export function createInitialSchedulingProfileFromStaffDirectory(
     createdFrom: "staffDirectory",
 
     homeGroup,
+    homeScheduleArea: adminLike ? "None" : "Needs Review",
+    schedulingCategory: "Needs Review",
+    crossCoverageEligible: "Needs Review",
+    firstWorkingDateOverride: null,
     canWorkGroupsSuggested,
 
     role,

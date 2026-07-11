@@ -162,6 +162,11 @@ export type SchedulingGeneratedAssignment = {
   workforceGroup?: 'CC' | 'GC';
   unit?: string;
   employeeName?: string;
+  homeArea?: 'CC' | 'GC';
+  assignedArea?: 'CC' | 'GC';
+  isCrossCoverage?: boolean;
+  crossCoverageDirection?: 'CC to GC' | 'GC to CC' | null;
+  crossCoverageReason?: string | null;
 };
 
 export type SchedulingMissingCoverage = {
@@ -299,7 +304,7 @@ async function writeSchedulingEmployeeProjections(versionId: string, draft: Sche
     employeeIds.slice(offset, offset + 400).forEach((employeeId) => {
       const employee = workforce.find((item: any) => String(item?.employeeId || '').trim() === employeeId);
       const assignments = draft.assignments.filter((item) => String(item.employeeId || '').trim() === employeeId);
-      batch.set(doc(db, 'scheduleVersions', versionId, 'employees', schedulingEmployeeProjectionId(employeeId)), sanitizeSchedulingFirestoreData({ versionId, employeeId, workforceGroup: employee?.workforceGroup || assignments[0]?.workforceGroup || null, startDate: draft.inputSnapshot?.period?.startDate || null, endDate: draft.inputSnapshot?.period?.endDate || null, assignments, assignmentCount: assignments.length }));
+      batch.set(doc(db, 'scheduleVersions', versionId, 'employees', schedulingEmployeeProjectionId(employeeId)), sanitizeSchedulingFirestoreData({ versionId, employeeId, workforceGroup: employee?.workforceGroup || assignments[0]?.homeArea || assignments[0]?.workforceGroup || null, homeArea: employee?.homeArea || assignments[0]?.homeArea || null, schedulingCategory: employee?.schedulingCategory || null, crossCoverageEligible: employee?.crossCoverageEligible || null, activeStart: employee?.activeStart || null, activeEnd: employee?.activeEnd || null, startDate: draft.inputSnapshot?.period?.startDate || null, endDate: draft.inputSnapshot?.period?.endDate || null, assignments, assignmentCount: assignments.length }));
     });
     await batch.commit();
   }

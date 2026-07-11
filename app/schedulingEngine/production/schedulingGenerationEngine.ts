@@ -38,6 +38,7 @@ export type ProductionGenerationOutput = {
   assignments: ScheduleAssignment[];
   shiftModes: Record<string, SchedulingShift>;
   warnings: string[];
+  crossCoverage: { rejectedCandidateReasons: Record<string, number> };
 };
 
 function hash(value: string): number {
@@ -116,6 +117,7 @@ function blockCanFit(existingDates: string[], candidate: string[], offMinimum: n
 function availableForBasicBlock(input: ProductionGenerationInput, employee: WorkforceEmployee, mode: SchedulingShift, dates: string[]): boolean {
   const leave = input.leaveImpacts.find((item) => item.employeeId === employee.employeeId);
   return dates.every((date) => {
+    if (date < employee.activeStart || date > employee.activeEnd) return false;
     if (leave?.dates.includes(date)) return false;
     return !input.otherPlans.some((plan) => plan.active && plan.employeeId === employee.employeeId && plan.segments.some((segment) => segment.active && date >= segment.startDate && date <= segment.endDate && (segment.shift === 'Both' || segment.shift === mode) && (segment.effectType === 'FULL_EXCLUSION' || segment.effectType === 'SHIFT_RESTRICTION')));
   });
@@ -174,7 +176,12 @@ function scoreBlock(input: ProductionGenerationInput, employee: WorkforceEmploye
 
 export function generateProductionSchedule(input: ProductionGenerationInput): ProductionGenerationOutput {
   const allDates = dateRange(input.startDate, input.endDate);
-  const assignments: ScheduleAssignment[] = input.lockedAssignments.map((item) => ({ ...item, source: 'locked', locked: true }));
+  const assignments: ScheduleAssignment[] = input.lockedAssignments.map((item) => {
+    const employee = input.employees.find((candidate) => candidate.employeeId === item.employeeId);
+    const homeArea = item.homeArea || employee?.homeArea || item.workforceGroup;
+    const assignedArea = item.assignedArea || item.workforceGroup;
+    return { ...item, homeArea, assignedArea, workforceGroup: assignedArea, isCrossCoverage: homeArea !== assignedArea, crossCoverageDirection: homeArea !== assignedArea ? `${homeArea} to ${assignedArea}` as ScheduleAssignment['crossCoverageDirection'] : null, source: 'locked', locked: true };
+  });
   const counts = new Map<string, number>();
   const usedCodes = new Set<string>();
   assignments.forEach((item) => {
@@ -193,7 +200,7 @@ export function generateProductionSchedule(input: ProductionGenerationInput): Pr
     shiftModes[employee.employeeId] = mode;
     const locked = assignments.filter((item) => item.employeeId === employee.employeeId);
     const target = Math.max(0, capacity.roundedTargetShifts - locked.length);
-    return [{ employee, mode, lengths: blockLengths(target, input.settings.workBlockMinimum, input.settings.workBlockMaximum), existingDates: locked.map((item) => item.date), allowedDates: allDates.slice(requiredTransitionRest(employee.employeeId, mode, input.previousSchedule, input.settings)) }];
+    return [{ employee, mode, lengths: blockLengths(target, input.settings.workBlockMinimum, input.settings.workBlockMaximum), existingDates: locked.map((item) => item.date), allowedDates: allDates.slice(requiredTransitionRest(employee.employeeId, mode, input.previousSchedule, input.settings)).filter((date) => date >= employee.activeStart && date <= employee.activeEnd) }];
   });
 
   const maximumBlocks = Math.max(0, ...states.map((state) => state.lengths.length));
@@ -214,7 +221,7 @@ export function generateProductionSchedule(input: ProductionGenerationInput): Pr
       const placement = chooseUnitAndCode(input, state.employee, state.mode, selected.dates, counts, usedCodes);
       if (!placement) return;
       selected.dates.forEach((date, dayIndex) => {
-        const assignment: ScheduleAssignment = { assignmentId: `generated:${input.seed}:${state.employee.employeeId}:${blockIndex}:${dayIndex}`, date, shift: state.mode, workforceGroup: state.employee.workforceGroup, unit: placement.unit, code: placement.code, employeeId: state.employee.employeeId, employeeName: state.employee.employeeName, source: 'generated', locked: false, overrideReason: null, updatedBy: null, updatedAt: null };
+        const assignment: ScheduleAssignment = { assignmentId: `generated:${input.seed}:${state.employee.employeeId}:${blockIndex}:${dayIndex}`, date, shift: state.mode, workforceGroup: state.employee.homeArea, homeArea: state.employee.homeArea, assignedArea: state.employee.homeArea, isCrossCoverage: false, crossCoverageDirection: null, crossCoverageReason: null, unit: placement.unit, code: placement.code, employeeId: state.employee.employeeId, employeeName: state.employee.employeeName, source: 'generated', locked: false, overrideReason: null, updatedBy: null, updatedAt: null };
         assignments.push(assignment);
         state.existingDates.push(date);
         const key = requirementKey(date, state.mode, state.employee.workforceGroup, placement.unit);
@@ -224,5 +231,115 @@ export function generateProductionSchedule(input: ProductionGenerationInput): Pr
     });
   }
 
-  return { assignments: assignments.sort((a, b) => `${a.date}:${a.shift}:${a.unit}:${a.code}`.localeCompare(`${b.date}:${b.shift}:${b.unit}:${b.code}`)), shiftModes, warnings };
+  const rejectedCandidateReasons: Record<string, number> = {};
+  const reject = (reason: string) => { rejectedCandidateReasons[reason] = (rejectedCandidateReasons[reason] || 0) + 1; };
+  if (input.settings.crossCoverageMode !== 'Disabled') {
+    const targetFor = (requirement: DailyCoverageRequirement) => input.settings.crossCoverageMode === 'Minimum and Maximum Coverage' ? requirement.maximum : requirement.minimum;
+    const assignedFor = (requirement: DailyCoverageRequirement) => counts.get(requirementKey(requirement.date, requirement.shift, requirement.workforceGroup, requirement.unit)) || 0;
+    const orderedRequirements = [...input.requirements].sort((a, b) => `${a.date}:${a.shift}:${a.workforceGroup}:${a.unit}`.localeCompare(`${b.date}:${b.shift}:${b.workforceGroup}:${b.unit}`));
+    orderedRequirements.forEach((requirement) => {
+      while (assignedFor(requirement) < targetFor(requirement)) {
+        const entries = input.catalog.filter((item) => item.active && item.roleType === 'normal_coverage' && item.workforceGroup === requirement.workforceGroup && item.unit === requirement.unit).sort((a, b) => a.codeNumber - b.codeNumber);
+        if (!entries.length) { reject('Receiving Unit has no active code'); break; }
+        const candidates = input.employees.flatMap((employee) => {
+          if (employee.homeArea === requirement.workforceGroup) return [];
+          if (employee.crossCoverageEligible !== 'Yes') { reject('Employee is not approved for Cross Coverage'); return []; }
+          if (!employee.allowedCoverageAreas.includes(requirement.workforceGroup)) { reject('Receiving area is not allowed'); return []; }
+          const mode = shiftModes[employee.employeeId] || resolvePeriodShiftMode(employee, input.previousSchedule, input.settings, input.seed);
+          if (mode !== requirement.shift) { reject('Day or Night mode does not match'); return []; }
+          const capacity = input.capacities.find((item) => item.employeeId === employee.employeeId);
+          const employeeRows = assignments.filter((item) => item.employeeId === employee.employeeId);
+          const remaining = Math.max(0, (capacity?.roundedTargetShifts || 0) - employeeRows.length);
+          if (remaining < input.settings.workBlockMinimum) { reject('No remaining block-safe capacity'); return []; }
+          const sameNeed = orderedRequirements.filter((item) => item.workforceGroup === requirement.workforceGroup && item.shift === requirement.shift && item.unit === requirement.unit && item.date >= requirement.date && assignedFor(item) < targetFor(item));
+          let placement: { dates: string[]; code: string } | null = null;
+          for (let length = Math.min(input.settings.workBlockMaximum, remaining); length >= input.settings.workBlockMinimum && !placement; length -= 1) {
+            const dates = Array.from({ length }, (_, index) => addDaysIso(requirement.date, index));
+            if (!dates.every((date) => sameNeed.some((item) => item.date === date))) continue;
+            if (!blockCanFit(employeeRows.map((item) => item.date), dates, input.settings.offBlockMinimum)) continue;
+            if (!availableForBasicBlock(input, employee, mode, dates)) { reject('Leave, plan, or employment date conflict'); continue; }
+            for (const entry of entries) {
+              const code = mode === 'Day' ? entry.dayCode : entry.nightCode;
+              const safe = dates.every((date) => !usedCodes.has(`${date}:${mode}:${requirement.workforceGroup}:${code}`)
+                && !planBlocksAssignment({ plans: input.otherPlans, employeeId: employee.employeeId, date, shift: mode, code, unit: requirement.unit })
+                && !evaluateAssignmentExceptions({ exceptions: input.exceptions, employeeId: employee.employeeId, workforceGroup: requirement.workforceGroup, date, shift: mode, code, unit: requirement.unit }).blocked);
+              if (safe) { placement = { dates, code }; break; }
+            }
+          }
+          if (!placement) { reject('No valid 2-4 shift Cross Coverage block'); return []; }
+          const crossCount = employeeRows.filter((item) => item.isCrossCoverage).length;
+          const workloadRatio = employeeRows.length / Math.max(1, capacity?.roundedTargetShifts || 1);
+          return [{ employee, mode, placement, score: workloadRatio * 1000 + crossCount * 100 + (hash(`${input.seed}:cross:${employee.employeeId}:${requirement.requirementId}`) % 1000) / 1000 }];
+        }).sort((a, b) => a.score - b.score || a.employee.employeeId.localeCompare(b.employee.employeeId));
+        const selected = candidates[0];
+        if (!selected) {
+          const moveCandidates = input.employees.flatMap((employee) => {
+            if (employee.homeArea === requirement.workforceGroup || employee.crossCoverageEligible !== 'Yes' || !employee.allowedCoverageAreas.includes(requirement.workforceGroup)) return [];
+            const mode = shiftModes[employee.employeeId] || resolvePeriodShiftMode(employee, input.previousSchedule, input.settings, input.seed);
+            if (mode !== requirement.shift) return [];
+            const employeeRows = assignments.filter((item) => item.employeeId === employee.employeeId && !item.isCrossCoverage && item.source === 'generated' && !item.locked).sort((a, b) => a.date.localeCompare(b.date));
+            const blocks: ScheduleAssignment[][] = [];
+            employeeRows.forEach((row) => {
+              const current = blocks[blocks.length - 1];
+              if (current && addDaysIso(current[current.length - 1].date, 1) === row.date) current.push(row); else blocks.push([row]);
+            });
+            const block = blocks.find((rows) => rows.some((row) => row.date === requirement.date)
+              && rows.length >= input.settings.workBlockMinimum && rows.length <= input.settings.workBlockMaximum
+              && rows.every((row) => {
+                const receiving = input.requirements.find((item) => item.date === row.date && item.shift === mode && item.workforceGroup === requirement.workforceGroup && item.unit === requirement.unit);
+                const donor = input.requirements.find((item) => item.date === row.date && item.shift === mode && item.workforceGroup === employee.homeArea && item.unit === row.unit);
+                return Boolean(receiving && donor && assignedFor(receiving!) < targetFor(receiving!) && assignedFor(donor!) - 1 >= donor!.minimum);
+              }));
+            if (!block) { reject('Donor minimum would be damaged'); return []; }
+            const entry = entries.find((candidate) => {
+              const code = mode === 'Day' ? candidate.dayCode : candidate.nightCode;
+              return block.every((row) => !usedCodes.has(`${row.date}:${mode}:${requirement.workforceGroup}:${code}`)
+                && !planBlocksAssignment({ plans: input.otherPlans, employeeId: employee.employeeId, date: row.date, shift: mode, code, unit: requirement.unit })
+                && !evaluateAssignmentExceptions({ exceptions: input.exceptions, employeeId: employee.employeeId, workforceGroup: requirement.workforceGroup, date: row.date, shift: mode, code, unit: requirement.unit }).blocked);
+            });
+            if (!entry) { reject('Receiving Unit or code restriction'); return []; }
+            const crossCount = assignments.filter((item) => item.employeeId === employee.employeeId && item.isCrossCoverage).length;
+            return [{ employee, mode, block, code: mode === 'Day' ? entry.dayCode : entry.nightCode, score: 10_000 + crossCount * 100 + (hash(`${input.seed}:cross-move:${employee.employeeId}:${requirement.requirementId}`) % 1000) / 1000 }];
+          }).sort((a, b) => a.score - b.score || a.employee.employeeId.localeCompare(b.employee.employeeId));
+          const moved = moveCandidates[0];
+          if (!moved) break;
+          moved.block.forEach((row) => {
+            const donorKey = requirementKey(row.date, row.shift, moved.employee.homeArea, row.unit);
+            counts.set(donorKey, Math.max(0, (counts.get(donorKey) || 0) - 1));
+            usedCodes.delete(`${row.date}:${row.shift}:${moved.employee.homeArea}:${row.code}`);
+            row.workforceGroup = requirement.workforceGroup;
+            row.homeArea = moved.employee.homeArea;
+            row.assignedArea = requirement.workforceGroup;
+            row.isCrossCoverage = true;
+            row.crossCoverageDirection = `${moved.employee.homeArea} to ${requirement.workforceGroup}` as ScheduleAssignment['crossCoverageDirection'];
+            row.crossCoverageReason = `Moved without reducing ${moved.employee.homeArea} below minimum coverage`;
+            row.unit = requirement.unit;
+            row.code = moved.code;
+            const receivingKey = requirementKey(row.date, row.shift, requirement.workforceGroup, requirement.unit);
+            counts.set(receivingKey, (counts.get(receivingKey) || 0) + 1);
+            usedCodes.add(`${row.date}:${row.shift}:${requirement.workforceGroup}:${moved.code}`);
+          });
+          continue;
+        }
+        selected.placement.dates.forEach((date, index) => {
+          const assignment: ScheduleAssignment = {
+            assignmentId: `cross:${input.seed}:${selected.employee.employeeId}:${requirement.requirementId}:${index}`,
+            date, shift: selected.mode, workforceGroup: requirement.workforceGroup, homeArea: selected.employee.homeArea, assignedArea: requirement.workforceGroup,
+            isCrossCoverage: true, crossCoverageDirection: `${selected.employee.homeArea} to ${requirement.workforceGroup}` as ScheduleAssignment['crossCoverageDirection'],
+            crossCoverageReason: `Unresolved ${requirement.workforceGroup} minimum coverage`, unit: requirement.unit, code: selected.placement.code,
+            employeeId: selected.employee.employeeId, employeeName: selected.employee.employeeName, source: 'generated', locked: false, overrideReason: null, updatedBy: null, updatedAt: null,
+          };
+          assignments.push(assignment);
+          counts.set(requirementKey(date, selected.mode, requirement.workforceGroup, requirement.unit), (counts.get(requirementKey(date, selected.mode, requirement.workforceGroup, requirement.unit)) || 0) + 1);
+          usedCodes.add(`${date}:${selected.mode}:${requirement.workforceGroup}:${selected.placement.code}`);
+        });
+      }
+    });
+  }
+
+  return { assignments: assignments.sort((a, b) => `${a.date}:${a.shift}:${a.unit}:${a.code}`.localeCompare(`${b.date}:${b.shift}:${b.unit}:${b.code}`)), shiftModes, warnings, crossCoverage: { rejectedCandidateReasons } };
+}
+
+function addDaysIso(date: string, days: number): string {
+  return new Date(Date.parse(`${date}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 }

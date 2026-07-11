@@ -9,6 +9,8 @@ import {
   schedulingProfileDisplayReligion,
   schedulingProfileReligionGroup,
   setSchedulingProfileHomeGroup,
+  setSchedulingProfileCategory,
+  setSchedulingProfileCrossCoverage,
   setSchedulingProfileReligion,
   summarizeSchedulingProfiles,
   withNormalizedSchedulingProfileReligion,
@@ -26,6 +28,10 @@ function baseProfile(): EmployeeSchedulingProfile {
     employeeId: "007838",
     employeeIdNormalized: "7838",
     homeGroup: "UNASSIGNED",
+    homeScheduleArea: "Needs Review",
+    schedulingCategory: "Needs Review",
+    crossCoverageEligible: "Needs Review",
+    firstWorkingDateOverride: null,
     canWorkGroupsSuggested: ["CC_SHIFTS"],
     role: "Staff",
     scheduleType: "mixed",
@@ -84,6 +90,10 @@ export function runEmployeeSchedulingProfileBulkToolsSmokeTest(): void {
   const existing: EmployeeSchedulingProfile = {
     ...baseProfile(),
     homeGroup: "GC_SHIFTS",
+    homeScheduleArea: "GC",
+    schedulingCategory: "12-Hour Shift Staff",
+    crossCoverageEligible: "No",
+    firstWorkingDateOverride: "2026-07-01",
     religion: "Non-Muslim",
     reviewStatus: "confirmed",
   };
@@ -93,6 +103,7 @@ export function runEmployeeSchedulingProfileBulkToolsSmokeTest(): void {
   assert(merged.employeeIdNormalized === "7838", "Normalized ID remains separate from employeeId.");
   assert(merged.homeGroup === "GC_SHIFTS", "Existing confirmed homeGroup must not be overwritten by Staff Directory sync.");
   assert(merged.reviewStatus === "confirmed", "Existing confirmed reviewStatus must not be overwritten.");
+  assert(merged.homeScheduleArea === "GC" && merged.schedulingCategory === "12-Hour Shift Staff" && merged.crossCoverageEligible === "No" && merged.firstWorkingDateOverride === "2026-07-01", "Staff Directory sync must preserve app-managed scheduling decisions.");
   assert(merged.religionGroup === "Non-Muslim", "Existing explicit religionGroup must not be overwritten.");
   assert(merged.religion === "Non-Muslim", "Compatibility religion field should mirror religionGroup.");
   assert(schedulingProfileDisplayReligion(merged) === "Non-Muslim", "List view model must display canonical religionGroup.");
@@ -111,20 +122,13 @@ export function runEmployeeSchedulingProfileBulkToolsSmokeTest(): void {
   assert(withHomeGroup.homeGroup === "GC_SHIFTS", "Bulk Home Group should set selected group.");
   assert(withHomeGroup.scheduleType === "12H", "Bulk Home Group should update schedule type.");
 
-  const ready = markSchedulingProfileReady({
-    ...withReligion,
-    homeGroup: "CC_SHIFTS",
-  });
+  const ready = markSchedulingProfileReady(setSchedulingProfileCrossCoverage(setSchedulingProfileCategory(setSchedulingProfileHomeGroup(withReligion, "CC_SHIFTS"), "12-Hour Shift Staff"), "No"));
   assert(ready.reviewStatus === "confirmed", "Bulk review should mark complete profiles ready.");
 
   const blocked = markSchedulingProfileReady(baseProfile());
   assert(blocked.reviewStatus === "needs_review", "Bulk review should not confirm profiles with Unknown religion or missing Home Group.");
 
-  const unknownReligionButComplete = markSchedulingProfileReady({
-    ...baseProfile(),
-    homeGroup: "CC_SHIFTS",
-    scheduleType: "12H",
-  });
+  const unknownReligionButComplete = markSchedulingProfileReady(setSchedulingProfileCrossCoverage(setSchedulingProfileCategory(setSchedulingProfileHomeGroup(baseProfile(), "CC_SHIFTS"), "12-Hour Shift Staff"), "No"));
   assert(unknownReligionButComplete.reviewStatus === "confirmed", "Unknown religion should warn but not block Mark Ready when required fields exist.");
 
   const summary = summarizeSchedulingProfiles([ready, blocked, unknownReligionButComplete]);

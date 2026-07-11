@@ -11,7 +11,7 @@ export type ApprovedScheduleExportModel = {
     group: 'CC' | 'GC';
     shift: 'Day' | 'Night';
     dates: string[];
-    rows: Array<{ employeeName: string; employeeId: string; assignments: string[] }>;
+    rows: Array<{ employeeName: string; employeeId: string; homeArea: string; crossCoverageShifts: number; assignments: string[] }>;
   }>;
   issues: Array<{ category: string; issue: string; explanation: string }>;
 };
@@ -31,16 +31,17 @@ export function buildApprovedScheduleExportModel(draft: any, scope: ApprovedSche
   const report = draft.productionReport || {};
   const assignments = Array.isArray(draft.assignments) ? draft.assignments.filter((item: any) => item?.status !== 'removed') : [];
   const scheduleSections = (['CC', 'GC'] as const).flatMap((group) => (['Day', 'Night'] as const).flatMap((shift) => {
-    const selected = assignments.filter((item: any) => (item.workforceGroup === group || String(item.homeGroup || '').startsWith(group)) && item.shift === shift);
-    const employees = new Map<string, { employeeName: string; employeeId: string; values: Record<string, string> }>();
+    const selected = assignments.filter((item: any) => (item.assignedArea || item.workforceGroup || String(item.homeGroup || '').replace('_SHIFTS', '')) === group && item.shift === shift);
+    const employees = new Map<string, { employeeName: string; employeeId: string; homeArea: string; crossCoverageShifts: number; values: Record<string, string> }>();
     selected.forEach((item: any) => {
       const employeeId = String(item.employeeId || '').trim();
-      const current = employees.get(employeeId) || { employeeName: String(item.employeeName || item.displayName || '').trim(), employeeId, values: {} };
-      current.values[String(item.date)] = String(item.code || '');
+      const current = employees.get(employeeId) || { employeeName: String(item.employeeName || item.displayName || '').trim(), employeeId, homeArea: String(item.homeArea || item.workforceGroup || '').replace('_SHIFTS', ''), crossCoverageShifts: 0, values: {} };
+      current.values[String(item.date)] = `${String(item.code || '')}${item.isCrossCoverage ? '*' : ''}`;
+      if (item.isCrossCoverage) current.crossCoverageShifts += 1;
       employees.set(employeeId, current);
     });
     if (!employees.size) return [];
-    return [{ title: `${group} ${shift}`, group, shift, dates, rows: [...employees.values()].sort((a, b) => a.employeeName.localeCompare(b.employeeName, 'en')).map((employee) => ({ employeeName: employee.employeeName, employeeId: employee.employeeId, assignments: dates.map((date) => employee.values[date] || 'O') })) }];
+    return [{ title: `${group} ${shift}`, group, shift, dates, rows: [...employees.values()].sort((a, b) => a.employeeName.localeCompare(b.employeeName, 'en')).map((employee) => ({ employeeName: employee.employeeName, employeeId: employee.employeeId, homeArea: employee.homeArea, crossCoverageShifts: employee.crossCoverageShifts, assignments: dates.map((date) => employee.values[date] || 'O') })) }];
   }));
   const summaryRows: Array<[string, string | number]> = scope === 'schedule' ? [] : [
     ['Status', draft.status === 'published' ? 'Published' : 'Approved - Not Published'],
@@ -56,6 +57,11 @@ export function buildApprovedScheduleExportModel(draft: any, scope: ApprovedSche
     ['Maximum desired shifts', Number(report.maximumDesiredShifts) || 0],
     ['Assignments', assignments.length],
     ['Minimum coverage gaps', Array.isArray(report.coverage) ? report.coverage.filter((item: any) => item.minimumShortage > 0).length : 0],
+    ['Cross Coverage mode', String(report.crossCoverage?.mode || draft.inputSnapshot?.settings?.crossCoverageMode || 'Minimum Coverage Only')],
+    ['Shortage before Cross Coverage', Number(report.crossCoverage?.shortageBefore) || 0],
+    ['Shortage after Cross Coverage', Number(report.crossCoverage?.shortageAfter) || 0],
+    ['CC to GC assignments', Number(report.crossCoverage?.ccToGcAssignments) || 0],
+    ['GC to CC assignments', Number(report.crossCoverage?.gcToCcAssignments) || 0],
     ['Manual overrides', Array.isArray(draft.manualEdits) ? draft.manualEdits.length : 0],
   ];
   const issues = scope === 'full' && Array.isArray(report.issues) ? report.issues.map((item: any) => ({ category: item.severity === 'blocker' ? 'Must Fix' : item.severity === 'warning' ? 'Review Recommended' : 'Information', issue: String(item.title || ''), explanation: String(item.explanation || '') })) : [];
@@ -72,8 +78,8 @@ export function buildApprovedSchedulePdfHtml(model: ApprovedScheduleExportModel)
     const pages: string[] = [];
     for (let offset = 0; offset < section.dates.length; offset += 14) {
       const dateChunk = section.dates.slice(offset, offset + 14);
-      const body = section.rows.map((row) => `<tr><td>${escapeHtml(row.employeeName)}</td><td>${escapeHtml(row.employeeId)}</td>${dateChunk.map((_, index) => `<td>${escapeHtml(row.assignments[offset + index])}</td>`).join('')}</tr>`).join('');
-      pages.push(`<section class="page"><h2>${escapeHtml(section.title)} - ${dateChunk[0]} to ${dateChunk[dateChunk.length - 1]}</h2><table><thead><tr><th>Employee</th><th>ID</th>${dateChunk.map((date) => `<th>${date.slice(5)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></section>`);
+      const body = section.rows.map((row) => `<tr><td>${escapeHtml(row.employeeName)}</td><td>${escapeHtml(row.employeeId)}</td><td>${escapeHtml(row.homeArea)}</td><td>${row.crossCoverageShifts}</td>${dateChunk.map((_, index) => `<td>${escapeHtml(row.assignments[offset + index])}</td>`).join('')}</tr>`).join('');
+      pages.push(`<section class="page"><h2>${escapeHtml(section.title)} - ${dateChunk[0]} to ${dateChunk[dateChunk.length - 1]}</h2><p>* Cross Coverage assignment</p><table><thead><tr><th>Employee</th><th>ID</th><th>Home Area</th><th>Cross</th>${dateChunk.map((date) => `<th>${date.slice(5)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></section>`);
     }
     return pages;
   }).join('');

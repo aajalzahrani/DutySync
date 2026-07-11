@@ -21,6 +21,11 @@ import {
   markSchedulingProfileReady,
   mergeStaffDirectorySchedulingProfile,
   schedulingProfileDisplayReligion,
+  schedulingProfileCategory,
+  schedulingProfileCrossCoverage,
+  schedulingProfileHomeArea,
+  setSchedulingProfileCategory,
+  setSchedulingProfileCrossCoverage,
   setSchedulingProfileHomeGroup,
   setSchedulingProfileReligion,
   summarizeSchedulingProfiles,
@@ -35,10 +40,13 @@ import type {
   EmployeeMasterSnapshot,
   EmployeeSchedulingProfile,
   EmployeeRole,
+  CrossCoverageEligibility,
+  HomeScheduleArea,
   ReligionGroup,
   ScheduleHomeGroup,
   ScheduleType,
   SchedulingHomeGroupValue,
+  SchedulingCategory,
 } from './schedulingEngine/types';
 
 export type SchedulingProfileEditorBundle = {
@@ -60,6 +68,7 @@ export type SchedulingProfileReadinessRow = {
   ready: boolean;
   issues: string[];
   religionGroup: ReligionGroup;
+  employee: EmployeeMasterSnapshot | null;
 };
 
 export type SchedulingProfileReadinessSnapshot = {
@@ -95,6 +104,9 @@ export const SCHEDULING_ROLE_OPTIONS: EmployeeRole[] = [
 
 export const SCHEDULING_TYPE_OPTIONS: ScheduleType[] = ['12H', '9H', '6H', 'mixed'];
 export const SCHEDULING_RELIGION_OPTIONS: ReligionGroup[] = ['Muslim', 'Non-Muslim', 'Unknown'];
+export const SCHEDULING_HOME_AREA_OPTIONS: HomeScheduleArea[] = ['CC', 'GC', 'None', 'Needs Review'];
+export const SCHEDULING_CATEGORY_OPTIONS: SchedulingCategory[] = ['12-Hour Shift Staff', '9-Hour Staff', 'Trainee / Student', 'Special Role', 'Not Scheduled', 'Needs Review'];
+export const SCHEDULING_CROSS_COVERAGE_OPTIONS: CrossCoverageEligibility[] = ['Yes', 'No', 'Needs Review'];
 
 function text(value: any): string | undefined {
   const next = String(value ?? '').trim();
@@ -211,12 +223,21 @@ function findExistingProfile(
   return null;
 }
 
-function rowFromProfile(staff: StaffDirectoryRecord | null, profile: EmployeeSchedulingProfile, active = true): SchedulingProfileReadinessRow {
+function rowFromProfile(staff: StaffDirectoryRecord | null, profile: EmployeeSchedulingProfile, active = true, employee: EmployeeMasterSnapshot | null = null): SchedulingProfileReadinessRow {
   const normalizedProfile = withNormalizedSchedulingProfileReligion(profile);
   const religionGroup = schedulingProfileDisplayReligion(normalizedProfile);
   const issues: string[] = [];
   if (normalizedProfile.homeGroup === 'UNASSIGNED') issues.push('Missing Assigned Team');
   if (!normalizedProfile.scheduleType) issues.push('Missing Schedule Type');
+  if (schedulingProfileCategory(normalizedProfile) === 'Needs Review') issues.push('Missing Scheduling Category');
+  if (schedulingProfileHomeArea(normalizedProfile) === 'Needs Review') issues.push('Missing Home Area');
+  if (schedulingProfileCrossCoverage(normalizedProfile) === 'Needs Review') issues.push('Cross Coverage Needs Review');
+  const identityMatchStatus = String((normalizedProfile as any).identityMatchStatus || '');
+  if (identityMatchStatus === 'unmatched') issues.push('Unmatched Employee ID');
+  if (identityMatchStatus === 'ambiguous') issues.push('Ambiguous Employee ID');
+  if ((normalizedProfile as any).historicalTokenConflict === true) issues.push('Historical Token Conflict');
+  const sourceStatus = String(staff?.staffProfile?.status || '').trim().toLowerCase();
+  if (staff && sourceStatus && (sourceStatus === 'active') !== (staff.staffActive !== false)) issues.push('Status Conflict');
   if (religionGroup === 'Unknown') issues.push('Unknown Religion / Ramadan Category');
   if (normalizedProfile.reviewStatus !== 'confirmed') issues.push('Needs Review');
   if (!active) issues.push('Inactive');
@@ -232,6 +253,7 @@ function rowFromProfile(staff: StaffDirectoryRecord | null, profile: EmployeeSch
     ready: active && blockingIssues.length === 0,
     issues,
     religionGroup,
+    employee,
   };
 }
 
@@ -289,10 +311,11 @@ export async function loadSchedulingProfileReadinessSnapshot(): Promise<Scheduli
   const activeRows = staffRows
     .map((staff) => {
       const row = staffToSchedulingRow(staff);
-      const profile = mergeStaffDirectorySchedulingProfile(row, findExistingProfile(staff, profiles));
+      const initial = createInitialSchedulingProfileFromStaffDirectory(row, findExistingProfile(staff, profiles));
+      const profile = mergeStaffDirectorySchedulingProfile(row, initial.profile);
       seenProfileIds.add(profile.employeeId);
       seenProfileIds.add(normalizeEmployeeDirectoryId(profile.employeeId));
-      return rowFromProfile(staff, profile);
+      return rowFromProfile(staff, profile, true, initial.employee);
     });
 
   const inactiveRows: SchedulingProfileReadinessRow[] = [];
@@ -364,6 +387,26 @@ export async function bulkSetSchedulingProfileHomeGroup(
     snapshot.rows.filter((row) => targets.has(row.profile.employeeId)).map((row) => setSchedulingProfileHomeGroup(row.profile, homeGroup)),
     actor,
   );
+}
+
+export async function bulkSetSchedulingProfileCategory(
+  profileIds: string[],
+  category: SchedulingCategory,
+  actor: { employeeId?: string | null; email?: string | null },
+): Promise<number> {
+  const snapshot = await loadSchedulingProfileReadinessSnapshot();
+  const targets = new Set(profileIds);
+  return saveSchedulingProfilesBulk(snapshot.rows.filter((row) => targets.has(row.profile.employeeId)).map((row) => setSchedulingProfileCategory(row.profile, category)), actor);
+}
+
+export async function bulkSetSchedulingProfileCrossCoverage(
+  profileIds: string[],
+  eligibility: CrossCoverageEligibility,
+  actor: { employeeId?: string | null; email?: string | null },
+): Promise<number> {
+  const snapshot = await loadSchedulingProfileReadinessSnapshot();
+  const targets = new Set(profileIds);
+  return saveSchedulingProfilesBulk(snapshot.rows.filter((row) => targets.has(row.profile.employeeId)).map((row) => setSchedulingProfileCrossCoverage(row.profile, eligibility)), actor);
 }
 
 export async function bulkMarkSchedulingProfilesReady(

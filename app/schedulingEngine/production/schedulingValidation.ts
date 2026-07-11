@@ -11,6 +11,12 @@ function issue(id: string, severity: SchedulingIssue['severity'], title: string,
   return { issueId: id, severity, title, explanation, actionLabel: severity === 'blocker' ? 'Review Schedule' : null, step: 10, employeeId, date, shift: null, unit };
 }
 
+const NON_OVERRIDABLE_ISSUE_PREFIXES = ['identity:', 'duplicate:', 'employment-window:', 'catalog-assignment:', 'cross-eligibility:'];
+
+export function isNonOverridableSchedulingIssue(value: Pick<SchedulingIssue, 'issueId' | 'severity'>): boolean {
+  return value.severity === 'blocker' && NON_OVERRIDABLE_ISSUE_PREFIXES.some((prefix) => value.issueId.startsWith(prefix));
+}
+
 export function validateProductionSchedule(input: {
   assignments: ScheduleAssignment[];
   employees: WorkforceEmployee[];
@@ -35,10 +41,13 @@ export function validateProductionSchedule(input: {
     const planReason = planBlocksAssignment({ plans: input.otherPlans, employeeId: assignment.employeeId, date: assignment.date, shift: assignment.shift, code: assignment.code, unit: assignment.unit });
     if (planReason) issues.push(issue(`plan:${assignment.assignmentId}`, 'blocker', `${assignment.employeeName} is blocked by an Other Plan.`, planReason, assignment.employeeId, assignment.date, assignment.unit));
     const employee = input.employees.find((item) => item.employeeId === assignment.employeeId);
+    if (!employee) issues.push(issue(`identity:${assignment.assignmentId}`, 'blocker', 'An assignment has no matching scheduling employee.', 'Link the assignment to one canonical Employee Directory record before continuing.', assignment.employeeId, assignment.date, assignment.unit));
     const catalogEntry = input.catalog.find((item) => item.workforceGroup === assignment.workforceGroup && item.unit === assignment.unit && (item.dayCode === assignment.code || item.nightCode === assignment.code));
     if (!catalogEntry || (assignment.shift === 'Day' ? catalogEntry?.dayCode : catalogEntry?.nightCode) !== assignment.code) issues.push(issue(`catalog-assignment:${assignment.assignmentId}`, 'blocker', `${assignment.code} is not valid for ${assignment.unit} ${assignment.shift}.`, 'Choose an active Code Catalog entry for the same workforce group, Unit, and shift.', assignment.employeeId, assignment.date, assignment.unit));
     if (employee) {
-      const exception = evaluateAssignmentExceptions({ exceptions: input.exceptions, employeeId: assignment.employeeId, workforceGroup: employee.workforceGroup, date: assignment.date, shift: assignment.shift, code: assignment.code, unit: assignment.unit });
+      if (assignment.date < employee.activeStart || assignment.date > employee.activeEnd) issues.push(issue(`employment-window:${assignment.assignmentId}`, 'blocker', `${assignment.employeeName} is assigned outside active employment dates.`, `Assignments must remain between ${employee.activeStart} and ${employee.activeEnd}, inclusive.`, assignment.employeeId, assignment.date, assignment.unit));
+      if (assignment.isCrossCoverage && (employee.crossCoverageEligible !== 'Yes' || !employee.allowedCoverageAreas.includes(assignment.workforceGroup))) issues.push(issue(`cross-eligibility:${assignment.assignmentId}`, 'blocker', `${assignment.employeeName} is not eligible for this Cross Coverage assignment.`, 'Confirm Cross Coverage eligibility and the receiving area before assigning.', assignment.employeeId, assignment.date, assignment.unit));
+      const exception = evaluateAssignmentExceptions({ exceptions: input.exceptions, employeeId: assignment.employeeId, workforceGroup: assignment.workforceGroup, date: assignment.date, shift: assignment.shift, code: assignment.code, unit: assignment.unit });
       if (exception.blocked) issues.push(issue(`exception:${assignment.assignmentId}`, 'blocker', `${assignment.employeeName} has a restriction for this assignment.`, exception.reason || 'An active restriction blocks this assignment.', assignment.employeeId, assignment.date, assignment.unit));
     }
   });
@@ -72,7 +81,7 @@ export function validateProductionSchedule(input: {
     }
     const workedDates = new Set(rows.map((item) => item.date));
     let weekendScore = 0;
-    for (let time = Date.parse(`${input.startDate}T00:00:00Z`); time <= Date.parse(`${input.endDate}T00:00:00Z`); time += 86_400_000) {
+    for (let time = Date.parse(`${employee.activeStart}T00:00:00Z`); time <= Date.parse(`${employee.activeEnd}T00:00:00Z`); time += 86_400_000) {
       const date = new Date(time); if (date.getUTCDay() !== input.settings.weekendDays[0]) continue;
       const first = date.toISOString().slice(0, 10); const second = new Date(time + 86_400_000).toISOString().slice(0, 10);
       if (!workedDates.has(first) && !workedDates.has(second)) weekendScore += 1; else if (!workedDates.has(first) || !workedDates.has(second)) weekendScore += 0.5;

@@ -9,6 +9,7 @@ import type {
   ScheduleAssignment,
   SchedulingShift,
 } from './schedulingBusinessTypes';
+import { buildEmployeeIdMatcher } from './schedulingEmployeeIdentity';
 
 export type PreviousScheduleWorkbookSheet = {
   name: string;
@@ -24,8 +25,8 @@ type ParsedActivity = {
 };
 
 const EVENT_TOKENS = ['V', 'SL', 'EF', 'EA', 'TO', 'MTL'];
-const DAY_SPECIAL_TOKENS = ['DS', 'MS', 'AD', 'PD', '9A', '9A1', '9A2', '9C1', '9P', '9P1', '9PE', '9EM', 'DGC'];
-const NIGHT_SPECIAL_TOKENS = ['NS', 'AN', 'PN', '9N1', 'NGC'];
+const DAY_SPECIAL_TOKENS = ['DS', 'MS', 'AD', 'PD'];
+const NIGHT_SPECIAL_TOKENS = ['NS', 'AN', 'PN'];
 
 function definition(
   token: string,
@@ -34,6 +35,7 @@ function definition(
   countsAsWork: boolean,
   countsAsRest: boolean,
   description: string,
+  options: Pick<PreviousScheduleTokenDefinition, 'roleCategory' | 'graduation'> = {},
 ): PreviousScheduleTokenDefinition {
   return {
     token,
@@ -47,16 +49,19 @@ function definition(
     supportedForGeneration: category === 'DAY_WORK' || category === 'NIGHT_WORK',
     supportedForPreviousContextOnly: category !== 'DAY_WORK' && category !== 'NIGHT_WORK' && category !== 'OFF',
     description,
+    ...options,
   };
 }
 
 export const DEFAULT_PREVIOUS_SCHEDULE_TOKEN_DEFINITIONS: PreviousScheduleTokenDefinition[] = [
-  definition('O', 'OFF', null, false, true, 'Off duty'),
   definition('OFF', 'OFF', null, false, true, 'Off duty'),
   definition('R', 'OFF', null, false, true, 'Rostered rest'),
   ...EVENT_TOKENS.map((token) => definition(token, 'NON_WORK_EVENT', null, false, false, 'Non-working event requiring policy-aware rest review')),
-  ...DAY_SPECIAL_TOKENS.map((token) => definition(token, 'DAY_SPECIAL_ROLE', 'Day', true, false, 'Day special role')),
-  ...NIGHT_SPECIAL_TOKENS.map((token) => definition(token, 'NIGHT_SPECIAL_ROLE', 'Night', true, false, 'Night special role')),
+  ...DAY_SPECIAL_TOKENS.map((token) => definition(token, 'DAY_SPECIAL_ROLE', 'Day', true, false, 'Day special role', { roleCategory: 'Special Role' })),
+  ...NIGHT_SPECIAL_TOKENS.map((token) => definition(token, 'NIGHT_SPECIAL_ROLE', 'Night', true, false, 'Night special role', { roleCategory: 'Special Role' })),
+  definition('GRADUATION', 'NON_WORK_EVENT', null, false, false, 'Trainee or student graduation date', { roleCategory: 'Trainee / Student', graduation: true }),
+  definition('AMB', 'DAY_SPECIAL_ROLE', 'Day', true, false, 'Ambulatory Day work', { roleCategory: 'Special Role' }),
+  definition('ED', 'OTHER_WORK', 'Day', true, false, 'Formal 9-hour work', { roleCategory: '9-Hour Staff' }),
 ];
 
 function cleanToken(value: unknown): string {
@@ -65,10 +70,6 @@ function cleanToken(value: unknown): string {
 
 function exactEmployeeId(value: unknown): string {
   return String(value ?? '').trim();
-}
-
-function numericAlias(value: string): string {
-  return /^\d+$/.test(value) ? value.replace(/^0+(?=\d)/, '') : '';
 }
 
 function dateHeader(value: string): string {
@@ -91,35 +92,27 @@ export function classifyPreviousScheduleToken(
   const token = cleanToken(value);
   const configured = [...customDefinitions, ...DEFAULT_PREVIOUS_SCHEDULE_TOKEN_DEFINITIONS].find((item) => item.token === token);
   if (configured) return configured;
-  if (/^D(?:[1-9]|[1-3]\d|4[0-7])$/.test(token)) return definition(token, 'DAY_WORK', 'Day', true, false, 'Normal Day assignment');
-  if (/^N(?:[1-9]|[1-3]\d|4[0-7])$/.test(token)) return definition(token, 'NIGHT_WORK', 'Night', true, false, 'Normal Night assignment');
-
-  const inferredShift = token.startsWith('D') ? 'Day' : token.startsWith('N') ? 'Night' : sheetShift;
-  if (inferredShift) return definition(token, 'OTHER_WORK', inferredShift, true, false, 'Unsupported work activity requiring review');
+  if (/^9[A-Z0-9]*$/.test(token)) return definition(token, 'OTHER_WORK', token.startsWith('9N') ? 'Night' : sheetShift, true, false, 'Recognized 9-hour work', { roleCategory: '9-Hour Staff' });
+  if (/^D(?:\d+|CC|GC)?$/.test(token)) {
+    const result = definition(token, 'DAY_WORK', 'Day', true, false, 'Day assignment');
+    result.supportedForGeneration = /^D(?:[1-9]|[1-3]\d|4[0-7])$/.test(token);
+    result.supportedForPreviousContextOnly = !result.supportedForGeneration;
+    return result;
+  }
+  if (/^N(?:\d+|CC|GC)?$/.test(token)) {
+    const result = definition(token, 'NIGHT_WORK', 'Night', true, false, 'Night assignment');
+    result.supportedForGeneration = /^N(?:[1-9]|[1-3]\d|4[0-7])$/.test(token);
+    result.supportedForPreviousContextOnly = !result.supportedForGeneration;
+    return result;
+  }
+  if (/^O(?:\d+|CC|GC)?$/.test(token)) return definition(token, 'DAY_SPECIAL_ROLE', 'Day', true, false, 'Trainee or student Day work', { roleCategory: 'Trainee / Student' });
   return definition(token, 'UNKNOWN', null, false, false, 'Unknown activity requiring review');
 }
 
-function buildWorkforceLookup(workforceEmployeeIds: string[]) {
-  const exact = new Map<string, string>();
-  const aliases = new Map<string, string[]>();
-  workforceEmployeeIds.forEach((employeeId) => {
-    const id = exactEmployeeId(employeeId);
-    if (!id) return;
-    exact.set(id, id);
-    const alias = numericAlias(id);
-    if (alias) aliases.set(alias, [...(aliases.get(alias) || []), id]);
-  });
-  return (rawValue: unknown): string | null => {
-    const raw = exactEmployeeId(rawValue);
-    if (!raw) return null;
-    if (exact.has(raw)) return exact.get(raw)!;
-    const candidates = aliases.get(numericAlias(raw)) || [];
-    return candidates.length === 1 ? candidates[0] : null;
-  };
-}
-
 function buildEmployeeContext(employeeId: string, activities: ParsedActivity[]): PreviousEmployeeContext {
-  const sorted = [...activities].filter((item) => item.date).sort((a, b) => a.date.localeCompare(b.date));
+  const allSorted = [...activities].filter((item) => item.date).sort((a, b) => a.date.localeCompare(b.date));
+  const graduation = allSorted.find((item) => item.definition.graduation);
+  const sorted = graduation ? allSorted.filter((item) => item.date <= graduation.date) : allSorted;
   const finalRelevant = sorted[sorted.length - 1] || null;
   const work = sorted.filter((item) => item.definition.countsAsWork);
   const finalWork = work[work.length - 1] || null;
@@ -164,6 +157,8 @@ function buildEmployeeContext(employeeId: string, activities: ParsedActivity[]):
     requiresManualReview,
     historyConfidence: 'workbook_period_only',
     userConfirmedShift: false,
+    historicalCategorySuggestion: graduation?.definition.roleCategory || finalWork?.definition.roleCategory || null,
+    graduationDate: graduation?.date || null,
   };
 }
 
@@ -173,16 +168,18 @@ function parseRows(input: {
   sourceLabel: string;
   customDefinitions?: PreviousScheduleTokenDefinition[];
 }): PreviousScheduleContext {
-  const matchEmployee = buildWorkforceLookup(input.workforceEmployeeIds);
+  const matchEmployee = buildEmployeeIdMatcher(input.workforceEmployeeIds);
   const byEmployee = new Map<string, ParsedActivity[]>();
   const unresolved = new Set<string>();
+  const ambiguous = new Set<string>();
   const unresolvedRecords: NonNullable<PreviousScheduleContext['unresolvedRecords']> = [];
   const tokenCounts: Record<string, number> = {};
   const unknownTokens = new Set<string>();
 
   input.rows.forEach((row) => {
     const rawId = row.employeeId ?? row['Employee ID'] ?? row.EmployeeId ?? row['Staff ID'];
-    const matchedId = matchEmployee(rawId);
+    const matchResult = matchEmployee(rawId);
+    const matchedId = matchResult.canonicalEmployeeId;
     const sheetShift = row.__sheetShift === 'Night' ? 'Night' : row.__sheetShift === 'Day' ? 'Day' : null;
     const rawActivities: Array<{ date: string; token: string; sheetShift: SchedulingShift | null }> = [];
     const target = matchedId ? byEmployee.get(matchedId) || [] : [];
@@ -192,7 +189,7 @@ function parseRows(input: {
       rawActivities.push({ date, token, sheetShift });
       const tokenDefinition = classifyPreviousScheduleToken(token, sheetShift, input.customDefinitions);
       tokenCounts[token] = (tokenCounts[token] || 0) + 1;
-      if (tokenDefinition.category === 'UNKNOWN' || tokenDefinition.category === 'OTHER_WORK') unknownTokens.add(token);
+      if (tokenDefinition.category === 'UNKNOWN') unknownTokens.add(token);
       if (matchedId) target.push({ employeeId: matchedId, date, token, sheetShift, definition: tokenDefinition });
     };
     const verticalDate = dateHeader(String(row.date ?? row.Date ?? ''));
@@ -201,6 +198,7 @@ function parseRows(input: {
     if (matchedId) byEmployee.set(matchedId, target);
     else if (exactEmployeeId(rawId)) {
       const sourceEmployeeId = exactEmployeeId(rawId);
+      if (matchResult.status === 'ambiguous') ambiguous.add(sourceEmployeeId);
       unresolved.add(sourceEmployeeId);
       unresolvedRecords.push({ sourceEmployeeId, employeeName: String(row.__employeeName || '').trim(), activities: rawActivities });
     }
@@ -222,6 +220,7 @@ function parseRows(input: {
     sourceLabel: input.sourceLabel,
     employees,
     unresolvedEmployeeIds: [...unresolved],
+    ambiguousEmployeeIds: [...ambiguous],
     connectedAt: new Date().toISOString(),
     tokenCounts,
     unknownTokens: [...unknownTokens].sort(),
@@ -314,6 +313,7 @@ export function parsePreviousScheduleWorkbook(input: {
 export function mergePreviousScheduleContexts(contexts: PreviousScheduleContext[], sourceLabel: string): PreviousScheduleContext {
   const employees: Record<string, PreviousEmployeeContext> = {};
   const unresolvedEmployeeIds = new Set<string>();
+  const ambiguousEmployeeIds = new Set<string>();
   const tokenCounts: Record<string, number> = {};
   const unknownTokens = new Set<string>();
   const conflicts: PreviousScheduleConflict[] = [];
@@ -322,13 +322,14 @@ export function mergePreviousScheduleContexts(contexts: PreviousScheduleContext[
   contexts.forEach((context) => {
     Object.assign(employees, context.employees);
     context.unresolvedEmployeeIds.forEach((id) => unresolvedEmployeeIds.add(id));
+    context.ambiguousEmployeeIds?.forEach((id) => ambiguousEmployeeIds.add(id));
     Object.entries(context.tokenCounts || {}).forEach(([token, count]) => { tokenCounts[token] = (tokenCounts[token] || 0) + count; });
     context.unknownTokens?.forEach((token) => unknownTokens.add(token));
     conflicts.push(...(context.conflicts || []));
     sheetSummaries.push(...(context.sheetSummaries || []));
     unresolvedRecords.push(...(context.unresolvedRecords || []));
   });
-  return { source: 'excel', sourceLabel, employees, unresolvedEmployeeIds: [...unresolvedEmployeeIds], connectedAt: new Date().toISOString(), tokenCounts, unknownTokens: [...unknownTokens].sort(), conflicts, sheetSummaries, unresolvedRecords };
+  return { source: 'excel', sourceLabel, employees, unresolvedEmployeeIds: [...unresolvedEmployeeIds], ambiguousEmployeeIds: [...ambiguousEmployeeIds], connectedAt: new Date().toISOString(), tokenCounts, unknownTokens: [...unknownTokens].sort(), conflicts, sheetSummaries, unresolvedRecords };
 }
 
 export function previousContextFromActiveSchedule(assignments: ScheduleAssignment[], workforceEmployeeIds: string[], sourceLabel: string): PreviousScheduleContext {
@@ -339,7 +340,7 @@ export function previousContextFromActiveSchedule(assignments: ScheduleAssignmen
 }
 
 export function emptyPreviousScheduleContext(): PreviousScheduleContext {
-  return { source: 'none', sourceLabel: 'Not connected', employees: {}, unresolvedEmployeeIds: [], connectedAt: null, tokenCounts: {}, unknownTokens: [], conflicts: [], sheetSummaries: [], unresolvedRecords: [] };
+  return { source: 'none', sourceLabel: 'Not connected', employees: {}, unresolvedEmployeeIds: [], ambiguousEmployeeIds: [], connectedAt: null, tokenCounts: {}, unknownTokens: [], conflicts: [], sheetSummaries: [], unresolvedRecords: [] };
 }
 
 export function codeEntryForCode(catalog: CodeCatalogEntry[], code: string): CodeCatalogEntry | null {

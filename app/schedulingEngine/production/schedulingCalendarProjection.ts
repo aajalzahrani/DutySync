@@ -19,6 +19,9 @@ export type SchedulingCalendarItem = {
   rosterType: 'cc' | 'gc';
   rosterSource?: string;
   sourceDocId?: string;
+  homeArea?: 'CC' | 'GC';
+  assignedArea?: 'CC' | 'GC';
+  isCrossCoverage?: boolean;
 };
 
 export type PublishedCalendarProjection = {
@@ -81,7 +84,9 @@ export function buildPublishedScheduleCalendarProjection(input: { requestedEmplo
     const assignment = rows[0];
     if (!assignment) return { id: `scheduling_${input.version.versionId}_${employeeId}_${date}_off`, employeeId, employeeIdNormalized: employeeId, employeeName: '', date, shiftCode: 'O', shiftType: 'OFF', shiftLabel: 'Off Duty', rosterType: employeeRosterType, rosterSource: 'Published Schedule', sourceDocId: input.version.versionId };
     const shift = assignment.shift === 'Night' ? 'Night' : 'Day';
-    return { id: `scheduling_${input.version.versionId}_${assignment.assignmentId || `${employeeId}_${date}`}`, employeeId, employeeIdNormalized: employeeId, employeeName: String(assignment.employeeName || assignment.displayName || ''), date, shiftCode: String(assignment.code || ''), shiftType: shift === 'Night' ? 'NIGHT_SHIFT' : 'DAY_SHIFT', shiftLabel: `${assignment.code || shift} - ${assignment.unit || assignment.area || ''}`.trim(), startTime: shift === 'Night' ? '19:00' : '07:00', endTime: shift === 'Night' ? '07:00' : '19:00', rosterType: rosterType(assignment.workforceGroup || assignment.homeGroup), rosterSource: 'Published Schedule', sourceDocId: input.version.versionId };
+    const homeArea = rosterType(assignment.homeArea || workforceEmployee?.workforceGroup) === 'gc' ? 'GC' : 'CC';
+    const assignedArea = rosterType(assignment.assignedArea || assignment.workforceGroup || assignment.homeGroup) === 'gc' ? 'GC' : 'CC';
+    return { id: `scheduling_${input.version.versionId}_${assignment.assignmentId || `${employeeId}_${date}`}`, employeeId, employeeIdNormalized: employeeId, employeeName: String(assignment.employeeName || assignment.displayName || ''), date, shiftCode: String(assignment.code || ''), shiftType: shift === 'Night' ? 'NIGHT_SHIFT' : 'DAY_SHIFT', shiftLabel: `${assignment.isCrossCoverage ? `Cross Coverage ${homeArea} to ${assignedArea}: ` : ''}${assignment.code || shift} - ${assignment.unit || assignment.area || ''}`.trim(), startTime: shift === 'Night' ? '19:00' : '07:00', endTime: shift === 'Night' ? '07:00' : '19:00', rosterType: rosterType(assignment.assignedArea || assignment.workforceGroup || assignment.homeGroup), rosterSource: 'Published Schedule', sourceDocId: input.version.versionId, homeArea, assignedArea, isCrossCoverage: Boolean(assignment.isCrossCoverage) };
   });
   return { items, coveredDates: new Set(covered), activeVersionIds: [input.version.versionId], conflicts };
 }

@@ -1,8 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useMemo, useState } from 'react';
+import DateTimePicker from '@react-native-community/datetimepicker';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -13,7 +15,6 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
-import { canOwnerPreviewSchedulingEngine } from './schedulingEngine/features';
 import type {
   EmployeeSchedulingProfile,
   EmployeeRole,
@@ -23,17 +24,21 @@ import type {
 } from './schedulingEngine/types';
 import { validateSchedulingProfile } from './schedulingEngine/profileValidation';
 import {
-  SCHEDULING_HOME_GROUP_OPTIONS,
+  SCHEDULING_CATEGORY_OPTIONS,
+  SCHEDULING_CROSS_COVERAGE_OPTIONS,
+  SCHEDULING_HOME_AREA_OPTIONS,
   SCHEDULING_RELIGION_OPTIONS,
   SCHEDULING_ROLE_OPTIONS,
   SCHEDULING_TYPE_OPTIONS,
   loadSchedulingProfileForStaff,
+  loadSchedulingProfileByEmployeeId,
   saveSchedulingProfileFromEditor,
   searchStaffForSchedulingProfiles,
   type SchedulingProfileEditorBundle,
 } from './schedulingProfileService';
 import { staffDisplayId, staffDisplayName, type StaffDirectoryRecord } from './staffDirectoryService';
 import { colors, shadow } from './theme';
+import { formatLocalIsoDate } from './schedulingEngine/schedulingPeriodUtils';
 
 function optionLabel(value: string) {
   return value.replace(/_/g, ' ');
@@ -50,10 +55,16 @@ function joinCodes(codes: string[] = []) {
   return codes.join(', ');
 }
 
+function ProfileDateField({ label, value, fallback, onChange }: { label: string; value?: string | null; fallback?: string | null; onChange: (value: string | null) => void }) {
+  const [open, setOpen] = useState(false);
+  const selectedValue = value || fallback || formatLocalIsoDate(new Date());
+  return <View style={s.dateField}><Text style={s.label}>{label}</Text><TouchableOpacity style={s.dateButton} onPress={() => setOpen(true)}><Ionicons name="calendar-outline" size={18} color={colors.coral} /><Text style={s.dateText}>{value || 'Use Respiratory Hiring Date'}</Text></TouchableOpacity>{value ? <TouchableOpacity onPress={() => onChange(null)}><Text style={s.clearDate}>Clear override</Text></TouchableOpacity> : null}{open ? <DateTimePicker value={new Date(`${selectedValue}T12:00:00`)} mode="date" display={Platform.OS === 'ios' ? 'inline' : 'default'} onChange={(_, date) => { if (Platform.OS !== 'ios') setOpen(false); if (date) onChange(formatLocalIsoDate(date)); }} /> : null}</View>;
+}
+
 export default function SchedulingEmployeeProfileEditorScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
   const insets = useSafeAreaInsets();
-  const allowed = canOwnerPreviewSchedulingEngine(roleKey(user?.role) === 'owner');
+  const allowed = ['owner', 'operation'].includes(roleKey(user?.role));
 
   const [searchText, setSearchText] = useState('');
   const [searching, setSearching] = useState(false);
@@ -66,6 +77,13 @@ export default function SchedulingEmployeeProfileEditorScreen({ navigation, rout
     if (!bundle || !draft) return bundle?.validation ?? null;
     return validateSchedulingProfile(draft, bundle.employee);
   }, [bundle, draft]);
+
+  useEffect(() => {
+    const employeeId = String(route?.params?.employeeId || '').trim();
+    if (!allowed || !employeeId || bundle) return;
+    setSearching(true);
+    loadSchedulingProfileByEmployeeId(employeeId).then((next) => { if (next) { setBundle(next); setDraft(next.profile); } }).catch((error) => Alert.alert('Profile load failed', error?.message || 'Could not load scheduling profile.')).finally(() => setSearching(false));
+  }, [allowed, bundle, route?.params?.employeeId]);
 
   async function runSearch() {
     const query = searchText.trim();
@@ -166,8 +184,8 @@ export default function SchedulingEmployeeProfileEditorScreen({ navigation, rout
         <View style={s.blockedWrap}>
           <PremiumCard style={s.blockedCard}>
             <Ionicons name="lock-closed-outline" size={30} color={colors.red} />
-            <Text style={s.blockedTitle}>Owner access only</Text>
-            <Text style={s.blockedText}>Scheduling Profile editing is restricted to Owner while the workflow is being validated.</Text>
+            <Text style={s.blockedTitle}>Scheduling access required</Text>
+            <Text style={s.blockedText}>Scheduling Profile editing is available to Owner and Operation roles.</Text>
             <TouchableOpacity style={s.primaryButton} activeOpacity={0.88} onPress={() => navigation.goBack()}>
               <Text style={s.primaryButtonText}>Back</Text>
             </TouchableOpacity>
@@ -247,17 +265,26 @@ export default function SchedulingEmployeeProfileEditorScreen({ navigation, rout
             </PremiumCard>
 
             <PremiumCard style={s.editorCard}>
-              <Text style={s.sectionTitle}>Home Group</Text>
+              <Text style={s.sectionTitle}>Scheduling eligibility</Text>
+              <Text style={s.label}>Home Schedule Area</Text>
               <View style={s.chipWrap}>
-                {SCHEDULING_HOME_GROUP_OPTIONS.map((value) =>
-                  renderOption(value, draft.homeGroup === value, () => {
+                {SCHEDULING_HOME_AREA_OPTIONS.map((value) =>
+                  renderOption(value, draft.homeScheduleArea === value, () => {
                     patchDraft({
-                      homeGroup: value,
+                      homeScheduleArea: value,
+                      homeGroup: value === 'CC' ? 'CC_SHIFTS' : value === 'GC' ? 'GC_SHIFTS' : value === 'Needs Review' ? 'UNASSIGNED' : draft.homeGroup,
                       reviewStatus: draft.reviewStatus === 'confirmed' ? 'needs_review' : draft.reviewStatus,
                     });
                   }),
                 )}
               </View>
+              <Text style={s.label}>Scheduling Category</Text>
+              <View style={s.chipWrap}>{SCHEDULING_CATEGORY_OPTIONS.map((value) => renderOption(value, draft.schedulingCategory === value, () => patchDraft({ schedulingCategory: value, scheduleType: value === '12-Hour Shift Staff' ? '12H' : value === '9-Hour Staff' ? '9H' : draft.scheduleType, reviewStatus: 'needs_review' })))}</View>
+              <Text style={s.label}>Cross Coverage Eligible</Text>
+              <View style={s.chipWrap}>{SCHEDULING_CROSS_COVERAGE_OPTIONS.map((value) => renderOption(value, draft.crossCoverageEligible === value, () => patchDraft({ crossCoverageEligible: value, deployment: { ...draft.deployment, canCrossCover: value === 'Yes' }, reviewStatus: 'needs_review' })))}</View>
+              <ProfileDateField label="First Working Date" value={draft.firstWorkingDateOverride} fallback={bundle.employee.respiratoryHiringDate} onChange={(value) => patchDraft({ firstWorkingDateOverride: value, reviewStatus: 'needs_review' })} />
+              <Text style={s.sourceDate}>Respiratory Hiring Date: {bundle.employee.respiratoryHiringDate || 'Not available'}</Text>
+              <Text style={s.sourceDate}>Last Working Date: {bundle.employee.lastWorkingDate || 'Not available'}</Text>
             </PremiumCard>
 
             <PremiumCard style={s.editorCard}>
@@ -313,10 +340,17 @@ export default function SchedulingEmployeeProfileEditorScreen({ navigation, rout
                 </TouchableOpacity>
                 <TouchableOpacity
                   activeOpacity={0.86}
-                  style={[s.toggleButton, draft.deployment.canCrossCover && s.toggleButtonOn]}
-                  onPress={() => patchDeployment({ canCrossCover: !draft.deployment.canCrossCover })}
+                  style={[s.toggleButton, draft.crossCoverageEligible === 'Yes' && s.toggleButtonOn]}
+                  onPress={() => {
+                    const eligible = draft.crossCoverageEligible === 'Yes' ? 'No' : 'Yes';
+                    patchDraft({
+                      crossCoverageEligible: eligible,
+                      deployment: { ...draft.deployment, canCrossCover: eligible === 'Yes' },
+                      reviewStatus: 'needs_review',
+                    });
+                  }}
                 >
-                  <Text style={[s.toggleText, draft.deployment.canCrossCover && s.toggleTextOn]}>Cross cover</Text>
+                  <Text style={[s.toggleText, draft.crossCoverageEligible === 'Yes' && s.toggleTextOn]}>Cross Coverage</Text>
                 </TouchableOpacity>
               </View>
             </PremiumCard>
@@ -359,6 +393,11 @@ const s = StyleSheet.create({
   searchCard: {
     padding: 16,
   },
+  dateField: { marginTop: 12 },
+  dateButton: { minHeight: 50, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8, backgroundColor: '#fff', paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', gap: 9 },
+  dateText: { color: colors.text, fontSize: 13, fontWeight: '900' },
+  clearDate: { color: colors.coral, fontSize: 12, fontWeight: '900', marginTop: 7 },
+  sourceDate: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 8 },
   cardTitle: {
     color: colors.text,
     fontSize: 20,

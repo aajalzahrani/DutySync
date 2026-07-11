@@ -17,7 +17,7 @@ function assert(condition: boolean, message: string): void {
 
 export function runStaffDirectoryMapperSmokeTest(): void {
   assert(normalizeEmployeeIdForSearch("001306") === "1306", "Employee ID normalization should remove leading zeros only for search.");
-  assert(normalizeEmployeeIdForSearch("000000") === "000000", "All-zero IDs should not become empty.");
+  assert(normalizeEmployeeIdForSearch("000000") === "0", "All-zero numeric comparison IDs should normalize to one zero without changing the official ID.");
 
   assert(mapReligionGroup("Muslim") === "Muslim", "Muslim religion should map to Muslim.");
   assert(mapReligionGroup("Non-Muslim") === "Non-Muslim", "Non-Muslim religion should map to Non-Muslim.");

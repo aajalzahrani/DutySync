@@ -4,6 +4,10 @@ export type SchedulingShift = 'Day' | 'Night';
 export type ShiftScope = SchedulingShift | 'Both';
 export type ReligionGroup = 'Muslim' | 'Non-Muslim' | 'Unknown';
 export type IssueSeverity = 'blocker' | 'warning' | 'information';
+export type HomeScheduleArea = WorkforceGroup | 'None' | 'Needs Review';
+export type SchedulingCategory = '12-Hour Shift Staff' | '9-Hour Staff' | 'Trainee / Student' | 'Special Role' | 'Not Scheduled' | 'Needs Review';
+export type CrossCoverageEligibility = 'Yes' | 'No' | 'Needs Review';
+export type CrossCoverageMode = 'Disabled' | 'Minimum Coverage Only' | 'Minimum and Maximum Coverage';
 
 export type PreviousScheduleTokenCategory =
   | 'DAY_WORK'
@@ -27,6 +31,8 @@ export type PreviousScheduleTokenDefinition = {
   supportedForGeneration: boolean;
   supportedForPreviousContextOnly: boolean;
   description: string;
+  roleCategory?: SchedulingCategory | null;
+  graduation?: boolean;
 };
 
 export type AuditActor = {
@@ -65,6 +71,7 @@ export type SchedulingSettings = {
   codeContinuityWeight: number;
   fairnessWeight: number;
   shortageDistribution: 'even';
+  crossCoverageMode: CrossCoverageMode;
   ccWorkingAreaAliases: string[];
   gcWorkingAreaAliases: string[];
   groupOverrides: Partial<Record<WorkforceGroup, Partial<SchedulingSettings>>>;
@@ -92,11 +99,22 @@ export type WorkforceEmployee = {
   employeeId: string;
   employeeName: string;
   workforceGroup: WorkforceGroup;
+  homeArea: WorkforceGroup;
   sourceWorkingArea: string;
   classificationReason: string;
   religionGroup: ReligionGroup;
   defaultShift: SchedulingShift | null;
   scheduleType: string;
+  schedulingCategory: SchedulingCategory;
+  crossCoverageEligible: CrossCoverageEligibility;
+  allowedCoverageAreas: WorkforceGroup[];
+  effectiveFirstWorkingDate: IsoDate;
+  lastWorkingDate: IsoDate | null;
+  activeStart: IsoDate;
+  activeEnd: IsoDate;
+  activeCalendarDays: number;
+  employmentDateSource: 'First Working Date Override' | 'Respiratory Hiring Date' | 'Schedule period start';
+  employmentWarnings: string[];
   targetHoursOverride: number | null;
   included: true;
   reviewStatus: 'ready' | 'needs_review';
@@ -108,6 +126,8 @@ export type WorkforceReviewEmployee = {
   employeeName: string;
   sourceWorkingArea: string;
   reason: string;
+  category?: SchedulingCategory;
+  homeArea?: HomeScheduleArea;
 };
 
 export type WorkforceClassification = {
@@ -116,6 +136,10 @@ export type WorkforceClassification = {
   excluded: WorkforceReviewEmployee[];
   ccCount: number;
   gcCount: number;
+  exclusionCounts: Record<string, number>;
+  startingDuringPeriod: number;
+  leavingDuringPeriod: number;
+  crossCoverageEligibleCount: number;
 };
 
 export type CoverageRange = {
@@ -242,6 +266,8 @@ export type PreviousEmployeeContext = {
   requiresManualReview?: boolean;
   historyConfidence?: 'workbook_period_only' | 'active_schedule' | 'user_confirmed';
   userConfirmedShift?: boolean;
+  historicalCategorySuggestion?: SchedulingCategory | null;
+  graduationDate?: IsoDate | null;
 };
 
 export type PreviousScheduleConflict = {
@@ -266,6 +292,7 @@ export type PreviousScheduleContext = {
   sourceLabel: string;
   employees: Record<string, PreviousEmployeeContext>;
   unresolvedEmployeeIds: string[];
+  ambiguousEmployeeIds?: string[];
   connectedAt: string | null;
   tokenCounts?: Record<string, number>;
   unknownTokens?: string[];
@@ -285,6 +312,10 @@ export type EmployeeCapacity = {
   weeklyTargetHours: number;
   weeklyTargetSource: SettingSource;
   exactPeriodHours: number;
+  activeStart: IsoDate;
+  activeEnd: IsoDate;
+  activeCalendarDays: number;
+  exactEmploymentWindowHours: number;
   leaveHours: number;
   otherPlanHours: number;
   exactTargetHours: number;
@@ -306,6 +337,11 @@ export type ScheduleAssignment = {
   date: IsoDate;
   shift: SchedulingShift;
   workforceGroup: WorkforceGroup;
+  homeArea?: WorkforceGroup;
+  assignedArea?: WorkforceGroup;
+  isCrossCoverage?: boolean;
+  crossCoverageDirection?: 'CC to GC' | 'GC to CC' | null;
+  crossCoverageReason?: string | null;
   unit: string;
   code: string;
   employeeId: string;
@@ -349,6 +385,7 @@ export type CoverageResult = {
   maximum: number;
   assigned: number;
   minimumShortage: number;
+  shortageBeforeCrossCoverage?: number;
   maximumOpportunity: number;
   primaryReason: string | null;
 };
@@ -357,6 +394,10 @@ export type EmployeeScheduleSummary = {
   employeeId: string;
   employeeName: string;
   workforceGroup: WorkforceGroup;
+  homeArea?: WorkforceGroup;
+  activeStart?: IsoDate;
+  activeEnd?: IsoDate;
+  crossCoverageShifts?: number;
   exactTargetHours: number;
   roundedTargetShifts: number;
   scheduledShifts: number;
@@ -387,6 +428,16 @@ export type SchedulingReport = {
   employeeSummaries: EmployeeScheduleSummary[];
   issues: SchedulingIssue[];
   manualOverrides: ManualEdit[];
+  crossCoverage: {
+    mode: CrossCoverageMode;
+    shortageBefore: number;
+    shortageAfter: number;
+    ccToGcAssignments: number;
+    gcToCcAssignments: number;
+    employeesUsed: number;
+    rejectedCandidateReasons: Record<string, number>;
+  };
+  areaBreakdown: Record<WorkforceGroup, { employees: number; assignments: number; crossCoverageOut: number; crossCoverageIn: number; shortageBefore: number; shortageAfter: number; weekendBelowMinimum: number }>;
 };
 
 export type SchedulingInputSnapshot = {

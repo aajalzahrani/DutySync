@@ -66,6 +66,7 @@ const approvedRuntimeBarrelModules = [
   "production/schedulingSettings",
   "production/schedulingCodeCatalog",
   "production/schedulingWorkforce",
+  "production/schedulingEmployeeIdentity",
   "production/schedulingCapacity",
   "production/schedulingCoverage",
   "production/schedulingLeave",

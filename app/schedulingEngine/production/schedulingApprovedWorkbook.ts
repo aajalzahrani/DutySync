@@ -8,15 +8,15 @@ function scheduleSheet(section: ReturnType<typeof buildApprovedScheduleExportMod
     [`Period ${section.dates[0]} to ${section.dates[section.dates.length - 1]}`, `Revision ${draft.revisionNumber || 1}`],
     [`Approved by ${draft.approvedByName || draft.approvedBy || 'Owner'}`, 'Approved version'],
     [],
-    ['Employee Name', 'Employee ID', ...section.dates.map((date) => date.slice(5))],
-    ...section.rows.map((row) => [row.employeeName, row.employeeId, ...row.assignments]),
+    ['Employee Name', 'Employee ID', 'Home Area', 'Cross Coverage Shifts', ...section.dates.map((date) => date.slice(5))],
+    ...section.rows.map((row) => [row.employeeName, row.employeeId, row.homeArea, row.crossCoverageShifts, ...row.assignments]),
   ];
   const sheet = XLSX.utils.aoa_to_sheet(rows);
-  sheet['!cols'] = [{ wch: 28 }, { wch: 14 }, ...section.dates.map(() => ({ wch: 7 }))];
-  sheet['!merges'] = [XLSX.utils.decode_range(`A1:${XLSX.utils.encode_col(section.dates.length + 1)}1`)];
+  sheet['!cols'] = [{ wch: 28 }, { wch: 14 }, { wch: 11 }, { wch: 15 }, ...section.dates.map(() => ({ wch: 7 }))];
+  sheet['!merges'] = [XLSX.utils.decode_range(`A1:${XLSX.utils.encode_col(section.dates.length + 3)}1`)];
   (sheet as any)['!margins'] = { left: 0.2, right: 0.2, top: 0.35, bottom: 0.35 };
   (sheet as any)['!pageSetup'] = { orientation: 'landscape', paperSize: 9, fitToWidth: 1, fitToHeight: 0 };
-  (sheet as any)['!freeze'] = { xSplit: 2, ySplit: 5 };
+  (sheet as any)['!freeze'] = { xSplit: 4, ySplit: 5 };
   section.rows.forEach((_, rowIndex) => {
     const address = `B${rowIndex + 6}`;
     if (sheet[address]) { sheet[address].t = 's'; sheet[address].z = '@'; }
@@ -45,8 +45,8 @@ export function buildApprovedScheduleWorkbook(draft: any, scope: ApprovedSchedul
   }
   model.scheduleSections.forEach((section) => XLSX.utils.book_append_sheet(workbook, scheduleSheet(section, draft), section.title));
   if (scope === 'full') {
-    appendJsonSheet(workbook, 'Employee Hours', (draft.productionReport?.employeeSummaries || []).map((item: any) => ({ Employee: item.employeeName, 'Employee ID': String(item.employeeId || ''), Group: item.workforceGroup, 'Exact Target Hours': item.exactTargetHours, 'Target Shifts': item.roundedTargetShifts, 'Scheduled Shifts': item.scheduledShifts, 'Hour Balance': item.remainingHours, 'Weekend Score': item.weekendScore })), [28, 14, 10, 18, 14, 16, 14, 14]);
-    appendJsonSheet(workbook, 'Coverage Summary', (draft.productionReport?.coverage || []).map((item: any) => ({ Date: item.date, Shift: item.shift, Unit: item.unit, Minimum: item.minimum, Maximum: item.maximum, Assigned: item.assigned, Shortage: item.minimumShortage, Opportunity: item.maximumOpportunity })), [13, 10, 24, 11, 11, 11, 11, 12]);
+    appendJsonSheet(workbook, 'Employee Hours', (draft.productionReport?.employeeSummaries || []).map((item: any) => ({ Employee: item.employeeName, 'Employee ID': String(item.employeeId || ''), 'Home Area': item.homeArea || item.workforceGroup, 'Active Start': item.activeStart, 'Active End': item.activeEnd, 'Exact Target Hours': item.exactTargetHours, 'Assigned Hours': item.scheduledHours, 'Target Shifts': item.roundedTargetShifts, 'Scheduled Shifts': item.scheduledShifts, 'Cross Coverage Shifts': item.crossCoverageShifts || 0, 'Hour Balance': item.remainingHours, 'Weekend Score': item.weekendScore })), [28, 14, 11, 13, 13, 18, 16, 14, 16, 18, 14, 14]);
+    appendJsonSheet(workbook, 'Coverage Summary', (draft.productionReport?.coverage || []).map((item: any) => ({ Date: item.date, Shift: item.shift, Unit: item.unit, Minimum: item.minimum, Maximum: item.maximum, Assigned: item.assigned, 'Shortage Before Cross Coverage': item.shortageBeforeCrossCoverage || 0, 'Shortage After Cross Coverage': item.minimumShortage, Opportunity: item.maximumOpportunity })), [13, 10, 24, 11, 11, 11, 24, 23, 12]);
     appendJsonSheet(workbook, 'Issues and Overrides', model.issues.map((item) => ({ Category: item.category, Issue: item.issue, Explanation: item.explanation })), [22, 38, 70]);
     appendJsonSheet(workbook, 'Code Legend', (draft.inputSnapshot?.codeCatalog || []).filter((item: any) => item.active && item.roleType === 'normal_coverage').map((item: any) => ({ Group: item.workforceGroup, 'Day Code': item.dayCode, 'Night Code': item.nightCode, Unit: item.unit, 'Patient Age Group': item.patientAgeGroup, Hospital: item.hospital })), [10, 12, 12, 28, 20, 28]);
   }

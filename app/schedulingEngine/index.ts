@@ -19,6 +19,7 @@ export * from './scheduleBuilderModel';
 export * from './production/schedulingSettings';
 export * from './production/schedulingCodeCatalog';
 export * from './production/schedulingWorkforce';
+export * from './production/schedulingEmployeeIdentity';
 export * from './production/schedulingCapacity';
 export * from './production/schedulingCoverage';
 export * from './production/schedulingLeave';
