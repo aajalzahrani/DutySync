@@ -19,6 +19,7 @@ import {
   normalizeEmployeeId,
   toIsoDate,
 } from './useRoster';
+import { loadPublishedSchedulingCalendar, mergePublishedScheduleCalendar } from './schedulingPublishedCalendar';
 
 const ROSTER_TYPES: RosterType[] = ['admin', 'cc', 'gc', 'ambulatory'];
 const CACHE_PREFIX = 'dutysync:roster-calendar:v1';
@@ -273,6 +274,7 @@ function rowMatchesShift(row: RosterItem, shift: string) {
 
 export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
   const normalizedId = useMemo(() => normalizeEmployeeId(employeeId), [employeeId]);
+  const schedulingEmployeeId = useMemo(() => String(employeeId || '').trim(), [employeeId]);
   const [items, setItems] = useState<RosterItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [fromCache, setFromCache] = useState(false);
@@ -301,9 +303,13 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
       return;
     }
 
+      const publishedSchedule = await loadPublishedSchedulingCalendar({ employeeId: schedulingEmployeeId, startDate: range.startIso, endDate: range.endIso }).catch((error) => {
+        console.log('Published scheduling calendar load error:', error);
+        return { items: [], coveredDates: new Set<string>(), activeVersionIds: [], conflicts: [] };
+      });
       const currentUploads = await loadCurrentRosterUploads(new Date(range.startIso));
       const uploadScope = buildRosterUploadScope(currentUploads);
-      const key = cacheKey(normalizedId, visibleMonth, uploadScope);
+      const key = cacheKey(normalizedId, visibleMonth, `${uploadScope}:${publishedSchedule.activeVersionIds.sort().join(',') || 'legacy'}`);
       let mountedItems: RosterItem[] = [];
       let unsubscribers: Array<() => void> = [];
       let latestEvents: CalendarEventImpact[] = [];
@@ -345,9 +351,10 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
             return rosterPriority(a.rosterType) - rosterPriority(b.rosterType);
           });
 
+        const effectiveBaseRows = mergePublishedScheduleCalendar(rows, publishedSchedule);
         const eventImpacts = filterCalendarEventsForRange(latestEvents, range.startIso, range.endIso);
         const bookingImpacts = filterCalendarEventsForRange(latestBookingImpacts, range.startIso, range.endIso);
-        const effectiveRows = applyCalendarEventImpacts(rows, [...eventImpacts, ...bookingImpacts], normalizedId);
+        const effectiveRows = applyCalendarEventImpacts(effectiveBaseRows, [...eventImpacts, ...bookingImpacts], schedulingEmployeeId || normalizedId);
         await AsyncStorage.setItem(key, JSON.stringify(effectiveRows));
         setItems(effectiveRows);
         setFromCache(false);
@@ -398,7 +405,7 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
     } finally {
       setLoading(false);
     }
-  }, [normalizedId, range.end, range.endIso, range.start, range.startIso, visibleMonth]);
+  }, [normalizedId, range.end, range.endIso, range.start, range.startIso, schedulingEmployeeId, visibleMonth]);
 
   useEffect(() => {
     let active = true;

@@ -5,6 +5,30 @@ export type ShiftScope = SchedulingShift | 'Both';
 export type ReligionGroup = 'Muslim' | 'Non-Muslim' | 'Unknown';
 export type IssueSeverity = 'blocker' | 'warning' | 'information';
 
+export type PreviousScheduleTokenCategory =
+  | 'DAY_WORK'
+  | 'NIGHT_WORK'
+  | 'OFF'
+  | 'NON_WORK_EVENT'
+  | 'DAY_SPECIAL_ROLE'
+  | 'NIGHT_SPECIAL_ROLE'
+  | 'OTHER_WORK'
+  | 'UNKNOWN';
+
+export type PreviousScheduleTokenDefinition = {
+  token: string;
+  category: PreviousScheduleTokenCategory;
+  shift: SchedulingShift | null;
+  countsAsWork: boolean;
+  countsAsRest: boolean;
+  contributesToWorkBlock: boolean;
+  contributesToOffBlock: boolean;
+  affectsRotation: boolean;
+  supportedForGeneration: boolean;
+  supportedForPreviousContextOnly: boolean;
+  description: string;
+};
+
 export type AuditActor = {
   employeeId: string | null;
   email: string | null;
@@ -210,6 +234,31 @@ export type PreviousEmployeeContext = {
   consecutiveNightPeriods: number;
   previousWeekendScore: number;
   expectedNextShift: SchedulingShift | null;
+  finalRelevantDate?: IsoDate | null;
+  finalWorkingDate?: IsoDate | null;
+  trailingQualifyingRestDays?: number;
+  unresolvedTrailingActivities?: string[];
+  transitionRestSatisfied?: boolean | null;
+  requiresManualReview?: boolean;
+  historyConfidence?: 'workbook_period_only' | 'active_schedule' | 'user_confirmed';
+  userConfirmedShift?: boolean;
+};
+
+export type PreviousScheduleConflict = {
+  employeeId: string;
+  date: IsoDate;
+  shifts: SchedulingShift[];
+  tokens: string[];
+};
+
+export type PreviousScheduleSheetSummary = {
+  sheetName: string;
+  startDate: IsoDate | null;
+  endDate: IsoDate | null;
+  dateColumnCount: number;
+  employeeRowCount: number;
+  unresolvedRowCount: number;
+  excludedFromCoverage: boolean;
 };
 
 export type PreviousScheduleContext = {
@@ -218,6 +267,15 @@ export type PreviousScheduleContext = {
   employees: Record<string, PreviousEmployeeContext>;
   unresolvedEmployeeIds: string[];
   connectedAt: string | null;
+  tokenCounts?: Record<string, number>;
+  unknownTokens?: string[];
+  conflicts?: PreviousScheduleConflict[];
+  sheetSummaries?: PreviousScheduleSheetSummary[];
+  unresolvedRecords?: Array<{
+    sourceEmployeeId: string;
+    employeeName: string;
+    activities: Array<{ date: IsoDate; token: string; sheetShift: SchedulingShift | null }>;
+  }>;
 };
 
 export type EmployeeCapacity = {

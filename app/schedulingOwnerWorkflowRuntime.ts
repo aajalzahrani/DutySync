@@ -30,6 +30,9 @@ import { buildSchedulingFeasibilityReport } from './schedulingEngine/schedulingF
 import { formatLocalIsoDate } from './schedulingEngine/schedulingPeriodUtils';
 import type { EmployeeSchedulingProfile } from './schedulingEngine/types';
 import { assertNoUndefinedSchedulingData, sanitizeSchedulingFirestoreData } from './schedulingFirestoreSerialization';
+import { assertSchedulingLifecycleTransition, buildSchedulingReviewSnapshotHash, isSchedulingPublicationAlreadyActive } from './schedulingEngine/production/schedulingReviewLifecycle';
+import { schedulingEmployeeProjectionId } from './schedulingEngine/production/schedulingCalendarProjection';
+import { chunkSchedulingJsonPayload } from './schedulingEngine/production/schedulingChunking';
 
 export type SchedulingWorkflowMode =
   | 'availability'
@@ -47,7 +50,29 @@ export type SchedulingOwnerActor = {
   employeeId?: string | null;
   email?: string | null;
   fullName?: string | null;
+  role?: string | null;
 };
+
+export type SchedulingReviewStatus =
+  | 'draft'
+  | 'readyForOwnerReview'
+  | 'awaitingOwnerReview'
+  | 'changesRequested'
+  | 'approvedNotPublished'
+  | 'published'
+  | 'superseded'
+  | 'rolledBack';
+
+export type SchedulingChangeRequestCategory =
+  | 'coverage'
+  | 'assignments'
+  | 'weekends'
+  | 'hours'
+  | 'leavePlans'
+  | 'restrictions'
+  | 'previousContext'
+  | 'manualOverrides'
+  | 'other';
 
 export type SchedulingDemandRequirementRecord = {
   requirementId: string;
@@ -134,6 +159,9 @@ export type SchedulingGeneratedAssignment = {
   sourceRequirementId: string;
   status: 'proposed' | 'manualOverride' | 'removed';
   warnings: string[];
+  workforceGroup?: 'CC' | 'GC';
+  unit?: string;
+  employeeName?: string;
 };
 
 export type SchedulingMissingCoverage = {
@@ -163,7 +191,7 @@ export type SchedulingDraftRecord = {
   draftId: string;
   periodId: string;
   demandPlanId: string;
-  status: 'generated' | 'savedDraft' | 'published';
+  status: 'generated' | 'savedDraft' | SchedulingReviewStatus;
   publishStatus: 'notPublished' | 'published';
   assignments: SchedulingGeneratedAssignment[];
   missingCoverage: SchedulingMissingCoverage[];
@@ -184,6 +212,24 @@ export type SchedulingDraftRecord = {
   productionReport?: Record<string, any>;
   generationSeed?: string;
   manualEdits?: Array<Record<string, any>>;
+  revisionNumber?: number;
+  submittedBy?: string | null;
+  submittedByName?: string | null;
+  submittedAt?: any;
+  submittedSnapshotHash?: string | null;
+  changeRequests?: Array<{
+    category: SchedulingChangeRequestCategory;
+    note: string | null;
+    requestedBy: string | null;
+    requestedAt: unknown;
+  }>;
+  approvedBy?: string | null;
+  approvedByName?: string | null;
+  approvedAt?: any;
+  approvedSnapshotHash?: string | null;
+  approvedVersionId?: string | null;
+  publishedVersionId?: string | null;
+  storageManifest?: { format: 'json-chunks-v1'; chunkCount: number; byteLength: number };
 };
 
 export type SchedulingActivePointerRecord = {
@@ -207,6 +253,57 @@ const READ_LIMIT = 500;
 
 function actorId(actor: SchedulingOwnerActor) {
   return actor.employeeId || actor.email || null;
+}
+
+function requireOwner(actor: SchedulingOwnerActor) {
+  if (String(actor.role || '').trim().toLowerCase() !== 'owner') throw new Error('Only an Owner can complete this action.');
+}
+
+function safeVersionId(value: string): string {
+  return value.replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 220);
+}
+
+function draftLargePayload(draft: SchedulingDraftRecord) {
+  return { assignments: draft.assignments, missingCoverage: draft.missingCoverage, inputSnapshot: draft.inputSnapshot || null, productionReport: draft.productionReport || null, manualEdits: draft.manualEdits || [] };
+}
+
+async function writeChunkDocuments(parentCollection: 'schedulingDrafts' | 'scheduleVersions', parentId: string, payload: unknown): Promise<{ format: 'json-chunks-v1'; chunkCount: number; byteLength: number }> {
+  const encoded = chunkSchedulingJsonPayload(payload);
+  for (let offset = 0; offset < encoded.chunks.length; offset += 400) {
+    const batch = writeBatch(db);
+    encoded.chunks.slice(offset, offset + 400).forEach((data, localIndex) => {
+      const index = offset + localIndex;
+      batch.set(doc(db, parentCollection, parentId, 'chunks', String(index).padStart(4, '0')), sanitizeSchedulingFirestoreData({ index, data }));
+    });
+    await batch.commit();
+  }
+  return { format: 'json-chunks-v1', chunkCount: encoded.chunks.length, byteLength: encoded.byteLength };
+}
+
+async function readChunkDocuments(parentCollection: 'schedulingDrafts' | 'scheduleVersions', parentId: string, manifest: { chunkCount: number }): Promise<any> {
+  const snapshots = await Promise.all(Array.from({ length: manifest.chunkCount }, (_, index) => getDoc(doc(db, parentCollection, parentId, 'chunks', String(index).padStart(4, '0')))));
+  const json = snapshots.map((item) => item.exists() ? String(item.data().data || '') : '').join('');
+  if (!json || snapshots.some((item) => !item.exists())) throw new Error('The saved schedule payload is incomplete. No schedule data was changed.');
+  return JSON.parse(json);
+}
+
+function compactDraftRecord(draft: SchedulingDraftRecord, manifest: SchedulingDraftRecord['storageManifest']) {
+  return { ...draft, assignments: [], missingCoverage: [], inputSnapshot: null, productionReport: null, manualEdits: [], storageManifest: manifest };
+}
+
+async function writeSchedulingEmployeeProjections(versionId: string, draft: SchedulingDraftRecord): Promise<number> {
+  const workforce = Array.isArray(draft.inputSnapshot?.workforce?.included) ? draft.inputSnapshot.workforce.included : [];
+  const employeeIds = [...new Set([...workforce.map((item: any) => String(item?.employeeId || '').trim()), ...draft.assignments.map((item) => String(item.employeeId || '').trim())].filter(Boolean))];
+  for (let offset = 0; offset < employeeIds.length; offset += 400) {
+    const batch = writeBatch(db);
+    employeeIds.slice(offset, offset + 400).forEach((employeeId) => {
+      const employee = workforce.find((item: any) => String(item?.employeeId || '').trim() === employeeId);
+      const assignments = draft.assignments.filter((item) => String(item.employeeId || '').trim() === employeeId);
+      batch.set(doc(db, 'scheduleVersions', versionId, 'employees', schedulingEmployeeProjectionId(employeeId)), sanitizeSchedulingFirestoreData({ versionId, employeeId, workforceGroup: employee?.workforceGroup || assignments[0]?.workforceGroup || null, startDate: draft.inputSnapshot?.period?.startDate || null, endDate: draft.inputSnapshot?.period?.endDate || null, assignments, assignmentCount: assignments.length }));
+    });
+    await batch.commit();
+  }
+  return employeeIds.length;
 }
 
 function normalizeCode(value: string) {
@@ -685,14 +782,22 @@ export async function saveSchedulingDraft(
   }
 
   const ref = doc(db, 'schedulingDrafts', draft.draftId);
-  const nextDraft = {
+  const existing = await getDoc(ref);
+  let revisionNumber = Number(existing.data()?.revisionNumber) || Number(draft.revisionNumber) || 0;
+  if (!revisionNumber) {
+    const periodDrafts = await getDocs(query(collection(db, 'schedulingDrafts'), where('periodId', '==', draft.periodId), limit(100)));
+    revisionNumber = periodDrafts.docs.reduce((maximum, item) => Math.max(maximum, Number(item.data().revisionNumber) || 0), 0) + 1;
+  }
+  const nextDraft: SchedulingDraftRecord & Record<string, any> = {
     ...draft,
-    status: 'savedDraft',
+    status: 'draft' as const,
     publishStatus: 'notPublished',
+    revisionNumber,
     savedAt: serverTimestamp(),
     savedBy: actorId(actor),
   };
-  await schedulingSetDoc(ref, nextDraft, { merge: true });
+  const storageManifest = await writeChunkDocuments('schedulingDrafts', draft.draftId, draftLargePayload(nextDraft));
+  await schedulingSetDoc(ref, compactDraftRecord(nextDraft, storageManifest), { merge: true });
   await addDoc(collection(ref, 'audit'), sanitizeSchedulingFirestoreData({
     action: 'save_draft',
     actor: actorId(actor),
@@ -704,13 +809,118 @@ export async function saveSchedulingDraft(
 
 export async function loadSchedulingDraft(draftId: string): Promise<SchedulingDraftRecord | null> {
   const snap = await getDoc(doc(db, 'schedulingDrafts', draftId));
-  return snap.exists() ? (snap.data() as SchedulingDraftRecord) : null;
+  if (!snap.exists()) return null;
+  const record = snap.data() as SchedulingDraftRecord;
+  if (!record.storageManifest) return record;
+  const payload = await readChunkDocuments('schedulingDrafts', draftId, record.storageManifest);
+  return { ...record, ...payload } as SchedulingDraftRecord;
+}
+
+export async function loadSchedulingVersionRecord(versionId: string): Promise<Record<string, any> | null> {
+  const snap = await getDoc(doc(db, 'scheduleVersions', versionId));
+  if (!snap.exists()) return null;
+  const record = snap.data() as Record<string, any>;
+  if (!record.storageManifest) return { versionId: snap.id, ...record };
+  const payload = await readChunkDocuments('scheduleVersions', versionId, record.storageManifest);
+  return { versionId: snap.id, ...record, ...payload };
 }
 
 export async function loadLatestSchedulingDraft(): Promise<SchedulingDraftRecord | null> {
   const snap = await getDocs(query(collection(db, 'schedulingDrafts'), limit(25)));
-  const drafts = snap.docs.map((item) => item.data() as SchedulingDraftRecord);
-  return drafts.sort((a, b) => String(b.generatedAt || '').localeCompare(String(a.generatedAt || '')))[0] || null;
+  const drafts = snap.docs.map((item) => ({ id: item.id, ...(item.data() as SchedulingDraftRecord) }));
+  const latest = drafts.sort((a, b) => String(b.generatedAt || '').localeCompare(String(a.generatedAt || '')))[0] || null;
+  return latest ? loadSchedulingDraft(String(latest.draftId || latest.id)) : null;
+}
+
+export async function submitSchedulingDraftForOwnerReview(draftId: string, actor: SchedulingOwnerActor): Promise<SchedulingDraftRecord> {
+  const draft = await loadSchedulingDraft(draftId);
+  if (!draft) throw new Error('Saved draft was not found.');
+  if (!['draft', 'savedDraft', 'readyForOwnerReview', 'changesRequested'].includes(draft.status)) throw new Error('This revision cannot be submitted from its current status.');
+  assertSchedulingLifecycleTransition({ from: draft.status, to: 'awaitingOwnerReview', role: String(actor.role || '') });
+  if (draft.conflicts.length > 0) throw new Error('Resolve all Must Fix issues before sending this schedule to the Owner.');
+  const submittedSnapshotHash = buildSchedulingReviewSnapshotHash(draft);
+  const payload = sanitizeSchedulingFirestoreData({
+    status: 'awaitingOwnerReview',
+    publishStatus: 'notPublished',
+    submittedBy: actorId(actor),
+    submittedByName: actor.fullName || actor.email || actorId(actor),
+    submittedAt: serverTimestamp(),
+    submittedSnapshotHash,
+    approvedBy: null,
+    approvedAt: null,
+    approvedSnapshotHash: null,
+    approvedVersionId: null,
+  });
+  const ref = doc(db, 'schedulingDrafts', draftId);
+  await updateDoc(ref, payload);
+  await addDoc(collection(ref, 'audit'), sanitizeSchedulingFirestoreData({ action: 'submit_for_owner_review', actor: actorId(actor), revisionNumber: draft.revisionNumber || 1, snapshotHash: submittedSnapshotHash, createdAt: serverTimestamp() }));
+  return { ...draft, ...payload, status: 'awaitingOwnerReview', submittedSnapshotHash } as SchedulingDraftRecord;
+}
+
+export async function requestSchedulingDraftChanges(
+  draftId: string,
+  actor: SchedulingOwnerActor,
+  category: SchedulingChangeRequestCategory,
+  note: string,
+): Promise<void> {
+  requireOwner(actor);
+  const draft = await loadSchedulingDraft(draftId);
+  if (!draft) throw new Error('Submitted schedule was not found.');
+  if (draft.status !== 'awaitingOwnerReview') throw new Error('Only a schedule awaiting Owner review can be returned for changes.');
+  assertSchedulingLifecycleTransition({ from: draft.status, to: 'changesRequested', role: String(actor.role || '') });
+  if (category === 'other' && !String(note || '').trim()) throw new Error('Add a short explanation when Other is selected.');
+  const request = { category, note: String(note || '').trim() || null, requestedBy: actorId(actor), requestedAt: new Date().toISOString() };
+  const ref = doc(db, 'schedulingDrafts', draftId);
+  await updateDoc(ref, sanitizeSchedulingFirestoreData({ status: 'changesRequested', changeRequests: [...(draft.changeRequests || []), request], approvedBy: null, approvedAt: null, approvedSnapshotHash: null, approvedVersionId: null }));
+  await addDoc(collection(ref, 'audit'), sanitizeSchedulingFirestoreData({ action: 'request_changes', ...request, createdAt: serverTimestamp() }));
+}
+
+export async function approveSchedulingDraft(draftId: string, actor: SchedulingOwnerActor): Promise<string> {
+  requireOwner(actor);
+  const draft = await loadSchedulingDraft(draftId);
+  if (!draft) throw new Error('Submitted schedule was not found.');
+  if (draft.status !== 'awaitingOwnerReview') throw new Error('This exact revision is not awaiting Owner review.');
+  assertSchedulingLifecycleTransition({ from: draft.status, to: 'approvedNotPublished', role: String(actor.role || '') });
+  if (draft.conflicts.length > 0) throw new Error('Resolve all Must Fix issues before approval.');
+  const snapshotHash = buildSchedulingReviewSnapshotHash(draft);
+  if (!draft.submittedSnapshotHash || draft.submittedSnapshotHash !== snapshotHash) throw new Error('This schedule changed after submission. Send the updated revision to the Owner again.');
+  const versionId = safeVersionId(`${draft.periodId}_r${draft.revisionNumber || 1}_${snapshotHash}`);
+  const versionRef = doc(db, 'scheduleVersions', versionId);
+  const draftRef = doc(db, 'schedulingDrafts', draftId);
+  const versionLargePayload = draftLargePayload(draft);
+  const storageManifest = await writeChunkDocuments('scheduleVersions', versionId, versionLargePayload);
+  const employeeProjectionCount = await writeSchedulingEmployeeProjections(versionId, draft);
+  const batch = writeBatch(db);
+  batch.set(versionRef, sanitizeSchedulingFirestoreData({
+    versionId,
+    periodId: draft.periodId,
+    draftId,
+    revisionNumber: draft.revisionNumber || 1,
+    status: 'approvedNotPublished',
+    snapshotHash,
+    assignments: [],
+    missingCoverage: [],
+    coverageSummary: draft.coverageSummary,
+    workloadSummary: draft.workloadSummary,
+    approvedAt: serverTimestamp(),
+    approvedBy: actorId(actor),
+    approvedByName: actor.fullName || actor.email || actorId(actor),
+    engineVersion: draft.engineVersion,
+    schemaVersion: draft.schemaVersion || 1,
+    inputSnapshot: null,
+    productionReport: null,
+    generationSeed: draft.generationSeed || null,
+    manualEdits: [],
+    startDate: draft.inputSnapshot?.period?.startDate || null,
+    endDate: draft.inputSnapshot?.period?.endDate || null,
+    storageManifest,
+    employeeProjectionCount,
+    projectionStatus: 'ready',
+  }));
+  batch.update(draftRef, sanitizeSchedulingFirestoreData({ status: 'approvedNotPublished', publishStatus: 'notPublished', approvedBy: actorId(actor), approvedByName: actor.fullName || actor.email || actorId(actor), approvedAt: serverTimestamp(), approvedSnapshotHash: snapshotHash, approvedVersionId: versionId }));
+  batch.set(doc(collection(draftRef, 'audit')), sanitizeSchedulingFirestoreData({ action: 'approve_revision', actor: actorId(actor), revisionNumber: draft.revisionNumber || 1, snapshotHash, versionId, createdAt: serverTimestamp() }));
+  await batch.commit();
+  return versionId;
 }
 
 export async function publishSchedulingDraft(
@@ -718,6 +928,7 @@ export async function publishSchedulingDraft(
   actor: SchedulingOwnerActor,
   typedConfirmation: string,
 ): Promise<string> {
+  requireOwner(actor);
   if (typedConfirmation !== 'ISSUE SCHEDULE') {
     throw new Error('Type ISSUE SCHEDULE to publish.');
   }
@@ -725,12 +936,15 @@ export async function publishSchedulingDraft(
   const draft = await loadSchedulingDraft(draftId);
   if (!draft) throw new Error('Saved draft was not found.');
   if (draft.conflicts.length > 0) throw new Error('Draft has hard blockers.');
-  if (draft.status !== 'savedDraft') throw new Error('Draft must be saved before publish.');
-
-  const versionId = `${draft.periodId}_${Date.now()}`;
+  if (!['approvedNotPublished', 'published'].includes(draft.status)) throw new Error('The Owner must approve this exact revision before it can be published.');
+  if (draft.status !== 'published') assertSchedulingLifecycleTransition({ from: draft.status, to: 'published', role: String(actor.role || '') });
+  const snapshotHash = buildSchedulingReviewSnapshotHash(draft);
+  if (!draft.approvedSnapshotHash || draft.approvedSnapshotHash !== snapshotHash || !draft.approvedVersionId) throw new Error('This schedule changed after approval. Send it to the Owner for approval again.');
+  const versionId = draft.approvedVersionId;
   const activeRef = doc(db, 'scheduleActivePeriods', draft.periodId);
   const activeSnap = await getDoc(activeRef);
   const previousPointer = activeSnap.exists() ? activeSnap.data() : null;
+  if (isSchedulingPublicationAlreadyActive({ status: draft.status, approvedVersionId: versionId, activeVersionId: previousPointer?.activeVersionId })) return versionId;
   const rollbackId = `${draft.periodId}_${Date.now()}`;
   const batch = writeBatch(db);
 
@@ -744,22 +958,14 @@ export async function publishSchedulingDraft(
   }));
 
   batch.set(doc(db, 'scheduleVersions', versionId), sanitizeSchedulingFirestoreData({
-    versionId,
-    periodId: draft.periodId,
-    draftId,
-    assignments: draft.assignments,
-    missingCoverage: draft.missingCoverage,
-    coverageSummary: draft.coverageSummary,
-    workloadSummary: draft.workloadSummary,
+    status: 'published',
     publishedAt: serverTimestamp(),
     publishedBy: actorId(actor),
-    engineVersion: draft.engineVersion,
-    schemaVersion: draft.schemaVersion || 1,
-    inputSnapshot: draft.inputSnapshot || null,
-    productionReport: draft.productionReport || null,
-    generationSeed: draft.generationSeed || null,
-    manualEdits: draft.manualEdits || [],
-  }));
+  }), { merge: true });
+
+  if (previousPointer?.activeVersionId && previousPointer.activeVersionId !== versionId) {
+    batch.set(doc(db, 'scheduleVersions', previousPointer.activeVersionId), sanitizeSchedulingFirestoreData({ status: 'superseded', supersededAt: serverTimestamp(), supersededByVersionId: versionId }), { merge: true });
+  }
 
   batch.set(doc(db, 'schedulingPublishes', versionId), sanitizeSchedulingFirestoreData({
     publishId: versionId,
@@ -769,12 +975,15 @@ export async function publishSchedulingDraft(
     typedConfirmation,
     createdAt: serverTimestamp(),
     createdBy: actorId(actor),
+    approvedSnapshotHash: snapshotHash,
   }));
 
   batch.set(activeRef, sanitizeSchedulingFirestoreData({
     periodId: draft.periodId,
     activeVersionId: versionId,
     previousVersionId: previousPointer?.activeVersionId || null,
+    startDate: draft.inputSnapshot?.period?.startDate || null,
+    endDate: draft.inputSnapshot?.period?.endDate || null,
     updatedAt: serverTimestamp(),
     updatedBy: actorId(actor),
   }));
@@ -796,10 +1005,9 @@ export async function loadActiveSchedule(periodId: string) {
   if (!pointerSnap.exists()) return { pointer: null, version: null };
   const pointer = pointerSnap.data() as SchedulingActivePointerRecord;
   if (!pointer.activeVersionId) return { pointer, version: null };
-  const versionSnap = await getDoc(doc(db, 'scheduleVersions', pointer.activeVersionId));
   return {
     pointer,
-    version: versionSnap.exists() ? versionSnap.data() : null,
+    version: await loadSchedulingVersionRecord(pointer.activeVersionId),
   };
 }
 
@@ -808,6 +1016,7 @@ export async function rollbackActiveSchedule(
   actor: SchedulingOwnerActor,
   typedConfirmation: string,
 ) {
+  requireOwner(actor);
   if (typedConfirmation !== 'ROLLBACK SCHEDULE') {
     throw new Error('Type ROLLBACK SCHEDULE to rollback.');
   }
@@ -816,21 +1025,19 @@ export async function rollbackActiveSchedule(
   const pointer = pointerSnap.data() as SchedulingActivePointerRecord;
   if (!pointer.previousVersionId) throw new Error('No previous version is available for rollback.');
 
-  await updateDoc(doc(db, 'scheduleActivePeriods', periodId), sanitizeSchedulingFirestoreData({
-    activeVersionId: pointer.previousVersionId,
-    previousVersionId: pointer.activeVersionId || null,
-    rolledBackAt: serverTimestamp(),
-    rolledBackBy: actorId(actor),
-  }));
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'scheduleActivePeriods', periodId), sanitizeSchedulingFirestoreData({ activeVersionId: pointer.previousVersionId, previousVersionId: pointer.activeVersionId || null, rolledBackAt: serverTimestamp(), rolledBackBy: actorId(actor) }));
+  batch.set(doc(db, 'scheduleVersions', pointer.previousVersionId), sanitizeSchedulingFirestoreData({ status: 'published', restoredAt: serverTimestamp(), restoredBy: actorId(actor) }), { merge: true });
+  if (pointer.activeVersionId) batch.set(doc(db, 'scheduleVersions', pointer.activeVersionId), sanitizeSchedulingFirestoreData({ status: 'rolledBack', rolledBackAt: serverTimestamp(), rolledBackBy: actorId(actor) }), { merge: true });
+  batch.set(doc(collection(db, 'schedulingPublishes')), sanitizeSchedulingFirestoreData({ action: 'rollback', periodId, restoredVersionId: pointer.previousVersionId, replacedVersionId: pointer.activeVersionId || null, createdAt: serverTimestamp(), createdBy: actorId(actor) }));
+  await batch.commit();
+}
 
-  await addDoc(collection(db, 'schedulingPublishes'), sanitizeSchedulingFirestoreData({
-    action: 'rollback',
-    periodId,
-    restoredVersionId: pointer.previousVersionId,
-    replacedVersionId: pointer.activeVersionId || null,
-    createdAt: serverTimestamp(),
-    createdBy: actorId(actor),
-  }));
+export async function recordSchedulingApprovedExport(input: { draftId: string; actor: SchedulingOwnerActor; format: 'excel' | 'pdf'; scope: 'schedule' | 'summary' | 'full' }): Promise<void> {
+  requireOwner(input.actor);
+  const draft = await loadSchedulingDraft(input.draftId);
+  if (!draft || !['approvedNotPublished', 'published'].includes(draft.status) || !draft.approvedVersionId) throw new Error('Only the exact approved schedule can be exported as final.');
+  await addDoc(collection(doc(db, 'schedulingDrafts', input.draftId), 'audit'), sanitizeSchedulingFirestoreData({ action: 'export_approved_schedule', actor: actorId(input.actor), approvedVersionId: draft.approvedVersionId, format: input.format, scope: input.scope, createdAt: serverTimestamp() }));
 }
 
 export async function hydrateProfilesFromStaffDirectoryIfEmpty(actor: SchedulingOwnerActor) {

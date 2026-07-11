@@ -77,6 +77,11 @@ const approvedRuntimeBarrelModules = [
   "production/schedulingReport",
   "production/schedulingDraftSnapshot",
   "production/schedulingManualEdits",
+  "production/schedulingReviewLifecycle",
+  "production/schedulingApprovedExportModel",
+  "production/schedulingCalendarProjection",
+  "production/schedulingChunking",
+  "production/schedulingApprovedWorkbook",
 ];
 const runtimeBarrel = fs.readFileSync(runtimeBarrelPath, "utf8");
 const runtimeBarrelModules = [...runtimeBarrel.matchAll(/export\s+\*\s+from\s+["']\.\/([^"']+)["']/g)].map(

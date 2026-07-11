@@ -30,3 +30,8 @@ export * from './production/schedulingValidation';
 export * from './production/schedulingReport';
 export * from './production/schedulingDraftSnapshot';
 export * from './production/schedulingManualEdits';
+export * from './production/schedulingReviewLifecycle';
+export * from './production/schedulingApprovedExportModel';
+export * from './production/schedulingCalendarProjection';
+export * from './production/schedulingChunking';
+export * from './production/schedulingApprovedWorkbook';

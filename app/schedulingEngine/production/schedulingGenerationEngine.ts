@@ -89,9 +89,18 @@ function requirementKey(date: string, shift: SchedulingShift, group: WorkforceGr
   return `${date}:${shift}:${group}:${unit}`;
 }
 
-function isWeekend(date: string, settings: SchedulingSettings): boolean {
-  const day = new Date(`${date}T00:00:00Z`).getUTCDay();
-  return settings.weekendDays.includes(day);
+function weekendOffScore(workedDates: string[], startDate: string, endDate: string, weekendDays: [number, number]): number {
+  const worked = new Set(workedDates);
+  let score = 0;
+  for (let time = Date.parse(`${startDate}T00:00:00Z`); time <= Date.parse(`${endDate}T00:00:00Z`); time += 86_400_000) {
+    const date = new Date(time);
+    if (date.getUTCDay() !== weekendDays[0]) continue;
+    const first = date.toISOString().slice(0, 10);
+    const second = new Date(time + 86_400_000).toISOString().slice(0, 10);
+    if (!worked.has(first) && !worked.has(second)) score += 1;
+    else if (!worked.has(first) || !worked.has(second)) score += 0.5;
+  }
+  return score;
 }
 
 function dayDistance(left: string, right: string): number {
@@ -146,18 +155,20 @@ function chooseUnitAndCode(input: ProductionGenerationInput, employee: Workforce
   return null;
 }
 
-function scoreBlock(input: ProductionGenerationInput, employee: WorkforceEmployee, mode: SchedulingShift, dates: string[], counts: Map<string, number>): number {
+function scoreBlock(input: ProductionGenerationInput, employee: WorkforceEmployee, mode: SchedulingShift, dates: string[], existingDates: string[], counts: Map<string, number>): number {
   let score = 0;
   const previousWeekendScore = input.previousSchedule.employees[employee.employeeId]?.previousWeekendScore || 0;
-  const weekendPenalty = Math.max(0.1, input.settings.fairnessWeight - previousWeekendScore * input.settings.previousWeekendWeight);
   dates.forEach((date) => {
     input.requirements.filter((item) => item.date === date && item.shift === mode && item.workforceGroup === employee.workforceGroup).forEach((requirement) => {
       const assigned = counts.get(requirementKey(date, mode, employee.workforceGroup, requirement.unit)) || 0;
       if (assigned < requirement.minimum) score += 1000 / Math.max(1, requirement.minimum) + (requirement.minimum - assigned) * 100;
       else if (assigned < requirement.maximum) score += 10;
     });
-    if (isWeekend(date, input.settings)) score -= weekendPenalty;
   });
+  const projectedWeekendScore = weekendOffScore([...existingDates, ...dates], input.startDate, input.endDate, input.settings.weekendDays);
+  const fairnessValue = projectedWeekendScore + previousWeekendScore * input.settings.previousWeekendWeight;
+  score += fairnessValue * input.settings.fairnessWeight * 120;
+  if (projectedWeekendScore < input.settings.minimumWeekendScore) score -= (input.settings.minimumWeekendScore - projectedWeekendScore) * 240;
   return score + (hash(`${input.seed}:${employee.employeeId}:${dates.join(',')}`) % 1000) / 1_000_000;
 }
 
@@ -175,46 +186,43 @@ export function generateProductionSchedule(input: ProductionGenerationInput): Pr
   const warnings: string[] = [];
 
   const orderedEmployees = [...input.employees].sort((a, b) => hash(`${input.seed}:${a.employeeId}`) - hash(`${input.seed}:${b.employeeId}`));
-  orderedEmployees.forEach((employee) => {
+  const states = orderedEmployees.flatMap((employee) => {
     const capacity = input.capacities.find((item) => item.employeeId === employee.employeeId);
-    if (!capacity) return;
+    if (!capacity) return [];
     const mode = resolvePeriodShiftMode(employee, input.previousSchedule, input.settings, input.seed);
     shiftModes[employee.employeeId] = mode;
     const locked = assignments.filter((item) => item.employeeId === employee.employeeId);
     const target = Math.max(0, capacity.roundedTargetShifts - locked.length);
-    const lengths = blockLengths(target, input.settings.workBlockMinimum, input.settings.workBlockMaximum);
-    const existingDates = locked.map((item) => item.date);
-    const transitionRest = requiredTransitionRest(employee.employeeId, mode, input.previousSchedule, input.settings);
-    const allowedDates = allDates.slice(transitionRest);
+    return [{ employee, mode, lengths: blockLengths(target, input.settings.workBlockMinimum, input.settings.workBlockMaximum), existingDates: locked.map((item) => item.date), allowedDates: allDates.slice(requiredTransitionRest(employee.employeeId, mode, input.previousSchedule, input.settings)) }];
+  });
 
-    lengths.forEach((length, blockIndex) => {
+  const maximumBlocks = Math.max(0, ...states.map((state) => state.lengths.length));
+  for (let blockIndex = 0; blockIndex < maximumBlocks; blockIndex += 1) {
+    states.forEach((state) => {
+      const length = state.lengths[blockIndex];
+      if (!length) return;
       const candidates: Array<{ dates: string[]; score: number }> = [];
-      for (let start = 0; start + length <= allowedDates.length; start += 1) {
-        const dates = allowedDates.slice(start, start + length);
-        if (!blockCanFit(existingDates, dates, input.settings.offBlockMinimum)) continue;
-        if (!availableForBasicBlock(input, employee, mode, dates)) continue;
-        candidates.push({ dates, score: scoreBlock(input, employee, mode, dates, counts) });
+      for (let start = 0; start + length <= state.allowedDates.length; start += 1) {
+        const candidateDates = state.allowedDates.slice(start, start + length);
+        if (!blockCanFit(state.existingDates, candidateDates, input.settings.offBlockMinimum)) continue;
+        if (!availableForBasicBlock(input, state.employee, state.mode, candidateDates)) continue;
+        candidates.push({ dates: candidateDates, score: scoreBlock(input, state.employee, state.mode, candidateDates, state.existingDates, counts) });
       }
       candidates.sort((a, b) => b.score - a.score);
-      const selected = candidates.find((candidate) => chooseUnitAndCode(input, employee, mode, candidate.dates, counts, usedCodes));
-      if (!selected) { warnings.push(`${employee.employeeName} could not receive another valid ${length}-shift block.`); return; }
-      const placement = chooseUnitAndCode(input, employee, mode, selected.dates, counts, usedCodes);
+      const selected = candidates.find((candidate) => chooseUnitAndCode(input, state.employee, state.mode, candidate.dates, counts, usedCodes));
+      if (!selected) { warnings.push(`${state.employee.employeeName} could not receive another valid ${length}-shift block.`); return; }
+      const placement = chooseUnitAndCode(input, state.employee, state.mode, selected.dates, counts, usedCodes);
       if (!placement) return;
       selected.dates.forEach((date, dayIndex) => {
-        const assignment: ScheduleAssignment = {
-          assignmentId: `generated:${input.seed}:${employee.employeeId}:${blockIndex}:${dayIndex}`,
-          date, shift: mode, workforceGroup: employee.workforceGroup, unit: placement.unit, code: placement.code,
-          employeeId: employee.employeeId, employeeName: employee.employeeName, source: 'generated', locked: false,
-          overrideReason: null, updatedBy: null, updatedAt: null,
-        };
+        const assignment: ScheduleAssignment = { assignmentId: `generated:${input.seed}:${state.employee.employeeId}:${blockIndex}:${dayIndex}`, date, shift: state.mode, workforceGroup: state.employee.workforceGroup, unit: placement.unit, code: placement.code, employeeId: state.employee.employeeId, employeeName: state.employee.employeeName, source: 'generated', locked: false, overrideReason: null, updatedBy: null, updatedAt: null };
         assignments.push(assignment);
-        existingDates.push(date);
-        const key = requirementKey(date, mode, employee.workforceGroup, placement.unit);
+        state.existingDates.push(date);
+        const key = requirementKey(date, state.mode, state.employee.workforceGroup, placement.unit);
         counts.set(key, (counts.get(key) || 0) + 1);
-        usedCodes.add(`${date}:${mode}:${employee.workforceGroup}:${placement.code}`);
+        usedCodes.add(`${date}:${state.mode}:${state.employee.workforceGroup}:${placement.code}`);
       });
     });
-  });
+  }
 
   return { assignments: assignments.sort((a, b) => `${a.date}:${a.shift}:${a.unit}:${a.code}`.localeCompare(`${b.date}:${b.shift}:${b.unit}:${b.code}`)), shiftModes, warnings };
 }

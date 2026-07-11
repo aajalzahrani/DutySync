@@ -6,15 +6,26 @@ import {
   saveSchedulingBuilderInputs,
   saveSchedulingExceptionRecord,
 } from './schedulingRepository';
-import { publishSchedulingDraft, rollbackActiveSchedule, saveSchedulingDraft, type SchedulingDraftRecord, type SchedulingOwnerActor } from './schedulingOwnerWorkflowRuntime';
+import {
+  approveSchedulingDraft,
+  loadSchedulingDraft,
+  publishSchedulingDraft,
+  requestSchedulingDraftChanges,
+  rollbackActiveSchedule,
+  saveSchedulingDraft,
+  submitSchedulingDraftForOwnerReview,
+  type SchedulingChangeRequestCategory,
+  type SchedulingDraftRecord,
+  type SchedulingOwnerActor,
+} from './schedulingOwnerWorkflowRuntime';
 import { buildRecommendedCodeCatalog, catalogUnits, validateCodeCatalog } from './schedulingEngine/production/schedulingCodeCatalog';
 import { calculateEmployeeCapacities } from './schedulingEngine/production/schedulingCapacity';
 import { buildDailyCoverageRequirements, validateCoverageAdjustments } from './schedulingEngine/production/schedulingCoverage';
 import { schedulingInputSignature, isLegacySchedulingDraft } from './schedulingEngine/production/schedulingDraftSnapshot';
 import { generateProductionSchedule, PRODUCTION_GENERATOR_VERSION } from './schedulingEngine/production/schedulingGenerationEngine';
-import { applyManualAssignmentEdit, undoManualAssignmentEdit } from './schedulingEngine/production/schedulingManualEdits';
+import { addManualAssignment, applyManualAssignmentEdit, undoManualAssignmentEdit } from './schedulingEngine/production/schedulingManualEdits';
 import { findOverlappingPlanSegments } from './schedulingEngine/production/schedulingPlans';
-import { emptyPreviousScheduleContext, parsePreviousScheduleRows } from './schedulingEngine/production/schedulingPreviousContext';
+import { emptyPreviousScheduleContext, mergePreviousScheduleContexts, parsePreviousScheduleRows, parsePreviousScheduleWorkbook, type PreviousScheduleWorkbookSheet } from './schedulingEngine/production/schedulingPreviousContext';
 import { buildSchedulingReport } from './schedulingEngine/production/schedulingReport';
 import { normalizeSchedulingSettings, validateSchedulingSettings } from './schedulingEngine/production/schedulingSettings';
 import { validateProductionSchedule } from './schedulingEngine/production/schedulingValidation';
@@ -82,6 +93,9 @@ function calculateData(base: Omit<ScheduleBuilderData, 'capacities' | 'leaveImpa
   if (!base.coverageRanges.some((item) => item.dayMinimum > 0 || item.nightMinimum > 0)) issues.push(friendlyIssue('coverage:none', 'blocker', 'Coverage needs have not been entered.', 'Add minimum and maximum staff for Day and Night for each Unit before generating.', 'Set Coverage', 4));
   if (base.previousSchedule.source === 'none') issues.push(friendlyIssue('previous:none', 'blocker', 'Previous schedule is not connected.', 'Connect the previous Excel schedule or use a compatible active schedule so first-day rotation and rest are correct.', 'Connect Previous Schedule', 7));
   if (base.previousSchedule.unresolvedEmployeeIds.length) issues.push(friendlyIssue('previous:unresolved', 'warning', `${base.previousSchedule.unresolvedEmployeeIds.length} previous-schedule employees could not be matched.`, 'Review the unmatched IDs before generating. Leading zeros remain preserved during matching.', 'Review Previous Schedule', 7));
+  if (base.previousSchedule.conflicts?.length) issues.push(friendlyIssue('previous:conflicts', 'blocker', `${base.previousSchedule.conflicts.length} previous-schedule Day/Night conflict(s) need review.`, 'The same employee has work recorded on both Day and Night for one date. Resolve the source before building the next schedule.', 'Review Previous Schedule', 7));
+  const previousReviewCount = Object.values(base.previousSchedule.employees).filter((employee) => employee.requiresManualReview).length;
+  if (previousReviewCount) issues.push(friendlyIssue('previous:activities', 'blocker', `${previousReviewCount} employees have final activities that need review.`, 'The previous schedule contains an activity in an employee\'s final days that needs review before the new schedule can be built.', 'Review Previous Schedule', 7));
   findOverlappingPlanSegments(base.otherPlans).forEach((message, index) => issues.push(friendlyIssue(`plans:${index}`, 'warning', 'Overlapping Other Plan segments were found.', message, 'Review Other Plans', 5)));
   const totalCapacity = capacities.reduce((sum, item) => sum + item.roundedTargetShifts, 0);
   const minimumNeed = requirements.reduce((sum, item) => sum + item.minimum, 0);
@@ -113,9 +127,30 @@ export function connectPreviousExcelRows(data: ScheduleBuilderData, rows: Array<
   return updateScheduleBuilderData(data, { previousSchedule: parsePreviousScheduleRows({ rows, workforceEmployeeIds: data.workforce.included.map((item) => item.employeeId), sourceLabel }) });
 }
 
+export function connectPreviousExcelWorkbooks(data: ScheduleBuilderData, workbooks: Array<{ sourceLabel: string; sheets: PreviousScheduleWorkbookSheet[] }>): ScheduleBuilderData {
+  const contexts = workbooks.map((workbook) => parsePreviousScheduleWorkbook({ sheets: workbook.sheets, workforceEmployeeIds: data.workforce.included.map((item) => item.employeeId), sourceLabel: workbook.sourceLabel }));
+  return updateScheduleBuilderData(data, { previousSchedule: mergePreviousScheduleContexts(contexts, workbooks.map((item) => item.sourceLabel).join(' + ')) });
+}
+
 export function connectActivePreviousSchedule(data: ScheduleBuilderData): ScheduleBuilderData {
   if (data.activePreviousSchedule.source === 'none') throw new Error('No compatible earlier active schedule was found. Upload the previous Excel schedule instead.');
   return updateScheduleBuilderData(data, { previousSchedule: data.activePreviousSchedule });
+}
+
+export function confirmPreviousScheduleEmployee(data: ScheduleBuilderData, employeeId: string, shift: 'Day' | 'Night'): ScheduleBuilderData {
+  const current = data.previousSchedule.employees[employeeId];
+  if (!current) throw new Error('The previous-schedule employee could not be found.');
+  return updateScheduleBuilderData(data, { previousSchedule: { ...data.previousSchedule, employees: { ...data.previousSchedule.employees, [employeeId]: { ...current, lastShift: shift, expectedNextShift: shift, unresolvedTrailingActivities: [], requiresManualReview: false, historyConfidence: 'user_confirmed', userConfirmedShift: true } } } });
+}
+
+export function matchPreviousScheduleEmployee(data: ScheduleBuilderData, sourceEmployeeId: string, targetEmployeeId: string): ScheduleBuilderData {
+  const unresolved = data.previousSchedule.unresolvedRecords?.find((item) => item.sourceEmployeeId === sourceEmployeeId);
+  const target = data.workforce.included.find((item) => item.employeeId === targetEmployeeId);
+  if (!unresolved || !target) throw new Error('Choose a valid unmatched schedule entry and employee.');
+  const parsed = parsePreviousScheduleRows({ rows: unresolved.activities.map((item) => ({ employeeId: target.employeeId, date: item.date, code: item.token, __sheetShift: item.sheetShift })), workforceEmployeeIds: [target.employeeId], sourceLabel: data.previousSchedule.sourceLabel });
+  const employeeContext = parsed.employees[target.employeeId];
+  if (!employeeContext) throw new Error('The previous schedule entry has no usable dates.');
+  return updateScheduleBuilderData(data, { previousSchedule: { ...data.previousSchedule, employees: { ...data.previousSchedule.employees, [target.employeeId]: employeeContext }, unresolvedEmployeeIds: data.previousSchedule.unresolvedEmployeeIds.filter((id) => id !== sourceEmployeeId), unresolvedRecords: (data.previousSchedule.unresolvedRecords || []).filter((item) => item.sourceEmployeeId !== sourceEmployeeId) } });
 }
 
 export async function saveScheduleBuilderInputs(data: ScheduleBuilderData, actor: AuditActor): Promise<void> {
@@ -152,7 +187,55 @@ export function generateScheduleBuilderDraft(data: ScheduleBuilderData, seed = `
 }
 
 export function applyScheduleBuilderManualEdit(input: { data: ScheduleBuilderData; draft: ProductionScheduleDraft; assignmentId: string; patch: Parameters<typeof applyManualAssignmentEdit>[0]['patch']; reason: string; actor: AuditActor }): ProductionScheduleDraft {
-  const changed = applyManualAssignmentEdit({ assignments: input.draft.assignments, assignmentId: input.assignmentId, patch: input.patch, reason: input.reason, actor: input.actor });
+  const previewAssignments = input.draft.assignments.map((item) => item.assignmentId === input.assignmentId ? { ...item, ...input.patch } : item);
+  const previewIssues = validateProductionSchedule({ assignments: previewAssignments, employees: input.data.workforce.included, requirements: input.data.requirements, leaveImpacts: input.data.leaveImpacts, otherPlans: input.data.otherPlans, exceptions: input.data.exceptions, settings: input.data.settings, catalog: input.data.catalog, previousSchedule: input.data.previousSchedule, startDate: input.data.startDate, endDate: input.data.endDate });
+  const newBlockers = previewIssues.filter((item) => item.severity === 'blocker' && !input.draft.report.issues.some((existing) => existing.issueId === item.issueId));
+  if (newBlockers.length && !input.reason.trim()) throw new Error('This change breaks a scheduling rule. Choose an override reason before applying it.');
+  const changed = applyManualAssignmentEdit({ assignments: input.draft.assignments, assignmentId: input.assignmentId, patch: input.patch, reason: input.reason.trim() || 'Schedule adjustment', actor: input.actor });
+  const manualEdits = [...input.draft.manualEdits, changed.edit];
+  const issues = validateProductionSchedule({ assignments: changed.assignments, employees: input.data.workforce.included, requirements: input.data.requirements, leaveImpacts: input.data.leaveImpacts, otherPlans: input.data.otherPlans, exceptions: input.data.exceptions, settings: input.data.settings, catalog: input.data.catalog, previousSchedule: input.data.previousSchedule, startDate: input.data.startDate, endDate: input.data.endDate });
+  return { ...input.draft, assignments: changed.assignments, manualEdits, snapshot: { ...input.draft.snapshot, manualEdits }, report: buildSchedulingReport({ workforce: input.data.workforce, capacities: input.data.capacities, assignments: changed.assignments, requirements: input.data.requirements, settings: input.data.settings, issues, manualEdits, startDate: input.data.startDate, endDate: input.data.endDate, surplusAllocation: input.data.surplusAllocation }) };
+}
+
+export type ScheduleBuilderCandidate = {
+  employeeId: string;
+  employeeName: string;
+  status: 'Recommended' | 'Review' | 'Not available' | 'Restricted' | 'Override required';
+  explanation: string;
+  eligible: boolean;
+};
+
+export function getScheduleBuilderCandidates(data: ScheduleBuilderData, draft: ProductionScheduleDraft, requirementId: string): ScheduleBuilderCandidate[] {
+  const requirement = data.requirements.find((item) => item.requirementId === requirementId);
+  if (!requirement) return [];
+  return data.workforce.included.filter((employee) => employee.workforceGroup === requirement.workforceGroup).map((employee) => {
+    const capacity = data.capacities.find((item) => item.employeeId === employee.employeeId);
+    const current = draft.assignments.filter((item) => item.employeeId === employee.employeeId);
+    if (current.some((item) => item.date === requirement.date)) return { employeeId: employee.employeeId, employeeName: employee.employeeName, status: 'Not available' as const, explanation: 'Already assigned on this date.', eligible: false };
+    if (data.leaveImpacts.find((item) => item.employeeId === employee.employeeId)?.dates.includes(requirement.date)) return { employeeId: employee.employeeId, employeeName: employee.employeeName, status: 'Not available' as const, explanation: 'Planned leave.', eligible: false };
+    const catalog = data.catalog.find((item) => item.workforceGroup === requirement.workforceGroup && item.unit === requirement.unit && item.active && item.roleType === 'normal_coverage');
+    if (!catalog) return { employeeId: employee.employeeId, employeeName: employee.employeeName, status: 'Restricted' as const, explanation: 'No active normal coverage code is available for this Unit.', eligible: false };
+    const code = requirement.shift === 'Day' ? catalog.dayCode : catalog.nightCode;
+    const assignment: ScheduleAssignment = { assignmentId: 'candidate', date: requirement.date, shift: requirement.shift, workforceGroup: requirement.workforceGroup, unit: requirement.unit, code, employeeId: employee.employeeId, employeeName: employee.employeeName, source: 'manual', locked: false, overrideReason: null, updatedBy: null, updatedAt: null };
+    const issues = validateProductionSchedule({ assignments: [...draft.assignments, assignment], employees: data.workforce.included, requirements: data.requirements, leaveImpacts: data.leaveImpacts, otherPlans: data.otherPlans, exceptions: data.exceptions, settings: data.settings, catalog: data.catalog, previousSchedule: data.previousSchedule, startDate: data.startDate, endDate: data.endDate });
+    const blockers = issues.filter((item) => item.severity === 'blocker' && item.employeeId === employee.employeeId && !draft.report.issues.some((existing) => existing.issueId === item.issueId));
+    if (blockers.length) return { employeeId: employee.employeeId, employeeName: employee.employeeName, status: 'Override required' as const, explanation: blockers[0].title, eligible: true };
+    const underTarget = current.length < (capacity?.roundedTargetShifts || 0);
+    return { employeeId: employee.employeeId, employeeName: employee.employeeName, status: underTarget ? 'Recommended' as const : 'Review' as const, explanation: underTarget ? `Under target and available for ${requirement.unit} ${requirement.shift}.` : 'Available, but already at the rounded target.', eligible: true };
+  }).sort((a, b) => ({ Recommended: 0, Review: 1, 'Override required': 2, Restricted: 3, 'Not available': 4 }[a.status] - { Recommended: 0, Review: 1, 'Override required': 2, Restricted: 3, 'Not available': 4 }[b.status]) || a.employeeName.localeCompare(b.employeeName));
+}
+
+export function addScheduleBuilderManualAssignment(input: { data: ScheduleBuilderData; draft: ProductionScheduleDraft; requirementId: string; employeeId: string; reason: string; locked: boolean; actor: AuditActor }): ProductionScheduleDraft {
+  const requirement = input.data.requirements.find((item) => item.requirementId === input.requirementId);
+  const employee = input.data.workforce.included.find((item) => item.employeeId === input.employeeId);
+  const catalog = requirement && input.data.catalog.find((item) => item.workforceGroup === requirement.workforceGroup && item.unit === requirement.unit && item.active && item.roleType === 'normal_coverage');
+  if (!requirement || !employee || !catalog) throw new Error('The selected coverage slot or employee is no longer available.');
+  const candidate = getScheduleBuilderCandidates(input.data, input.draft, input.requirementId).find((item) => item.employeeId === input.employeeId);
+  if (!candidate?.eligible) throw new Error(candidate?.explanation || 'This employee is not available for the selected slot.');
+  if (candidate.status === 'Override required' && !input.reason.trim()) throw new Error('Choose an override reason before applying this rule-breaking assignment.');
+  const code = requirement.shift === 'Day' ? catalog.dayCode : catalog.nightCode;
+  const assignment: ScheduleAssignment = { assignmentId: `manual:${requirement.requirementId}:${employee.employeeId}:${Date.now()}`, date: requirement.date, shift: requirement.shift, workforceGroup: requirement.workforceGroup, unit: requirement.unit, code, employeeId: employee.employeeId, employeeName: employee.employeeName, source: 'manual', locked: input.locked, overrideReason: null, updatedBy: null, updatedAt: null };
+  const changed = addManualAssignment({ assignments: input.draft.assignments, assignment, reason: input.reason.trim() || 'Schedule adjustment', actor: input.actor });
   const manualEdits = [...input.draft.manualEdits, changed.edit];
   const issues = validateProductionSchedule({ assignments: changed.assignments, employees: input.data.workforce.included, requirements: input.data.requirements, leaveImpacts: input.data.leaveImpacts, otherPlans: input.data.otherPlans, exceptions: input.data.exceptions, settings: input.data.settings, catalog: input.data.catalog, previousSchedule: input.data.previousSchedule, startDate: input.data.startDate, endDate: input.data.endDate });
   return { ...input.draft, assignments: changed.assignments, manualEdits, snapshot: { ...input.draft.snapshot, manualEdits }, report: buildSchedulingReport({ workforce: input.data.workforce, capacities: input.data.capacities, assignments: changed.assignments, requirements: input.data.requirements, settings: input.data.settings, issues, manualEdits, startDate: input.data.startDate, endDate: input.data.endDate, surplusAllocation: input.data.surplusAllocation }) };
@@ -189,6 +272,26 @@ export async function publishScheduleBuilderDraft(draftId: string, actor: AuditA
   return publishSchedulingDraft(draftId, actor as SchedulingOwnerActor, typedConfirmation);
 }
 
+export async function submitScheduleBuilderForOwnerReview(draftId: string, actor: AuditActor): Promise<void> {
+  await submitSchedulingDraftForOwnerReview(draftId, actor as SchedulingOwnerActor);
+}
+
+export async function approveScheduleBuilderDraft(draftId: string, actor: AuditActor): Promise<string> {
+  if (actor.role !== 'owner') throw new Error('Only an Owner can approve this schedule.');
+  return approveSchedulingDraft(draftId, actor as SchedulingOwnerActor);
+}
+
+export async function requestScheduleBuilderChanges(draftId: string, actor: AuditActor, category: SchedulingChangeRequestCategory, note: string): Promise<void> {
+  if (actor.role !== 'owner') throw new Error('Only an Owner can request changes to a submitted schedule.');
+  await requestSchedulingDraftChanges(draftId, actor as SchedulingOwnerActor, category, note);
+}
+
+export async function loadScheduleBuilderWorkflow(draftId: string): Promise<SchedulingDraftRecord> {
+  const draft = await loadSchedulingDraft(draftId);
+  if (!draft) throw new Error('Saved schedule revision was not found.');
+  return draft;
+}
+
 export async function rollbackScheduleBuilderPeriod(periodId: string, actor: AuditActor, typedConfirmation: string): Promise<void> {
   if (actor.role !== 'owner') throw new Error('Only an Owner can rollback a published schedule.');
   await rollbackActiveSchedule(periodId, actor as SchedulingOwnerActor, typedConfirmation);
@@ -200,7 +303,7 @@ export function describeLatestDraft(data: ScheduleBuilderData): string | null {
   return data.inputsChangedAfterDraft ? 'Inputs changed after this draft was generated.' : 'The latest saved draft matches the currently loaded inputs.';
 }
 
-export function restoreLatestScheduleBuilderDraft(data: ScheduleBuilderData): { draftId: string; draft: ProductionScheduleDraft } {
+export function restoreLatestScheduleBuilderDraft(data: ScheduleBuilderData): { draftId: string; draft: ProductionScheduleDraft; workflowStatus: string; revisionNumber: number; latestChangeRequest: { category: string; note: string | null } | null } {
   const record = data.latestDraft;
   if (!record) throw new Error('No saved draft was found for this schedule period.');
   if (isLegacySchedulingDraft(record)) throw new Error('This draft was created with an older scheduling version. Some calculation details are unavailable, so it cannot be approved through the new Builder.');
@@ -209,6 +312,9 @@ export function restoreLatestScheduleBuilderDraft(data: ScheduleBuilderData): { 
   if (!snapshot || !report || !Array.isArray(record.assignments)) throw new Error('The saved draft is incomplete and cannot be restored safely.');
   return {
     draftId: String(record.draftId || record.id),
+    workflowStatus: String(record.status || 'draft'),
+    revisionNumber: Number(record.revisionNumber) || 1,
+    latestChangeRequest: Array.isArray(record.changeRequests) && record.changeRequests.length ? record.changeRequests[record.changeRequests.length - 1] : null,
     draft: {
       schemaVersion: 2,
       generatorVersion: String(record.engineVersion || snapshot.generatorVersion || PRODUCTION_GENERATOR_VERSION),

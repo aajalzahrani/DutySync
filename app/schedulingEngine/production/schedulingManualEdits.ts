@@ -17,3 +17,13 @@ export function undoManualAssignmentEdit(assignments: ScheduleAssignment[], edit
   if (index < 0) return [...assignments, edit.before];
   const next = [...assignments]; next[index] = edit.before; return next;
 }
+
+export function addManualAssignment(input: { assignments: ScheduleAssignment[]; assignment: ScheduleAssignment; reason: string; actor: AuditActor }): { assignments: ScheduleAssignment[]; edit: ManualEdit } {
+  if (input.assignments.some((item) => item.employeeId === input.assignment.employeeId && item.date === input.assignment.date)) throw new Error('This employee already has an assignment on that date.');
+  const createdAt = new Date().toISOString();
+  const after: ScheduleAssignment = { ...input.assignment, source: 'manual', overrideReason: input.reason || null, updatedBy: input.actor.employeeId || input.actor.email || 'authorized-user', updatedAt: createdAt };
+  return {
+    assignments: [...input.assignments, after],
+    edit: { editId: `manual-add:${after.assignmentId}:${createdAt}`, assignmentId: after.assignmentId, before: null, after, reason: input.reason || 'Schedule adjustment', actor: input.actor.employeeId || input.actor.email || 'authorized-user', createdAt },
+  };
+}

@@ -22,6 +22,7 @@ import type {
   SchedulingSettings,
 } from './schedulingEngine/production/schedulingBusinessTypes';
 import type { DirectorySchedulingRecord } from './schedulingEngine/production/schedulingWorkforce';
+import { loadSchedulingDraft, loadSchedulingVersionRecord } from './schedulingOwnerWorkflowRuntime';
 
 const READ_LIMIT = 1000;
 
@@ -123,9 +124,9 @@ export async function loadPreviousActiveSchedule(startDate: string, workforceEmp
     .filter((item) => item.period && item.period.endDate < startDate && item.pointer.activeVersionId)
     .sort((a, b) => b.period!.endDate.localeCompare(a.period!.endDate))[0];
   if (!candidate) return emptyPreviousScheduleContext();
-  const versionSnap = await getDoc(doc(db, 'scheduleVersions', stringValue(candidate.pointer.activeVersionId)));
-  if (!versionSnap.exists()) return emptyPreviousScheduleContext();
-  const rows = Array.isArray(versionSnap.data().assignments) ? versionSnap.data().assignments : [];
+  const version = await loadSchedulingVersionRecord(stringValue(candidate.pointer.activeVersionId));
+  if (!version) return emptyPreviousScheduleContext();
+  const rows = Array.isArray(version.assignments) ? version.assignments : [];
   const assignments: ScheduleAssignment[] = rows.map((item: any, index: number) => ({
     assignmentId: stringValue(item.assignmentId || `active:${index}`), date: stringValue(item.date), shift: item.shift === 'Night' ? 'Night' : 'Day',
     workforceGroup: item.workforceGroup === 'GC' || String(item.homeGroup || '').startsWith('GC') ? 'GC' : 'CC', unit: stringValue(item.unit || item.area), code: stringValue(item.code),
@@ -188,5 +189,6 @@ export async function saveSchedulingExceptionRecord(exception: SchedulingExcepti
 export async function loadLatestSchedulingDraftForPeriod(periodId: string): Promise<Record<string, any> | null> {
   const snap = await getDocs(query(collection(db, 'schedulingDrafts'), where('periodId', '==', periodId), limit(30)));
   const drafts: Array<Record<string, any>> = snap.docs.map((item) => ({ id: item.id, ...item.data() }));
-  return drafts.sort((a, b) => stringValue(b.generatedAt || b.savedAt?.seconds).localeCompare(stringValue(a.generatedAt || a.savedAt?.seconds)))[0] || null;
+  const latest = drafts.sort((a, b) => stringValue(b.generatedAt || b.savedAt?.seconds).localeCompare(stringValue(a.generatedAt || a.savedAt?.seconds)))[0] || null;
+  return latest ? loadSchedulingDraft(stringValue(latest.draftId || latest.id)) : null;
 }
