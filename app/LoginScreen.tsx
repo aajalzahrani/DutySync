@@ -24,7 +24,7 @@ import { registerForPushNotifications } from './usePushNotifications';
 import { colors, shadow } from './theme';
 import { hasAcceptedCurrentPolicy } from './policy';
 import { DEMO_USER } from './demoData';
-import { evaluateEffectiveEmployeeAccess } from './employeeAccess';
+import { canonicalEmployeeId, evaluateEffectiveEmployeeAccess } from './employeeAccess';
 
 const DEFAULT_EMAIL_DOMAIN = 'kfmc.med.sa';
 
@@ -107,6 +107,18 @@ export default function LoginScreen({ navigation }: any) {
         Alert.alert('Login failed', 'Your email is not linked to an employee record. Please contact RCA Operation.');
         return;
       }
+      let canonicalId = '';
+      try {
+        canonicalId = canonicalEmployeeId(user.employeeId || user.employeeIdNormalized || user.id);
+      } catch {
+        try {
+          await signOut(auth);
+        } catch {}
+        Alert.alert('Login failed', 'This employee record has an invalid Employee ID. Please contact RCA Operation.');
+        return;
+      }
+      user.employeeId = canonicalId;
+      user.employeeIdNormalized = canonicalId;
       if (!evaluateEffectiveEmployeeAccess(user).allowed) {
         try {
           await signOut(auth);

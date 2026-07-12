@@ -1,11 +1,21 @@
 const IDENTITY_SYNC_VERSION = 1;
 const PROTECTED_ROLES = new Set(["owner", "operation", "line_manager", "supervisor"]);
+const INVALID_EMPLOYEE_ID_MESSAGE = "Invalid Employee ID. Use ASCII letters A-Z and digits 0-9 only.";
+
+class InvalidEmployeeIdError extends Error {
+  constructor() {
+    super(INVALID_EMPLOYEE_ID_MESSAGE);
+    this.name = "InvalidEmployeeIdError";
+    this.code = "invalid-employee-id";
+  }
+}
 
 function canonicalEmployeeId(value) {
-  const raw = String(value ?? "").trim();
-  if (!raw) return "";
-  if (/^\d+$/.test(raw)) return raw.replace(/^0+(?=\d)/, "");
-  return raw.toUpperCase();
+  const normalized = String(value ?? "").trim().normalize("NFKC");
+  if (!normalized) return "";
+  if (!/^[A-Za-z0-9]+$/.test(normalized)) throw new InvalidEmployeeIdError();
+  if (/^\d+$/.test(normalized)) return normalized.replace(/^0+(?=\d)/, "");
+  return normalized.toUpperCase();
 }
 
 function employeeIdLookupPlan(value) {
@@ -144,6 +154,8 @@ function identityRecordIsCurrent(previous, payload) {
 module.exports = {
   IDENTITY_SYNC_VERSION,
   PROTECTED_ROLES,
+  INVALID_EMPLOYEE_ID_MESSAGE,
+  InvalidEmployeeIdError,
   canonicalEmployeeId,
   employeeIdLookupPlan,
   normalizeEmail,

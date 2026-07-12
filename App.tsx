@@ -334,11 +334,15 @@ async function loadForceUpdateState() {
 
 
 function normalizeEmployeeIdForLookup(value: any) {
-  return canonicalEmployeeId(value);
+  try {
+    return canonicalEmployeeId(value);
+  } catch {
+    return '';
+  }
 }
 
 function stripLeadingZeros(value: any) {
-  return canonicalEmployeeId(value);
+  return normalizeEmployeeIdForLookup(value);
 }
 
 function normalizeEmailForLookup(value: any) {
@@ -406,12 +410,19 @@ async function revalidateCachedUser(cachedUser: any) {
   if (!latestUser || isExplicitInactiveEmployee(latestUser)) {
     return { user: null, revoked: true };
   }
+  let canonicalId = '';
+  try {
+    canonicalId = canonicalEmployeeId(latestUser?.employeeId || latestUser?.employeeIdNormalized || latestUser?.id);
+  } catch {
+    return { user: null, revoked: true };
+  }
 
   return {
     user: {
       ...cachedUser,
       ...latestUser,
-      employeeId: canonicalEmployeeId(latestUser?.employeeId || cachedUser?.employeeId || latestUser?.staffProfile?.employeeId || latestUser?.id),
+      employeeId: canonicalId,
+      employeeIdNormalized: canonicalId,
       staffProfile: {
         ...(cachedUser?.staffProfile || {}),
         ...(latestUser?.staffProfile || {}),

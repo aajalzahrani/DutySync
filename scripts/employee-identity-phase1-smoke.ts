@@ -15,6 +15,19 @@ idCases.forEach(([input, expected]) => {
   assert(clientCanonicalEmployeeId(input) === expected, `${String(input)} client canonical ID`);
 });
 
+function assertInvalidEmployeeId(value: string, label: string): void {
+  let serverRejected = false;
+  let clientRejected = false;
+  try { identity.canonicalEmployeeId(value); } catch { serverRejected = true; }
+  try { clientCanonicalEmployeeId(value); } catch { clientRejected = true; }
+  assert(serverRejected && clientRejected, `${label} must be rejected by server and client canonicalization`);
+}
+
+assert(identity.canonicalEmployeeId('\u0041250979') === 'A250979', 'Latin A U+0041 must be accepted');
+assertInvalidEmployeeId('\u0410250979', 'Cyrillic A U+0410');
+assertInvalidEmployeeId(`A25\u0410079`, 'mixed Latin/Cyrillic ID');
+assertInvalidEmployeeId('\u0661\u0662\u0663', 'Arabic-Indic digits');
+
 const today = '2026-07-12';
 assert(identity.isEndDateActive(today, today), 'end date today must remain active');
 assert(!identity.isEndDateActive('2026-07-11', today), 'end date yesterday must expire');
@@ -79,4 +92,4 @@ assert(functionsIndex.includes("userRecord = await auth.getUserByEmail(email)") 
 assert(functionsIndex.indexOf('employeeIdLookupPlan(employeeId)') < functionsIndex.indexOf("where('employeeIdNormalized', '==', canonicalId)"), 'activation lookup must begin with the canonical lookup plan');
 assert(functionsIndex.includes('getEmployeeByEmployeeId(employeeIdInput)'), 'activation must retain the raw ID for legacy direct-document fallback');
 
-console.log(JSON.stringify({ accepted: true, canonicalIdCases: idCases.length, inclusiveDateCases: 4, manualOverrideCases: 7, roleCases: 8, sourceCoexistenceCases: 5, documentSelectionCases: 4, activationLookupCases: 3, migrationSkipCases: 2 }, null, 2));
+console.log(JSON.stringify({ accepted: true, canonicalIdCases: idCases.length, unicodeIdCases: 4, inclusiveDateCases: 4, manualOverrideCases: 7, roleCases: 8, sourceCoexistenceCases: 5, documentSelectionCases: 4, activationLookupCases: 3, migrationSkipCases: 2 }, null, 2));

@@ -22,7 +22,7 @@ import { auth, cloudFunctions, db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { PremiumCard, ui } from './DutySyncUI';
 import { registerForPushNotifications } from './usePushNotifications';
-import { canonicalEmployeeId } from './employeeAccess';
+import { canonicalEmployeeId, INVALID_EMPLOYEE_ID_MESSAGE } from './employeeAccess';
 
 export default function ActivateAccountScreen({ navigation }: any) {
   const [employeeId, setEmployeeId] = useState('');
@@ -40,7 +40,13 @@ export default function ActivateAccountScreen({ navigation }: any) {
 
   async function activateAccount() {
     const employeeIdRaw = employeeId.trim();
-    const id = canonicalEmployeeId(employeeIdRaw);
+    let id = '';
+    try {
+      id = canonicalEmployeeId(employeeIdRaw);
+    } catch {
+      Alert.alert('Invalid Employee ID', INVALID_EMPLOYEE_ID_MESSAGE);
+      return;
+    }
     const workEmail = email.trim().toLowerCase();
     const newPassword = password.trim();
 

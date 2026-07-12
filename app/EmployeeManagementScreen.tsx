@@ -38,6 +38,7 @@ import {
 import { auth, cloudFunctions, db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { FieldRow, PremiumCard, roleKey, ui } from './DutySyncUI';
+import { canonicalEmployeeId, INVALID_EMPLOYEE_ID_MESSAGE } from './employeeAccess';
 
 const REQUIRED_HEADERS = ['Employee ID', 'Employee Name', 'Line Manager Employee ID', 'Role', 'Email'];
 const VALID_ROLES = ['employee', 'orientee', 'supervisor', 'owner', 'line_manager', 'operation'];
@@ -338,10 +339,17 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
 
   async function saveEmployeeEdits() {
     if (!canManage || !edit) return;
-    const employeeId = edit.employeeId.trim();
+    let employeeId = '';
+    let lineManagerEmployeeId = '';
+    try {
+      employeeId = canonicalEmployeeId(edit.employeeId);
+      lineManagerEmployeeId = edit.lineManagerEmployeeId ? canonicalEmployeeId(edit.lineManagerEmployeeId) : '';
+    } catch {
+      Alert.alert('Invalid Employee ID', INVALID_EMPLOYEE_ID_MESSAGE);
+      return;
+    }
     const fullName = edit.fullName.trim();
     const email = normalizeWorkEmail(edit.email);
-    const lineManagerEmployeeId = edit.lineManagerEmployeeId.trim();
     const requestedRole = normalizeRole(edit.role);
     const existingRole = normalizeRole(selected?.role || 'employee');
     const role = isOwner ? requestedRole : existingRole;
@@ -637,13 +645,23 @@ function LabelInput({ label, value, onChangeText, editable = true, keyboardType,
 function parseRows(rawRows: any[]): ParsedEmployee[] {
   const seen = new Set<string>();
   return rawRows.map((raw, index) => {
-    const employeeId = String(raw['Employee ID'] || '').trim();
+    const employeeIdRaw = String(raw['Employee ID'] || '').trim();
+    const managerIdRaw = String(raw['Line Manager Employee ID'] || '').trim();
+    let employeeId = '';
+    let lineManagerEmployeeId = '';
+    let invalidId = false;
+    try {
+      employeeId = canonicalEmployeeId(employeeIdRaw);
+      lineManagerEmployeeId = managerIdRaw ? canonicalEmployeeId(managerIdRaw) : '';
+    } catch {
+      invalidId = true;
+    }
     const fullName = String(raw['Employee Name'] || '').trim();
-    const lineManagerEmployeeId = String(raw['Line Manager Employee ID'] || '').trim();
     const role = normalizeRole(raw.Role || 'employee');
     const email = String(raw.Email || '').trim().toLowerCase();
     let _error = '';
-    if (!employeeId) _error = `Row ${index + 2}: Employee ID is required`;
+    if (invalidId) _error = `Row ${index + 2}: ${INVALID_EMPLOYEE_ID_MESSAGE}`;
+    else if (!employeeId) _error = `Row ${index + 2}: Employee ID is required`;
     else if (!fullName) _error = `Row ${index + 2}: Employee Name is required`;
     else if (!role || !VALID_ROLES.includes(role)) _error = `Row ${index + 2}: Invalid Role`;
     else if (!email || !email.includes('@')) _error = `Row ${index + 2}: Valid Email is required`;
@@ -680,7 +698,11 @@ function normalizeRole(value: any) {
 }
 
 function normalizeEmployeeIdForSafety(value: any) {
-  return String(value || '').trim().replace(/^0+(?=\d)/, '');
+  try {
+    return canonicalEmployeeId(value);
+  } catch {
+    return '';
+  }
 }
 
 function isProtectedEmployeeId(value: any) {
@@ -711,6 +733,7 @@ function buildEmployeePayload(input: { employeeId: string; fullName: string; ema
   const fullNameKey = nameKey(input.fullName);
   return {
     employeeId: input.employeeId,
+    employeeIdNormalized: input.employeeId,
     fullName: input.fullName,
     employeeName: input.fullName,
     fullNameKey,

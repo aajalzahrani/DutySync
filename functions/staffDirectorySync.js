@@ -243,7 +243,12 @@ function parseStaffRows(fileName, fileContentBase64) {
     const row = selected.rows[i] || [];
     const employeeIdRaw = getCell(row, selected.columns, "employeeId");
     const hhcEmployeeId = getCell(row, selected.columns, "hhcEmployeeId");
-    const employeeIdNormalized = normalizeEmployeeId(employeeIdRaw || hhcEmployeeId);
+    let employeeIdNormalized = "";
+    try {
+      employeeIdNormalized = normalizeEmployeeId(employeeIdRaw || hhcEmployeeId);
+    } catch (error) {
+      throw new Error(`Invalid Staff Data Employee ID at row ${i + 1}: ${error.message}`);
+    }
     const displayName = getCell(row, selected.columns, "displayName");
     if (!employeeIdNormalized || !displayName) continue;
 
@@ -314,7 +319,12 @@ function parseOrienteeRows(fileName, fileContentBase64) {
   for (let i = selected.headerRowIndex + 1; i < selected.rows.length; i++) {
     const row = selected.rows[i] || [];
     const orienteeIdRaw = normalizeText(getCell(row, selected.columns, "orienteeId"));
-    const orienteeId = normalizeEmployeeId(orienteeIdRaw);
+    let orienteeId = "";
+    try {
+      orienteeId = normalizeEmployeeId(orienteeIdRaw);
+    } catch (error) {
+      throw new Error(`Invalid Orientee Data Employee ID at row ${i + 1}: ${error.message}`);
+    }
     const displayName = getCell(row, selected.columns, "displayName");
     if (!orienteeId || !displayName) continue;
 

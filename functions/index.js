@@ -48,7 +48,11 @@ function normalizeRole(role) {
 }
 
 function normalizeEmployeeIdForSecurity(value) {
-  return String(value || '').trim().replace(/^0+(?=\d)/, '');
+  try {
+    return canonicalEmployeeId(value);
+  } catch {
+    return '';
+  }
 }
 
 function isPrimaryOwnerEmployee(data = {}) {
@@ -352,7 +356,13 @@ async function applyDashboardRequestsSnapshotDelta(delta) {
 }
 
 async function getEmployeeByEmployeeId(employeeId) {
-  const { canonicalId, directDocumentIds, employeeIdQueryValues } = employeeIdLookupPlan(employeeId);
+  let lookupPlan;
+  try {
+    lookupPlan = employeeIdLookupPlan(employeeId);
+  } catch {
+    throw new functions.https.HttpsError('invalid-argument', 'Invalid Employee ID. Use ASCII letters A-Z and digits 0-9 only.');
+  }
+  const { canonicalId, directDocumentIds, employeeIdQueryValues } = lookupPlan;
   if (!canonicalId) return null;
 
   for (const documentId of directDocumentIds) {
@@ -490,7 +500,12 @@ exports.activateEmployeeAccount = functions.https.onCall(async (data, context) =
   const payload = data && data.data ? data.data : data || {};
 
 const employeeIdInput = String(payload.employeeIdRaw || payload.employeeId || payload.employeeID || payload.id || '').trim();
-const employeeId = canonicalEmployeeId(employeeIdInput);
+let employeeId = '';
+try {
+  employeeId = canonicalEmployeeId(employeeIdInput);
+} catch {
+  throw new functions.https.HttpsError('invalid-argument', 'Invalid Employee ID. Use ASCII letters A-Z and digits 0-9 only.');
+}
 const email = normalizeEmail(payload.email || payload.workEmail);
 const password = String(payload.password || payload.newPassword || '').trim();
 

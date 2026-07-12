@@ -1,10 +1,12 @@
 export const EMPLOYEE_IDENTITY_SYNC_VERSION = 1;
+export const INVALID_EMPLOYEE_ID_MESSAGE = 'Invalid Employee ID. Use ASCII letters A-Z and digits 0-9 only.';
 
 export function canonicalEmployeeId(value: unknown): string {
-  const raw = String(value ?? '').trim();
-  if (!raw) return '';
-  if (/^\d+$/.test(raw)) return raw.replace(/^0+(?=\d)/, '');
-  return raw.toUpperCase();
+  const normalized = String(value ?? '').trim().normalize('NFKC');
+  if (!normalized) return '';
+  if (!/^[A-Za-z0-9]+$/.test(normalized)) throw new Error(INVALID_EMPLOYEE_ID_MESSAGE);
+  if (/^\d+$/.test(normalized)) return normalized.replace(/^0+(?=\d)/, '');
+  return normalized.toUpperCase();
 }
 
 export function riyadhTodayIso(now = new Date()): string {
