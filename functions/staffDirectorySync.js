@@ -5,6 +5,7 @@ const {
   canonicalEmployeeId,
   normalizeEmail,
   resolveImportedField,
+  protectLinkedAccountEmail,
   selectExistingIdentityDocument,
   resolveImportedRole,
   resolveSourceAccess,
@@ -226,8 +227,10 @@ function isStaffActive(status, lastWorkingDateIso) {
   return isEndDateActive(lastWorkingDateIso, todayIsoRiyadh());
 }
 
-function isOrienteeActive(finishDateIso) {
-  return isEndDateActive(finishDateIso, todayIsoRiyadh());
+function isOrienteeActive(startDateIso, finishDateIso) {
+  const todayIso = todayIsoRiyadh();
+  const start = String(startDateIso || "").slice(0, 10);
+  return (!start || start <= todayIso) && isEndDateActive(finishDateIso, todayIso);
 }
 
 function parseStaffRows(fileName, fileContentBase64) {
@@ -330,7 +333,7 @@ function parseOrienteeRows(fileName, fileContentBase64) {
 
     const finishDate = normalizeIsoDate(getCell(row, selected.columns, "finishDate"));
     const startDate = normalizeIsoDate(getCell(row, selected.columns, "startDate"));
-    const orienteeActive = isOrienteeActive(finishDate);
+    const orienteeActive = isOrienteeActive(startDate, finishDate);
     const record = {
       orienteeId,
       orienteeIdRaw,
@@ -415,7 +418,8 @@ function effectiveIdentityPayload(previousValue, input) {
   const previousNames = [previous.staffProfile?.displayName, previous.orienteeProfileSummary?.displayName];
   const previousEmails = [previous.staffProfile?.email, previous.orienteeProfileSummary?.kfmcEmail];
   const name = resolveImportedField({ field: "fullName", existingValue: previous.fullName || previous.employeeName, previousImportedValues: previousNames, incomingValue: incomingName, preferredImportedValue: preferredName, manualOverrides });
-  const email = resolveImportedField({ field: "email", existingValue: previous.email, previousImportedValues: previousEmails, incomingValue: incomingEmail, preferredImportedValue: preferredEmail, manualOverrides: name.manualOverrides, normalize: normalizeEmail });
+  const protectedEmailOverrides = protectLinkedAccountEmail(previous, name.manualOverrides, preferredEmail || incomingEmail);
+  const email = resolveImportedField({ field: "email", existingValue: previous.email, previousImportedValues: previousEmails, incomingValue: incomingEmail, preferredImportedValue: preferredEmail, manualOverrides: protectedEmailOverrides, normalize: normalizeEmail });
   return {
     email: normalizeEmail(email.value),
     fullName: normalizeText(name.value),
@@ -425,6 +429,7 @@ function effectiveIdentityPayload(previousValue, input) {
     staffSourceActive: source.staffSourceActive,
     orienteeSourceActive: source.orienteeSourceActive,
     effectivePersonType: source.effectivePersonType,
+    effectiveAccessStartDate: source.effectiveAccessStartDate,
     effectiveAccessEndDate: source.effectiveAccessEndDate,
     effectiveAccessActive: source.effectiveAccessActive,
     manualOverrides: email.manualOverrides,

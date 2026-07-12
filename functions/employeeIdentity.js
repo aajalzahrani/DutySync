@@ -33,7 +33,14 @@ function normalizeEmail(value) {
 }
 
 function normalizeName(value) {
-  return String(value ?? "").replace(/\s+/g, " ").trim();
+  return String(value ?? "").normalize("NFKC").replace(/\s+/g, " ").trim();
+}
+
+function normalizeIsoDate(value) {
+  const text = String(value ?? "").trim();
+  if (!text) return null;
+  const iso = text.slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : null;
 }
 
 function normalizedRole(value) {
@@ -75,6 +82,18 @@ function resolveImportedField(input) {
   };
 }
 
+function protectLinkedAccountEmail(previous, manualOverrides, preferredImportedEmail) {
+  const overrides = { ...(manualOverrides || {}) };
+  if (hasOwn(overrides, "email")) return overrides;
+  const accountLinked = Boolean(previous?.authUid) || String(previous?.accountStatus || "").trim().toLowerCase() === "activated";
+  const existingEmail = normalizeEmail(previous?.email);
+  const importedEmail = normalizeEmail(preferredImportedEmail);
+  if (accountLinked && existingEmail && importedEmail && existingEmail !== importedEmail) {
+    overrides.email = existingEmail;
+  }
+  return overrides;
+}
+
 function selectExistingIdentityDocument(existing, canonicalId, rawId, collectionName = "employees") {
   const raw = String(rawId || "").trim();
   const canonicalData = existing.get(canonicalId);
@@ -87,8 +106,13 @@ function selectExistingIdentityDocument(existing, canonicalId, rawId, collection
   return { docId: canonicalId, data: null };
 }
 
+function isStartDateActive(startDate, todayIso) {
+  const start = normalizeIsoDate(startDate);
+  return !start || start <= todayIso;
+}
+
 function isEndDateActive(endDate, todayIso) {
-  const end = String(endDate || "").slice(0, 10);
+  const end = normalizeIsoDate(endDate);
   return !end || end >= todayIso;
 }
 
@@ -107,21 +131,51 @@ function isStaffSourceActive(staffProfile, manualOverrides, todayIso) {
 
 function isOrienteeSourceActive(orienteeProfileSummary, manualOverrides, todayIso) {
   if (!orienteeProfileSummary) return false;
+  const startDate = hasOwn(manualOverrides, "startDate") ? manualOverrides.startDate : orienteeProfileSummary.startDate;
   const endDate = hasOwn(manualOverrides, "finishDate") ? manualOverrides.finishDate : orienteeProfileSummary.finishDate;
-  return isEndDateActive(endDate, todayIso);
+  return isStartDateActive(startDate, todayIso) && isEndDateActive(endDate, todayIso);
 }
 
 function resolveSourceAccess(input) {
   const manualOverrides = input.manualOverrides || {};
-  const staffSourceActive = isStaffSourceActive(input.staffProfile, manualOverrides, input.todayIso);
-  const orienteeSourceActive = isOrienteeSourceActive(input.orienteeProfileSummary, manualOverrides, input.todayIso);
+  const staffProfile = input.staffProfile || null;
+  const orienteeProfile = input.orienteeProfileSummary || null;
+  const todayIso = input.todayIso || todayIsoRiyadh();
+  const staffEndDate = normalizeIsoDate(hasOwn(manualOverrides, "lastWorkingDate") ? manualOverrides.lastWorkingDate : staffProfile?.lastWorkingDate);
+  const orienteeStartDate = normalizeIsoDate(hasOwn(manualOverrides, "startDate") ? manualOverrides.startDate : orienteeProfile?.startDate);
+  const orienteeFinishDate = normalizeIsoDate(hasOwn(manualOverrides, "finishDate") ? manualOverrides.finishDate : orienteeProfile?.finishDate);
+  const staffSourceActive = isStaffSourceActive(staffProfile, manualOverrides, todayIso);
+  const orienteeStarted = Boolean(orienteeProfile) && isStartDateActive(orienteeStartDate, todayIso);
+  const orienteeSourceNotStarted = Boolean(orienteeProfile) && !orienteeStarted;
+  const orienteeSourceActive = isOrienteeSourceActive(orienteeProfile, manualOverrides, todayIso);
   const effectivePersonType = staffSourceActive ? "staff" : orienteeSourceActive ? "orientee" : null;
-  const effectiveAccessEndDate = effectivePersonType === "staff"
-    ? (hasOwn(manualOverrides, "lastWorkingDate") ? manualOverrides.lastWorkingDate : input.staffProfile?.lastWorkingDate) || null
-    : effectivePersonType === "orientee"
-      ? (hasOwn(manualOverrides, "finishDate") ? manualOverrides.finishDate : input.orienteeProfileSummary?.finishDate) || null
-      : null;
-  return { staffSourceActive, orienteeSourceActive, effectivePersonType, effectiveAccessEndDate, effectiveAccessActive: Boolean(effectivePersonType) };
+
+  let effectiveAccessStartDate = null;
+  let effectiveAccessEndDate = null;
+  if (staffSourceActive) {
+    effectiveAccessEndDate = staffEndDate;
+  } else if (orienteeSourceActive || orienteeSourceNotStarted) {
+    effectiveAccessStartDate = orienteeStartDate;
+    effectiveAccessEndDate = orienteeFinishDate;
+  } else if (staffProfile) {
+    effectiveAccessEndDate = staffEndDate;
+  } else if (orienteeProfile) {
+    effectiveAccessStartDate = orienteeStartDate;
+    effectiveAccessEndDate = orienteeFinishDate;
+  }
+
+  return {
+    staffSourceActive,
+    orienteeSourceActive,
+    orienteeSourceNotStarted,
+    effectivePersonType,
+    effectiveStaffEndDate: staffEndDate,
+    effectiveOrienteeStartDate: orienteeStartDate,
+    effectiveOrienteeFinishDate: orienteeFinishDate,
+    effectiveAccessStartDate,
+    effectiveAccessEndDate,
+    effectiveAccessActive: Boolean(effectivePersonType),
+  };
 }
 
 function resolveImportedRole(previousRole, importKind, staffSourceActive) {
@@ -133,21 +187,23 @@ function resolveImportedRole(previousRole, importKind, staffSourceActive) {
 }
 
 function evaluateEmployeeAccess(employee, todayIso) {
+  const source = resolveSourceAccess({ ...employee, todayIso });
   if (employee?.isActive === false || employee?.accessApproved === false || employee?.manuallyDisabled === true) {
-    return { allowed: false, reason: "manual_disabled", ...resolveSourceAccess({ ...employee, todayIso }) };
+    return { allowed: false, reason: "manual_disabled", ...source };
   }
   const hasSourceMetadata = Number(employee?.identitySyncVersion || 0) >= IDENTITY_SYNC_VERSION
     || typeof employee?.staffSourceActive === "boolean"
     || typeof employee?.orienteeSourceActive === "boolean"
     || Object.prototype.hasOwnProperty.call(employee || {}, "effectivePersonType");
-  if (!hasSourceMetadata) return { allowed: employee?.staffActive !== false, reason: employee?.staffActive === false ? "legacy_inactive" : "legacy_allowed" };
-  const source = resolveSourceAccess({ ...employee, todayIso });
-  return { allowed: source.effectiveAccessActive, reason: source.effectiveAccessActive ? "source_active" : "source_expired", ...source };
+  if (!hasSourceMetadata) return { allowed: employee?.staffActive !== false, reason: employee?.staffActive === false ? "legacy_inactive" : "legacy_allowed", ...source };
+  if (source.effectiveAccessActive) return { allowed: true, reason: "source_active", ...source };
+  if (source.orienteeSourceNotStarted && !source.staffSourceActive) return { allowed: false, reason: "source_not_started", ...source };
+  return { allowed: false, reason: "source_expired", ...source };
 }
 
 function identityRecordIsCurrent(previous, payload) {
   if (!previous || Number(previous.identitySyncVersion || 0) < IDENTITY_SYNC_VERSION) return false;
-  const fields = ["employeeId", "employeeIdNormalized", "email", "fullName", "employeeName", "role", "staffActive", "staffSourceActive", "orienteeSourceActive", "effectivePersonType", "effectiveAccessEndDate", "effectiveAccessActive", "manualOverrides"];
+  const fields = ["employeeId", "employeeIdNormalized", "email", "fullName", "employeeName", "role", "staffActive", "staffSourceActive", "orienteeSourceActive", "effectivePersonType", "effectiveAccessStartDate", "effectiveAccessEndDate", "effectiveAccessActive", "manualOverrides"];
   return fields.every((field) => JSON.stringify(previous[field] ?? null) === JSON.stringify(payload[field] ?? null));
 }
 
@@ -160,13 +216,16 @@ module.exports = {
   employeeIdLookupPlan,
   normalizeEmail,
   normalizeName,
+  normalizeIsoDate,
   normalizedRole,
   resolveImportedField,
+  protectLinkedAccountEmail,
   selectExistingIdentityDocument,
   resolveImportedRole,
   resolveSourceAccess,
   evaluateEmployeeAccess,
   todayIsoRiyadh,
+  isStartDateActive,
   isEndDateActive,
   isStaffSourceActive,
   isOrienteeSourceActive,

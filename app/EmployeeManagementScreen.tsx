@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
 import * as MailComposer from 'expo-mail-composer';
@@ -31,6 +32,7 @@ import {
   serverTimestamp,
   setDoc,
   startAt,
+  updateDoc,
   where,
   writeBatch,
 } from 'firebase/firestore';
@@ -38,7 +40,17 @@ import {
 import { auth, cloudFunctions, db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { FieldRow, PremiumCard, roleKey, ui } from './DutySyncUI';
-import { canonicalEmployeeId, INVALID_EMPLOYEE_ID_MESSAGE } from './employeeAccess';
+import {
+  canonicalEmployeeId,
+  employeeNameKey,
+  getEmployeeSourceView,
+  INVALID_EMPLOYEE_ID_MESSAGE,
+  normalizeEmployeeEmail,
+  normalizeEmployeeIsoDate,
+  normalizeEmployeeName,
+  resolveEffectiveEmployeeFields,
+  riyadhTodayIso,
+} from './employeeAccess';
 
 const REQUIRED_HEADERS = ['Employee ID', 'Employee Name', 'Line Manager Employee ID', 'Role', 'Email'];
 const VALID_ROLES = ['employee', 'orientee', 'supervisor', 'owner', 'line_manager', 'operation'];
@@ -65,6 +77,8 @@ type ParsedEmployee = {
 type EmployeeRecord = {
   _docId: string;
   employeeId: string;
+  employeeIdNormalized?: string;
+  employeeIdRaw?: string;
   fullName: string;
   employeeName?: string;
   email: string;
@@ -73,6 +87,21 @@ type EmployeeRecord = {
   lineManagerId?: string;
   lineManagerName?: string;
   isActive?: boolean;
+  accessApproved?: boolean;
+  manuallyDisabled?: boolean;
+  accountStatus?: string;
+  hasAuthUid?: boolean;
+  staffActive?: boolean;
+  staffSourceActive?: boolean;
+  orienteeSourceActive?: boolean;
+  effectivePersonType?: string | null;
+  effectiveAccessStartDate?: string | null;
+  effectiveAccessEndDate?: string | null;
+  effectiveAccessActive?: boolean;
+  identitySyncVersion?: number;
+  staffProfile?: any;
+  orienteeProfileSummary?: any;
+  manualOverrides?: Record<string, any>;
 };
 
 type Summary = {
@@ -90,7 +119,13 @@ type EditForm = {
   email: string;
   lineManagerEmployeeId: string;
   role: string;
+  lastWorkingDate: string;
+  startDate: string;
+  finishDate: string;
 };
+
+type OverrideField = 'fullName' | 'email' | 'lastWorkingDate' | 'startDate' | 'finishDate';
+type DateField = 'lastWorkingDate' | 'startDate' | 'finishDate';
 
 export default function EmployeeManagementScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
@@ -109,6 +144,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [datePicker, setDatePicker] = useState<{ field: DateField; value: Date } | null>(null);
 
   const roleNote = useMemo(() => {
     if (isOwner && !isPrimaryOwner) return 'Only the primary Owner can change Owner or Operation roles.';
@@ -117,16 +153,26 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
     return 'This page is available only to Owner and Operation.';
   }, [currentRole, isOwner, isPrimaryOwner]);
 
-  function openEmployee(record: EmployeeRecord) {
-    const normalizedRole = normalizeRole(record.role || 'employee');
-    setSelected(record);
-    setEdit({
+  const selectedSourceView = useMemo(() => selected ? getEmployeeSourceView(selected) : null, [selected]);
+
+  function makeEditForm(record: EmployeeRecord): EditForm {
+    const view = getEmployeeSourceView(record);
+    return {
       employeeId: record.employeeId || record._docId,
-      fullName: record.fullName || record.employeeName || '',
-      email: String(record.email || '').toLowerCase(),
+      fullName: view.effectiveFullName || record.fullName || record.employeeName || '',
+      email: view.effectiveEmail || String(record.email || '').toLowerCase(),
       lineManagerEmployeeId: record.lineManagerEmployeeId || record.lineManagerId || '',
-      role: normalizedRole,
-    });
+      role: normalizeRole(record.role || 'employee'),
+      lastWorkingDate: view.effectiveStaffEndDate || '',
+      startDate: view.effectiveOrienteeStartDate || '',
+      finishDate: view.effectiveOrienteeFinishDate || '',
+    };
+  }
+
+  function openEmployee(record: EmployeeRecord) {
+    setSelected(record);
+    setEdit(makeEditForm(record));
+    setDatePicker(null);
   }
 
   function startAddEmployee() {
@@ -137,7 +183,11 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
       email: '',
       lineManagerEmployeeId: '',
       role: 'employee',
+      lastWorkingDate: '',
+      startDate: '',
+      finishDate: '',
     });
+    setDatePicker(null);
   }
 
   async function downloadTemplate() {
@@ -252,14 +302,16 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
         }
 
         const managerName = getManagerName(row.lineManagerEmployeeId, incomingNameById, existingByEmployeeId);
+        const sourceBacked = Boolean(existing?.staffProfile || existing?.orienteeProfileSummary);
         const nextData: any = buildEmployeePayload({
           employeeId: row.employeeId,
-          fullName: row.fullName,
-          email: row.email,
+          fullName: sourceBacked ? String(existing?.fullName || existing?.employeeName || row.fullName) : row.fullName,
+          email: sourceBacked ? String(existing?.email || row.email) : row.email,
           lineManagerEmployeeId: row.lineManagerEmployeeId,
           lineManagerName: managerName,
           role: nextRole,
           updatedBy: user?.employeeId || user?.id || 'system',
+          setInitialActive: !existing,
         });
 
         if (!existing) {
@@ -337,6 +389,62 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
     }
   }
 
+  function updateEmployeeLocal(updated: EmployeeRecord) {
+    setSelected(updated);
+    setEdit(makeEditForm(updated));
+    setResults((prev) => {
+      const exists = prev.some((r) => r._docId === updated._docId);
+      return exists ? prev.map((r) => (r._docId === updated._docId ? updated : r)) : [updated, ...prev];
+    });
+  }
+
+  function openDatePicker(field: DateField) {
+    if (!edit) return;
+    setDatePicker({ field, value: dateFromLocalIso(edit[field]) });
+  }
+
+  function handleDateChange(event: any, value?: Date) {
+    if (!datePicker) return;
+    if (Platform.OS === 'android') setDatePicker(null);
+    if (event?.type === 'dismissed' || !value) return;
+    const field = datePicker.field;
+    const iso = toLocalIsoDate(value);
+    setEdit((previous) => previous ? { ...previous, [field]: iso } : previous);
+    if (Platform.OS === 'ios') setDatePicker({ field, value });
+  }
+
+  async function resetOverrideField(field: OverrideField) {
+    if (!canManage || !selected || !selectedSourceView) return;
+    if (field === 'email' && isAccountEmailLocked(selected)) {
+      Alert.alert('Email is account-linked', 'This activated account email cannot be changed here because it must stay synchronized with Firebase Authentication.');
+      return;
+    }
+    const nextOverrides = { ...(selected.manualOverrides || {}) };
+    delete nextOverrides[field];
+    const effective = resolveEffectiveEmployeeFields(selected, nextOverrides, riyadhTodayIso());
+    const payload = {
+      ...effective,
+      updatedAt: serverTimestamp(),
+      updatedBy: user?.employeeId || user?.id || 'system',
+    };
+
+    try {
+      setSaving(true);
+      await updateDoc(doc(db, 'employees', selected._docId), payload);
+      const updated = { ...selected, ...effective, manualOverrides: nextOverrides } as EmployeeRecord;
+      setSelected(updated);
+      setResults((previous) => previous.map((record) => record._docId === updated._docId ? updated : record));
+      const restored = makeEditForm(updated);
+      setEdit((previous) => previous ? { ...previous, [field]: restored[field] } : restored);
+      Alert.alert('Imported value restored', `${overrideFieldLabel(field)} now follows the imported source value.`);
+    } catch (error) {
+      console.log('Reset employee override error:', error);
+      Alert.alert('Reset failed', 'Could not restore the imported value.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function saveEmployeeEdits() {
     if (!canManage || !edit) return;
     let employeeId = '';
@@ -348,11 +456,16 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
       Alert.alert('Invalid Employee ID', INVALID_EMPLOYEE_ID_MESSAGE);
       return;
     }
-    const fullName = edit.fullName.trim();
+    const fullName = normalizeEmployeeName(edit.fullName);
     const email = normalizeWorkEmail(edit.email);
     const requestedRole = normalizeRole(edit.role);
     const existingRole = normalizeRole(selected?.role || 'employee');
     const role = isOwner ? requestedRole : existingRole;
+
+    if (selected && isAccountEmailLocked(selected) && normalizeEmployeeEmail(email) !== normalizeEmployeeEmail(selected.email)) {
+      Alert.alert('Email is account-linked', 'This activated account email cannot be changed here because it must stay synchronized with Firebase Authentication.');
+      return;
+    }
 
     if (!employeeId || !fullName || !email.includes('@')) {
       Alert.alert('Missing information', 'Employee name and valid email are required.');
@@ -371,31 +484,69 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
       return;
     }
 
+    const sourceBacked = Boolean(selected?.staffProfile || selected?.orienteeProfileSummary);
+    let nextOverrides = { ...(selected?.manualOverrides || {}) };
+    if (selected && sourceBacked) {
+      nextOverrides = buildSourceBackedOverrides(selected, edit);
+      const preview = getEmployeeSourceView({ ...selected, manualOverrides: nextOverrides });
+      if (preview.effectiveOrienteeStartDate && preview.effectiveOrienteeFinishDate && preview.effectiveOrienteeFinishDate < preview.effectiveOrienteeStartDate) {
+        Alert.alert('Invalid training dates', 'Orientee Finish Date cannot be earlier than Orientee Start Date.');
+        return;
+      }
+    }
+
     try {
       setSaving(true);
       const managerName = await resolveManagerName(lineManagerEmployeeId);
-      const payload = buildEmployeePayload({
-        employeeId,
-        fullName,
-        email,
-        lineManagerEmployeeId,
-        lineManagerName: managerName,
-        role,
-        updatedBy: user?.employeeId || user?.id || 'system',
-      });
       const isNew = !selected;
+      let payload: any;
+
+      if (selected && sourceBacked) {
+        const effective = resolveEffectiveEmployeeFields(selected, nextOverrides, riyadhTodayIso());
+        payload = {
+          ...buildEmployeePayload({
+            employeeId,
+            fullName: effective.fullName,
+            email: effective.email,
+            lineManagerEmployeeId,
+            lineManagerName: managerName,
+            role,
+            updatedBy: user?.employeeId || user?.id || 'system',
+            setInitialActive: false,
+          }),
+          ...effective,
+        };
+      } else {
+        payload = buildEmployeePayload({
+          employeeId,
+          fullName,
+          email,
+          lineManagerEmployeeId,
+          lineManagerName: managerName,
+          role,
+          updatedBy: user?.employeeId || user?.id || 'system',
+          setInitialActive: isNew,
+        });
+      }
+
       const docId = selected?._docId || employeeId;
-      await setDoc(doc(db, 'employees', docId), {
-        ...payload,
-        ...(isNew ? { accountStatus: 'not_activated', mustChangePassword: false, createdAt: serverTimestamp(), createdBy: user?.employeeId || user?.id || 'system' } : {}),
-      }, { merge: true });
+      const employeeRef = doc(db, 'employees', docId);
+      if (isNew) {
+        await setDoc(employeeRef, {
+          ...payload,
+          accountStatus: 'not_activated',
+          mustChangePassword: false,
+          createdAt: serverTimestamp(),
+          createdBy: user?.employeeId || user?.id || 'system',
+        }, { merge: true });
+      } else {
+        // updateDoc replaces the manualOverrides map supplied in payload, so fields
+        // intentionally removed by "Use Imported Value" do not survive a merge write.
+        await updateDoc(employeeRef, payload);
+      }
       const updated = { ...(selected || {}), ...payload, _docId: docId } as EmployeeRecord;
-      setSelected(updated);
-      setResults((prev) => {
-        const exists = prev.some((r) => r._docId === updated._docId);
-        return exists ? prev.map((r) => (r._docId === updated._docId ? updated : r)) : [updated, ...prev];
-      });
-      Alert.alert('Saved', isNew ? 'Employee was added. They can activate their account from Activate Account.' : 'Employee data updated.');
+      updateEmployeeLocal(updated);
+      Alert.alert('Saved', isNew ? 'Employee was added. They can activate their account from Activate Account.' : sourceBacked ? 'Employee overrides and access data were updated.' : 'Employee data updated.');
     } catch (error) {
       console.log('Save employee error:', error);
       Alert.alert('Save failed', 'Could not update employee.');
@@ -556,9 +707,104 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
             <PremiumCard>
               <Text style={s.cardTitle}>{selected ? 'Edit Employee' : 'Add Employee'}</Text>
               <Text style={s.helper}>{selected ? 'Employee ID is the primary key and cannot be changed.' : 'New employees can activate their account from Activate Account.'}</Text>
+
+              {selected && selectedSourceView && (selectedSourceView.hasStaffSource || selectedSourceView.hasOrienteeSource) && (
+                <View style={s.sourceSection}>
+                  <Text style={s.sectionTitle}>Source & Access</Text>
+                  <FieldRow label="Source Type" value={selectedSourceView.sourceType} />
+                  <FieldRow label="Current Access" value={selectedSourceView.accessStatus} />
+                  {selectedSourceView.hasStaffSource && selectedSourceView.hasOrienteeSource && (
+                    <>
+                      <FieldRow label="Staff Source Name" value={selectedSourceView.staffImportedName || 'Not provided'} />
+                      <FieldRow label="Orientee Source Name" value={selectedSourceView.orienteeImportedName || 'Not provided'} />
+                    </>
+                  )}
+                  <SourceValueBlock
+                    label="Employee Name"
+                    importedValue={selectedSourceView.importedFullName || 'Not provided'}
+                    overrideValue={selectedSourceView.overrideFullName || 'None'}
+                    effectiveValue={selectedSourceView.effectiveFullName || 'Not provided'}
+                    hasOverride={hasOwnValue(selected.manualOverrides, 'fullName')}
+                    onReset={() => resetOverrideField('fullName')}
+                    disabled={saving}
+                  />
+                  <SourceValueBlock
+                    label="Email"
+                    importedValue={selectedSourceView.importedEmail || 'Not provided'}
+                    overrideValue={selectedSourceView.overrideEmail || 'None'}
+                    effectiveValue={selectedSourceView.effectiveEmail || 'Not provided'}
+                    hasOverride={hasOwnValue(selected.manualOverrides, 'email')}
+                    onReset={() => resetOverrideField('email')}
+                    disabled={saving || isAccountEmailLocked(selected)}
+                  />
+                  {isAccountEmailLocked(selected) && <Text style={s.accountEmailNote}>Activated account email is locked to protect login. Change it only through a future Auth-synchronized admin action.</Text>}
+                </View>
+              )}
+
               <LabelInput label="Employee ID" value={edit.employeeId} onChangeText={(v: string) => setEdit((p) => p ? { ...p, employeeId: v.trim().toUpperCase() } : p)} editable={!selected} autoCapitalize="characters" />
-              <LabelInput label="Employee Name" value={edit.fullName} onChangeText={(v: string) => setEdit((p) => p ? { ...p, fullName: v } : p)} />
-              <LabelInput label="Username or Email" value={edit.email} onChangeText={(v: string) => setEdit((p) => p ? { ...p, email: v } : p)} keyboardType="email-address" autoCapitalize="none" />
+              <LabelInput label={selectedSourceView && (selectedSourceView.hasStaffSource || selectedSourceView.hasOrienteeSource) ? 'Employee Name (Override)' : 'Employee Name'} value={edit.fullName} onChangeText={(v: string) => setEdit((p) => p ? { ...p, fullName: v } : p)} />
+              <LabelInput label={isAccountEmailLocked(selected) ? 'Email (Account-linked)' : selectedSourceView && (selectedSourceView.hasStaffSource || selectedSourceView.hasOrienteeSource) ? 'Email (Override)' : 'Username or Email'} value={edit.email} onChangeText={(v: string) => setEdit((p) => p ? { ...p, email: v } : p)} editable={!isAccountEmailLocked(selected)} keyboardType="email-address" autoCapitalize="none" />
+
+              {selected && selectedSourceView?.hasStaffSource && (
+                <DateOverrideControl
+                  label="Last Working Date"
+                  importedValue={selectedSourceView.importedLastWorkingDate}
+                  overrideValue={selectedSourceView.overrideLastWorkingDate}
+                  effectiveValue={selectedSourceView.effectiveStaffEndDate}
+                  value={edit.lastWorkingDate}
+                  hasOverride={hasOwnValue(selected.manualOverrides, 'lastWorkingDate')}
+                  onEdit={() => openDatePicker('lastWorkingDate')}
+                  onClear={() => setEdit((p) => p ? { ...p, lastWorkingDate: '' } : p)}
+                  onReset={() => resetOverrideField('lastWorkingDate')}
+                  disabled={saving}
+                />
+              )}
+
+              {selected && selectedSourceView?.hasOrienteeSource && (
+                <>
+                  <DateOverrideControl
+                    label="Orientee Start Date"
+                    importedValue={selectedSourceView.importedStartDate}
+                    overrideValue={selectedSourceView.overrideStartDate}
+                    effectiveValue={selectedSourceView.effectiveOrienteeStartDate}
+                    value={edit.startDate}
+                    hasOverride={hasOwnValue(selected.manualOverrides, 'startDate')}
+                    onEdit={() => openDatePicker('startDate')}
+                    onClear={() => setEdit((p) => p ? { ...p, startDate: '' } : p)}
+                    onReset={() => resetOverrideField('startDate')}
+                    disabled={saving}
+                  />
+                  <DateOverrideControl
+                    label="Orientee Finish Date"
+                    importedValue={selectedSourceView.importedFinishDate}
+                    overrideValue={selectedSourceView.overrideFinishDate}
+                    effectiveValue={selectedSourceView.effectiveOrienteeFinishDate}
+                    value={edit.finishDate}
+                    hasOverride={hasOwnValue(selected.manualOverrides, 'finishDate')}
+                    onEdit={() => openDatePicker('finishDate')}
+                    onClear={() => setEdit((p) => p ? { ...p, finishDate: '' } : p)}
+                    onReset={() => resetOverrideField('finishDate')}
+                    disabled={saving}
+                  />
+                </>
+              )}
+
+              {datePicker && (
+                <View style={s.datePickerWrap}>
+                  <DateTimePicker
+                    value={datePicker.value}
+                    mode="date"
+                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                    onChange={handleDateChange}
+                  />
+                  {Platform.OS === 'ios' && (
+                    <TouchableOpacity style={s.smallButton} onPress={() => setDatePicker(null)}>
+                      <Text style={s.smallButtonText}>Done</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              )}
+
               <LabelInput label="Line Manager Employee ID" value={edit.lineManagerEmployeeId} onChangeText={(v: string) => setEdit((p) => p ? { ...p, lineManagerEmployeeId: v } : p)} autoCapitalize="none" />
 
               <Text style={s.fieldLabel}>Role</Text>
@@ -576,7 +822,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
               {!isOwner && <Text style={s.helper}></Text>}
 
               <TouchableOpacity style={[s.button, saving && { opacity: 0.6 }]} onPress={saveEmployeeEdits} disabled={saving} activeOpacity={0.88}>
-                {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>Save Employee Changes</Text>}
+                {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>{selectedSourceView && (selectedSourceView.hasStaffSource || selectedSourceView.hasOrienteeSource) ? 'Save Overrides & Access' : 'Save Employee Changes'}</Text>}
               </TouchableOpacity>
 
               {isOwner && selected && (
@@ -638,6 +884,52 @@ function LabelInput({ label, value, onChangeText, editable = true, keyboardType,
     <View style={{ marginBottom: 12 }}>
       <Text style={s.fieldLabel}>{label}</Text>
       <TextInput value={value} onChangeText={onChangeText} editable={editable} placeholder={label} placeholderTextColor={colors.mutedText} style={[s.input, !editable && s.inputDisabled]} keyboardType={keyboardType} autoCapitalize={autoCapitalize || 'words'} />
+    </View>
+  );
+}
+
+
+function SourceValueBlock({ label, importedValue, overrideValue, effectiveValue, hasOverride, onReset, disabled }: any) {
+  return (
+    <View style={s.sourceValueBlock}>
+      <View style={s.sourceValueHeader}>
+        <Text style={s.sourceValueTitle}>{label}</Text>
+        {hasOverride && (
+          <TouchableOpacity style={s.inlineResetButton} onPress={onReset} disabled={disabled}>
+            <Text style={s.inlineResetText}>Use Imported Value</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+      <Text style={s.sourceValueLine}>Imported: {importedValue}</Text>
+      <Text style={s.sourceValueLine}>Override: {overrideValue}</Text>
+      <Text style={s.sourceValueEffective}>Effective: {effectiveValue}</Text>
+    </View>
+  );
+}
+
+function DateOverrideControl({ label, importedValue, overrideValue, effectiveValue, value, hasOverride, onEdit, onClear, onReset, disabled }: any) {
+  return (
+    <View style={s.dateControl}>
+      <View style={s.sourceValueHeader}>
+        <Text style={s.sourceValueTitle}>{label}</Text>
+        {hasOverride && (
+          <TouchableOpacity style={s.inlineResetButton} onPress={onReset} disabled={disabled}>
+            <Text style={s.inlineResetText}>Use Imported Value</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+      <Text style={s.sourceValueLine}>Imported: {importedValue || 'No date'}</Text>
+      <Text style={s.sourceValueLine}>Override: {hasOverride ? (overrideValue || 'No end date') : 'None'}</Text>
+      <Text style={s.sourceValueEffective}>Effective: {effectiveValue || 'No date limit'}</Text>
+      <View style={s.dateButtonRow}>
+        <TouchableOpacity style={s.dateValueButton} onPress={onEdit} disabled={disabled}>
+          <Ionicons name="calendar-outline" size={17} color={colors.coral} />
+          <Text style={s.dateValueText}>{value || 'Select date'}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={s.clearDateButton} onPress={onClear} disabled={disabled}>
+          <Text style={s.clearDateText}>Clear</Text>
+        </TouchableOpacity>
+      </View>
     </View>
   );
 }
@@ -721,7 +1013,7 @@ function normalizeWorkEmail(value: any) {
 }
 
 function nameKey(value: any) {
-  return String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return employeeNameKey(value);
 }
 
 function getManagerName(managerId: string, incomingNameById: Map<string, string>, existingByEmployeeId: Map<string, any>) {
@@ -729,24 +1021,85 @@ function getManagerName(managerId: string, incomingNameById: Map<string, string>
   return incomingNameById.get(managerId) || existingByEmployeeId.get(managerId)?.fullName || existingByEmployeeId.get(managerId)?.employeeName || '';
 }
 
-function buildEmployeePayload(input: { employeeId: string; fullName: string; email: string; lineManagerEmployeeId: string; lineManagerName: string; role: string; updatedBy: string }) {
-  const fullNameKey = nameKey(input.fullName);
+function buildEmployeePayload(input: { employeeId: string; fullName: string; email: string; lineManagerEmployeeId: string; lineManagerName: string; role: string; updatedBy: string; setInitialActive?: boolean }) {
+  const fullName = normalizeEmployeeName(input.fullName);
+  const fullNameKey = nameKey(fullName);
   return {
     employeeId: input.employeeId,
     employeeIdNormalized: input.employeeId,
-    fullName: input.fullName,
-    employeeName: input.fullName,
+    fullName,
+    employeeName: fullName,
     fullNameKey,
     employeeNameKey: fullNameKey,
     lineManagerEmployeeId: input.lineManagerEmployeeId || '',
     lineManagerId: input.lineManagerEmployeeId || '',
     lineManagerName: input.lineManagerName || '',
     role: input.role,
-    email: input.email.toLowerCase(),
-    isActive: true,
+    email: normalizeEmployeeEmail(input.email),
+    ...(input.setInitialActive ? { isActive: true } : {}),
     updatedAt: serverTimestamp(),
     updatedBy: input.updatedBy,
   };
+}
+
+
+function hasOwnValue(object: any, key: string) {
+  return Boolean(object) && Object.prototype.hasOwnProperty.call(object, key);
+}
+
+function isAccountEmailLocked(record: EmployeeRecord | null | undefined) {
+  return Boolean(record && (record.hasAuthUid || String(record.accountStatus || '').toLowerCase() === 'activated'));
+}
+
+function overrideFieldLabel(field: OverrideField) {
+  const labels: Record<OverrideField, string> = {
+    fullName: 'Employee Name',
+    email: 'Email',
+    lastWorkingDate: 'Last Working Date',
+    startDate: 'Orientee Start Date',
+    finishDate: 'Orientee Finish Date',
+  };
+  return labels[field];
+}
+
+function setTextOverride(overrides: Record<string, any>, field: 'fullName' | 'email', desired: string, imported: string) {
+  const normalize = field === 'email' ? normalizeEmployeeEmail : normalizeEmployeeName;
+  if (normalize(desired) === normalize(imported)) delete overrides[field];
+  else overrides[field] = field === 'email' ? normalizeEmployeeEmail(desired) : normalizeEmployeeName(desired);
+}
+
+function setDateOverride(overrides: Record<string, any>, field: DateField, desired: string, imported: string | null) {
+  const desiredDate = normalizeEmployeeIsoDate(desired);
+  const importedDate = normalizeEmployeeIsoDate(imported);
+  if (desiredDate === importedDate) delete overrides[field];
+  else overrides[field] = desiredDate || null;
+}
+
+function buildSourceBackedOverrides(record: EmployeeRecord, form: EditForm) {
+  const view = getEmployeeSourceView(record);
+  const overrides = { ...(record.manualOverrides || {}) };
+  setTextOverride(overrides, 'fullName', form.fullName, view.importedFullName || '');
+  setTextOverride(overrides, 'email', form.email, view.importedEmail || '');
+  if (view.hasStaffSource) setDateOverride(overrides, 'lastWorkingDate', form.lastWorkingDate, view.importedLastWorkingDate);
+  if (view.hasOrienteeSource) {
+    setDateOverride(overrides, 'startDate', form.startDate, view.importedStartDate);
+    setDateOverride(overrides, 'finishDate', form.finishDate, view.importedFinishDate);
+  }
+  return overrides;
+}
+
+function dateFromLocalIso(value: string) {
+  const iso = normalizeEmployeeIsoDate(value);
+  if (!iso) return new Date();
+  const [year, month, day] = iso.split('-').map(Number);
+  return new Date(year, month - 1, day, 12, 0, 0, 0);
+}
+
+function toLocalIsoDate(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
 async function resolveManagerName(managerId: string) {
@@ -769,6 +1122,8 @@ function addResult(map: Map<string, EmployeeRecord>, docId: string, data: any) {
   map.set(docId, {
     _docId: docId,
     employeeId,
+    employeeIdNormalized: String(data.employeeIdNormalized || employeeId),
+    employeeIdRaw: String(data.employeeIdRaw || ''),
     fullName: String(data.fullName || data.employeeName || ''),
     employeeName: String(data.employeeName || data.fullName || ''),
     email: String(data.email || ''),
@@ -776,7 +1131,22 @@ function addResult(map: Map<string, EmployeeRecord>, docId: string, data: any) {
     lineManagerEmployeeId: String(data.lineManagerEmployeeId || data.lineManagerId || ''),
     lineManagerId: String(data.lineManagerId || data.lineManagerEmployeeId || ''),
     lineManagerName: String(data.lineManagerName || ''),
-    isActive: data.isActive !== false,
+    isActive: data.isActive,
+    accessApproved: data.accessApproved,
+    manuallyDisabled: data.manuallyDisabled,
+    accountStatus: String(data.accountStatus || ''),
+    hasAuthUid: Boolean(data.authUid),
+    staffActive: data.staffActive,
+    staffSourceActive: data.staffSourceActive,
+    orienteeSourceActive: data.orienteeSourceActive,
+    effectivePersonType: data.effectivePersonType ?? null,
+    effectiveAccessStartDate: data.effectiveAccessStartDate ?? null,
+    effectiveAccessEndDate: data.effectiveAccessEndDate ?? null,
+    effectiveAccessActive: data.effectiveAccessActive,
+    identitySyncVersion: Number(data.identitySyncVersion || 0),
+    staffProfile: data.staffProfile || null,
+    orienteeProfileSummary: data.orienteeProfileSummary || null,
+    manualOverrides: { ...(data.manualOverrides || {}) },
   });
 }
 
@@ -896,6 +1266,25 @@ const s = StyleSheet.create({
   sub: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 2, lineHeight: 18 },
   cardTitle: { color: colors.text, fontSize: 20, fontWeight: '900' },
   helper: { color: colors.mutedText, fontSize: 13, fontWeight: '700', lineHeight: 19, marginTop: 6, marginBottom: 14 },
+  sourceSection: { backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, padding: 14, marginBottom: 16 },
+  sectionTitle: { color: colors.text, fontSize: 16, fontWeight: '900', marginBottom: 8 },
+  sourceValueBlock: { borderTopWidth: 1, borderTopColor: colors.lightBorder, paddingTop: 12, marginTop: 10 },
+  sourceValueHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  sourceValueTitle: { color: colors.text, fontSize: 13, fontWeight: '900', flex: 1 },
+  sourceValueLine: { color: colors.mutedText, fontSize: 12, fontWeight: '700', marginTop: 5, lineHeight: 17 },
+  sourceValueEffective: { color: colors.navy, fontSize: 12, fontWeight: '900', marginTop: 5, lineHeight: 17 },
+  accountEmailNote: { color: colors.red, fontSize: 11, fontWeight: '800', lineHeight: 16, marginTop: 8 },
+  inlineResetButton: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, backgroundColor: colors.coralSoft },
+  inlineResetText: { color: colors.coral, fontSize: 11, fontWeight: '900' },
+  dateControl: { backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, padding: 14, marginBottom: 12 },
+  dateButtonRow: { flexDirection: 'row', gap: 8, alignItems: 'center', marginTop: 10 },
+  dateValueButton: { flex: 1, minHeight: 46, borderRadius: 15, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 12, flexDirection: 'row', gap: 8, alignItems: 'center' },
+  dateValueText: { color: colors.text, fontSize: 13, fontWeight: '900' },
+  clearDateButton: { minHeight: 46, borderRadius: 15, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coralSoft },
+  clearDateText: { color: colors.coral, fontSize: 12, fontWeight: '900' },
+  datePickerWrap: { backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, padding: 10, marginBottom: 12 },
+  smallButton: { minHeight: 42, borderRadius: 14, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', marginTop: 8 },
+  smallButtonText: { color: '#fff', fontSize: 13, fontWeight: '900' },
   searchRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
   searchInput: { flex: 1, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, paddingHorizontal: 15, height: 54, color: colors.text, fontWeight: '800', fontSize: 15 },
   searchBtn: { width: 54, height: 54, borderRadius: 18, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center', ...shadow.soft },

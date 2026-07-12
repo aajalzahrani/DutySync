@@ -119,11 +119,16 @@ export default function LoginScreen({ navigation }: any) {
       }
       user.employeeId = canonicalId;
       user.employeeIdNormalized = canonicalId;
-      if (!evaluateEffectiveEmployeeAccess(user).allowed) {
+      const access = evaluateEffectiveEmployeeAccess(user);
+      if (!access.allowed) {
         try {
           await signOut(auth);
         } catch {}
-        Alert.alert('Account inactive', 'Your account is inactive. Please contact your supervisor or administrator.');
+        if (access.reason === 'source_not_started' && access.effectiveAccessStartDate) {
+          Alert.alert('Access not started', `Your app access starts on ${access.effectiveAccessStartDate}.`);
+        } else {
+          Alert.alert('Account inactive', 'Your account is inactive. Please contact your supervisor or administrator.');
+        }
         return;
       }
 

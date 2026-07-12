@@ -529,6 +529,9 @@ const password = String(payload.password || payload.newPassword || '').trim();
 
   const access = evaluateEmployeeAccess(employee.data, todayIsoRiyadh());
   if (!access.allowed) {
+    if (access.reason === 'source_not_started' && access.effectiveAccessStartDate) {
+      throw new functions.https.HttpsError('failed-precondition', `This orientee access starts on ${access.effectiveAccessStartDate}.`);
+    }
     throw new functions.https.HttpsError('failed-precondition', 'This employee record is inactive or outside its current access period. Please contact RCA Operation.');
   }
 

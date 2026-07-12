@@ -116,6 +116,8 @@ export default function ActivateAccountScreen({ navigation }: any) {
 
 function friendlyError(message: string) {
   if (message.includes('already')) return 'This account is already activated. Please sign in or contact RCA Operation.';
+  const startMatch = message.match(/access starts on (\d{4}-\d{2}-\d{2})/i);
+  if (startMatch) return `Your app access starts on ${startMatch[1]}.`;
   if (message.includes('inactive') || message.includes('access period')) return 'This employee record is inactive or outside its current access period. Please contact RCA Operation.';
   if (message.includes('not-found')) return 'Employee ID and email do not match our records. Please contact RCA Operation.';
   if (message.includes('match')) return 'Employee ID and email do not match our records. Please contact RCA Operation.';
