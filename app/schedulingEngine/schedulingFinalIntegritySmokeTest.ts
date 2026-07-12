@@ -9,6 +9,8 @@ import { collectPaginatedResults, executeSchedulingWriteBatches, splitScheduling
 import { planBlocksAssignment, validateOtherPlan } from './production/schedulingPlans';
 import { classifyPreviousContextIssues, previousContextBlocksGeneration } from './production/schedulingPreviousContextIssues';
 import { buildPreviousContextFromSyncedRosters } from './production/schedulingSyncedRosterContext';
+import { assertGeneratedScheduleIsSafe, isScheduleGenerationSafetyError } from './production/schedulingGenerationSafety';
+import { groupSchedulingIssues, reviewCrossCoverageLoad } from './production/schedulingReviewPresentation';
 import { effectiveWeeklyTarget, normalizeSchedulingSettings, RECOMMENDED_SCHEDULING_SETTINGS, resolveEmployeeSchedulingSettings, resolveSchedulingSetting } from './production/schedulingSettings';
 import { evaluateAssignmentExceptions } from './production/schedulingExceptions';
 import { buildApprovedScheduleExportModel, buildApprovedSchedulePdfHtml } from './production/schedulingApprovedExportModel';
@@ -45,6 +47,48 @@ export async function runSchedulingFinalIntegritySmokeTest(): Promise<void> {
   assert(syncedContext.overlap?.detected && syncedContext.overlap.excludedOverlappingDates, 'overlapping source dates must be detected and excluded.');
   const overlapIssues = classifyPreviousContextIssues(syncedContext, ['001234']);
   assert(overlapIssues.some((issue) => issue.issueType === 'source_overlap' && issue.severity === 'warning' && !issue.blocksGeneration), 'source overlap must be visible without reusing overlapping dates.');
+
+  const syncedOffContext = buildPreviousContextFromSyncedRosters({
+    documents: [{ employeeId: '001234', employeeName: 'Fixture Staff', shifts: {
+      '2026-06-24': { code: 'D1', type: 'DAY_SHIFT' },
+      '2026-06-25': { code: 'D1', type: 'DAY_SHIFT' },
+      '2026-06-26': { code: '', type: 'OFF', label: 'Off Duty' },
+      '2026-06-27': { code: '', type: 'OFF', label: 'Off Duty' },
+      '2026-06-28': { code: 'D1', type: 'DAY_SHIFT' },
+      '2026-06-29': { code: 'D1', type: 'DAY_SHIFT' },
+      '2026-06-30': { code: 'D1', type: 'DAY_SHIFT' },
+    } }],
+    uploads: [{ rosterType: 'cc', uploadKey: 'cc_2026_p5', sourceFile: 'CC.xlsx', startDate: '2026-06-24', endDate: '2026-06-30', uploadedAtIso: '2026-07-10T10:00:00.000Z' }],
+    workforceEmployeeIds: ['001234'],
+    scheduleStartDate: '2026-07-01',
+    scheduleEndDate: '2026-08-11',
+  });
+  assert(syncedOffContext.employees['001234']?.trailingWorkDays === 3, 'blank synced roster entries classified as OFF must split previous work blocks instead of producing a period-long work run.');
+  assert(syncedOffContext.tokenCounts?.OFF === 2, 'synced blank OFF dates must remain visible to previous-context parsing.');
+
+  const boundaryEmployee = { ...employee(), participationStatus: 'Automatic' as const, participationExcludedDates: [], activeStart: '2026-07-01', activeEnd: '2026-07-07', activeCalendarDays: 7 };
+  const boundaryAssignments: any[] = ['2026-07-01', '2026-07-02', '2026-07-03', '2026-07-04'].map((date, index) => ({ assignmentId: `boundary-${index}`, date, shift: 'Day', workforceGroup: 'CC', homeArea: 'CC', assignedArea: 'CC', isCrossCoverage: false, crossCoverageDirection: null, crossCoverageReason: null, unit: 'AICU', code: 'D1', employeeId: '001234', employeeName: 'Fixture Staff', source: 'generated', locked: false, overrideReason: null, updatedBy: null, updatedAt: null }));
+  const boundaryCatalog: any[] = [{ catalogEntryId: 'cc-1', workforceGroup: 'CC', codeNumber: 1, dayCode: 'D1', nightCode: 'N1', unit: 'AICU', patientAgeGroup: 'Adult', hospital: 'Fixture', active: true, roleType: 'normal_coverage', seasonalStatus: 'all_year', transitionGroup: 'adult', notes: null }];
+  const separatedBoundaryIssues = validateProductionSchedule({ assignments: boundaryAssignments, employees: [boundaryEmployee], requirements: [], leaveImpacts: [], otherPlans: [], exceptions: [], settings, catalog: boundaryCatalog, previousSchedule: { source: 'onedrive_sync', sourceLabel: 'fixture', employees: { '001234': { employeeId: '001234', lastShift: 'Day', lastCode: 'D1', trailingWorkDays: 27, trailingOffDays: 0, consecutiveDayPeriods: 1, consecutiveNightPeriods: 0, previousWeekendScore: 0, expectedNextShift: 'Day', finalRelevantDate: '2026-06-20', finalWorkingDate: '2026-06-20', trailingQualifyingRestDays: 0, unresolvedTrailingActivities: [], transitionRestSatisfied: null, requiresManualReview: false, historyConfidence: 'active_schedule', userConfirmedShift: false, historicalCategorySuggestion: null, graduationDate: null } }, unresolvedEmployeeIds: [], connectedAt: null }, startDate: '2026-07-01', endDate: '2026-07-07' });
+  assert(!separatedBoundaryIssues.some((issue) => issue.issueId.startsWith('work-block:')), 'a previous work run separated by calendar Off days must not be added to the first new-period work block.');
+  const contiguousBoundaryIssues = validateProductionSchedule({ assignments: boundaryAssignments, employees: [boundaryEmployee], requirements: [], leaveImpacts: [], otherPlans: [], exceptions: [], settings, catalog: boundaryCatalog, previousSchedule: { source: 'onedrive_sync', sourceLabel: 'fixture', employees: { '001234': { employeeId: '001234', lastShift: 'Day', lastCode: 'D1', trailingWorkDays: 4, trailingOffDays: 0, consecutiveDayPeriods: 1, consecutiveNightPeriods: 0, previousWeekendScore: 0, expectedNextShift: 'Day', finalRelevantDate: '2026-06-30', finalWorkingDate: '2026-06-30', trailingQualifyingRestDays: 0, unresolvedTrailingActivities: [], transitionRestSatisfied: null, requiresManualReview: false, historyConfidence: 'active_schedule', userConfirmedShift: false, historicalCategorySuggestion: null, graduationDate: null } }, unresolvedEmployeeIds: [], connectedAt: null }, startDate: '2026-07-01', endDate: '2026-07-07' });
+  assert(contiguousBoundaryIssues.some((issue) => issue.issueId.startsWith('work-block:') && issue.severity === 'blocker'), 'a truly contiguous previous work block must still protect the 2-4 shift boundary.');
+
+  let safetyError: unknown = null;
+  try {
+    assertGeneratedScheduleIsSafe([{ issueId: 'work-block:fixture', severity: 'blocker', title: 'Unsafe block', explanation: 'fixture', actionLabel: null, step: 10, date: '2026-07-01', shift: null, unit: null, employeeId: '001234' }]);
+  } catch (error) {
+    safetyError = error;
+  }
+  assert(isScheduleGenerationSafetyError(safetyError), 'generation safety gate must reject a generated schedule with any hard violation.');
+  const groupedReview = groupSchedulingIssues([
+    { issueId: 'work-block:a', severity: 'blocker', title: 'Work A', explanation: '', actionLabel: null, step: 10, date: null, shift: null, unit: null, employeeId: 'a' },
+    { issueId: 'work-block:b', severity: 'blocker', title: 'Work B', explanation: '', actionLabel: null, step: 10, date: null, shift: null, unit: null, employeeId: 'b' },
+    { issueId: 'weekend:a', severity: 'warning', title: 'Weekend', explanation: '', actionLabel: null, step: 10, date: null, shift: null, unit: null, employeeId: 'a' },
+  ]);
+  assert(groupedReview.length === 2 && groupedReview[0].key === 'workBlocks' && groupedReview[0].count === 2, 'review presentation must group repeated issues instead of rendering one long technical card list.');
+  const crossLoad = reviewCrossCoverageLoad({ workforce: { cc: 80, gc: 40, excluded: 0, needsReview: 0 }, capacity: { exactHours: 0, roundedShifts: 0, roundingBalanceHours: 0 }, coverage: [], minimumRequiredShifts: 0, maximumDesiredShifts: 0, initialSurplus: 0, initialShortage: 0, surplusAllocation: { plannedLeaveShifts: 0, otherPlanShifts: 0, bufferShifts: 0, confirmed: true }, leaveHours: 0, otherPlanHours: 0, assignmentsGenerated: 400, employeeSummaries: [], issues: [], manualOverrides: [], crossCoverage: { mode: 'Minimum Coverage Only', shortageBefore: 100, shortageAfter: 20, ccToGcAssignments: 70, gcToCcAssignments: 10, employeesUsed: 40, rejectedCandidateReasons: {} }, areaBreakdown: { CC: { employees: 80, assignments: 0, crossCoverageOut: 0, crossCoverageIn: 0, shortageBefore: 0, shortageAfter: 0, weekendBelowMinimum: 0 }, GC: { employees: 40, assignments: 0, crossCoverageOut: 0, crossCoverageIn: 0, shortageBefore: 0, shortageAfter: 0, weekendBelowMinimum: 0 } } });
+  assert(crossLoad.excessive && crossLoad.message?.includes('80 shifts'), 'high Cross Coverage use must produce a clear operational review warning.');
 
   const plans: OtherPlan[] = [{ planId: 'fixture-plan', employeeId: '001234', title: 'Fixture Plan', reason: 'Training', details: '', active: true, segments: [
     { segmentId: 'full-a', startDate: '2026-07-02', endDate: '2026-07-04', shift: 'Both', effectType: 'FULL_EXCLUSION', deductedHours: null, deductedShifts: null, affectedCodes: [], affectedAreas: [], notes: null, active: true },

@@ -117,6 +117,24 @@ function dayDistance(left: string, right: string): number {
   return Math.round(Math.abs(Date.parse(`${left}T00:00:00Z`) - Date.parse(`${right}T00:00:00Z`)) / 86_400_000);
 }
 
+function signedDayDistance(left: string, right: string): number {
+  return Math.round((Date.parse(`${right}T00:00:00Z`) - Date.parse(`${left}T00:00:00Z`)) / 86_400_000);
+}
+
+function previousBoundaryAllowsBlock(input: ProductionGenerationInput, employee: WorkforceEmployee, dates: string[], minimum: number, maximum: number, offMinimum: number): boolean {
+  if (!dates.length) return false;
+  const previous = input.previousSchedule.employees[employee.employeeId];
+  if (!previous?.finalWorkingDate || previous.trailingWorkDays <= 0) return true;
+  const distance = signedDayDistance(previous.finalWorkingDate, dates[0]);
+  if (distance <= 0) return false;
+  if (distance === 1) {
+    const combinedLength = previous.trailingWorkDays + dates.length;
+    return combinedLength >= minimum && combinedLength <= maximum;
+  }
+  const offDays = distance - 1;
+  return offDays >= offMinimum;
+}
+
 function blockCanFit(existingDates: string[], candidate: string[], offMinimum: number): boolean {
   if (candidate.some((date) => existingDates.includes(date))) return false;
   if (!existingDates.length) return true;
@@ -231,6 +249,7 @@ export function generateProductionSchedule(input: ProductionGenerationInput): Pr
       for (let start = 0; start + length <= state.allowedDates.length; start += 1) {
         const candidateDates = state.allowedDates.slice(start, start + length);
         if (!blockCanFit(state.existingDates, candidateDates, state.rules.offBlockMinimum.value)) continue;
+        if (!state.existingDates.length && !previousBoundaryAllowsBlock(input, state.employee, candidateDates, state.rules.workBlockMinimum.value, state.rules.workBlockMaximum.value, state.rules.offBlockMinimum.value)) continue;
         if (!availableForBasicBlock(input, state.employee, state.mode, candidateDates)) continue;
         candidates.push({ dates: candidateDates, score: scoreBlock(input, state.employee, state.mode, candidateDates, state.existingDates, counts) });
       }
@@ -286,6 +305,7 @@ export function generateProductionSchedule(input: ProductionGenerationInput): Pr
             const dates = Array.from({ length }, (_, index) => addDaysIso(requirement.date, index));
             if (!dates.every((date) => sameNeed.some((item) => item.date === date))) continue;
             if (!blockCanFit(employeeRows.map((item) => item.date), dates, rules.offBlockMinimum.value)) continue;
+            if (!employeeRows.length && !previousBoundaryAllowsBlock(input, employee, dates, rules.workBlockMinimum.value, rules.workBlockMaximum.value, rules.offBlockMinimum.value)) { reject('Previous work block boundary would be exceeded'); continue; }
             if (!availableForBasicBlock(input, employee, mode, dates)) { reject('Leave, plan, or employment date conflict'); continue; }
             for (const entry of entries) {
               const code = mode === 'Day' ? entry.dayCode : entry.nightCode;

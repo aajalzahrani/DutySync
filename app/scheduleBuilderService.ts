@@ -23,6 +23,7 @@ import { calculateEmployeeCapacities } from './schedulingEngine/production/sched
 import { buildDailyCoverageRequirements, validateCoverageAdjustments } from './schedulingEngine/production/schedulingCoverage';
 import { schedulingInputSignature, isLegacySchedulingDraft } from './schedulingEngine/production/schedulingDraftSnapshot';
 import { generateProductionSchedule, PRODUCTION_GENERATOR_VERSION } from './schedulingEngine/production/schedulingGenerationEngine';
+import { assertGeneratedScheduleIsSafe, ScheduleGenerationSafetyError } from './schedulingEngine/production/schedulingGenerationSafety';
 import { addManualAssignment, applyManualAssignmentEdit, undoManualAssignmentEdit } from './schedulingEngine/production/schedulingManualEdits';
 import { findOverlappingPlanSegments } from './schedulingEngine/production/schedulingPlans';
 import { ledgerBlocksAssignment } from './schedulingEngine/production/schedulingAvailabilityLedger';
@@ -54,6 +55,8 @@ import type {
   EmployeeAvailabilityLedger,
 } from './schedulingEngine/production/schedulingBusinessTypes';
 import { syncSchedulingProfilesFromStaffDirectory } from './schedulingProfileService';
+
+export { ScheduleGenerationSafetyError };
 
 export type ScheduleBuilderData = {
   startDate: string;
@@ -196,6 +199,7 @@ export function generateScheduleBuilderDraft(data: ScheduleBuilderData, seed = `
   const generated = generateProductionSchedule({ startDate: data.startDate, endDate: data.endDate, seed, settings: data.settings, employees: data.workforce.included, capacities: data.capacities, requirements: data.requirements, catalog: data.catalog, leaveImpacts: data.leaveImpacts, availabilityLedgers: data.availabilityLedgers, otherPlans: data.otherPlans, exceptions: data.exceptions, previousSchedule: data.previousSchedule, lockedAssignments: data.lockedAssignments });
   const validationIssues = validateProductionSchedule({ assignments: generated.assignments, employees: data.workforce.included, requirements: data.requirements, leaveImpacts: data.leaveImpacts, otherPlans: data.otherPlans, exceptions: data.exceptions, settings: data.settings, catalog: data.catalog, previousSchedule: data.previousSchedule, startDate: data.startDate, endDate: data.endDate, availabilityLedgers: data.availabilityLedgers });
   generated.warnings.forEach((message, index) => validationIssues.push(friendlyIssue(`generator:${index}`, 'warning', 'An employee could not receive all expected shifts.', message, 'Review by Employee', 10)));
+  assertGeneratedScheduleIsSafe(validationIssues);
   const generatedAt = new Date().toISOString();
   const snapshotWithoutSignature: any = { schemaVersion: 2, period: { startDate: data.startDate, endDate: data.endDate }, generatorVersion: PRODUCTION_GENERATOR_VERSION, generationSeed: seed, workforce: data.workforce, capacities: data.capacities, settings: data.settings, coverageRanges: data.coverageRanges, coverageRequirements: data.requirements, coverageAdjustments: data.coverageAdjustments, bookings: data.bookings, leaveImpacts: data.leaveImpacts, availabilityLedgers: data.availabilityLedgers, otherPlans: data.otherPlans, exceptions: data.exceptions, codeCatalog: data.catalog, previousSchedule: data.previousSchedule, preCrossCoverageAssignments: generated.preCrossCoverageAssignments, lockedAssignments: data.lockedAssignments, manualEdits: data.manualEdits, surplusAllocation: data.surplusAllocation, sourceRevision: data.rawUpdatedAtSignature };
   const { sourceRevision: _sourceRevision, manualEdits: _manualEdits, ...signatureFields } = snapshotWithoutSignature;

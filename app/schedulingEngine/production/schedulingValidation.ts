@@ -80,7 +80,10 @@ export function validateProductionSchedule(input: {
     });
     blocks.forEach((block, index) => {
       const rules = resolveEmployeeSchedulingSettings({ settings: input.settings, employeeId: employee.employeeId, workforceGroup: employee.workforceGroup, unit: block[0]?.unit, effectiveDate: block[0]?.date || input.startDate });
-      const previousTrailing = index === 0 ? input.previousSchedule.employees[employee.employeeId]?.trailingWorkDays || 0 : 0;
+      const previousContext = index === 0 ? input.previousSchedule.employees[employee.employeeId] : null;
+      const continuesPreviousBlock = Boolean(previousContext?.finalWorkingDate)
+        && daysBetween(previousContext!.finalWorkingDate!, block[0].date) === 1;
+      const previousTrailing = continuesPreviousBlock ? previousContext?.trailingWorkDays || 0 : 0;
       const effectiveLength = block.length + previousTrailing;
       if (effectiveLength < rules.workBlockMinimum.value || effectiveLength > rules.workBlockMaximum.value) issues.push(issue(`work-block:${employee.employeeId}:${block[0].date}`, block.some((item) => item.source === 'manual' || item.source === 'locked') ? 'warning' : 'blocker', `${employee.employeeName} has a ${effectiveLength}-shift work block.`, `Automatic work blocks must contain ${rules.workBlockMinimum.value}-${rules.workBlockMaximum.value} shifts.`, employee.employeeId, block[0].date));
       const codes = block.map((item) => item.code);

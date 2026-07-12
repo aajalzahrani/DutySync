@@ -109,6 +109,10 @@ export function classifyPreviousScheduleToken(
   return definition(token, 'UNKNOWN', null, false, false, 'Unknown activity requiring review');
 }
 
+function calendarDayDistance(left: string, right: string): number {
+  return Math.round((Date.parse(`${right}T00:00:00Z`) - Date.parse(`${left}T00:00:00Z`)) / 86_400_000);
+}
+
 function buildEmployeeContext(employeeId: string, activities: ParsedActivity[]): PreviousEmployeeContext {
   const allSorted = [...activities].filter((item) => item.date).sort((a, b) => a.date.localeCompare(b.date));
   const graduation = allSorted.find((item) => item.definition.graduation);
@@ -122,8 +126,10 @@ function buildEmployeeContext(employeeId: string, activities: ParsedActivity[]):
   let mode: 'work' | 'rest' | 'other' | null = null;
   const unresolvedTrailingActivities: string[] = [];
 
+  let laterDate: string | null = null;
   for (let index = sorted.length - 1; index >= 0; index -= 1) {
     const item = sorted[index];
+    if (laterDate && calendarDayDistance(item.date, laterDate) !== 1) break;
     const current = item.definition.countsAsWork ? 'work' : item.definition.countsAsRest ? 'rest' : 'other';
     if (mode === null) mode = current;
     if (current !== mode) break;
@@ -133,6 +139,7 @@ function buildEmployeeContext(employeeId: string, activities: ParsedActivity[]):
       trailingQualifyingRestDays += 1;
     }
     if (current === 'other') unresolvedTrailingActivities.push(item.token);
+    laterDate = item.date;
   }
 
   const lastShift = finalWork?.definition.shift || null;

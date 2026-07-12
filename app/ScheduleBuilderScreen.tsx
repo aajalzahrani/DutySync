@@ -3,7 +3,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
 import React, { useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as XLSX from 'xlsx';
 
@@ -40,6 +40,8 @@ import {
 import EmployeeSearchPicker from './components/EmployeeSearchPicker';
 import { exportApprovedSchedule, type SchedulingExportScope } from './schedulingApprovedExport';
 import { schedulingStatusLabel } from './schedulingEngine/production/schedulingReviewLifecycle';
+import { isScheduleGenerationSafetyError } from './schedulingEngine/production/schedulingGenerationSafety';
+import { groupSchedulingIssues, reviewCrossCoverageLoad, type SchedulingIssueGroup, type SchedulingIssueGroupKey } from './schedulingEngine/production/schedulingReviewPresentation';
 import type { SchedulingChangeRequestCategory } from './schedulingOwnerWorkflowRuntime';
 import type { AuditActor, CoverageRange, OtherPlanEffectType, ProductionScheduleDraft, ScheduleAssignment, SchedulingIssue, SchedulingReport, ShiftScope } from './schedulingEngine/production/schedulingBusinessTypes';
 import { validateCodeCatalog } from './schedulingEngine/production/schedulingCodeCatalog';
@@ -60,7 +62,7 @@ const STEPS = [
   ['Owner Approval', 'Save the prepared draft, then let an Owner approve and publish it.'],
 ] as const;
 
-type ReviewMode = 'Date' | 'Unit' | 'Employee' | 'Issues';
+type ReviewMode = 'Summary' | 'Date' | 'Unit' | 'Employee' | 'Issues';
 
 function addDays(date: Date, days: number): Date { const next = new Date(date); next.setDate(next.getDate() + days); return next; }
 function numberText(value: number): string { return Number.isInteger(value) ? String(value) : value.toFixed(1); }
@@ -111,6 +113,19 @@ function Issues({ items, onOpenStep }: { items: SchedulingIssue[]; onOpenStep: (
   </View>)}</View>;
 }
 
+function IssueGroupCards({ groups, onSelect }: { groups: SchedulingIssueGroup[]; onSelect: (key: SchedulingIssueGroupKey) => void }) {
+  if (!groups.length) return <Text style={s.goodText}>No issues require review.</Text>;
+  return <View style={s.issueGroupList}>{groups.map((group) => {
+    const icon = group.severity === 'blocker' ? 'alert-circle' : group.severity === 'warning' ? 'warning' : 'information-circle';
+    const color = group.severity === 'blocker' ? colors.red : group.severity === 'warning' ? colors.amber : colors.blue;
+    return <TouchableOpacity key={group.key} style={[s.issueGroupCard, group.severity === 'blocker' ? s.issueBad : group.severity === 'warning' ? s.issueWarn : s.issueInfo]} onPress={() => onSelect(group.key)} activeOpacity={0.85}>
+      <View style={s.issueGroupHeader}><View style={s.issueCountBubble}><Text style={s.issueCountText}>{group.count}</Text></View><Ionicons name={icon} size={20} color={color} /><View style={{ flex: 1 }}><Text style={s.issueTitle}>{group.title}</Text><Text style={s.issueText}>{group.explanation}</Text></View><Ionicons name="chevron-forward" size={18} color={colors.mutedText} /></View>
+      <Text style={s.issueAction}>{group.actionLabel}</Text>
+    </TouchableOpacity>;
+  })}</View>;
+}
+
+
 function NumericField({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
   return <View style={s.numericField}><Text style={s.fieldLabel}>{label}</Text><View style={s.stepper}><TouchableOpacity style={s.stepperButton} onPress={() => onChange(Math.max(0, value - 1))}><Ionicons name="remove" size={18} color={colors.navy} /></TouchableOpacity><TextInput style={s.stepperInput} keyboardType="decimal-pad" value={String(value)} onChangeText={(text) => onChange(Math.max(0, Number(text.replace(/[^0-9.]/g, '')) || 0))} /><TouchableOpacity style={s.stepperButton} onPress={() => onChange(value + 1)}><Ionicons name="add" size={18} color={colors.navy} /></TouchableOpacity></View></View>;
 }
@@ -139,7 +154,7 @@ export default function ScheduleBuilderScreen({ navigation, route }: any) {
   const [savedDraftId, setSavedDraftId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [generationStage, setGenerationStage] = useState('');
-  const [reviewMode, setReviewMode] = useState<ReviewMode>('Date');
+  const [reviewMode, setReviewMode] = useState<ReviewMode>('Summary');
   const [publishText, setPublishText] = useState('');
   const [replaceOverlappingActivePeriods, setReplaceOverlappingActivePeriods] = useState(false);
   const [rollbackText, setRollbackText] = useState('');
@@ -150,6 +165,12 @@ export default function ScheduleBuilderScreen({ navigation, route }: any) {
   const [latestChangeRequest, setLatestChangeRequest] = useState<{ category: string; note: string | null } | null>(null);
   const [exportScope, setExportScope] = useState<SchedulingExportScope>('summary');
   const [selectedAssignment, setSelectedAssignment] = useState<ScheduleAssignment | null>(null);
+  const [generationFailureIssues, setGenerationFailureIssues] = useState<SchedulingIssue[]>([]);
+  const [selectedIssueGroup, setSelectedIssueGroup] = useState<SchedulingIssueGroupKey | null>(null);
+  const [expandedReviewDate, setExpandedReviewDate] = useState<string | null>(null);
+  const [expandedReviewUnit, setExpandedReviewUnit] = useState<string | null>(null);
+  const [expandedReviewEmployee, setExpandedReviewEmployee] = useState<string | null>(null);
+  const [showAllEmployees, setShowAllEmployees] = useState(false);
   const [editEmployeeId, setEditEmployeeId] = useState('');
   const [editCode, setEditCode] = useState('');
   const [editUnit, setEditUnit] = useState('');
@@ -192,6 +213,55 @@ export default function ScheduleBuilderScreen({ navigation, route }: any) {
   const blockers = data?.issues.filter((item) => item.severity === 'blocker') || [];
   const warnings = data?.issues.filter((item) => item.severity === 'warning') || [];
   const report = draft?.report;
+  const reviewIssueGroups = useMemo(() => groupSchedulingIssues(report?.issues || []), [report?.issues]);
+  const generationFailureGroups = useMemo(() => groupSchedulingIssues(generationFailureIssues), [generationFailureIssues]);
+  const crossCoverageLoad = useMemo(() => report ? reviewCrossCoverageLoad(report) : null, [report]);
+  const reviewDates = useMemo(() => {
+    if (!draft || !report) return [] as Array<{ date: string; assignments: ScheduleAssignment[]; day: number; night: number; issueCount: number; gapCount: number }>;
+    const map = new Map<string, ScheduleAssignment[]>();
+    draft.assignments.forEach((assignment) => map.set(assignment.date, [...(map.get(assignment.date) || []), assignment]));
+    const issueDates = new Map<string, number>();
+    report.issues.forEach((issue) => { if (issue.date) issueDates.set(issue.date, (issueDates.get(issue.date) || 0) + 1); });
+    const gapDates = new Map<string, number>();
+    report.coverage.forEach((coverage) => { if (coverage.minimumShortage > 0) gapDates.set(coverage.date, (gapDates.get(coverage.date) || 0) + 1); });
+    return [...map.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([date, assignments]) => ({
+      date,
+      assignments: assignments.sort((left, right) => `${left.shift}:${left.unit}:${left.code}`.localeCompare(`${right.shift}:${right.unit}:${right.code}`)),
+      day: assignments.filter((item) => item.shift === 'Day').length,
+      night: assignments.filter((item) => item.shift === 'Night').length,
+      issueCount: issueDates.get(date) || 0,
+      gapCount: gapDates.get(date) || 0,
+    }));
+  }, [draft, report]);
+  const reviewUnits = useMemo(() => {
+    if (!report) return [] as Array<{ unit: string; coverage: SchedulingReport['coverage']; assigned: number; minimum: number; maximum: number; gaps: number; aboveMaximum: number }>;
+    const map = new Map<string, SchedulingReport['coverage']>();
+    report.coverage.forEach((coverage) => map.set(coverage.unit, [...(map.get(coverage.unit) || []), coverage]));
+    return [...map.entries()].map(([unit, coverage]) => ({
+      unit,
+      coverage: coverage.sort((left, right) => `${left.date}:${left.shift}`.localeCompare(`${right.date}:${right.shift}`)),
+      assigned: coverage.reduce((sum, item) => sum + item.assigned, 0),
+      minimum: coverage.reduce((sum, item) => sum + item.minimum, 0),
+      maximum: coverage.reduce((sum, item) => sum + item.maximum, 0),
+      gaps: coverage.filter((item) => item.minimumShortage > 0).length,
+      aboveMaximum: coverage.filter((item) => item.assigned > item.maximum).length,
+    })).sort((left, right) => right.gaps - left.gaps || right.aboveMaximum - left.aboveMaximum || left.unit.localeCompare(right.unit));
+  }, [report]);
+  const reviewEmployees = useMemo(() => {
+    if (!report) return [] as Array<SchedulingReport['employeeSummaries'][number] & { issueCount: number }>;
+    const issueCounts = new Map<string, number>();
+    report.issues.forEach((issue) => { if (issue.employeeId) issueCounts.set(issue.employeeId, (issueCounts.get(issue.employeeId) || 0) + 1); });
+    const shiftHours = data?.settings.shiftDurationHours || 12;
+    return report.employeeSummaries.map((item) => ({ ...item, issueCount: issueCounts.get(item.employeeId) || 0 }))
+      .filter((item) => showAllEmployees || item.issueCount > 0 || Math.abs(item.remainingHours) >= shiftHours / 2)
+      .sort((left, right) => right.issueCount - left.issueCount || Math.abs(right.remainingHours) - Math.abs(left.remainingHours) || left.employeeName.localeCompare(right.employeeName));
+  }, [report, data?.settings.shiftDurationHours, showAllEmployees]);
+  const unfilledCandidates = useMemo(() => data && draft && unfilledRequirementId ? getScheduleBuilderCandidates(data, draft, unfilledRequirementId) : [], [data, draft, unfilledRequirementId]);
+
+  function openIssueGroup(key: SchedulingIssueGroupKey) {
+    setSelectedIssueGroup(key);
+    setReviewMode('Issues');
+  }
 
   async function action(task: () => Promise<void>, fallback: string) {
     setBusy(true);
@@ -332,16 +402,36 @@ export default function ScheduleBuilderScreen({ navigation, route }: any) {
     catch (error: any) { Alert.alert('Saved draft', error?.message || 'The saved draft could not be opened.'); }
   }
 
+  function showGenerationFailure(error: unknown): boolean {
+    if (!isScheduleGenerationSafetyError(error)) return false;
+    setGenerationFailureIssues(error.issues);
+    setDraft(null);
+    setSavedDraftId(null);
+    setWorkflowStatus('draft');
+    setReviewMode('Summary');
+    setSelectedIssueGroup(null);
+    setStep(9);
+    Alert.alert('Schedule stopped safely', `${error.issues.length} hard scheduling rule${error.issues.length === 1 ? '' : 's'} could not be satisfied. No draft was created. Review the grouped causes below.`);
+    return true;
+  }
+
   async function generate() {
     if (!data) return;
-    await action(async () => {
+    setBusy(true);
+    setGenerationFailureIssues([]);
+    try {
       setGenerationStage('Preparing employees and applying leave and plans');
       await Promise.resolve();
-      setGenerationStage('Building Day and Night work blocks');
+      setGenerationStage('Building safe Day and Night work blocks');
       const next = generateScheduleBuilderDraft(data);
       setGenerationStage('Checking coverage, weekends, and restrictions');
-      setDraft(next); setSavedDraftId(null); setWorkflowStatus('draft'); setStep(10);
-    }, 'The schedule could not be generated.');
+      setDraft(next); setSavedDraftId(null); setWorkflowStatus('draft'); setReviewMode('Summary'); setSelectedIssueGroup(null); setStep(10);
+    } catch (error: any) {
+      if (!showGenerationFailure(error)) Alert.alert('Schedule Builder', error?.message || 'The schedule could not be generated.');
+    } finally {
+      setBusy(false);
+      setGenerationStage('');
+    }
   }
 
   async function saveDraft(goToApproval = false) {
@@ -396,12 +486,22 @@ export default function ScheduleBuilderScreen({ navigation, route }: any) {
     } catch (error: any) { Alert.alert('Assignment needs review', error?.message || 'The employee could not be added.'); }
   }
 
+  function regenerateWithData(nextData: ScheduleBuilderData) {
+    try {
+      const next = generateScheduleBuilderDraft(nextData);
+      setData(nextData); setDraft(next); setSavedDraftId(null); setWorkflowStatus('draft'); setGenerationFailureIssues([]); setReviewMode('Summary'); setSelectedIssueGroup(null);
+    } catch (error: any) {
+      setData(nextData);
+      showGenerationFailure(error) || Alert.alert('Regeneration failed', error?.message || 'The schedule could not be regenerated.');
+    }
+  }
+
   function regenerateDraft() {
     if (!data || !draft) return;
     Alert.alert('Regenerate schedule', 'Choose whether to keep locked manual assignments.', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Rebuild entire schedule', style: 'destructive', onPress: () => { const nextData = updateScheduleBuilderData(data, { lockedAssignments: [], manualEdits: [] }); setData(nextData); setDraft(generateScheduleBuilderDraft(nextData)); setSavedDraftId(null); setWorkflowStatus('draft'); } },
-      { text: 'Keep my manual changes', onPress: () => { const lockedAssignments = draft.assignments.filter((item) => item.locked); const nextData = updateScheduleBuilderData(data, { lockedAssignments, manualEdits: draft.manualEdits }); setData(nextData); setDraft(generateScheduleBuilderDraft(nextData)); setSavedDraftId(null); setWorkflowStatus('draft'); } },
+      { text: 'Rebuild entire schedule', style: 'destructive', onPress: () => regenerateWithData(updateScheduleBuilderData(data, { lockedAssignments: [], manualEdits: [] })) },
+      { text: 'Keep my manual changes', onPress: () => { const lockedAssignments = draft.assignments.filter((item) => item.locked); regenerateWithData(updateScheduleBuilderData(data, { lockedAssignments, manualEdits: draft.manualEdits })); } },
     ]);
   }
 
@@ -416,11 +516,157 @@ export default function ScheduleBuilderScreen({ navigation, route }: any) {
 
   if (!allowed) return <SafeAreaView style={ui.screen} edges={['top', 'bottom']}><View style={s.center}><PremiumCard style={s.blockedCard}><Ionicons name="lock-closed" size={30} color={colors.red} /><Text style={s.cardTitle}>Scheduling access required</Text><Text style={s.body}>Schedule Builder is available to Owner and Operation roles.</Text><SecondaryButton label="Back" onPress={() => navigation.goBack()} icon="arrow-back-outline" /></PremiumCard></View></SafeAreaView>;
 
+  function renderGenerationStep() {
+    if (!data) return null;
+    const totalTarget = data.capacities.reduce((sum, item) => sum + item.roundedTargetShifts, 0);
+    const minimum = data.requirements.reduce((sum, item) => sum + item.minimum, 0);
+    const sourceName = data.previousSchedule.source === 'active_schedule'
+      ? 'Previous published schedule'
+      : data.previousSchedule.source === 'onedrive_sync'
+        ? 'Synced OneDrive schedule'
+        : data.previousSchedule.source === 'excel'
+          ? 'Uploaded Excel schedule'
+          : 'No previous schedule';
+    return <>
+      <View style={s.generationBox}>
+        <Ionicons name={generationFailureIssues.length ? 'shield-outline' : 'calendar'} size={34} color={generationFailureIssues.length ? colors.red : colors.coral} />
+        <Text style={s.cardTitle}>{generationFailureIssues.length ? 'Generation stopped safely' : generationStage || 'Ready to generate the real schedule'}</Text>
+        <Text style={s.body}>{generationFailureIssues.length ? 'No draft was created because hard scheduling rules were detected. Review the grouped causes before trying again.' : 'The same inputs and generation seed produce the same result. Locked manual assignments remain fixed.'}</Text>
+      </View>
+      <View style={s.metrics}>
+        <Metric label="CC employees" value={data.workforce.ccCount} />
+        <Metric label="GC employees" value={data.workforce.gcCount} />
+        <Metric label="Target shifts" value={totalTarget} />
+        <Metric label="Minimum needed" value={minimum} tone={totalTarget < minimum ? 'warn' : 'good'} />
+        <Metric label="Leave bookings" value={data.bookings.length} />
+        <Metric label="Cross Coverage" value={data.settings.crossCoverageMode === 'Disabled' ? 'Off' : 'On'} />
+      </View>
+      <View style={s.sourceBox}>
+        <Text style={s.rowTitle}>Previous schedule source</Text>
+        <Text style={s.rowSub}>{sourceName}</Text>
+        {data.previousSchedule.sourceLabel ? <Text style={s.rowSub}>{data.previousSchedule.sourceLabel}</Text> : null}
+        {data.previousSchedule.overlap?.detected ? <Text style={s.warningText}>Overlapping source dates were excluded through {data.previousSchedule.overlap.usedThroughDate}.</Text> : null}
+      </View>
+      {generationFailureIssues.length ? <>
+        <Text style={s.sectionLabel}>Why generation stopped</Text>
+        <IssueGroupCards groups={generationFailureGroups} onSelect={() => setStep(8)} />
+        <SecondaryButton label="Review Previous Schedule" onPress={() => setStep(7)} icon="calendar-outline" />
+        <SecondaryButton label="Review Rules and Coverage" onPress={() => setStep(3)} icon="options-outline" />
+      </> : null}
+      <PrimaryButton label={generationFailureIssues.length ? 'Try Generation Again' : 'Generate Schedule'} onPress={generate} disabled={blockers.length > 0} loading={busy} icon="sparkles-outline" />
+    </>;
+  }
+
+  function renderReviewSummary() {
+    if (!draft || !report || !data) return null;
+    const blockerIssues = report.issues.filter((item) => item.severity === 'blocker');
+    const warningIssues = report.issues.filter((item) => item.severity === 'warning');
+    const gapCount = report.coverage.filter((item) => item.minimumShortage > 0).length;
+    const underTarget = report.employeeSummaries.filter((item) => item.remainingHours >= data.settings.shiftDurationHours / 2).length;
+    return <>
+      <View style={[s.reviewHero, blockerIssues.length ? s.readinessBad : s.readinessGood]}>
+        <Ionicons name={blockerIssues.length ? 'alert-circle' : 'checkmark-circle'} size={28} color={blockerIssues.length ? colors.red : colors.sage} />
+        <View style={{ flex: 1 }}>
+          <Text style={s.cardTitle}>{blockerIssues.length ? 'Schedule needs fixes' : 'Schedule generated safely'}</Text>
+          <Text style={s.rowSub}>{blockerIssues.length ? `${blockerIssues.length} hard issue(s) must be fixed before saving.` : 'Start with the grouped operational reviews below. Details are available only when needed.'}</Text>
+        </View>
+      </View>
+      <View style={s.metrics}>
+        <Metric label="Assignments" value={report.assignmentsGenerated} />
+        <Metric label="Hard issues" value={blockerIssues.length} tone={blockerIssues.length ? 'bad' : 'good'} />
+        <Metric label="Review items" value={warningIssues.length} tone={warningIssues.length ? 'warn' : 'good'} />
+        <Metric label="Coverage gaps" value={gapCount} tone={gapCount ? 'warn' : 'good'} />
+        <Metric label="Employees under target" value={underTarget} tone={underTarget ? 'warn' : 'good'} />
+        <Metric label="Cross Coverage shifts" value={(report.crossCoverage.ccToGcAssignments + report.crossCoverage.gcToCcAssignments)} />
+      </View>
+      {crossCoverageLoad?.excessive ? <View style={s.operationalWarning}><Ionicons name="swap-horizontal" size={22} color={colors.amber} /><View style={{ flex: 1 }}><Text style={s.rowTitle}>High Cross Coverage use</Text><Text style={s.rowSub}>{crossCoverageLoad.message}</Text><Text style={s.help}>This is an operational review threshold, not a hard scheduling violation.</Text></View></View> : null}
+      <Text style={s.sectionLabel}>Start here</Text>
+      <IssueGroupCards groups={reviewIssueGroups} onSelect={openIssueGroup} />
+      {!reviewIssueGroups.length ? <Text style={s.goodText}>No schedule issues were found.</Text> : null}
+      <View style={s.quickActions}>
+        {gapCount ? <SecondaryButton label="Review Coverage Gaps" onPress={() => setReviewMode('Unit')} icon="medical-outline" /> : null}
+        <SecondaryButton label="Review Employees" onPress={() => setReviewMode('Employee')} icon="people-outline" />
+        <SecondaryButton label="Review by Date" onPress={() => setReviewMode('Date')} icon="calendar-outline" />
+      </View>
+    </>;
+  }
+
+  function renderDateReview() {
+    return <View style={s.reviewGroupList}>{reviewDates.map((item) => {
+      const expanded = expandedReviewDate === item.date;
+      return <View key={item.date} style={s.reviewGroupCard}>
+        <TouchableOpacity style={s.reviewGroupHeader} onPress={() => setExpandedReviewDate(expanded ? null : item.date)}>
+          <View style={{ flex: 1 }}><Text style={s.rowTitle}>{item.date}</Text><Text style={s.rowSub}>{item.assignments.length} assignments - {item.day} Day - {item.night} Night</Text></View>
+          {item.gapCount ? <View style={s.warningBadge}><Text style={s.warningBadgeText}>{item.gapCount} gaps</Text></View> : null}
+          {item.issueCount ? <View style={s.issueBadge}><Text style={s.issueBadgeText}>{item.issueCount}</Text></View> : null}
+          <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.mutedText} />
+        </TouchableOpacity>
+        {expanded ? <View style={s.expandedSection}>{item.assignments.map((assignment) => <TouchableOpacity key={assignment.assignmentId} style={s.compactAssignment} onPress={() => selectForEdit(assignment)}><View style={{ flex: 1 }}><Text style={s.rowTitle}>{assignment.shift} - {assignment.unit} - {assignment.code}</Text><Text style={s.rowSub}>{assignment.employeeName}{assignment.isCrossCoverage ? ` - Cross Coverage from ${assignment.homeArea}` : ''}{assignment.locked ? ' - Locked' : ''}</Text></View><Ionicons name="create-outline" size={18} color={colors.coral} /></TouchableOpacity>)}</View> : null}
+      </View>;
+    })}</View>;
+  }
+
+  function renderUnitReview() {
+    return <View style={s.reviewGroupList}>{reviewUnits.map((item) => {
+      const expanded = expandedReviewUnit === item.unit;
+      return <View key={item.unit} style={s.reviewGroupCard}>
+        <TouchableOpacity style={s.reviewGroupHeader} onPress={() => setExpandedReviewUnit(expanded ? null : item.unit)}>
+          <View style={{ flex: 1 }}><Text style={s.rowTitle}>{item.unit}</Text><Text style={s.rowSub}>{item.assigned} assigned - minimum {item.minimum} - maximum {item.maximum}</Text></View>
+          {item.gaps ? <View style={s.warningBadge}><Text style={s.warningBadgeText}>{item.gaps} gaps</Text></View> : null}
+          {item.aboveMaximum ? <View style={s.issueBadge}><Text style={s.issueBadgeText}>{item.aboveMaximum} over</Text></View> : null}
+          <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.mutedText} />
+        </TouchableOpacity>
+        {expanded ? <View style={s.expandedSection}>{item.coverage.filter((coverage) => coverage.assigned || coverage.minimum).map((coverage) => <View key={coverage.requirementId} style={s.compactCoverage}><View style={{ flex: 1 }}><Text style={s.rowTitle}>{coverage.date} - {coverage.shift}</Text><Text style={s.rowSub}>{coverage.assigned} assigned, minimum {coverage.minimum}, maximum {coverage.maximum}</Text></View>{coverage.minimumShortage > 0 ? <SecondaryButton label={`Add ${coverage.minimumShortage}`} onPress={() => { setUnfilledRequirementId(coverage.requirementId); setUnfilledEmployeeId(''); setUnfilledReason(''); }} icon="person-add-outline" /> : null}</View>)}</View> : null}
+      </View>;
+    })}</View>;
+  }
+
+  function renderEmployeeReview() {
+    if (!draft || !report) return null;
+    return <>
+      <View style={s.filterBar}><Text style={s.rowSub}>{showAllEmployees ? `${report.employeeSummaries.length} employees` : `${reviewEmployees.length} employees needing attention`}</Text><TouchableOpacity onPress={() => setShowAllEmployees((value) => !value)}><Text style={s.issueAction}>{showAllEmployees ? 'Show attention only' : 'Show all employees'}</Text></TouchableOpacity></View>
+      <View style={s.reviewGroupList}>{reviewEmployees.map((item) => {
+        const expanded = expandedReviewEmployee === item.employeeId;
+        const employeeAssignments = draft.assignments.filter((assignment) => assignment.employeeId === item.employeeId).sort((left, right) => left.date.localeCompare(right.date));
+        const employeeIssues = report.issues.filter((issue) => issue.employeeId === item.employeeId);
+        return <View key={item.employeeId} style={s.reviewGroupCard}>
+          <TouchableOpacity style={s.reviewGroupHeader} onPress={() => setExpandedReviewEmployee(expanded ? null : item.employeeId)}>
+            <View style={{ flex: 1 }}><Text style={s.rowTitle}>{item.employeeName}</Text><Text style={s.rowSub}>{item.shiftMode} - {item.scheduledShifts}/{item.roundedTargetShifts} shifts - {numberText(item.remainingHours)} hour balance</Text></View>
+            {item.issueCount ? <View style={s.issueBadge}><Text style={s.issueBadgeText}>{item.issueCount}</Text></View> : null}
+            <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.mutedText} />
+          </TouchableOpacity>
+          {expanded ? <View style={s.expandedSection}>{employeeIssues.length ? <Issues items={employeeIssues} onOpenStep={setStep} /> : <Text style={s.goodText}>No rule issues for this employee.</Text>}{employeeAssignments.map((assignment) => <TouchableOpacity key={assignment.assignmentId} style={s.compactAssignment} onPress={() => selectForEdit(assignment)}><View style={{ flex: 1 }}><Text style={s.rowTitle}>{assignment.date} - {assignment.shift} - {assignment.unit}</Text><Text style={s.rowSub}>{assignment.code}{assignment.isCrossCoverage ? ` - Cross Coverage to ${assignment.assignedArea}` : ''}</Text></View><Ionicons name="create-outline" size={18} color={colors.coral} /></TouchableOpacity>)}</View> : null}
+        </View>;
+      })}</View>
+    </>;
+  }
+
+  function renderIssueReview() {
+    const selected = selectedIssueGroup ? reviewIssueGroups.find((group) => group.key === selectedIssueGroup) || null : null;
+    if (!selected) return <IssueGroupCards groups={reviewIssueGroups} onSelect={openIssueGroup} />;
+    return <>
+      <TouchableOpacity style={s.inlineBack} onPress={() => setSelectedIssueGroup(null)}><Ionicons name="arrow-back" size={18} color={colors.navy} /><Text style={s.rowTitle}>All issue groups</Text></TouchableOpacity>
+      <View style={[s.issueGroupCard, selected.severity === 'blocker' ? s.issueBad : selected.severity === 'warning' ? s.issueWarn : s.issueInfo]}><Text style={s.cardTitle}>{selected.title}</Text><Text style={s.rowSub}>{selected.count} item(s). {selected.explanation}</Text></View>
+      <Issues items={selected.issues.slice(0, 60)} onOpenStep={setStep} />
+      {selected.issues.length > 60 ? <Text style={s.help}>Showing the first 60 of {selected.issues.length}. Use Date, Unit, or Employee view to narrow the remaining items.</Text> : null}
+    </>;
+  }
+
+  function renderReviewStep() {
+    if (!draft || !report) return null;
+    const labels: Record<ReviewMode, string> = { Summary: 'Summary', Date: 'By Date', Unit: 'By Unit', Employee: 'By Employee', Issues: 'Issues' };
+    return <>
+      <View style={s.reviewTabs}>{(['Summary', 'Date', 'Unit', 'Employee', 'Issues'] as ReviewMode[]).map((mode) => <TouchableOpacity key={mode} style={[s.reviewTab, reviewMode === mode && s.reviewTabActive]} onPress={() => { setReviewMode(mode); if (mode !== 'Issues') setSelectedIssueGroup(null); }}><Text style={[s.reviewTabText, reviewMode === mode && s.reviewTabTextActive]}>{labels[mode]}</Text></TouchableOpacity>)}</View>
+      {reviewMode === 'Summary' ? renderReviewSummary() : reviewMode === 'Date' ? renderDateReview() : reviewMode === 'Unit' ? renderUnitReview() : reviewMode === 'Employee' ? renderEmployeeReview() : renderIssueReview()}
+      {draft.manualEdits.length ? <SecondaryButton label="Undo Last Manual Change" onPress={() => { undoEdit(); setSavedDraftId(null); setWorkflowStatus('draft'); }} icon="arrow-undo-outline" /> : null}
+      <SecondaryButton label="Regenerate Schedule" onPress={regenerateDraft} icon="refresh-outline" />
+      <PrimaryButton label="Save Draft" onPress={() => saveDraft(true)} loading={busy} disabled={Boolean(report.issues.some((item) => item.severity === 'blocker'))} />
+    </>;
+  }
+
   const renderStep = () => {
     if (step === 1) return <><DateField label="Start date" value={startDate} onChange={(value) => { setStartDate(value); setData(null); }} /><DateField label="End date" value={endDate} onChange={(value) => { setEndDate(value); setData(null); }} /><SecondaryButton label="Use Six Weeks" onPress={() => setEndDate(formatLocalIsoDate(addDays(new Date(`${startDate}T12:00:00`), 41)))} icon="calendar-number-outline" /><Text style={s.help}>Six weeks is recommended. Partial periods use their exact calendar days.</Text><PrimaryButton label="Load Schedule Period" onPress={loadPeriod} loading={busy} icon="calendar-outline" /></>;
     if (!data) return <PrimaryButton label="Load Schedule Period" onPress={() => setStep(1)} />;
-    const unfilledCandidates = draft && unfilledRequirementId ? getScheduleBuilderCandidates(data, draft, unfilledRequirementId) : [];
-
     if (step === 7) { const activityReviews = Object.values(data.previousSchedule.employees).filter((employee) => employee.requiresManualReview); const previousBlockers = data.previousContextIssues.filter((issue) => issue.blocksGeneration); const historicalCount = data.previousContextIssues.filter((issue) => issue.issueType === 'historical_identity').length; const sourceName = data.previousSchedule.source === 'active_schedule' ? 'Previous Published Schedule' : data.previousSchedule.source === 'onedrive_sync' ? 'Synced OneDrive Schedule' : data.previousSchedule.source === 'excel' ? 'Uploaded Excel Schedule' : 'Not connected'; return <><View style={s.sourceBox}><Text style={s.cardTitle}>{sourceName}</Text><Text style={s.rowSub}>{data.previousSchedule.source === 'none' ? 'Load the best available source automatically.' : data.previousSchedule.sourceLabel}</Text><Text style={s.rowSub}>{Object.keys(data.previousSchedule.employees).length} current employees matched - {historicalCount} historical-only - {activityReviews.length} review recommended</Text>{data.previousSchedule.sourceUpdatedAt ? <Text style={s.rowSub}>Source updated: {new Date(data.previousSchedule.sourceUpdatedAt).toLocaleString()}</Text> : null}{data.previousSchedule.overlap?.detected ? <View style={s.overlapWarning}><Ionicons name="warning-outline" size={18} color={colors.amber} /><View style={{ flex: 1 }}><Text style={s.rowTitle}>Schedule date overlap detected</Text><Text style={s.rowSub}>The source overlaps {data.previousSchedule.overlap.overlapStartDate} to {data.previousSchedule.overlap.overlapEndDate}. Those dates were excluded. Previous context uses dates through {data.previousSchedule.overlap.usedThroughDate} only.</Text></View></View> : null}</View><PrimaryButton label="Load Previous Schedule Automatically" onPress={useBestPreviousSchedule} loading={busy} icon="cloud-download-outline" /><SecondaryButton label="Use Synced OneDrive Schedule" onPress={useSyncedPreviousSchedule} icon="sync-outline" /><SecondaryButton label="Use Previous Published Schedule" onPress={usePublishedPreviousSchedule} icon="cloud-done-outline" /><SecondaryButton label="Upload Excel Manually" onPress={uploadPreviousExcel} icon="document-attach-outline" />{historicalCount ? <Text style={s.help}>{historicalCount} historical roster identity row(s) are not in the current Employee Directory. They are excluded and do not block generation.</Text> : null}{activityReviews.map((context) => { const employee = data.workforce.included.find((item) => item.employeeId === context.employeeId); return <View key={context.employeeId} style={s.formSection}><Text style={s.rowTitle}>{employee?.employeeName || 'Current employee needs review'}</Text><Text style={s.rowSub}>Choose the usable previous shift context. No usable context uses the configured deterministic fallback and records low confidence.</Text><ChoiceRow values={['Day', 'Night', 'No usable previous context'] as const} value={context.userConfirmedNoContext ? 'No usable previous context' : context.lastShift || ''} onChange={(choice) => setData(confirmPreviousScheduleEmployee(data, context.employeeId, choice))} /></View>; })}{previousBlockers.map((issue) => <Text key={issue.issueId} style={s.badText}>{issue.message}</Text>)}<PrimaryButton label="Check Readiness" onPress={() => setStep(8)} disabled={previousBlockers.length > 0} /></>; }
 
     if (step === 4) return <><Text style={s.help}>Minimum is required coverage. Maximum is the desired limit when capacity remains.</Text>{data.coverageRanges.map((range) => <View key={range.coverageId} style={s.coverageRow}><Text style={s.cardTitle}>{range.workforceGroup} - {range.unit}</Text><View style={s.settingsGrid}><NumericField label="Day minimum" value={range.dayMinimum} onChange={(value) => patchCoverage(range.coverageId, { dayMinimum: value })} /><NumericField label="Day maximum" value={range.dayMaximum} onChange={(value) => patchCoverage(range.coverageId, { dayMaximum: value })} /><NumericField label="Night minimum" value={range.nightMinimum} onChange={(value) => patchCoverage(range.coverageId, { nightMinimum: value })} /><NumericField label="Night maximum" value={range.nightMaximum} onChange={(value) => patchCoverage(range.coverageId, { nightMaximum: value })} /></View></View>)}<View style={s.formSection}><Text style={s.cardTitle}>Temporary coverage change</Text><View style={s.unitChoices}>{data.coverageRanges.map((range) => <TouchableOpacity key={range.coverageId} style={[s.unitChoice, adjustmentCoverageId === range.coverageId && s.unitChoiceActive]} onPress={() => setAdjustmentCoverageId(range.coverageId)}><Text style={[s.unitChoiceText, adjustmentCoverageId === range.coverageId && s.unitChoiceTextActive]}>{range.workforceGroup} {range.unit}</Text></TouchableOpacity>)}</View><View style={s.settingsGrid}><NumericField label="Adjusted minimum" value={adjustmentMinimum} onChange={setAdjustmentMinimum} /><NumericField label="Adjusted maximum" value={adjustmentMaximum} onChange={setAdjustmentMaximum} /></View><ChoiceRow values={['Day', 'Night', 'Both'] as const} value={adjustmentShift} onChange={setAdjustmentShift} /><DateField label="Start date" value={adjustmentStart} onChange={setAdjustmentStart} /><DateField label="End date" value={adjustmentEnd} onChange={setAdjustmentEnd} /><Text style={s.fieldLabel}>Reason</Text><ChoiceRow values={['Eid', 'Ramadan', 'Reduced service', 'Closure', 'Operational event'] as const} value={adjustmentReason} onChange={setAdjustmentReason} /><SecondaryButton label="Save Temporary Change" onPress={saveCoverageAdjustment} disabled={busy} icon="calendar-number-outline" /></View>{data.coverageAdjustments.map((item) => <View key={item.adjustmentId} style={s.listRow}><Text style={s.rowTitle}>{item.unit} - {item.shift}: {item.adjustedMinimum}-{item.adjustedMaximum}</Text><Text style={s.rowSub}>{item.startDate} to {item.endDate} - {item.reason}</Text></View>)}<PrimaryButton label="Save Coverage and Continue" onPress={() => persistInputs(5)} loading={busy} /></>;
@@ -439,9 +685,9 @@ export default function ScheduleBuilderScreen({ navigation, route }: any) {
 
     if (step === 8) { const totalTarget = data.capacities.reduce((sum, item) => sum + item.roundedTargetShifts, 0); const minimum = data.requirements.reduce((sum, item) => sum + item.minimum, 0); const maximum = data.requirements.reduce((sum, item) => sum + item.maximum, 0); return <><View style={[s.readiness, blockers.length ? s.readinessBad : warnings.length ? s.readinessWarn : s.readinessGood]}><Text style={s.readinessTitle}>{blockers.length ? 'Needs Fixes' : warnings.length ? 'Can Build with Warnings' : 'Ready to Build'}</Text><Text style={s.readinessText}>{startDate} to {endDate}</Text></View><View style={s.metrics}><Metric label="CC staff" value={data.workforce.ccCount} /><Metric label="GC staff" value={data.workforce.gcCount} /><Metric label="Target shifts" value={totalTarget} /><Metric label="Minimum needed" value={minimum} tone={totalTarget < minimum ? 'bad' : 'good'} /><Metric label="Maximum desired" value={maximum} /><Metric label="Restrictions" value={data.exceptions.length} /><Metric label="Leave bookings" value={data.bookings.length} /><Metric label="Expected shortage" value={Math.max(0, minimum - totalTarget)} tone={minimum > totalTarget ? 'warn' : 'good'} /></View><Text style={s.sectionLabel}>Must Fix</Text><Issues items={blockers} onOpenStep={setStep} /><Text style={s.sectionLabel}>Review Recommended</Text><Issues items={warnings} onOpenStep={setStep} />{describeLatestDraft(data) ? <View style={s.explain}><Text style={s.rowTitle}>Saved draft</Text><Text style={s.rowSub}>{describeLatestDraft(data)}</Text></View> : null}<PrimaryButton label={blockers.length ? `Fix ${blockers.length} Issue${blockers.length === 1 ? '' : 's'}` : 'Continue to Generate'} onPress={() => blockers.length && blockers[0].step ? setStep(blockers[0].step) : setStep(9)} /></>; }
 
-    if (step === 9) return <><View style={s.generationBox}><Ionicons name="calendar" size={34} color={colors.coral} /><Text style={s.cardTitle}>{generationStage || 'Ready to generate the real schedule'}</Text><Text style={s.body}>The same inputs and generation seed produce the same result. Locked manual assignments remain fixed.</Text></View><PrimaryButton label="Generate Schedule" onPress={generate} disabled={blockers.length > 0} loading={busy} icon="sparkles-outline" /></>;
+    if (step === 9) return renderGenerationStep();
 
-    if (step === 10 && draft) return <><View style={s.segmented}>{(['Date', 'Unit', 'Employee', 'Issues'] as ReviewMode[]).map((mode) => <TouchableOpacity key={mode} style={[s.segment, reviewMode === mode && s.segmentActive]} onPress={() => setReviewMode(mode)}><Text style={[s.segmentText, reviewMode === mode && s.segmentTextActive]}>{mode === 'Date' ? 'By Date' : mode === 'Unit' ? 'By Unit' : mode === 'Employee' ? 'By Employee' : 'Issues'}</Text></TouchableOpacity>)}</View>{reviewMode === 'Issues' ? <Issues items={report?.issues || []} onOpenStep={setStep} /> : reviewMode === 'Employee' ? report?.employeeSummaries.slice(0, 100).map((item) => <View key={item.employeeId} style={s.listRow}><Text style={s.rowTitle}>{item.employeeName}</Text><Text style={s.rowSub}>{item.shiftMode} - {item.scheduledShifts}/{item.roundedTargetShifts} shifts - {numberText(item.weekendScore)} weekend score - {numberText(item.remainingHours)} hour balance</Text></View>) : reviewMode === 'Unit' ? <>{report?.coverage.filter((item) => item.assigned || item.minimum).slice(0, 160).map((item) => <View key={item.requirementId} style={s.listRow}><Text style={s.rowTitle}>{item.date} - {item.unit} - {item.shift}</Text><Text style={s.rowSub}>{item.assigned} assigned, minimum {item.minimum}, maximum {item.maximum}</Text>{item.minimumShortage > 0 ? <SecondaryButton label={`Add Employee (${item.minimumShortage} unfilled)`} onPress={() => { setUnfilledRequirementId(item.requirementId); setUnfilledEmployeeId(''); setUnfilledReason(''); }} icon="person-add-outline" /> : null}</View>)}{unfilledRequirementId ? <View style={s.editBox}><Text style={s.cardTitle}>Fill this coverage need</Text><EmployeeSearchPicker employees={unfilledCandidates.filter((item) => item.eligible)} selected={unfilledCandidates.find((item) => item.employeeId === unfilledEmployeeId)} title="Employee" placeholder="Search available employees by name" onSelect={(employee) => setUnfilledEmployeeId(employee.employeeId)} />{unfilledEmployeeId ? <Text style={s.rowSub}>{unfilledCandidates.find((item) => item.employeeId === unfilledEmployeeId)?.status}: {unfilledCandidates.find((item) => item.employeeId === unfilledEmployeeId)?.explanation}</Text> : null}<Text style={s.fieldLabel}>Override reason, only when required</Text><ChoiceRow values={['Operational coverage need', 'Employee request', 'Approved exception', 'Training or assignment', 'Supervisor decision'] as const} value={unfilledReason} onChange={setUnfilledReason} /><TouchableOpacity style={s.checkRow} onPress={() => setUnfilledLocked((value) => !value)}><Ionicons name={unfilledLocked ? 'checkbox' : 'square-outline'} size={22} color={colors.coral} /><Text style={s.rowTitle}>Lock this manual assignment</Text></TouchableOpacity><PrimaryButton label="Add Employee" onPress={placeUnfilledEmployee} disabled={!unfilledEmployeeId} /><SecondaryButton label="Cancel" onPress={() => setUnfilledRequirementId('')} icon="close-outline" /></View> : null}</> : draft.assignments.slice(0, 180).map((item) => <TouchableOpacity key={item.assignmentId} style={s.listRow} onPress={() => selectForEdit(item)}><Text style={s.rowTitle}>{item.date} - {item.shift} - {item.unit} - {item.code}</Text><Text style={s.rowSub}>{item.employeeName}{item.locked ? ' - Locked' : ''}</Text></TouchableOpacity>)}{selectedAssignment ? <View style={s.editBox}><Text style={s.cardTitle}>Adjust assignment</Text><EmployeeSearchPicker employees={data.workforce.included} selected={data.workforce.included.find((item) => item.employeeId === editEmployeeId)} title="Employee" onSelect={(employee) => setEditEmployeeId(employee.employeeId)} /><Text style={s.fieldLabel}>Unit</Text><View style={s.unitChoices}>{data.coverageRanges.filter((item) => item.workforceGroup === selectedAssignment.workforceGroup).map((item) => <TouchableOpacity key={item.coverageId} style={[s.unitChoice, editUnit === item.unit && s.unitChoiceActive]} onPress={() => { setEditUnit(item.unit); const code = data.catalog.find((entry) => entry.workforceGroup === selectedAssignment.workforceGroup && entry.unit === item.unit); if (code) setEditCode(selectedAssignment.shift === 'Day' ? code.dayCode : code.nightCode); }}><Text style={[s.unitChoiceText, editUnit === item.unit && s.unitChoiceTextActive]}>{item.unit}</Text></TouchableOpacity>)}</View><Text style={s.fieldLabel}>Override reason, only when a rule is broken</Text><ChoiceRow values={['Operational coverage need', 'Employee request', 'Approved exception', 'Training or assignment', 'Supervisor decision'] as const} value={editReason} onChange={setEditReason} /><TouchableOpacity style={s.checkRow} onPress={() => setEditLocked((value) => !value)}><Ionicons name={editLocked ? 'checkbox' : 'square-outline'} size={22} color={colors.coral} /><Text style={s.rowTitle}>Keep this change during regeneration</Text></TouchableOpacity><PrimaryButton label="Apply and Recheck" onPress={applyEdit} /><SecondaryButton label="Cancel" onPress={() => setSelectedAssignment(null)} icon="close-outline" /></View> : null}{draft.manualEdits.length ? <SecondaryButton label="Undo Last Manual Change" onPress={() => { undoEdit(); setSavedDraftId(null); setWorkflowStatus('draft'); }} icon="arrow-undo-outline" /> : null}<SecondaryButton label="Regenerate Schedule" onPress={regenerateDraft} icon="refresh-outline" /><PrimaryButton label="Save Draft" onPress={() => saveDraft(true)} loading={busy} /> </>;
+    if (step === 10 && draft) return renderReviewStep();
 
     if (step === 11) return <><View style={s.readiness}><Text style={s.readinessTitle}>{schedulingStatusLabel(workflowStatus)}</Text><Text style={s.readinessText}>Revision {revisionNumber} - {startDate} to {endDate}</Text></View><View style={s.metrics}><Metric label="Assignments" value={report?.assignmentsGenerated || 0} /><Metric label="Minimum gaps" value={report?.coverage.filter((item) => item.minimumShortage > 0).length || 0} tone={report?.coverage.some((item) => item.minimumShortage > 0) ? 'warn' : 'good'} /><Metric label="CC employees" value={report?.workforce.cc || 0} /><Metric label="GC employees" value={report?.workforce.gc || 0} /><Metric label="Exact hours" value={numberText(report?.capacity.exactHours || 0)} /><Metric label="Rounding balance" value={numberText(report?.capacity.roundingBalanceHours || 0)} /></View><Text style={s.sectionLabel}>Must Fix</Text><Issues items={(report?.issues || []).filter((item) => item.severity === 'blocker')} onOpenStep={setStep} /><Text style={s.sectionLabel}>Review Recommended</Text><Issues items={(report?.issues || []).filter((item) => item.severity === 'warning').slice(0, 20)} onOpenStep={setStep} />{workflowStatus === 'draft' ? <PrimaryButton label="Send to Owner for Review" onPress={submitForReview} disabled={!savedDraftId || Boolean(report?.issues.some((item) => item.severity === 'blocker'))} loading={busy} icon="send-outline" /> : null}{workflowStatus === 'changesRequested' ? <><View style={s.waiting}><Ionicons name="create-outline" size={26} color={colors.amber} /><Text style={s.cardTitle}>Owner requested changes</Text><Text style={s.body}>Return to Review & Adjust, make the requested changes, save a new revision, and send it again.</Text></View><PrimaryButton label="Return to Review & Adjust" onPress={() => setStep(10)} /></> : null}{workflowStatus === 'awaitingOwnerReview' && !isOwner ? <View style={s.waiting}><Ionicons name="time-outline" size={26} color={colors.amber} /><Text style={s.cardTitle}>Waiting for Owner review</Text><Text style={s.body}>The submitted revision is read-only until the Owner approves it or requests changes.</Text></View> : null}{workflowStatus === 'awaitingOwnerReview' && isOwner ? <><PrimaryButton label="Approve Schedule" onPress={approve} disabled={Boolean(report?.issues.some((item) => item.severity === 'blocker'))} loading={busy} icon="checkmark-circle-outline" /><View style={s.formSection}><Text style={s.cardTitle}>Request Changes</Text><ChoiceRow values={['coverage', 'assignments', 'weekends', 'hours', 'leavePlans', 'restrictions', 'previousContext', 'manualOverrides', 'other'] as const} value={changeCategory} onChange={setChangeCategory} />{changeCategory === 'other' ? <TextInput style={s.input} value={changeNote} onChangeText={setChangeNote} placeholder="Short explanation" /> : null}<SecondaryButton label="Send Change Request" onPress={requestChanges} disabled={changeCategory === 'other' && !changeNote.trim()} icon="return-down-back-outline" /></View></> : null}{['approvedNotPublished', 'published'].includes(workflowStatus) && isOwner ? <><View style={s.formSection}><Text style={s.cardTitle}>Export approved revision</Text><ChoiceRow values={['schedule', 'summary', 'full'] as const} value={exportScope} onChange={setExportScope} /><View style={s.settingsGrid}><SecondaryButton label="Export Excel" onPress={() => exportSchedule('excel')} icon="document-outline" /><SecondaryButton label="Export PDF" onPress={() => exportSchedule('pdf')} icon="print-outline" /></View></View>{workflowStatus === 'approvedNotPublished' ? <><Text style={s.body}>Publish Later keeps this schedule approved and invisible to employee calendars.</Text><Text style={s.fieldLabel}>Type ISSUE SCHEDULE to publish</Text><TextInput style={s.input} value={publishText} onChangeText={setPublishText} placeholder="ISSUE SCHEDULE" /><TouchableOpacity style={s.checkRow} onPress={() => setReplaceOverlappingActivePeriods((value) => !value)}><Ionicons name={replaceOverlappingActivePeriods ? 'checkbox' : 'square-outline'} size={22} color={colors.coral} /><Text style={s.rowTitle}>Replace any overlapping active schedule after validation</Text></TouchableOpacity><PrimaryButton label="Publish to Employees Now" onPress={publish} disabled={publishText !== 'ISSUE SCHEDULE'} loading={busy} icon="cloud-upload-outline" /><SecondaryButton label="Publish Later" onPress={() => Alert.alert('Publish later', 'The approved schedule remains unchanged and is not visible to employees.')} icon="time-outline" /></> : <Text style={s.goodText}>Employees can view their own assignments in Schedule Calendar.</Text>}<View style={s.rollbackBox}><Text style={s.cardTitle}>Restore previous published version</Text><TextInput style={s.input} value={rollbackText} onChangeText={setRollbackText} placeholder="ROLLBACK SCHEDULE" /><SecondaryButton label="Rollback Schedule" onPress={rollback} disabled={rollbackText !== 'ROLLBACK SCHEDULE' || busy} icon="return-up-back-outline" /></View></> : null}</>;
 
@@ -449,7 +695,64 @@ export default function ScheduleBuilderScreen({ navigation, route }: any) {
     return <><View style={s.metrics}><Metric label="Assignments" value={report?.assignmentsGenerated || 0} /><Metric label="Coverage gaps" value={report?.coverage.filter((item) => item.minimumShortage > 0).length || 0} tone={report?.coverage.some((item) => item.minimumShortage > 0) ? 'warn' : 'good'} /><Metric label="Manual changes" value={draft?.manualEdits.length || 0} /><Metric label="Rule blockers" value={report?.issues.filter((item) => item.severity === 'blocker').length || 0} tone={report?.issues.some((item) => item.severity === 'blocker') ? 'bad' : 'good'} /></View>{!savedDraftId ? <PrimaryButton label="Save Draft for Approval" onPress={saveDraft} loading={busy} disabled={!draft} /> : <Text style={s.goodText}>Draft saved and ready for approval.</Text>}{!isOwner ? <View style={s.waiting}><Ionicons name="time-outline" size={26} color={colors.amber} /><Text style={s.cardTitle}>Waiting for Owner approval</Text><Text style={s.body}>The schedule is ready, but only an Owner can approve and publish it.</Text></View> : <><Text style={s.fieldLabel}>Final approval confirmation</Text><TextInput style={s.input} value={publishText} onChangeText={setPublishText} placeholder="Type ISSUE SCHEDULE" /><PrimaryButton label="Approve and Publish" onPress={publish} disabled={!savedDraftId || publishText !== 'ISSUE SCHEDULE' || Boolean(report?.issues.some((item) => item.severity === 'blocker'))} loading={busy} icon="cloud-upload-outline" /><View style={s.rollbackBox}><Text style={s.cardTitle}>Restore previous published version</Text><Text style={s.body}>Use only when the current published version must be replaced by its predecessor.</Text><TextInput style={s.input} value={rollbackText} onChangeText={setRollbackText} placeholder="Type ROLLBACK SCHEDULE" /><SecondaryButton label="Rollback Schedule" onPress={rollback} disabled={rollbackText !== 'ROLLBACK SCHEDULE' || busy} icon="return-up-back-outline" /></View></>}</>;
   };
 
-  return <SafeAreaView style={ui.screen} edges={['top', 'bottom']}><View style={s.screen}><ScrollView contentContainerStyle={[s.content, { paddingBottom: Math.max(insets.bottom + 150, 170) }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}><AppHeader title="Schedule Builder" subtitle={`Step ${step} of ${STEPS.length}`} user={user} /><View style={s.progressTrack}><View style={[s.progressFill, { width: `${(step / STEPS.length) * 100}%` }]} /></View><PremiumCard style={s.stepCard}><View style={s.stepTop}><View style={s.stepNumber}><Text style={s.stepNumberText}>{step}</Text></View><View style={s.stepCopy}><Text style={s.stepTitle}>{STEPS[step - 1][0]}</Text><Text style={s.stepText}>{STEPS[step - 1][1]}</Text></View></View>{renderStep()}{step >= 10 ? <CrossCoverageMetrics report={report} /> : null}</PremiumCard></ScrollView><View style={[s.footer, { paddingBottom: Math.max(insets.bottom, 12) }]}><TouchableOpacity style={[s.footerBack, step === 1 && s.disabled]} disabled={step === 1 || busy} onPress={() => setStep((value) => Math.max(1, value - 1))}><Ionicons name="arrow-back" size={20} color={colors.navy} /><Text style={s.footerBackText}>Back</Text></TouchableOpacity><Text style={s.footerSaved}>{savedDraftId ? 'Draft saved' : data ? 'Inputs loaded' : 'Not started'}</Text></View></View></SafeAreaView>;
+  return <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
+    <View style={s.screen}>
+      <ScrollView contentContainerStyle={[s.content, { paddingBottom: Math.max(insets.bottom + 150, 170) }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <AppHeader title="Schedule Builder" subtitle={`Step ${step} of ${STEPS.length}`} user={user} />
+        <View style={s.progressTrack}><View style={[s.progressFill, { width: `${(step / STEPS.length) * 100}%` }]} /></View>
+        <PremiumCard style={s.stepCard}>
+          <View style={s.stepTop}><View style={s.stepNumber}><Text style={s.stepNumberText}>{step}</Text></View><View style={s.stepCopy}><Text style={s.stepTitle}>{STEPS[step - 1][0]}</Text><Text style={s.stepText}>{STEPS[step - 1][1]}</Text></View></View>
+          {renderStep()}
+          {step >= 10 ? <CrossCoverageMetrics report={report} /> : null}
+        </PremiumCard>
+      </ScrollView>
+      <View style={[s.footer, { paddingBottom: Math.max(insets.bottom, 12) }]}><TouchableOpacity style={[s.footerBack, step === 1 && s.disabled]} disabled={step === 1 || busy} onPress={() => setStep((value) => Math.max(1, value - 1))}><Ionicons name="arrow-back" size={20} color={colors.navy} /><Text style={s.footerBackText}>Back</Text></TouchableOpacity><Text style={s.footerSaved}>{savedDraftId ? 'Draft saved' : data ? 'Inputs loaded' : 'Not started'}</Text></View>
+
+      <Modal visible={Boolean(selectedAssignment)} animationType="slide" transparent onRequestClose={() => setSelectedAssignment(null)}>
+        <View style={s.modalBackdrop}>
+          <SafeAreaView style={s.modalSafeArea} edges={['bottom']}>
+            <View style={s.modalSheet}>
+              <View style={s.modalHandle} />
+              <View style={s.modalHeader}><Text style={s.cardTitle}>Adjust assignment</Text><TouchableOpacity onPress={() => setSelectedAssignment(null)}><Ionicons name="close" size={24} color={colors.navy} /></TouchableOpacity></View>
+              <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+                {selectedAssignment && data ? <>
+                  <Text style={s.rowSub}>{selectedAssignment.date} - {selectedAssignment.shift} - {selectedAssignment.unit} - {selectedAssignment.code}</Text>
+                  <EmployeeSearchPicker employees={data.workforce.included} selected={data.workforce.included.find((item) => item.employeeId === editEmployeeId)} title="Employee" onSelect={(employee) => setEditEmployeeId(employee.employeeId)} />
+                  <Text style={s.fieldLabel}>Unit</Text>
+                  <View style={s.unitChoices}>{data.coverageRanges.filter((item) => item.workforceGroup === selectedAssignment.workforceGroup).map((item) => <TouchableOpacity key={item.coverageId} style={[s.unitChoice, editUnit === item.unit && s.unitChoiceActive]} onPress={() => { setEditUnit(item.unit); const code = data.catalog.find((entry) => entry.workforceGroup === selectedAssignment.workforceGroup && entry.unit === item.unit); if (code) setEditCode(selectedAssignment.shift === 'Day' ? code.dayCode : code.nightCode); }}><Text style={[s.unitChoiceText, editUnit === item.unit && s.unitChoiceTextActive]}>{item.unit}</Text></TouchableOpacity>)}</View>
+                  <Text style={s.fieldLabel}>Override reason, only when a rule is broken</Text>
+                  <ChoiceRow values={['Operational coverage need', 'Employee request', 'Approved exception', 'Training or assignment', 'Supervisor decision'] as const} value={editReason} onChange={setEditReason} />
+                  <TouchableOpacity style={s.checkRow} onPress={() => setEditLocked((value) => !value)}><Ionicons name={editLocked ? 'checkbox' : 'square-outline'} size={22} color={colors.coral} /><Text style={s.rowTitle}>Keep this change during regeneration</Text></TouchableOpacity>
+                  <PrimaryButton label="Apply and Recheck" onPress={applyEdit} />
+                  <SecondaryButton label="Cancel" onPress={() => setSelectedAssignment(null)} icon="close-outline" />
+                </> : null}
+              </ScrollView>
+            </View>
+          </SafeAreaView>
+        </View>
+      </Modal>
+
+      <Modal visible={Boolean(unfilledRequirementId)} animationType="slide" transparent onRequestClose={() => setUnfilledRequirementId('')}>
+        <View style={s.modalBackdrop}>
+          <SafeAreaView style={s.modalSafeArea} edges={['bottom']}>
+            <View style={s.modalSheet}>
+              <View style={s.modalHandle} />
+              <View style={s.modalHeader}><Text style={s.cardTitle}>Fill coverage gap</Text><TouchableOpacity onPress={() => setUnfilledRequirementId('')}><Ionicons name="close" size={24} color={colors.navy} /></TouchableOpacity></View>
+              <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+                <EmployeeSearchPicker employees={unfilledCandidates.filter((item) => item.eligible)} selected={unfilledCandidates.find((item) => item.employeeId === unfilledEmployeeId)} title="Employee" placeholder="Search available employees by name" onSelect={(employee) => setUnfilledEmployeeId(employee.employeeId)} />
+                {unfilledEmployeeId ? <Text style={s.rowSub}>{unfilledCandidates.find((item) => item.employeeId === unfilledEmployeeId)?.status}: {unfilledCandidates.find((item) => item.employeeId === unfilledEmployeeId)?.explanation}</Text> : null}
+                <Text style={s.fieldLabel}>Override reason, only when required</Text>
+                <ChoiceRow values={['Operational coverage need', 'Employee request', 'Approved exception', 'Training or assignment', 'Supervisor decision'] as const} value={unfilledReason} onChange={setUnfilledReason} />
+                <TouchableOpacity style={s.checkRow} onPress={() => setUnfilledLocked((value) => !value)}><Ionicons name={unfilledLocked ? 'checkbox' : 'square-outline'} size={22} color={colors.coral} /><Text style={s.rowTitle}>Lock this manual assignment</Text></TouchableOpacity>
+                <PrimaryButton label="Add Employee" onPress={placeUnfilledEmployee} disabled={!unfilledEmployeeId} />
+                <SecondaryButton label="Cancel" onPress={() => setUnfilledRequirementId('')} icon="close-outline" />
+              </ScrollView>
+            </View>
+          </SafeAreaView>
+        </View>
+      </Modal>
+    </View>
+  </SafeAreaView>;
 }
 
 const s = StyleSheet.create({
@@ -463,6 +766,11 @@ const s = StyleSheet.create({
   settingsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 }, numericField: { width: '47%', flexGrow: 1 }, numberInput: { minHeight: 46, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8, backgroundColor: '#fff', paddingHorizontal: 12, color: colors.navy, fontWeight: '900', marginBottom: 8 }, stepper: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8, backgroundColor: '#fff', marginBottom: 8, overflow: 'hidden' }, stepperButton: { width: 42, minHeight: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cream2 }, stepperInput: { flex: 1, minHeight: 44, textAlign: 'center', color: colors.navy, fontWeight: '900' }, dateField: { marginBottom: 10 }, dateButton: { minHeight: 48, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8, backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 13 }, dateButtonText: { color: colors.navy, fontWeight: '900' }, explain: { backgroundColor: colors.cream2, borderRadius: 8, padding: 12, marginVertical: 10 }, coverageRow: { borderBottomWidth: 1, borderBottomColor: colors.lightBorder, paddingVertical: 13 },
   formSection: { borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8, padding: 13, marginVertical: 14, backgroundColor: colors.cream2 }, choiceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }, choice: { minHeight: 40, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff', flexGrow: 1 }, choiceActive: { backgroundColor: colors.navy, borderColor: colors.navy }, choiceText: { color: colors.navy, fontSize: 11, fontWeight: '900', textAlign: 'center' }, choiceTextActive: { color: '#fff' }, unitChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }, unitChoice: { borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8, paddingHorizontal: 9, paddingVertical: 8, backgroundColor: '#fff' }, unitChoiceActive: { backgroundColor: colors.coral, borderColor: colors.coral }, unitChoiceText: { color: colors.navy, fontSize: 11, fontWeight: '800' }, unitChoiceTextActive: { color: '#fff' }, flexInput: { flex: 1, minWidth: 125 },
   issueList: { gap: 8, marginVertical: 8 }, issue: { borderLeftWidth: 4, borderRadius: 6, padding: 11 }, issueBad: { borderLeftColor: colors.red, backgroundColor: colors.redSoft }, issueWarn: { borderLeftColor: colors.amber, backgroundColor: colors.cream2 }, issueInfo: { borderLeftColor: colors.blue, backgroundColor: colors.blueSoft }, issueTitleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 7 }, issueTitle: { flex: 1, color: colors.navy, fontSize: 13, fontWeight: '900' }, issueText: { color: colors.mutedText, fontSize: 12, lineHeight: 17, fontWeight: '700', marginTop: 5 }, issueAction: { color: colors.coral, fontSize: 12, fontWeight: '900', marginTop: 7 }, sectionLabel: { color: colors.navy, fontSize: 15, fontWeight: '900', marginTop: 12 },
+  issueGroupList: { gap: 9, marginVertical: 8 }, issueGroupCard: { borderLeftWidth: 4, borderRadius: 8, padding: 12 }, issueGroupHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 }, issueCountBubble: { minWidth: 28, height: 28, borderRadius: 14, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 7 }, issueCountText: { color: '#fff', fontSize: 12, fontWeight: '900' },
+  reviewHero: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, borderRadius: 8, padding: 13, marginBottom: 12 }, operationalWarning: { flexDirection: 'row', alignItems: 'flex-start', gap: 9, backgroundColor: colors.amberSoft, borderRadius: 8, padding: 12, marginBottom: 12 }, warningText: { color: colors.amber, fontSize: 12, lineHeight: 17, fontWeight: '800', marginTop: 5 }, quickActions: { marginTop: 4 },
+  reviewTabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }, reviewTab: { minHeight: 40, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', flexGrow: 1, minWidth: '30%' }, reviewTabActive: { backgroundColor: colors.navy, borderColor: colors.navy }, reviewTabText: { color: colors.navy, fontSize: 11, fontWeight: '900' }, reviewTabTextActive: { color: '#fff' },
+  reviewGroupList: { gap: 9 }, reviewGroupCard: { borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8, backgroundColor: '#fff', overflow: 'hidden' }, reviewGroupHeader: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 11, paddingVertical: 9 }, expandedSection: { borderTopWidth: 1, borderTopColor: colors.lightBorder, paddingHorizontal: 10, paddingBottom: 8, backgroundColor: colors.cream2 }, compactAssignment: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.lightBorder }, compactCoverage: { minHeight: 58, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.lightBorder }, warningBadge: { borderRadius: 12, backgroundColor: colors.amberSoft, paddingHorizontal: 8, paddingVertical: 4 }, warningBadgeText: { color: colors.amber, fontSize: 10, fontWeight: '900' }, issueBadge: { borderRadius: 12, backgroundColor: colors.redSoft, paddingHorizontal: 8, paddingVertical: 4 }, issueBadgeText: { color: colors.red, fontSize: 10, fontWeight: '900' }, filterBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }, inlineBack: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 42, marginBottom: 8 },
+  modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(3, 25, 49, 0.45)' }, modalSafeArea: { maxHeight: '88%' }, modalSheet: { maxHeight: '88%', backgroundColor: '#fff', borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 18 }, modalHandle: { width: 44, height: 5, borderRadius: 3, backgroundColor: colors.lightBorder, alignSelf: 'center', marginBottom: 10 }, modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
   sourceBox: { padding: 14, backgroundColor: colors.cream2, borderRadius: 8, marginBottom: 8 }, overlapWarning: { marginTop: 12, padding: 10, borderRadius: 8, backgroundColor: colors.amberSoft, flexDirection: 'row', gap: 8, alignItems: 'flex-start' }, readiness: { padding: 16, borderRadius: 8, marginBottom: 12 }, readinessBad: { backgroundColor: colors.redSoft }, readinessWarn: { backgroundColor: colors.cream2 }, readinessGood: { backgroundColor: colors.sageSoft }, readinessTitle: { color: colors.navy, fontSize: 22, fontWeight: '900' }, readinessText: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 4 }, generationBox: { alignItems: 'center', gap: 9, paddingVertical: 18 },
   segmented: { flexDirection: 'row', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8, overflow: 'hidden', marginBottom: 12 }, segment: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, backgroundColor: '#fff' }, segmentActive: { backgroundColor: colors.navy }, segmentText: { color: colors.navy, fontSize: 11, fontWeight: '900', textAlign: 'center' }, segmentTextActive: { color: '#fff' }, editBox: { borderWidth: 1, borderColor: colors.coral, borderRadius: 8, padding: 13, marginTop: 14 }, checkRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 },
   waiting: { alignItems: 'center', padding: 18, backgroundColor: colors.cream2, borderRadius: 8, gap: 8, marginTop: 12 }, rollbackBox: { borderTopWidth: 1, borderTopColor: colors.lightBorder, marginTop: 22, paddingTop: 16 },

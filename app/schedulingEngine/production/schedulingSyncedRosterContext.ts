@@ -13,7 +13,7 @@ export type SyncedRosterUploadSummary = {
 export type SyncedEmployeeRosterDocument = {
   employeeId: string;
   employeeName?: string;
-  shifts?: Record<string, { code?: string; type?: string; rosterType?: string } | string | null>;
+  shifts?: Record<string, { code?: string; type?: string; label?: string; rosterType?: string } | string | null>;
 };
 
 function previousDate(date: string): string {
@@ -48,7 +48,10 @@ export function buildPreviousContextFromSyncedRosters(input: {
       const isoDate = String(date || '').slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate) || isoDate >= input.scheduleStartDate) return;
       const raw = typeof shift === 'string' ? shift : shift?.code;
-      const code = String(raw || '').trim();
+      const type = typeof shift === 'object' && shift ? String(shift.type || '').trim().toUpperCase() : '';
+      const label = typeof shift === 'object' && shift ? String(shift.label || '').trim().toUpperCase() : '';
+      const explicitCode = String(raw || '').trim();
+      const code = explicitCode || (type === 'OFF' || label.includes('OFF DUTY') ? 'OFF' : '');
       if (!code) return;
       row[isoDate] = code;
       usedDates.add(isoDate);
