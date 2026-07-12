@@ -267,11 +267,23 @@ const forbiddenLegacyCollections = [
 
 for (const file of reachableProductionModules) {
   const source = fs.readFileSync(file, "utf8");
-  const forbiddenCollection = forbiddenLegacyCollections.find((collectionName) => source.includes(collectionName));
+  const relativeFile = path.relative(root, file).replace(/\\/g, "/");
+  const readOnlyLegacySchedulingRepository = relativeFile === "app/schedulingRepository.ts";
+  const forbiddenCollection = forbiddenLegacyCollections.find((collectionName) => {
+    if (!source.includes(collectionName)) return false;
+    if (readOnlyLegacySchedulingRepository && ["employeeRosters", "rosterUploads"].includes(collectionName)) return false;
+    return true;
+  });
   if (forbiddenCollection) {
     throw new Error(
-      `Forbidden legacy collection is referenced by production scheduling: ${forbiddenCollection} in ${path.relative(root, file)}`,
+      `Forbidden legacy collection is referenced by production scheduling: ${forbiddenCollection} in ${relativeFile}`,
     );
+  }
+  if (readOnlyLegacySchedulingRepository) {
+    const forbiddenWritePattern = /(setDoc|addDoc|updateDoc|deleteDoc)\s*\([^\n]*(employeeRosters|rosterUploads)|writeBatch[\s\S]{0,500}(employeeRosters|rosterUploads)/;
+    if (forbiddenWritePattern.test(source)) {
+      throw new Error("Scheduling repository may read synced roster collections for previous context, but must never write them.");
+    }
   }
 }
 

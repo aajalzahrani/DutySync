@@ -28,6 +28,7 @@ import {
   setSchedulingProfileCrossCoverage,
   setSchedulingProfileHomeGroup,
   setSchedulingProfileReligion,
+  clearSchedulingProfileReligionOverride,
   setSchedulingProfilePeriodParticipation,
   suggestSchedulingProfileFromDirectory,
   type SchedulingProfileSuggestions,
@@ -424,12 +425,29 @@ export async function autoFillMissingSchedulingProfiles(
 export async function bulkSetSchedulingProfileReligion(
   profileIds: string[],
   religion: ReligionGroup,
-  actor: { employeeId?: string | null; email?: string | null },
+  actor: { employeeId?: string | null; email?: string | null; role?: string | null },
+  reason: string,
 ): Promise<SchedulingProfileBulkWriteResult> {
+  if (String(actor.role || '').toLowerCase() !== 'owner') throw new Error('Only an Owner can create a Religion / Ramadan override.');
+  if (!String(reason || '').trim()) throw new Error('A reason is required for a Religion / Ramadan override.');
+  const snapshot = await loadSchedulingProfileReadinessSnapshot();
+  const targets = new Set(profileIds);
+  const actorId = actor.employeeId || actor.email || null;
+  return saveSchedulingProfilesBulk(
+    snapshot.rows.filter((row) => targets.has(row.profile.employeeId)).map((row) => setSchedulingProfileReligion(row.profile, religion, reason, actorId)),
+    actor,
+  );
+}
+
+export async function bulkClearSchedulingProfileReligionOverride(
+  profileIds: string[],
+  actor: { employeeId?: string | null; email?: string | null; role?: string | null },
+): Promise<SchedulingProfileBulkWriteResult> {
+  if (String(actor.role || '').toLowerCase() !== 'owner') throw new Error('Only an Owner can remove a Religion / Ramadan override.');
   const snapshot = await loadSchedulingProfileReadinessSnapshot();
   const targets = new Set(profileIds);
   return saveSchedulingProfilesBulk(
-    snapshot.rows.filter((row) => targets.has(row.profile.employeeId)).map((row) => setSchedulingProfileReligion(row.profile, religion)),
+    snapshot.rows.filter((row) => targets.has(row.profile.employeeId)).map((row) => clearSchedulingProfileReligionOverride(row.profile)),
     actor,
   );
 }

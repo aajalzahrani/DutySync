@@ -3,7 +3,7 @@ import type { IssueSeverity, PreviousScheduleContext } from './schedulingBusines
 export type PreviousContextIssue = {
   issueId: string;
   severity: IssueSeverity;
-  issueType: 'not_connected' | 'ambiguous_identity' | 'day_night_conflict' | 'activity_review' | 'historical_identity';
+  issueType: 'not_connected' | 'ambiguous_identity' | 'day_night_conflict' | 'activity_review' | 'historical_identity' | 'source_overlap';
   employeeId: string | null;
   currentWorkforceRelevant: boolean;
   blocksGeneration: boolean;
@@ -15,7 +15,20 @@ export type PreviousContextIssue = {
 export function classifyPreviousContextIssues(context: PreviousScheduleContext, currentEmployeeIds: string[]): PreviousContextIssue[] {
   const current = new Set(currentEmployeeIds);
   const issues: PreviousContextIssue[] = [];
-  if (context.source === 'none') issues.push({ issueId: 'previous:not-connected', severity: 'blocker', issueType: 'not_connected', employeeId: null, currentWorkforceRelevant: true, blocksGeneration: true, requiresUserResolution: true, message: 'Previous schedule context is not connected.', suggestedAction: 'Upload the previous schedule or use the active schedule.' });
+  if (context.overlap?.detected) {
+    issues.push({
+      issueId: 'previous:source-overlap',
+      severity: 'warning',
+      issueType: 'source_overlap',
+      employeeId: null,
+      currentWorkforceRelevant: true,
+      blocksGeneration: false,
+      requiresUserResolution: false,
+      message: `The previous schedule source overlaps the new schedule from ${context.overlap.overlapStartDate || 'the schedule start'} to ${context.overlap.overlapEndDate || 'the source end'}.`,
+      suggestedAction: `Overlapping dates were excluded automatically. Previous context uses dates through ${context.overlap.usedThroughDate || 'the day before the new schedule'}.`,
+    });
+  }
+  if (context.source === 'none') issues.push({ issueId: 'previous:not-connected', severity: 'blocker', issueType: 'not_connected', employeeId: null, currentWorkforceRelevant: true, blocksGeneration: true, requiresUserResolution: true, message: 'Previous schedule context is not connected.', suggestedAction: 'Load the synced OneDrive schedule, use a previous published schedule, or upload Excel manually.' });
   (context.ambiguousEmployeeIds || []).forEach((employeeId) => issues.push({ issueId: `previous:ambiguous:${employeeId}`, severity: 'blocker', issueType: 'ambiguous_identity', employeeId, currentWorkforceRelevant: true, blocksGeneration: true, requiresUserResolution: true, message: 'A previous roster identity can match more than one current employee.', suggestedAction: 'Correct the duplicate Directory identity before generation.' }));
   (context.conflicts || []).forEach((conflict) => {
     const relevant = current.has(conflict.employeeId);

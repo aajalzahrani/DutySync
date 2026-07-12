@@ -8,6 +8,7 @@ import { buildImmutableApprovedExportRecord, buildSchedulingReviewSnapshotHash, 
 import { collectPaginatedResults, executeSchedulingWriteBatches, splitSchedulingWriteBatches } from './production/schedulingPagination';
 import { planBlocksAssignment, validateOtherPlan } from './production/schedulingPlans';
 import { classifyPreviousContextIssues, previousContextBlocksGeneration } from './production/schedulingPreviousContextIssues';
+import { buildPreviousContextFromSyncedRosters } from './production/schedulingSyncedRosterContext';
 import { effectiveWeeklyTarget, normalizeSchedulingSettings, RECOMMENDED_SCHEDULING_SETTINGS, resolveEmployeeSchedulingSettings, resolveSchedulingSetting } from './production/schedulingSettings';
 import { evaluateAssignmentExceptions } from './production/schedulingExceptions';
 import { buildApprovedScheduleExportModel, buildApprovedSchedulePdfHtml } from './production/schedulingApprovedExportModel';
@@ -33,6 +34,17 @@ export async function runSchedulingFinalIntegritySmokeTest(): Promise<void> {
   assert(!previousContextBlocksGeneration(historicalIssues) && historicalIssues[0]?.severity === 'information', 'historical-only identities must be informational.');
   const conflictingIssues = classifyPreviousContextIssues({ ...previous, conflicts: [{ employeeId: '001234', date: '2026-06-30', shifts: ['Day', 'Night'], tokens: ['D1', 'N1'] }] }, ['001234']);
   assert(previousContextBlocksGeneration(conflictingIssues), 'a current employee Day/Night conflict must block.');
+  const syncedContext = buildPreviousContextFromSyncedRosters({
+    documents: [{ employeeId: '001234', employeeName: 'Fixture Staff', shifts: { '2026-06-30': { code: 'N1', type: 'Night' }, '2026-07-01': { code: 'N1', type: 'Night' } } }],
+    uploads: [{ rosterType: 'cc', uploadKey: 'cc_2026_p5', sourceFile: 'CC.xlsx', startDate: '2026-06-28', endDate: '2026-08-08', uploadedAtIso: '2026-07-10T10:00:00.000Z' }],
+    workforceEmployeeIds: ['001234'],
+    scheduleStartDate: '2026-07-01',
+    scheduleEndDate: '2026-08-11',
+  });
+  assert(syncedContext.source === 'onedrive_sync' && syncedContext.employees['001234']?.finalWorkingDate === '2026-06-30', 'synced OneDrive context must use only dates before the new schedule.');
+  assert(syncedContext.overlap?.detected && syncedContext.overlap.excludedOverlappingDates, 'overlapping source dates must be detected and excluded.');
+  const overlapIssues = classifyPreviousContextIssues(syncedContext, ['001234']);
+  assert(overlapIssues.some((issue) => issue.issueType === 'source_overlap' && issue.severity === 'warning' && !issue.blocksGeneration), 'source overlap must be visible without reusing overlapping dates.');
 
   const plans: OtherPlan[] = [{ planId: 'fixture-plan', employeeId: '001234', title: 'Fixture Plan', reason: 'Training', details: '', active: true, segments: [
     { segmentId: 'full-a', startDate: '2026-07-02', endDate: '2026-07-04', shift: 'Both', effectType: 'FULL_EXCLUSION', deductedHours: null, deductedShifts: null, affectedCodes: [], affectedAreas: [], notes: null, active: true },

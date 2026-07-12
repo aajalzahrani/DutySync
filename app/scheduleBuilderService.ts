@@ -74,6 +74,7 @@ export type ScheduleBuilderData = {
   previousSchedule: PreviousScheduleContext;
   previousContextIssues: PreviousContextIssue[];
   activePreviousSchedule: PreviousScheduleContext;
+  syncedPreviousSchedule: PreviousScheduleContext;
   lockedAssignments: ScheduleAssignment[];
   manualEdits: ManualEdit[];
   issues: SchedulingIssue[];
@@ -121,25 +122,46 @@ export async function loadScheduleBuilderData(startDate: string, endDate: string
   const workforce = classifySchedulingWorkforce({ directory: repository.directory, profiles: repository.profiles, settings: repository.settings, startDate, endDate, otherPlans: repository.otherPlans, exceptions: repository.exceptions });
   const coverageRanges = repository.coverageRanges.length ? repository.coverageRanges : catalogUnits(displayCatalog).map((item) => ({ coverageId: `${item.workforceGroup}:${item.unit}`, ...item, dayMinimum: 0, dayMaximum: 0, nightMinimum: 0, nightMaximum: 0 }));
   const latestDraft = await loadLatestSchedulingDraftForPeriod(`period_${startDate}_${endDate}`);
-  return calculateData({ startDate, endDate, settings: repository.settings, catalog: repository.catalog, displayCatalog, workforce, coverageRanges, coverageAdjustments: repository.coverageAdjustments, bookings: repository.bookings, otherPlans: repository.otherPlans, exceptions: repository.exceptions, previousSchedule: emptyPreviousScheduleContext(), activePreviousSchedule: repository.activePreviousSchedule, lockedAssignments: [], manualEdits: [], latestDraft, rawUpdatedAtSignature: repository.rawUpdatedAtSignature, surplusAllocation: { plannedLeaveShifts: 0, otherPlanShifts: 0, bufferShifts: 0, confirmed: false } });
+  const recommendedPreviousSchedule = repository.activePreviousSchedule.source !== 'none'
+    ? repository.activePreviousSchedule
+    : repository.syncedPreviousSchedule;
+  return calculateData({ startDate, endDate, settings: repository.settings, catalog: repository.catalog, displayCatalog, workforce, coverageRanges, coverageAdjustments: repository.coverageAdjustments, bookings: repository.bookings, otherPlans: repository.otherPlans, exceptions: repository.exceptions, previousSchedule: recommendedPreviousSchedule, activePreviousSchedule: repository.activePreviousSchedule, syncedPreviousSchedule: repository.syncedPreviousSchedule, lockedAssignments: [], manualEdits: [], latestDraft, rawUpdatedAtSignature: repository.rawUpdatedAtSignature, surplusAllocation: { plannedLeaveShifts: 0, otherPlanShifts: 0, bufferShifts: 0, confirmed: false } });
 }
 
 export function updateScheduleBuilderData(data: ScheduleBuilderData, patch: Partial<Pick<ScheduleBuilderData, 'settings' | 'coverageRanges' | 'previousSchedule' | 'lockedAssignments' | 'manualEdits' | 'surplusAllocation' | 'coverageAdjustments' | 'otherPlans' | 'exceptions'>>): ScheduleBuilderData {
   return calculateData({ ...data, ...patch, settings: normalizeSchedulingSettings(patch.settings || data.settings) });
 }
 
+function scheduleBuilderDirectoryEmployeeIds(data: ScheduleBuilderData): string[] {
+  return [...new Set([
+    ...data.workforce.included.map((item) => item.employeeId),
+    ...data.workforce.needsReview.map((item) => item.employeeId),
+    ...data.workforce.excluded.map((item) => item.employeeId),
+  ].filter(Boolean))];
+}
+
 export function connectPreviousExcelRows(data: ScheduleBuilderData, rows: Array<Record<string, unknown>>, sourceLabel: string): ScheduleBuilderData {
-  return updateScheduleBuilderData(data, { previousSchedule: parsePreviousScheduleRows({ rows, workforceEmployeeIds: data.workforce.included.map((item) => item.employeeId), sourceLabel }) });
+  return updateScheduleBuilderData(data, { previousSchedule: parsePreviousScheduleRows({ rows, workforceEmployeeIds: scheduleBuilderDirectoryEmployeeIds(data), sourceLabel }) });
 }
 
 export function connectPreviousExcelWorkbooks(data: ScheduleBuilderData, workbooks: Array<{ sourceLabel: string; sheets: PreviousScheduleWorkbookSheet[] }>): ScheduleBuilderData {
-  const contexts = workbooks.map((workbook) => parsePreviousScheduleWorkbook({ sheets: workbook.sheets, workforceEmployeeIds: data.workforce.included.map((item) => item.employeeId), sourceLabel: workbook.sourceLabel }));
+  const contexts = workbooks.map((workbook) => parsePreviousScheduleWorkbook({ sheets: workbook.sheets, workforceEmployeeIds: scheduleBuilderDirectoryEmployeeIds(data), sourceLabel: workbook.sourceLabel }));
   return updateScheduleBuilderData(data, { previousSchedule: mergePreviousScheduleContexts(contexts, workbooks.map((item) => item.sourceLabel).join(' + ')) });
 }
 
 export function connectActivePreviousSchedule(data: ScheduleBuilderData): ScheduleBuilderData {
-  if (data.activePreviousSchedule.source === 'none') throw new Error('No compatible earlier active schedule was found. Upload the previous Excel schedule instead.');
+  if (data.activePreviousSchedule.source === 'none') throw new Error('No compatible previous published Scheduling Engine schedule was found.');
   return updateScheduleBuilderData(data, { previousSchedule: data.activePreviousSchedule });
+}
+
+export function connectSyncedPreviousSchedule(data: ScheduleBuilderData): ScheduleBuilderData {
+  if (data.syncedPreviousSchedule.source === 'none') throw new Error('No completed CC or GC OneDrive synchronization with usable dates before this schedule was found.');
+  return updateScheduleBuilderData(data, { previousSchedule: data.syncedPreviousSchedule });
+}
+
+export function connectBestPreviousSchedule(data: ScheduleBuilderData): ScheduleBuilderData {
+  if (data.activePreviousSchedule.source !== 'none') return connectActivePreviousSchedule(data);
+  return connectSyncedPreviousSchedule(data);
 }
 
 export function confirmPreviousScheduleEmployee(data: ScheduleBuilderData, employeeId: string, shift: 'Day' | 'Night' | 'No usable previous context'): ScheduleBuilderData {

@@ -12,6 +12,7 @@ import {
   setSchedulingProfileCategory,
   setSchedulingProfileCrossCoverage,
   setSchedulingProfileReligion,
+  clearSchedulingProfileReligionOverride,
   summarizeSchedulingProfiles,
   suggestSchedulingProfileFromDirectory,
   setSchedulingProfilePeriodParticipation,
@@ -108,7 +109,9 @@ export function runEmployeeSchedulingProfileBulkToolsSmokeTest(): void {
   assert(merged.reviewStatus === "confirmed", "Existing confirmed reviewStatus must not be overwritten.");
   assert(merged.homeScheduleArea === "GC" && merged.schedulingCategory === "12-Hour Shift Staff" && merged.crossCoverageEligible === "No" && merged.firstWorkingDateOverride === "2026-07-01", "Staff Directory sync must preserve app-managed scheduling decisions.");
   assert(merged.periodParticipation?.status === "Excluded" && merged.periodParticipation.reason === "Training", "Staff Directory sync must preserve period participation decisions.");
-  assert(merged.religionGroup === "Non-Muslim", "Existing explicit religionGroup must not be overwritten.");
+  assert(merged.religionGroup === "Non-Muslim", "Existing explicit religionGroup must remain effective as a backward-compatible override.");
+  assert(merged.sourceReligionGroup === "Muslim", "Staff Directory religion must remain visible as the source value.");
+  assert(merged.religionOverride?.value === "Non-Muslim", "A legacy conflicting profile value must be preserved as an explicit override.");
   assert(merged.religion === "Non-Muslim", "Compatibility religion field should mirror religionGroup.");
   assert(schedulingProfileDisplayReligion(merged) === "Non-Muslim", "List view model must display canonical religionGroup.");
   assert(merged.canWorkGroupsSuggested.includes("CC_SHIFTS"), "Staff Directory suggestions should refresh.");
@@ -118,9 +121,12 @@ export function runEmployeeSchedulingProfileBulkToolsSmokeTest(): void {
   assert(autoFilled.scheduleType === "12H", "Auto-fill should update scheduleType from Home Group.");
   assert(autoFilled.reviewStatus === "needs_review", "Auto-fill should not silently mark profile ready.");
 
-  const withReligion = setSchedulingProfileReligion(baseProfile(), "Muslim");
+  const withReligion = setSchedulingProfileReligion({ ...baseProfile(), sourceReligionGroup: 'Unknown' }, "Muslim", 'Owner correction', 'owner-1');
   assert(withReligion.religionGroup === "Muslim", "Bulk religion should set canonical religionGroup.");
   assert(withReligion.religion === "Muslim", "Bulk religion should set selected religion.");
+  assert(withReligion.sourceReligionGroup === 'Unknown' && withReligion.religionOverride?.reason === 'Owner correction', 'Religion override must preserve the source value and audit reason.');
+  const clearedReligion = clearSchedulingProfileReligionOverride(withReligion);
+  assert(clearedReligion.religionGroup === 'Unknown' && !clearedReligion.religionOverride, 'Removing the override must return to the Staff Directory source value.');
 
   const withHomeGroup = setSchedulingProfileHomeGroup(baseProfile(), "GC_SHIFTS");
   assert(withHomeGroup.homeGroup === "GC_SHIFTS", "Bulk Home Group should set selected group.");

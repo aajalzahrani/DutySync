@@ -87,10 +87,17 @@ export function normalizeSchedulingProfileReligion(value: unknown): ReligionGrou
   return "Unknown";
 }
 
-export function schedulingProfileReligionGroup(profile: EmployeeSchedulingProfile): ReligionGroup {
+export function schedulingProfileSourceReligionGroup(profile: EmployeeSchedulingProfile): ReligionGroup {
+  if (profile.sourceReligionGroup !== undefined) return normalizeSchedulingProfileReligion(profile.sourceReligionGroup);
   const canonical = normalizeSchedulingProfileReligion(profile.religionGroup);
-  if (canonical !== "Unknown") return canonical;
+  if (canonical !== 'Unknown') return canonical;
   return normalizeSchedulingProfileReligion(profile.religion);
+}
+
+export function schedulingProfileReligionGroup(profile: EmployeeSchedulingProfile): ReligionGroup {
+  const override = normalizeSchedulingProfileReligion(profile.religionOverride?.value);
+  if (profile.religionOverride && override) return override;
+  return schedulingProfileSourceReligionGroup(profile);
 }
 
 export function schedulingProfileDisplayReligion(profile: EmployeeSchedulingProfile): ReligionGroup {
@@ -100,9 +107,11 @@ export function schedulingProfileDisplayReligion(profile: EmployeeSchedulingProf
 export function withNormalizedSchedulingProfileReligion(
   profile: EmployeeSchedulingProfile,
 ): EmployeeSchedulingProfile {
-  const religionGroup = schedulingProfileReligionGroup(profile);
+  const sourceReligionGroup = schedulingProfileSourceReligionGroup(profile);
+  const religionGroup = schedulingProfileReligionGroup({ ...profile, sourceReligionGroup });
   return {
     ...profile,
+    sourceReligionGroup,
     religionGroup,
     religion: religionGroup,
   };
@@ -172,14 +181,19 @@ export function mergeStaffDirectorySchedulingProfile(
   row: StaffDirectoryRow,
   existingProfile?: EmployeeSchedulingProfile | null,
 ): EmployeeSchedulingProfile {
-  const mapped = withNormalizedSchedulingProfileReligion(createInitialSchedulingProfileFromStaffDirectory(row, existingProfile ?? null).profile);
+  const mapped = withNormalizedSchedulingProfileReligion(createInitialSchedulingProfileFromStaffDirectory(row, null).profile);
   if (!existingProfile) {
     return mapped;
   }
 
-  const existingReligion = schedulingProfileReligionGroup(existingProfile);
-  const mappedReligion = schedulingProfileReligionGroup(mapped);
-  const religionGroup = existingReligion !== "Unknown" ? existingReligion : mappedReligion;
+  const mappedReligion = schedulingProfileSourceReligionGroup(mapped);
+  const legacyReligion = schedulingProfileReligionGroup(existingProfile);
+  const existingOverride = existingProfile.religionOverride || (
+    !existingProfile.sourceReligionGroup && legacyReligion !== 'Unknown' && legacyReligion !== mappedReligion
+      ? { value: legacyReligion, reason: 'Legacy profile value preserved during scheduling profile migration', updatedAt: null, updatedBy: null }
+      : null
+  );
+  const religionGroup = existingOverride?.value || mappedReligion;
 
   return {
     ...existingProfile,
@@ -191,6 +205,8 @@ export function mergeStaffDirectorySchedulingProfile(
     crossCoverageEligible: existingProfile.crossCoverageEligible || mapped.crossCoverageEligible,
     firstWorkingDateOverride: existingProfile.firstWorkingDateOverride || null,
     periodParticipation: existingProfile.periodParticipation || mapped.periodParticipation,
+    sourceReligionGroup: mappedReligion,
+    religionOverride: existingOverride,
     religionGroup,
     religion: religionGroup,
     createdFrom: existingProfile.createdFrom || "staffDirectory",
@@ -227,13 +243,32 @@ export function autoFillMissingSchedulingProfile(profile: EmployeeSchedulingProf
 export function setSchedulingProfileReligion(
   profile: EmployeeSchedulingProfile,
   religion: ReligionGroup,
+  reason = 'Scheduling religion override',
+  actorId: string | null = null,
 ): EmployeeSchedulingProfile {
-  return {
+  const value = normalizeSchedulingProfileReligion(religion);
+  return withNormalizedSchedulingProfileReligion({
     ...profile,
-    religionGroup: normalizeSchedulingProfileReligion(religion),
-    religion,
+    religionOverride: {
+      value,
+      reason: String(reason || '').trim() || 'Scheduling religion override',
+      updatedAt: new Date().toISOString(),
+      updatedBy: actorId,
+    },
+    religionGroup: value,
+    religion: value,
     reviewStatus: profile.reviewStatus === "confirmed" ? "confirmed" : "needs_review",
-  };
+  });
+}
+
+export function clearSchedulingProfileReligionOverride(profile: EmployeeSchedulingProfile): EmployeeSchedulingProfile {
+  const sourceReligionGroup = schedulingProfileSourceReligionGroup(profile);
+  return withNormalizedSchedulingProfileReligion({
+    ...profile,
+    religionOverride: null,
+    religionGroup: sourceReligionGroup,
+    religion: sourceReligionGroup,
+  });
 }
 
 export function setSchedulingProfileHomeGroup(

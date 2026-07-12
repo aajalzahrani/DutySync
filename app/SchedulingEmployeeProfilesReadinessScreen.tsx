@@ -35,6 +35,7 @@ import {
   bulkMarkSchedulingProfilesReady,
   bulkSetSchedulingProfileHomeGroup,
   bulkSetSchedulingProfileReligion,
+  bulkClearSchedulingProfileReligionOverride,
   bulkSetSchedulingProfileCategory,
   bulkSetSchedulingProfileCrossCoverage,
   bulkConfirmSuggestedSchedulingProfileHomeArea,
@@ -89,6 +90,7 @@ function actorFromUser(user: any) {
   return {
     employeeId: user?.employeeId || user?.staffId || user?.id || null,
     email: user?.email || null,
+    role: roleKey(user?.role),
   };
 }
 
@@ -144,7 +146,9 @@ function ReadinessDateField({ label, value, onChange }: { label: string; value: 
 export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
   const insets = useSafeAreaInsets();
-  const allowed = ['owner', 'operation'].includes(roleKey(user?.role));
+  const userRole = roleKey(user?.role);
+  const allowed = ['owner', 'operation'].includes(userRole);
+  const isOwner = userRole === 'owner';
   const [snapshot, setSnapshot] = useState<SchedulingProfileReadinessSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
@@ -156,6 +160,8 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
   const [periodEnd, setPeriodEnd] = useState(String(route?.params?.endDate || ''));
   const [exclusionReason, setExclusionReason] = useState<SchedulingPeriodExclusionReason>('External Plan');
   const [exclusionNote, setExclusionNote] = useState('');
+  const [selectedEmployeeIds, setSelectedEmployeeIds] = useState<Set<string>>(new Set());
+  const [religionOverrideReason, setReligionOverrideReason] = useState('');
   const readinessContext = useMemo(() => ({
     fullExclusionEmployeeIds: Array.isArray(route?.params?.fullExclusionEmployeeIds) ? route.params.fullExclusionEmployeeIds.map(String) : [],
     historicalWorkbookOnlyCount: Math.max(0, Number(route?.params?.historicalWorkbookOnlyCount) || 0),
@@ -184,9 +190,11 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
     [filter, query, rows, showOnlyIssues],
   );
 
-  const targetIds = visibleRows.map((row) => row.profile.employeeId);
-  const suggestedCcIds = visibleRows.filter((row) => row.suggestions?.homeScheduleArea === 'CC').map((row) => row.profile.employeeId);
-  const suggestedGcIds = visibleRows.filter((row) => row.suggestions?.homeScheduleArea === 'GC').map((row) => row.profile.employeeId);
+  const selectedRows = rows.filter((row) => selectedEmployeeIds.has(row.profile.employeeId));
+  const actionRows = selectedRows.length ? selectedRows : visibleRows;
+  const targetIds = actionRows.map((row) => row.profile.employeeId);
+  const suggestedCcIds = actionRows.filter((row) => row.suggestions?.homeScheduleArea === 'CC').map((row) => row.profile.employeeId);
+  const suggestedGcIds = actionRows.filter((row) => row.suggestions?.homeScheduleArea === 'GC').map((row) => row.profile.employeeId);
   const canRunBulk = targetIds.length > 0 && !actionLoading;
   const filterActive = hasSearchOrFilterActive({ query, filter, showOnlyIssues });
   const repairPlan = useMemo(() => buildPrepareStaffRepairPlan(rows), [rows]);
@@ -234,9 +242,9 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
     const preview = buildBulkActionPreview({
       action,
       value,
-      visibleRows,
+      visibleRows: actionRows,
       allRows: rows,
-      filterActive,
+      filterActive: selectedRows.length > 0 || filterActive,
     });
 
     if (preview.affectedCount === 0 && preview.skippedCount === 0) {
@@ -255,7 +263,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
       let writeResult = { totalSucceeded: 0, totalFailed: 0, failedEmployeeIds: [] as string[] };
       if (preview.action === 'religion') {
         const value = preview.actionName.replace('Bulk Set Religion: ', '') as ReligionGroup;
-        writeResult = await bulkSetSchedulingProfileReligion(preview.targetEmployeeIds, value, actorFromUser(user));
+        writeResult = await bulkSetSchedulingProfileReligion(preview.targetEmployeeIds, value, actorFromUser(user), religionOverrideReason.trim() || 'Scheduling readiness bulk override');
       } else if (preview.action === 'homeGroup') {
         const value = preview.actionName.replace('Bulk Set Assigned Team: ', '') as SchedulingHomeGroupValue;
         writeResult = await bulkSetSchedulingProfileHomeGroup(preview.targetEmployeeIds, value, actorFromUser(user));
@@ -276,7 +284,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
 
   function confirmStructuredBulk(label: string, run: () => Promise<{ totalSucceeded: number; totalFailed: number }>, effect = 'The selected profiles will be re-evaluated before entering automatic generation.', affectedCount = targetIds.length) {
     if (!affectedCount) { Alert.alert('Nothing to update', 'No visible employee matches this action.'); return; }
-    Alert.alert(label, `${affectedCount} visible employee profile(s) will be updated. ${effect} The change can be reversed from this screen or the Profile Editor.`, [
+    Alert.alert(label, `${affectedCount} selected or filtered employee profile(s) will be updated. ${effect} The change can be reversed from this screen or the Profile Editor.`, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Confirm', onPress: async () => { setActionLoading(label); try { const result = await run(); await refreshSnapshot(); Alert.alert(result.totalFailed ? 'Completed with failures' : 'Done', `${result.totalSucceeded} profile(s) updated.${result.totalFailed ? ` ${result.totalFailed} profile(s) remain unchanged and can be retried.` : ''}`); } catch (error: any) { Alert.alert('Action failed', error?.message || 'Could not update profiles.'); } finally { setActionLoading(null); } } },
     ]);
@@ -358,6 +366,23 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
     );
   }
 
+  function toggleEmployeeSelection(employeeId: string) {
+    setSelectedEmployeeIds((current) => {
+      const next = new Set(current);
+      if (next.has(employeeId)) next.delete(employeeId);
+      else next.add(employeeId);
+      return next;
+    });
+  }
+
+  function selectAllFiltered() {
+    setSelectedEmployeeIds(new Set(visibleRows.map((row) => row.profile.employeeId)));
+  }
+
+  function clearSelection() {
+    setSelectedEmployeeIds(new Set());
+  }
+
   function renderPill(label: string, active: boolean, onPress: () => void) {
     return (
       <TouchableOpacity key={label} style={[s.pill, active && s.pillActive]} activeOpacity={0.86} onPress={onPress}>
@@ -372,6 +397,9 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
     return (
       <PremiumCard key={row.id} style={s.profileRow}>
         <View style={s.profileTop}>
+          <TouchableOpacity style={s.selectionToggle} onPress={() => toggleEmployeeSelection(row.profile.employeeId)} accessibilityRole="checkbox" accessibilityState={{ checked: selectedEmployeeIds.has(row.profile.employeeId) }}>
+            <Ionicons name={selectedEmployeeIds.has(row.profile.employeeId) ? 'checkbox' : 'square-outline'} size={23} color={selectedEmployeeIds.has(row.profile.employeeId) ? colors.coral : colors.mutedText} />
+          </TouchableOpacity>
           <View style={s.profileNameWrap}>
             <Text style={s.profileName} numberOfLines={1}>{row.displayName}</Text>
             <Text style={s.profileId}>KFMC {row.displayId}</Text>
@@ -387,10 +415,12 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
           <Text style={s.profileMeta}>Cross Coverage: {schedulingProfileCrossCoverage(row.profile)}</Text>
           <Text style={s.profileMeta}>Schedule Type: {row.profile.scheduleType || 'Missing'}</Text>
           <Text style={s.profileMeta}>Religion / Ramadan: {row.religionGroup}</Text>
+          <Text style={s.profileMeta}>Directory Religion: {row.profile.sourceReligionGroup || row.employee?.religionGroup || 'Unknown'}</Text>
           <Text style={s.profileMeta}>Review Status: {row.profile.reviewStatus.replace(/_/g, ' ')}</Text>
           <Text style={s.profileMeta}>Directory Status: {row.active ? 'Active' : 'Inactive'}</Text>
           <Text style={s.profileMeta}>Participation: {row.profile.periodParticipation?.status || 'Automatic'}</Text>
         </View>
+        {row.profile.religionOverride ? <Text style={s.overrideText}>Override active: {row.profile.religionOverride.value} — {row.profile.religionOverride.reason}</Text> : null}
         {row.suggestions ? <Text style={s.suggestionText}>Suggested: {row.suggestions.homeScheduleArea || 'Home Area review'}; {row.suggestions.schedulingCategory}; Cross Coverage {row.suggestions.crossCoverageEligible}. Confirm before use.</Text> : null}
         {row.issues.length > 0 ? <Text style={s.issueText}>{row.issues.join(' • ')}</Text> : null}
         <TouchableOpacity
@@ -558,10 +588,18 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
         </PremiumCard>
 
         <PremiumCard style={s.bulkCard}>
-          <Text style={s.workflowTitle}>Bulk Set Religion / Ramadan Category</Text>
-          <View style={s.pillWrap}>
-            {SCHEDULING_RELIGION_OPTIONS.map((religion) => renderPill(religion, false, () => openBulkPreview('religion', religion as ReligionGroup)))}
-          </View>
+          <Text style={s.workflowTitle}>Bulk Religion / Ramadan Override</Text>
+          <Text style={s.bulkHint}>{selectedRows.length ? `${selectedRows.length} specifically selected employee(s)` : `${visibleRows.length} filtered employee(s)`}. Directory religion remains the source; this creates a visible scheduling override.</Text>
+          {isOwner ? <>
+            <TextInput style={s.noteInput} value={religionOverrideReason} onChangeText={setReligionOverrideReason} placeholder="Required reason for religion override" placeholderTextColor={colors.mutedText} />
+            <View style={s.pillWrap}>
+              {SCHEDULING_RELIGION_OPTIONS.map((religion) => renderPill(religion, false, () => {
+                if (!religionOverrideReason.trim()) { Alert.alert('Reason required', 'Enter why this scheduling religion override is needed.'); return; }
+                confirmStructuredBulk(`Set Religion Override: ${religion}`, () => bulkSetSchedulingProfileReligion(targetIds, religion as ReligionGroup, actorFromUser(user), religionOverrideReason.trim()), 'The Staff Directory value is not changed. The override remains visible and survives synchronization.');
+              }))}
+              {renderPill('Remove Religion Override', false, () => confirmStructuredBulk('Remove Religion Override', () => bulkClearSchedulingProfileReligionOverride(targetIds, actorFromUser(user)), 'Effective religion returns to the latest Staff Directory value.'))}
+            </View>
+          </> : <Text style={s.bulkHint}>Only an Owner can create or remove a Religion / Ramadan override. Operation may filter and review the affected profiles.</Text>}
           <Text style={[s.workflowTitle, s.bulkSubTitle]}>Bulk Set Assigned Team</Text>
           <View style={s.pillWrap}>
             {SCHEDULING_HOME_GROUP_OPTIONS.map((group) => renderPill(homeGroupLabel(group), false, () => openBulkPreview('homeGroup', group)))}
@@ -619,7 +657,13 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
             {FILTERS.map((item) => renderPill(item.label, filter === item.key, () => setFilter(item.key)))}
             {renderPill('Show Only Issues', showOnlyIssues, () => setShowOnlyIssues((value) => !value))}
           </ScrollView>
-          <Text style={s.resultCount}>{visibleRows.length} visible profile(s)</Text>
+          <View style={s.selectionBar}>
+            <Text style={s.resultCount}>{visibleRows.length} filtered • {selectedRows.length} selected</Text>
+            <View style={s.selectionActions}>
+              <TouchableOpacity style={s.selectionButton} onPress={selectAllFiltered}><Text style={s.selectionButtonText}>Select all filtered</Text></TouchableOpacity>
+              <TouchableOpacity style={s.selectionButton} onPress={clearSelection} disabled={!selectedRows.length}><Text style={s.selectionButtonText}>Clear</Text></TouchableOpacity>
+            </View>
+          </View>
         </PremiumCard>
 
         {loading && !snapshot ? (
@@ -981,6 +1025,7 @@ const s = StyleSheet.create({
     gap: 8,
     paddingRight: 10,
   },
+  selectionBar: { marginTop: 10, gap: 8 }, selectionActions: { flexDirection: 'row', gap: 8 }, selectionButton: { minHeight: 36, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff' }, selectionButtonText: { color: colors.navy, fontSize: 11, fontWeight: '900' },
   resultCount: {
     color: colors.mutedText,
     fontSize: 12,
@@ -1004,6 +1049,7 @@ const s = StyleSheet.create({
   profileRow: {
     padding: 14,
   },
+  selectionToggle: { paddingRight: 8, paddingVertical: 4 },
   profileTop: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -1046,6 +1092,7 @@ const s = StyleSheet.create({
     fontWeight: '800',
     minWidth: '45%',
   },
+  overrideText: { color: colors.coral, fontSize: 12, fontWeight: '800', lineHeight: 17, marginTop: 8 },
   suggestionText: {
     color: colors.navy,
     fontSize: 12,

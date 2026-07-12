@@ -1,4 +1,4 @@
-import { collection, doc, documentId, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, startAfter } from 'firebase/firestore';
+import { collection, doc, documentId, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, startAfter, where } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { assertNoUndefinedSchedulingData, sanitizeSchedulingFirestoreData } from './schedulingFirestoreSerialization';
@@ -26,6 +26,8 @@ import type {
 import type { DirectorySchedulingRecord } from './schedulingEngine/production/schedulingWorkforce';
 import { loadSchedulingDraft, loadSchedulingVersionRecord } from './schedulingOwnerWorkflowRuntime';
 import { collectPaginatedResults } from './schedulingEngine/production/schedulingPagination';
+import { buildPreviousContextFromSyncedRosters, type SyncedEmployeeRosterDocument, type SyncedRosterUploadSummary } from './schedulingEngine/production/schedulingSyncedRosterContext';
+import { getPeriodsForYear } from './usePeriodCalculation';
 
 function stringValue(value: unknown): string {
   return String(value ?? '').trim();
@@ -62,6 +64,7 @@ export type SchedulingRepositoryData = {
   otherPlans: OtherPlan[];
   exceptions: SchedulingException[];
   activePreviousSchedule: PreviousScheduleContext;
+  syncedPreviousSchedule: PreviousScheduleContext;
   rawUpdatedAtSignature: string;
 };
 
@@ -121,11 +124,109 @@ export async function loadSchedulingRepositoryData(startDate: string, endDate: s
   const otherPlans = normalizeOtherPlans(availabilityRows.filter((record) => overlaps(record, startDate, endDate)), startDate, endDate).map((item) => ({ ...item, employeeId: canonicalId(item.employeeId) }));
   const exceptions = normalizeSchedulingExceptions(employeeExceptions, codeExceptions).map((item) => ({ ...item, employeeId: item.employeeId ? canonicalId(item.employeeId) : null, allowedEmployeeIds: item.allowedEmployeeIds.map(canonicalId) }));
   const settings = normalizeSchedulingSettings(periodSettingsSnap.exists() ? (periodSettingsSnap.data().settings || periodSettingsSnap.data()) : null);
-  const activePreviousSchedule = await loadPreviousActiveSchedule(startDate, directory.map((item) => item.employeeId));
+  const [activePreviousSchedule, syncedPreviousSchedule] = await Promise.all([
+    loadPreviousActiveSchedule(startDate, directory.map((item) => item.employeeId)),
+    loadPreviousSyncedOneDriveSchedule(startDate, endDate, directory.map((item) => item.employeeId)),
+  ]);
   const signatureSource = [...employees, ...profileRows, ...bookingRows, ...catalogRows, ...demandRows, ...overrideRows, ...availabilityRows, ...employeeExceptions, ...codeExceptions]
     .map((item) => `${item.id}:${stringValue(item.updatedAt?.seconds || item.updatedAt || item.createdAt?.seconds || item.createdAt)}`).sort().join('|');
 
-  return { directory, profiles, settings, catalog, coverageRanges, coverageAdjustments, bookings, otherPlans, exceptions, activePreviousSchedule, rawUpdatedAtSignature: signatureSource };
+  return { directory, profiles, settings, catalog, coverageRanges, coverageAdjustments, bookings, otherPlans, exceptions, activePreviousSchedule, syncedPreviousSchedule, rawUpdatedAtSignature: signatureSource };
+}
+
+
+function isoDate(value: Date): string {
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, '0');
+  const day = String(value.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+type SyncedUploadCandidate = SyncedRosterUploadSummary & {
+  period: number;
+  year: number;
+  uploadedAtMs: number;
+};
+
+function timestampMillis(value: any): number {
+  return Number(value?.toMillis?.() || (value?.seconds ? value.seconds * 1000 : 0) || Date.parse(String(value || '')) || 0);
+}
+
+function parseSyncedUploadCandidate(record: Record<string, any>): SyncedUploadCandidate | null {
+  const uploadKey = stringValue(record.uploadKey || record.latestUploadKey || record.id);
+  const match = /^(cc|gc)_(\d{4})_p(\d+)$/i.exec(uploadKey);
+  if (!match) return null;
+  const rosterType = match[1].toLowerCase() as 'cc' | 'gc';
+  const year = Number(record.year || match[2]);
+  const period = Number(record.period || match[3]);
+  const periodInfo = getPeriodsForYear(year).find((item) => item.period === period);
+  const startDate = stringValue(record.startDate || record.periodStartDate || (periodInfo ? isoDate(periodInfo.startDate) : '')).slice(0, 10);
+  const endDate = stringValue(record.endDate || record.periodEndDate || (periodInfo ? isoDate(periodInfo.endDate) : '')).slice(0, 10);
+  const rowsCount = Number(record.rowsCount || record.employeeRows || record.employeesCount || 0);
+  if (!startDate || !endDate || rowsCount <= 0) return null;
+  const uploadedAtMs = Math.max(timestampMillis(record.uploadedAt), timestampMillis(record.updatedAt), timestampMillis(record.createdAt));
+  return {
+    rosterType,
+    uploadKey,
+    sourceFile: stringValue(record.sourceFile || uploadKey),
+    startDate,
+    endDate,
+    uploadedAtIso: uploadedAtMs ? new Date(uploadedAtMs).toISOString() : null,
+    uploadedAtMs,
+    year,
+    period,
+  };
+}
+
+function chooseSyncedUpload(records: Array<Record<string, any>>, rosterType: 'cc' | 'gc', scheduleStartDate: string): SyncedUploadCandidate | null {
+  const deduped = new Map<string, SyncedUploadCandidate>();
+  records.forEach((record) => {
+    const candidate = parseSyncedUploadCandidate(record);
+    if (!candidate || candidate.rosterType !== rosterType || candidate.startDate >= scheduleStartDate) return;
+    const current = deduped.get(candidate.uploadKey);
+    if (!current || candidate.uploadedAtMs >= current.uploadedAtMs) deduped.set(candidate.uploadKey, candidate);
+  });
+  return [...deduped.values()].sort((a, b) => b.endDate.localeCompare(a.endDate) || b.uploadedAtMs - a.uploadedAtMs || b.period - a.period)[0] || null;
+}
+
+async function readSyncedEmployeeRosters(candidate: SyncedUploadCandidate): Promise<Array<Record<string, any>>> {
+  const byUpload = await collectPaginatedResults(async (cursor: Record<string, any> | null) => {
+    const snap = await getDocs(query(
+      collection(db, 'employeeRosters'),
+      where('uploadKey', '==', candidate.uploadKey),
+      orderBy(documentId()),
+      ...(cursor ? [startAfter(cursor.id)] : []),
+      limit(400),
+    ));
+    return snap.docs.map((item) => ({ id: item.id, ...item.data() }));
+  });
+  if (byUpload.length) return byUpload;
+  return collectPaginatedResults(async (cursor: Record<string, any> | null) => {
+    const snap = await getDocs(query(
+      collection(db, 'employeeRosters'),
+      where('rosterType', '==', candidate.rosterType),
+      where('year', '==', candidate.year),
+      where('period', '==', candidate.period),
+      orderBy(documentId()),
+      ...(cursor ? [startAfter(cursor.id)] : []),
+      limit(400),
+    ));
+    return snap.docs.map((item) => ({ id: item.id, ...item.data() }));
+  });
+}
+
+export async function loadPreviousSyncedOneDriveSchedule(startDate: string, endDate: string, workforceEmployeeIds: string[]): Promise<PreviousScheduleContext> {
+  const uploadRecords = await readCollection('rosterUploads');
+  const uploads = (['cc', 'gc'] as const).map((rosterType) => chooseSyncedUpload(uploadRecords, rosterType, startDate)).filter((item): item is SyncedUploadCandidate => Boolean(item));
+  if (!uploads.length) return emptyPreviousScheduleContext();
+  const rosterGroups = await Promise.all(uploads.map(readSyncedEmployeeRosters));
+  const documents: SyncedEmployeeRosterDocument[] = rosterGroups.flat().map((record) => ({
+    employeeId: stringValue(record.employeeId || record.employeeIdRaw || record.id),
+    employeeName: stringValue(record.employeeName),
+    shifts: record.shifts && typeof record.shifts === 'object' ? record.shifts : {},
+  }));
+  const context = buildPreviousContextFromSyncedRosters({ documents, uploads, workforceEmployeeIds, scheduleStartDate: startDate, scheduleEndDate: endDate });
+  return Object.keys(context.employees).length || context.unresolvedEmployeeIds.length ? context : emptyPreviousScheduleContext();
 }
 
 function parsePeriodId(periodId: string): { startDate: string; endDate: string } | null {

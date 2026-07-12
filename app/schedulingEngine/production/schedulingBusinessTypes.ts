@@ -368,7 +368,7 @@ export type PreviousScheduleSheetSummary = {
 };
 
 export type PreviousScheduleContext = {
-  source: 'none' | 'excel' | 'active_schedule';
+  source: 'none' | 'excel' | 'active_schedule' | 'onedrive_sync';
   sourceLabel: string;
   employees: Record<string, PreviousEmployeeContext>;
   unresolvedEmployeeIds: string[];
@@ -378,6 +378,19 @@ export type PreviousScheduleContext = {
   unknownTokens?: string[];
   conflicts?: PreviousScheduleConflict[];
   sheetSummaries?: PreviousScheduleSheetSummary[];
+  sourceFingerprint?: string | null;
+  sourceStartDate?: IsoDate | null;
+  sourceEndDate?: IsoDate | null;
+  sourceUpdatedAt?: string | null;
+  sourceRecordCount?: number;
+  sourceUploadKeys?: string[];
+  overlap?: {
+    detected: boolean;
+    overlapStartDate: IsoDate | null;
+    overlapEndDate: IsoDate | null;
+    usedThroughDate: IsoDate | null;
+    excludedOverlappingDates: boolean;
+  } | null;
   unresolvedRecords?: Array<{
     sourceEmployeeId: string;
     employeeName: string;

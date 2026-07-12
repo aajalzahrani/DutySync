@@ -187,6 +187,13 @@ export interface EmployeeSchedulingProfile {
   defaultShift: ShiftName | null;
   religionGroup?: ReligionGroup;
   religion?: ReligionGroup;
+  sourceReligionGroup?: ReligionGroup;
+  religionOverride?: {
+    value: ReligionGroup;
+    reason: string;
+    updatedAt?: string | null;
+    updatedBy?: string | null;
+  } | null;
 
   quota: {
     targetMode: "default" | "custom";

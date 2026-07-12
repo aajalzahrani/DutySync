@@ -27,6 +27,32 @@ assert(!/limit\((?:500|800|1000)\)|READ_LIMIT/.test([runtime, repository, profil
 assert(profiles.includes('executeSchedulingWriteBatches') && profiles.includes('failedEmployeeIds'), 'Bulk profile writes must report batch failures.');
 assert(runtime.includes('replaceOverlappingActivePeriods') && runtime.includes('replacedPointers') && runtime.includes('rollbackCompleted'), 'Overlap replacement and rollback restoration must remain explicit.');
 assert(!/(?:node:fs|node:path|from ['"]fs['"]|from ['"]path['"]|require\(['"]fs['"]\)|require\(['"]path['"]\))/.test(productionSource), 'Node-only imports are forbidden in the production scheduling graph.');
-for (const collection of ['employeeRosters', 'rosterDailyCoverage', 'rosterUploads', 'swapAvailabilityIndex', 'onCallDaily']) assert(!productionSource.includes(collection), `Production Scheduling Engine must not reference legacy collection ${collection}.`);
+const legacyCollections = ['employeeRosters', 'rosterDailyCoverage', 'rosterUploads', 'swapAvailabilityIndex', 'onCallDaily'];
+const productionSources = [
+  ['app/ScheduleBuilderScreen.tsx', builder],
+  ['app/scheduleBuilderService.ts', service],
+  ['app/schedulingApprovedExport.ts', approvedExport],
+  ['app/schedulingOwnerWorkflowRuntime.ts', runtime],
+  ['app/schedulingRepository.ts', repository],
+  ['app/schedulingProfileService.ts', profiles],
+  ['app/schedulingPublishedCalendar.ts', publishedCalendar],
+  ...fs.readdirSync(path.join(root, 'app', 'schedulingEngine', 'production'))
+    .filter((name) => name.endsWith('.ts'))
+    .map((name) => [path.join('app', 'schedulingEngine', 'production', name), read(path.join('app', 'schedulingEngine', 'production', name))] as const),
+] as const;
+for (const [relative, source] of productionSources) {
+  const readOnlySyncedRosterRepository = relative === 'app/schedulingRepository.ts';
+  for (const collection of legacyCollections) {
+    if (!source.includes(collection)) continue;
+    if (readOnlySyncedRosterRepository && (collection === 'employeeRosters' || collection === 'rosterUploads')) continue;
+    throw new Error(`Production Scheduling Engine must not reference legacy collection ${collection} in ${relative}.`);
+  }
+  if (readOnlySyncedRosterRepository) {
+    assert(
+      !/(setDoc|addDoc|updateDoc|deleteDoc)\s*\([^\n]*(employeeRosters|rosterUploads)|writeBatch[\s\S]{0,500}(employeeRosters|rosterUploads)/.test(source),
+      'Scheduling repository may read synced roster collections for previous context, but must never write them.',
+    );
+  }
+}
 
-console.log(JSON.stringify({ accepted: true, scheduleBuilderSteps: 11, immutableApprovedExport: true, paginatedSchedulingReads: true, bulkFailureReporting: true, overlapRollbackRestoration: true, nodeOnlyImports: 0, forbiddenLegacyCollectionReferences: 0 }, null, 2));
+console.log(JSON.stringify({ accepted: true, scheduleBuilderSteps: 11, immutableApprovedExport: true, paginatedSchedulingReads: true, bulkFailureReporting: true, overlapRollbackRestoration: true, nodeOnlyImports: 0, readOnlySyncedRosterCollectionReferences: 2, forbiddenLegacyCollectionReferences: 0 }, null, 2));
