@@ -1,5 +1,16 @@
 const crypto = require("crypto");
 const XLSX = require("xlsx");
+const {
+  IDENTITY_SYNC_VERSION,
+  canonicalEmployeeId,
+  normalizeEmail,
+  resolveImportedField,
+  selectExistingIdentityDocument,
+  resolveImportedRole,
+  resolveSourceAccess,
+  isEndDateActive,
+  identityRecordIsCurrent,
+} = require("./employeeIdentity");
 
 const STAFF_DATA_ROSTER_TYPE = "staff_data";
 const ORIENTEE_DATA_ROSTER_TYPE = "orientee_data";
@@ -71,9 +82,7 @@ function isOrienteeDataFileName(fileName) {
 }
 
 function normalizeEmployeeId(value) {
-  const raw = String(value || "").trim();
-  if (!raw) return "";
-  return /^\d+$/.test(raw) ? raw.replace(/^0+(?=\d)/, "") : raw;
+  return canonicalEmployeeId(value);
 }
 
 function normalizeText(value) {
@@ -214,13 +223,11 @@ function getCell(row, columns, key) {
 
 function isStaffActive(status, lastWorkingDateIso) {
   if (normalizeText(status).toLowerCase() !== "active") return false;
-  if (!lastWorkingDateIso) return true;
-  return lastWorkingDateIso > todayIsoRiyadh();
+  return isEndDateActive(lastWorkingDateIso, todayIsoRiyadh());
 }
 
 function isOrienteeActive(finishDateIso) {
-  if (!finishDateIso) return true;
-  return finishDateIso > todayIsoRiyadh();
+  return isEndDateActive(finishDateIso, todayIsoRiyadh());
 }
 
 function parseStaffRows(fileName, fileContentBase64) {
@@ -306,7 +313,8 @@ function parseOrienteeRows(fileName, fileContentBase64) {
   const records = [];
   for (let i = selected.headerRowIndex + 1; i < selected.rows.length; i++) {
     const row = selected.rows[i] || [];
-    const orienteeId = normalizeText(getCell(row, selected.columns, "orienteeId"));
+    const orienteeIdRaw = normalizeText(getCell(row, selected.columns, "orienteeId"));
+    const orienteeId = normalizeEmployeeId(orienteeIdRaw);
     const displayName = getCell(row, selected.columns, "displayName");
     if (!orienteeId || !displayName) continue;
 
@@ -315,6 +323,7 @@ function parseOrienteeRows(fileName, fileContentBase64) {
     const orienteeActive = isOrienteeActive(finishDate);
     const record = {
       orienteeId,
+      orienteeIdRaw,
       displayName,
       gender: getCell(row, selected.columns, "gender"),
       phoneNumber: getCell(row, selected.columns, "phoneNumber"),
@@ -328,6 +337,7 @@ function parseOrienteeRows(fileName, fileContentBase64) {
       raw: rowToRaw(row, headerRow, selected.columns),
     };
     record.searchTokens = makeSearchTokens([
+      orienteeIdRaw,
       orienteeId,
       displayName,
       record.phoneNumber,
@@ -369,26 +379,79 @@ async function commitBatch(db, writes) {
   return written;
 }
 
+function effectiveIdentityPayload(previousValue, input) {
+  const previous = previousValue || {};
+  const manualOverrides = previous.manualOverrides || {};
+  const source = resolveSourceAccess({
+    staffProfile: input.staffProfile || previous.staffProfile || null,
+    orienteeProfileSummary: input.orienteeProfileSummary || previous.orienteeProfileSummary || null,
+    manualOverrides,
+    todayIso: input.todayIso,
+  });
+  const staffProfile = input.staffProfile || previous.staffProfile || null;
+  const orienteeProfile = input.orienteeProfileSummary || previous.orienteeProfileSummary || null;
+  const incomingName = input.importKind === "staff" ? staffProfile?.displayName : orienteeProfile?.displayName;
+  const incomingEmail = input.importKind === "staff" ? staffProfile?.email : orienteeProfile?.kfmcEmail;
+  const preferredName = source.staffSourceActive
+    ? staffProfile?.displayName
+    : source.orienteeSourceActive
+      ? orienteeProfile?.displayName
+      : incomingName || previous.fullName || previous.employeeName;
+  const preferredEmail = source.staffSourceActive
+    ? staffProfile?.email
+    : source.orienteeSourceActive
+      ? orienteeProfile?.kfmcEmail
+      : incomingEmail || previous.email;
+  const previousNames = [previous.staffProfile?.displayName, previous.orienteeProfileSummary?.displayName];
+  const previousEmails = [previous.staffProfile?.email, previous.orienteeProfileSummary?.kfmcEmail];
+  const name = resolveImportedField({ field: "fullName", existingValue: previous.fullName || previous.employeeName, previousImportedValues: previousNames, incomingValue: incomingName, preferredImportedValue: preferredName, manualOverrides });
+  const email = resolveImportedField({ field: "email", existingValue: previous.email, previousImportedValues: previousEmails, incomingValue: incomingEmail, preferredImportedValue: preferredEmail, manualOverrides: name.manualOverrides, normalize: normalizeEmail });
+  return {
+    email: normalizeEmail(email.value),
+    fullName: normalizeText(name.value),
+    employeeName: normalizeText(name.value),
+    role: resolveImportedRole(previous.role, input.importKind, source.staffSourceActive),
+    staffActive: source.effectiveAccessActive,
+    staffSourceActive: source.staffSourceActive,
+    orienteeSourceActive: source.orienteeSourceActive,
+    effectivePersonType: source.effectivePersonType,
+    effectiveAccessEndDate: source.effectiveAccessEndDate,
+    effectiveAccessActive: source.effectiveAccessActive,
+    manualOverrides: email.manualOverrides,
+    identitySyncVersion: IDENTITY_SYNC_VERSION,
+  };
+}
+
 async function importStaffDataFromBase64({ admin, db }, { fileName, fileContentBase64, source = "manual_upload" }) {
   const parsed = parseStaffRows(fileName, fileContentBase64);
   const ids = Array.from(new Set(parsed.records.map((r) => r.employeeIdNormalized)));
-  const existing = await getExistingDocs(db, "employees", ids);
+  const lookupIds = Array.from(new Set(parsed.records.flatMap((record) => [record.employeeIdNormalized, String(record.employeeIdRaw || "").trim()]).filter(Boolean)));
+  const existing = await getExistingDocs(db, "employees", lookupIds);
   const writes = [];
   let skipped = 0;
+  const todayIso = todayIsoRiyadh();
 
   parsed.records.forEach((record) => {
-    const previous = existing.get(record.employeeIdNormalized);
-    if (previous && previous.staffDataHash === record.staffDataHash) {
+    const located = selectExistingIdentityDocument(existing, record.employeeIdNormalized, record.employeeIdRaw, "employees");
+    const previous = located.data;
+    const identity = effectiveIdentityPayload(previous, { importKind: "staff", staffProfile: record.staffProfile, todayIso });
+    const payload = {
+      employeeId: record.employeeIdNormalized,
+      employeeIdNormalized: record.employeeIdNormalized,
+      employeeIdRaw: String(record.employeeIdRaw || "").trim() || record.employeeIdNormalized,
+      ...identity,
+      staffProfile: record.staffProfile,
+      staffSearchTokens: record.staffSearchTokens,
+      staffDataHash: record.staffDataHash,
+      ...(previous ? {} : { accountStatus: "not_activated", mustChangePassword: false }),
+    };
+    if (previous && previous.staffDataHash === record.staffDataHash && identityRecordIsCurrent(previous, payload)) {
       skipped += 1;
       return;
     }
     writes.push((batch) => {
-      batch.set(db.collection("employees").doc(record.employeeIdNormalized), {
-        employeeId: record.employeeIdNormalized,
-        staffActive: record.staffActive,
-        staffProfile: record.staffProfile,
-        staffSearchTokens: record.staffSearchTokens,
-        staffDataHash: record.staffDataHash,
+      batch.set(db.collection("employees").doc(located.docId), {
+        ...payload,
         staffDataSyncedAt: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true });
     });
@@ -424,69 +487,74 @@ async function importStaffDataFromBase64({ admin, db }, { fileName, fileContentB
 async function importOrienteeDataFromBase64({ admin, db }, { fileName, fileContentBase64, source = "manual_upload" }) {
   const parsed = parseOrienteeRows(fileName, fileContentBase64);
   const ids = Array.from(new Set(parsed.records.map((r) => r.orienteeId)));
-  const existingDirectory = await getExistingDocs(db, "orienteeDirectory", ids);
-  const existingEmployees = await getExistingDocs(db, "employees", ids);
+  const lookupIds = Array.from(new Set(parsed.records.flatMap((record) => [record.orienteeId, record.orienteeIdRaw]).filter(Boolean)));
+  const existingDirectory = await getExistingDocs(db, "orienteeDirectory", lookupIds);
+  const existingEmployees = await getExistingDocs(db, "employees", lookupIds);
   const writes = [];
   let skippedDirectory = 0;
   let skippedEmployee = 0;
   let protectedRoleSkips = 0;
+  const todayIso = todayIsoRiyadh();
 
   parsed.records.forEach((record) => {
-    const previousDirectory = existingDirectory.get(record.orienteeId);
-    if (previousDirectory && previousDirectory.sourceHash === record.sourceHash) {
+    const locatedDirectory = selectExistingIdentityDocument(existingDirectory, record.orienteeId, record.orienteeIdRaw, "orienteeDirectory");
+    const previousDirectory = locatedDirectory.data;
+    const directoryCurrent = previousDirectory
+      && Number(previousDirectory.identitySyncVersion || 0) >= IDENTITY_SYNC_VERSION
+      && previousDirectory.orienteeId === record.orienteeId
+      && previousDirectory.orienteeIdNormalized === record.orienteeId;
+    if (previousDirectory && previousDirectory.sourceHash === record.sourceHash && directoryCurrent) {
       skippedDirectory += 1;
     } else {
       writes.push((batch) => {
-        batch.set(db.collection("orienteeDirectory").doc(record.orienteeId), {
+        batch.set(db.collection("orienteeDirectory").doc(locatedDirectory.docId), {
           ...record,
+          orienteeId: record.orienteeId,
+          orienteeIdNormalized: record.orienteeId,
+          identitySyncVersion: IDENTITY_SYNC_VERSION,
           syncedAt: admin.firestore.FieldValue.serverTimestamp(),
         }, { merge: true });
       });
     }
 
-    const employeePrevious = existingEmployees.get(record.orienteeId) || {};
-    const previousRole = String(employeePrevious.role || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+    const locatedEmployee = selectExistingIdentityDocument(existingEmployees, record.orienteeId, record.orienteeIdRaw, "employees");
+    const employeePrevious = locatedEmployee.data;
+    const previousRole = String(employeePrevious?.role || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
     const protectedRole = ["owner", "operation", "line_manager", "supervisor"].includes(previousRole);
-    if (protectedRole) {
-      protectedRoleSkips += 1;
-      return;
-    }
+    if (protectedRole) protectedRoleSkips += 1;
 
+    const orienteeProfileSummary = {
+      displayName: record.displayName,
+      phoneNumber: record.phoneNumber,
+      kfmcEmail: record.kfmcEmail,
+      startDate: record.startDate,
+      finishDate: record.finishDate,
+      level: record.level,
+    };
     const employeeHash = makeHash({
       email: record.kfmcEmail,
       staffActive: record.orienteeActive,
-      summary: {
-        displayName: record.displayName,
-        phoneNumber: record.phoneNumber,
-        kfmcEmail: record.kfmcEmail,
-        startDate: record.startDate,
-        finishDate: record.finishDate,
-        level: record.level,
-      },
+      summary: orienteeProfileSummary,
     });
-    if (employeePrevious && employeePrevious.orienteeDataHash === employeeHash) {
+    const identity = effectiveIdentityPayload(employeePrevious, { importKind: "orientee", orienteeProfileSummary, todayIso });
+    const employeePayload = {
+      employeeId: record.orienteeId,
+      employeeIdNormalized: record.orienteeId,
+      employeeIdRaw: record.orienteeIdRaw || record.orienteeId,
+      ...identity,
+      orienteeProfileRef: `orienteeDirectory/${locatedDirectory.docId}`,
+      orienteeProfileSummary,
+      orienteeDataHash: employeeHash,
+      ...(employeePrevious ? {} : { accountStatus: "not_activated", mustChangePassword: false }),
+    };
+    if (employeePrevious && employeePrevious.orienteeDataHash === employeeHash && identityRecordIsCurrent(employeePrevious, employeePayload) && employeePrevious.orienteeProfileRef === employeePayload.orienteeProfileRef) {
       skippedEmployee += 1;
       return;
     }
 
     writes.push((batch) => {
-      batch.set(db.collection("employees").doc(record.orienteeId), {
-        employeeId: record.orienteeId,
-        email: record.kfmcEmail || employeePrevious.email || "",
-        employeeName: record.displayName,
-        fullName: record.displayName,
-        role: "orientee",
-        staffActive: record.orienteeActive,
-        orienteeProfileRef: `orienteeDirectory/${record.orienteeId}`,
-        orienteeProfileSummary: {
-          displayName: record.displayName,
-          phoneNumber: record.phoneNumber,
-          kfmcEmail: record.kfmcEmail,
-          startDate: record.startDate,
-          finishDate: record.finishDate,
-          level: record.level,
-        },
-        orienteeDataHash: employeeHash,
+      batch.set(db.collection("employees").doc(locatedEmployee.docId), {
+        ...employeePayload,
         orienteeSyncedAt: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true });
     });

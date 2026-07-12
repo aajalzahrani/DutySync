@@ -20,6 +20,12 @@ const {
   isStaffDataFileName,
   isOrienteeDataFileName,
 } = require('./staffDirectorySync');
+const {
+  canonicalEmployeeId,
+  employeeIdLookupPlan,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+} = require('./employeeIdentity');
 
 admin.initializeApp();
 
@@ -346,16 +352,28 @@ async function applyDashboardRequestsSnapshotDelta(delta) {
 }
 
 async function getEmployeeByEmployeeId(employeeId) {
-  const id = String(employeeId || '').trim();
-  if (!id) return null;
+  const { canonicalId, directDocumentIds, employeeIdQueryValues } = employeeIdLookupPlan(employeeId);
+  if (!canonicalId) return null;
 
-  const direct = await db.collection('employees').doc(id).get();
-  if (direct.exists) return { id: direct.id, ref: direct.ref, data: direct.data() };
+  for (const documentId of directDocumentIds) {
+    const direct = await db.collection('employees').doc(documentId).get();
+    if (direct.exists) return { id: direct.id, ref: direct.ref, data: direct.data() };
+  }
 
-  const snap = await db.collection('employees').where('employeeId', '==', id).limit(1).get();
-  if (snap.empty) return null;
-  const doc = snap.docs[0];
-  return { id: doc.id, ref: doc.ref, data: doc.data() };
+  const normalized = await db.collection('employees').where('employeeIdNormalized', '==', canonicalId).limit(1).get();
+  if (!normalized.empty) {
+    const doc = normalized.docs[0];
+    return { id: doc.id, ref: doc.ref, data: doc.data() };
+  }
+
+  for (const candidate of employeeIdQueryValues) {
+    const snap = await db.collection('employees').where('employeeId', '==', candidate).limit(1).get();
+    if (!snap.empty) {
+      const doc = snap.docs[0];
+      return { id: doc.id, ref: doc.ref, data: doc.data() };
+    }
+  }
+  return null;
 }
 
 async function getEmployeeByEmail(email) {
@@ -471,7 +489,8 @@ async function assertRosterUploader(context, payload = {}) {
 exports.activateEmployeeAccount = functions.https.onCall(async (data, context) => {
   const payload = data && data.data ? data.data : data || {};
 
-const employeeId = String(payload.employeeId || payload.employeeID || payload.id || '').trim();
+const employeeIdInput = String(payload.employeeIdRaw || payload.employeeId || payload.employeeID || payload.id || '').trim();
+const employeeId = canonicalEmployeeId(employeeIdInput);
 const email = normalizeEmail(payload.email || payload.workEmail);
 const password = String(payload.password || payload.newPassword || '').trim();
 
@@ -479,7 +498,7 @@ const password = String(payload.password || payload.newPassword || '').trim();
     throw new functions.https.HttpsError('invalid-argument', 'Employee ID, email, and password are required.');
   }
 
-  const employee = await getEmployeeByEmployeeId(employeeId);
+  const employee = await getEmployeeByEmployeeId(employeeIdInput);
   if (!employee) {
     throw new functions.https.HttpsError('not-found', 'Employee not found.');
   }
@@ -491,6 +510,11 @@ const password = String(payload.password || payload.newPassword || '').trim();
 
   if (employee.data.authUid || employee.data.accountStatus === 'activated') {
     throw new functions.https.HttpsError('already-exists', 'This account is already activated.');
+  }
+
+  const access = evaluateEmployeeAccess(employee.data, todayIsoRiyadh());
+  if (!access.allowed) {
+    throw new functions.https.HttpsError('failed-precondition', 'This employee record is inactive or outside its current access period. Please contact RCA Operation.');
   }
 
   let userRecord;
@@ -516,7 +540,6 @@ const password = String(payload.password || payload.newPassword || '').trim();
     authUid: userRecord.uid,
     accountStatus: 'activated',
     mustChangePassword: false,
-    isActive: true,
     activatedAt: admin.firestore.FieldValue.serverTimestamp(),
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   }, { merge: true });

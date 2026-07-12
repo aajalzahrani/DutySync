@@ -23,6 +23,7 @@ import { ONBOARDING_KEY, hasCompletedOnboarding, markOnboardingComplete } from '
 import { DEMO_USER, isDemoUser } from './app/demoData';
 import { cloudFunctions, db } from './app/firebaseConfig';
 import { preparePlatformAds } from './app/prepareAds';
+import { canonicalEmployeeId, evaluateEffectiveEmployeeAccess } from './app/employeeAccess';
 
 import LoginScreen              from './app/LoginScreen';
 import ActivateAccountScreen    from './app/ActivateAccountScreen';
@@ -333,17 +334,11 @@ async function loadForceUpdateState() {
 
 
 function normalizeEmployeeIdForLookup(value: any) {
-  const raw = String(value || '').trim();
-  if (!raw) return '';
-  const digitsOnly = raw.replace(/[^0-9]/g, '');
-  return digitsOnly || raw;
+  return canonicalEmployeeId(value);
 }
 
 function stripLeadingZeros(value: any) {
-  const normalized = normalizeEmployeeIdForLookup(value);
-  if (!normalized) return '';
-  const stripped = normalized.replace(/^0+/, '');
-  return stripped || normalized;
+  return canonicalEmployeeId(value);
 }
 
 function normalizeEmailForLookup(value: any) {
@@ -351,7 +346,7 @@ function normalizeEmailForLookup(value: any) {
 }
 
 function isExplicitInactiveEmployee(user: any) {
-  return user?.isActive === false || user?.accessApproved === false || user?.staffActive === false;
+  return !evaluateEffectiveEmployeeAccess(user).allowed;
 }
 
 async function getEmployeeDocById(candidate: any) {
@@ -416,7 +411,7 @@ async function revalidateCachedUser(cachedUser: any) {
     user: {
       ...cachedUser,
       ...latestUser,
-      employeeId: String(latestUser?.employeeId || cachedUser?.employeeId || latestUser?.staffProfile?.employeeId || latestUser?.id || '').trim(),
+      employeeId: canonicalEmployeeId(latestUser?.employeeId || cachedUser?.employeeId || latestUser?.staffProfile?.employeeId || latestUser?.id),
       staffProfile: {
         ...(cachedUser?.staffProfile || {}),
         ...(latestUser?.staffProfile || {}),

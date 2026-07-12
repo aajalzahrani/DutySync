@@ -24,6 +24,7 @@ import { registerForPushNotifications } from './usePushNotifications';
 import { colors, shadow } from './theme';
 import { hasAcceptedCurrentPolicy } from './policy';
 import { DEMO_USER } from './demoData';
+import { evaluateEffectiveEmployeeAccess } from './employeeAccess';
 
 const DEFAULT_EMAIL_DOMAIN = 'kfmc.med.sa';
 
@@ -106,7 +107,7 @@ export default function LoginScreen({ navigation }: any) {
         Alert.alert('Login failed', 'Your email is not linked to an employee record. Please contact RCA Operation.');
         return;
       }
-      if (user.isActive === false || user.accessApproved === false || user.staffActive === false) {
+      if (!evaluateEffectiveEmployeeAccess(user).allowed) {
         try {
           await signOut(auth);
         } catch {}

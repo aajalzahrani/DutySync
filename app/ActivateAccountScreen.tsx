@@ -22,6 +22,7 @@ import { auth, cloudFunctions, db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { PremiumCard, ui } from './DutySyncUI';
 import { registerForPushNotifications } from './usePushNotifications';
+import { canonicalEmployeeId } from './employeeAccess';
 
 export default function ActivateAccountScreen({ navigation }: any) {
   const [employeeId, setEmployeeId] = useState('');
@@ -38,7 +39,8 @@ export default function ActivateAccountScreen({ navigation }: any) {
   }
 
   async function activateAccount() {
-    const id = employeeId.trim();
+    const employeeIdRaw = employeeId.trim();
+    const id = canonicalEmployeeId(employeeIdRaw);
     const workEmail = email.trim().toLowerCase();
     const newPassword = password.trim();
 
@@ -58,7 +60,7 @@ export default function ActivateAccountScreen({ navigation }: any) {
     try {
       setLoading(true);
       const activate = httpsCallable(cloudFunctions, 'activateEmployeeAccount');
-      await activate({ employeeId: id, email: workEmail, password: newPassword });
+      await activate({ employeeId: id, employeeIdRaw, email: workEmail, password: newPassword });
 
       await signInWithEmailAndPassword(auth, workEmail, newPassword);
       const employee = await loadEmployeeByEmail(workEmail);
@@ -108,6 +110,7 @@ export default function ActivateAccountScreen({ navigation }: any) {
 
 function friendlyError(message: string) {
   if (message.includes('already')) return 'This account is already activated. Please sign in or contact RCA Operation.';
+  if (message.includes('inactive') || message.includes('access period')) return 'This employee record is inactive or outside its current access period. Please contact RCA Operation.';
   if (message.includes('not-found')) return 'Employee ID and email do not match our records. Please contact RCA Operation.';
   if (message.includes('match')) return 'Employee ID and email do not match our records. Please contact RCA Operation.';
   return message.replace('Firebase Functions: ', '');
