@@ -1,6 +1,24 @@
+import groovy.json.JsonSlurper
+
 apply plugin: "com.android.application"
 apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
+
+def productionCredentialsFile = new File(rootProject.projectDir.parentFile, "credentials.json")
+def productionKeystore = productionCredentialsFile.exists()
+    ? new JsonSlurper().parseText(productionCredentialsFile.getText("UTF-8"))?.android?.keystore
+    : null
+def configuredKeystorePath = productionKeystore?.keystorePath ? String.valueOf(productionKeystore.keystorePath) : ""
+def configuredKeystoreFile = configuredKeystorePath
+    ? (new File(configuredKeystorePath).isAbsolute()
+        ? new File(configuredKeystorePath)
+        : new File(rootProject.projectDir.parentFile, configuredKeystorePath))
+    : null
+def releaseTaskRequested = gradle.startParameter.taskNames.any { String.valueOf(it).toLowerCase().contains("release") }
+
+if (releaseTaskRequested && (!productionKeystore || !configuredKeystoreFile?.exists())) {
+    throw new GradleException("Production Android signing credentials are missing. Expected credentials.json and its configured keystore file.")
+}
 
 def projectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
 
@@ -92,8 +110,8 @@ android {
         applicationId 'com.aajalzahrani.staffreqsnew'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 130
-        versionName "1.28.80"
+        versionCode 131
+        versionName "1.28.81"
     }
     signingConfigs {
         debug {
@@ -102,15 +120,21 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        release {
+            if (productionKeystore && configuredKeystoreFile?.exists()) {
+                storeFile configuredKeystoreFile
+                storePassword String.valueOf(productionKeystore.keystorePassword)
+                keyAlias String.valueOf(productionKeystore.keyAlias)
+                keyPassword String.valueOf(productionKeystore.keyPassword)
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
             shrinkResources (findProperty('android.enableShrinkResourcesInReleaseBuilds')?.toBoolean() ?: false)
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"

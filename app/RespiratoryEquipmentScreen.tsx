@@ -1,10 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   BackHandler,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -13,19 +14,25 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
+  Vibration,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { EmptyBox, FieldRow, PremiumCard, formatDateTime, ui } from './DutySyncUI';
 import { colors, shadow } from './theme';
+import EquipmentPlateScannerModal from './components/EquipmentPlateScannerModal';
+import { findEquipmentByUniversalIdentifier, normalizeEquipmentIdentifier } from './equipmentIdentifierUtils';
 import {
   RespiratoryDevice,
   RespiratoryLookupItem,
   RespiratoryReadinessRow,
   canUpdateRespiratoryEquipment,
   canViewRespiratoryEquipment,
-  getRespiratoryDevice,
+  getRespiratoryDocumentId,
+  lookupRespiratoryDevices,
+  resolveRespiratoryEffectiveAssetTag,
+  resolveRespiratoryOfficialAssetTag,
   loadMoreRespiratoryDevices,
   loadRespiratoryLogs,
   loadRespiratoryLookups,
@@ -34,13 +41,13 @@ import {
   loadRespiratoryReadinessDevices,
   loadRespiratoryReportPage,
   searchRespiratoryDevices,
-  searchRespiratoryLookupItems,
   updateRespiratoryDeviceStatus,
 } from './respiratoryEquipmentService';
 
 const TAP_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 } as const;
 type Mode = 'menu' | 'update' | 'search' | 'report' | 'readiness';
 type TargetType = 'store' | 'location' | 'soiledRoom' | 'none';
+type ScannerTarget = 'update' | 'search';
 type ReadinessGroup = 'available' | 'in-use' | 'soiled-cleaning' | 'maintenance' | 'missing';
 
 type Lookups = {
@@ -82,73 +89,79 @@ function currentLocationLabel(device: RespiratoryDevice | null) {
 }
 
 function rowSearchText(row: RespiratoryLookupItem) {
-  return [row.label, row.hospitalUnit, row.floor, row.ward, row.bed, row.notes].filter(Boolean).join(' ').toLowerCase();
+  return [row.label, row.hospitalUnit, row.floor, row.ward, row.bed, row.notes]
+    .filter(Boolean)
+    .join(' ')
+    .normalize('NFKC')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
 }
 
-function SearchableLookup({ title, placeholder, kind, rows, selectedId, onSelect, emptyText }: {
+function SearchableLookup({ title, placeholder, rows, selectedId, onSelect, onClear, emptyText }: {
   title: string;
   placeholder: string;
-  kind?: 'locations' | 'soiledRooms' | 'stores';
   rows: RespiratoryLookupItem[];
   selectedId: string;
   onSelect: (row: RespiratoryLookupItem) => void;
+  onClear?: () => void;
   emptyText?: string;
 }) {
   const [text, setText] = useState('');
-  const [remoteRows, setRemoteRows] = useState<RespiratoryLookupItem[]>([]);
-  const [searching, setSearching] = useState(false);
-  const selected = [...rows, ...remoteRows].find((row) => row.id === selectedId);
+  const selected = rows.find((row) => row.id === selectedId);
   const localFiltered = useMemo(() => {
-    const key = text.trim().toLowerCase();
-    if (key.length < 2) return [];
-    return rows.filter((row) => rowSearchText(row).includes(key)).slice(0, 8);
+    const key = text.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+    if (!key) return [];
+    return rows.filter((row) => rowSearchText(row).includes(key));
   }, [rows, text]);
+  const visibleRows = localFiltered.slice(0, 10);
 
-  useEffect(() => {
-    const key = text.trim();
-    if (!kind || key.length < 2) {
-      setRemoteRows([]);
-      return;
-    }
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      try {
-        setSearching(true);
-        const page = await searchRespiratoryLookupItems(kind, key, 25);
-        if (!cancelled) setRemoteRows(page.rows);
-      } catch (error) {
-        console.log('Respiratory lookup search error:', error);
-        if (!cancelled) setRemoteRows([]);
-      } finally {
-        if (!cancelled) setSearching(false);
-      }
-    }, 250);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [kind, text]);
+  function choose(row: RespiratoryLookupItem) {
+    onSelect(row);
+    setText(row.label);
+    Keyboard.dismiss();
+  }
 
-  const merged = useMemo(() => {
-    const map = new Map<string, RespiratoryLookupItem>();
-    [...remoteRows, ...localFiltered].forEach((row) => map.set(row.id, row));
-    return Array.from(map.values()).slice(0, 10);
-  }, [remoteRows, localFiltered]);
+  function clearSelection() {
+    setText('');
+    onClear?.();
+  }
 
   return (
     <View style={s.lookupSearchBlock}>
       <Text style={s.choiceTitle}>{title}</Text>
-      {!!selected && <Text style={s.selectedText}>Selected: {selected.label}</Text>}
-      <TextInput value={text} onChangeText={setText} placeholder={placeholder} placeholderTextColor={colors.mutedText} style={s.input} returnKeyType="search" />
-      {text.trim().length < 2 ? <Text style={s.helperText}>Type at least 2 characters to search. No long lists are shown.</Text> : null}
-      {searching ? <ActivityIndicator color={colors.coral} style={{ marginTop: 8 }} /> : null}
-      {text.trim().length >= 2 && !searching && !merged.length ? <Text style={s.helperText}>{emptyText || 'No matching options found.'}</Text> : null}
-      {merged.map((row) => (
-        <TouchableOpacity key={row.id} style={[s.lookupResult, selectedId === row.id && s.lookupResultOn]} onPress={() => onSelect(row)} activeOpacity={0.88}>
-          <Text style={s.lookupResultTitle}>{row.label}</Text>
-          {!![row.hospitalUnit, row.floor, row.ward, row.bed].filter(Boolean).length && (
-            <Text style={s.lookupResultMeta}>{[row.hospitalUnit, row.floor, row.ward, row.bed].filter(Boolean).join(' / ')}</Text>
-          )}
+      {!!selected && (
+        <View style={s.selectedLookupRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={s.selectedLookupLabel}>Selected</Text>
+            <Text style={s.selectedText}>{selected.label}</Text>
+          </View>
+          <TouchableOpacity style={s.clearLookupBtn} onPress={clearSelection} activeOpacity={0.88}>
+            <Ionicons name="close" size={18} color={colors.navy} />
+          </TouchableOpacity>
+        </View>
+      )}
+      <View style={s.lookupInputRow}>
+        <Ionicons name="search-outline" size={20} color={colors.mutedText} />
+        <TextInput value={text} onChangeText={setText} placeholder={placeholder} placeholderTextColor={colors.mutedText} style={s.lookupInput} returnKeyType="done" autoCorrect={false} />
+        {!!text && (
+          <TouchableOpacity onPress={clearSelection} activeOpacity={0.8} hitSlop={TAP_HIT_SLOP}>
+            <Ionicons name="close-circle" size={22} color={colors.mutedText} />
+          </TouchableOpacity>
+        )}
+      </View>
+      {!text.trim() ? <Text style={s.helperText}>Start typing to filter the loaded list instantly.</Text> : null}
+      {!!text.trim() ? <Text style={s.helperText}>{localFiltered.length} result{localFiltered.length === 1 ? '' : 's'}</Text> : null}
+      {!!text.trim() && !localFiltered.length ? <Text style={s.helperText}>{emptyText || 'No matching options found.'}</Text> : null}
+      {visibleRows.map((row) => (
+        <TouchableOpacity key={row.id} style={[s.lookupResult, selectedId === row.id && s.lookupResultOn]} onPress={() => choose(row)} activeOpacity={0.88}>
+          <View style={{ flex: 1 }}>
+            <Text style={s.lookupResultTitle}>{row.label}</Text>
+            {!![row.hospitalUnit, row.floor, row.ward, row.bed].filter(Boolean).length && (
+              <Text style={s.lookupResultMeta}>{[row.hospitalUnit, row.floor, row.ward, row.bed].filter(Boolean).join(' / ')}</Text>
+            )}
+          </View>
+          {selectedId === row.id ? <Ionicons name="checkmark-circle" size={22} color={colors.navy} /> : null}
         </TouchableOpacity>
       ))}
     </View>
@@ -198,6 +211,8 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
   const [permission, requestPermission] = useCameraPermissions();
   const [mode, setMode] = useState<Mode>('menu');
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [ocrOpen, setOcrOpen] = useState(false);
+  const [scannerTarget, setScannerTarget] = useState<ScannerTarget>('update');
   const [manualAssetTag, setManualAssetTag] = useState('');
   const [searchText, setSearchText] = useState('');
   const [loading, setLoading] = useState(false);
@@ -227,6 +242,16 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
   const [soiledRoomId, setSoiledRoomId] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const [lookupFeedback, setLookupFeedback] = useState('');
+  const scanLockedRef = useRef(false);
+  const skipNextUpdateAutoRef = useRef(false);
+  const skipNextSearchAutoRef = useRef(false);
+  const deviceRequestRef = useRef(0);
+  const searchRequestRef = useRef(0);
+  const localDeviceCacheRef = useRef<Map<string, RespiratoryDevice>>(new Map());
+  const inFlightDeviceLookupRef = useRef<Map<string, Promise<any>>>(new Map());
+  const lastDeviceLookupRef = useRef('');
+  const lastSearchRef = useRef('');
 
   const canView = canViewRespiratoryEquipment(user?.role);
   const canUpdate = canUpdateRespiratoryEquipment(user?.role);
@@ -269,71 +294,185 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
     setNotes('');
   }
 
-  async function loadDevice(assetTag: string) {
-    const tag = assetTag.trim();
+  function cacheDevice(nextDevice: RespiratoryDevice) {
+    const key = getRespiratoryDocumentId(nextDevice) || resolveRespiratoryEffectiveAssetTag(nextDevice);
+    if (key) localDeviceCacheRef.current.set(key, nextDevice);
+  }
+
+  async function loadDevice(identifier: string, options: { silentNotFound?: boolean; force?: boolean } = {}) {
+    const tag = identifier.trim();
     if (!tag) {
-      Alert.alert('Asset Tag required', 'Scan a barcode or enter the Asset Tag manually.');
+      if (!options.silentNotFound) Alert.alert('Device identifier required', 'Scan or enter an Asset Tag, KFMC Property Number, or Serial Number.');
       return;
     }
+    const normalized = normalizeEquipmentIdentifier(tag);
+    if (!options.force && options.silentNotFound && normalized === lastDeviceLookupRef.current) return;
+    lastDeviceLookupRef.current = normalized;
+    const requestId = ++deviceRequestRef.current;
     try {
       setLoading(true);
-      const nextDevice = await getRespiratoryDevice(tag);
-      if (!nextDevice) {
+      setLookupFeedback('Searching...');
+      const localMatches = findEquipmentByUniversalIdentifier(Array.from(localDeviceCacheRef.current.values()), normalized);
+      let result;
+      if (localMatches.length) {
+        result = { matches: localMatches };
+      } else {
+        let request = inFlightDeviceLookupRef.current.get(normalized);
+        if (!request) {
+          request = lookupRespiratoryDevices(normalized, Array.from(localDeviceCacheRef.current.values()));
+          inFlightDeviceLookupRef.current.set(normalized, request);
+          const cleanup = () => {
+            if (inFlightDeviceLookupRef.current.get(normalized) === request) inFlightDeviceLookupRef.current.delete(normalized);
+          };
+          void request.then(cleanup, cleanup);
+        }
+        result = await request;
+      }
+      if (requestId !== deviceRequestRef.current) return;
+      if (result.matches.length > 1) {
         hydrateForm(null);
         setLogs([]);
-        Alert.alert('Not found', 'No active respiratory equipment device was found for this Asset Tag or KFMC Property Number.');
+        setLookupFeedback('Multiple devices match this identifier.');
+        Alert.alert('Multiple matches', 'More than one active device uses this identifier. Open Device Master to resolve the conflict before approval.');
         return;
       }
+      const nextDevice = result.matches[0]?.device || null;
+      if (!nextDevice) {
+        if (!options.silentNotFound) {
+          hydrateForm(null);
+          setLogs([]);
+          Alert.alert('Not found', 'No active respiratory equipment device was found for this Asset Tag, KFMC Property Number, or Serial Number.');
+        }
+        setLookupFeedback('No matching active device.');
+        return;
+      }
+      cacheDevice(nextDevice);
       hydrateForm(nextDevice);
       setMode('update');
-      const nextLogs = await loadRespiratoryLogs(nextDevice.assetTag, 15);
-      setLogs(nextLogs);
+      setLookupFeedback(`Loaded ${resolveRespiratoryEffectiveAssetTag(nextDevice) || nextDevice.assetTag}`);
+      Keyboard.dismiss();
+      const nextLogs = await loadRespiratoryLogs(getRespiratoryDocumentId(nextDevice), 15);
+      if (requestId === deviceRequestRef.current) setLogs(nextLogs);
     } catch (error: any) {
+      if (lastDeviceLookupRef.current === normalized) lastDeviceLookupRef.current = '';
       console.log('Respiratory device load error:', error);
-      Alert.alert('Load failed', error?.message || 'Could not load this device.');
+      if (!options.silentNotFound) Alert.alert('Load failed', error?.message || 'Could not load this device.');
+      setLookupFeedback('Lookup failed.');
     } finally {
-      setLoading(false);
+      if (requestId === deviceRequestRef.current) setLoading(false);
     }
   }
 
   async function handleScan(result: any) {
+    if (scanLockedRef.current) return;
     const data = String(result?.data || '').trim();
     if (!data) return;
+    scanLockedRef.current = true;
     setScannerOpen(false);
+    Vibration.vibrate(55);
+    if (scannerTarget === 'search') {
+      skipNextSearchAutoRef.current = true;
+      setSearchText(data);
+      await runSearch(data);
+      return;
+    }
+    skipNextUpdateAutoRef.current = true;
     setManualAssetTag(data);
-    await loadDevice(data);
+      await loadDevice(data, { force: true });
   }
 
-  async function openScanner() {
+  async function openScanner(target: ScannerTarget = 'update') {
     if (!permission?.granted) {
       const response = await requestPermission();
       if (!response.granted) {
-        Alert.alert('Camera permission needed', 'Allow camera access to scan equipment barcodes. You can still enter the Asset Tag manually.');
+        Alert.alert('Camera permission needed', 'Allow camera access to scan equipment barcodes. You can still enter the number manually.');
         return;
       }
     }
+    scanLockedRef.current = false;
+    setScannerTarget(target);
     setScannerOpen(true);
   }
 
-  async function runSearch() {
-    const q = searchText.trim();
+  async function runSearch(value = searchText, options: { silent?: boolean } = {}) {
+    const q = value.trim();
     if (!q) {
-      Alert.alert('Search needed', 'Enter an Asset Tag, type, status, location, store, or soiled room.');
+      if (!options.silent) Alert.alert('Search needed', 'Enter an Asset Tag, serial, type, status, location, store, or Soiled Room.');
       return;
     }
+    const normalized = q.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+    if (options.silent && lastSearchRef.current === normalized) return;
+    lastSearchRef.current = normalized;
+    const requestId = ++searchRequestRef.current;
     try {
       setLoading(true);
       const page = await searchRespiratoryDevices(q, 25);
+      if (requestId !== searchRequestRef.current) return;
       setResults(page.rows);
       setResultCursor(page.cursor);
       setHasMoreResults(page.hasMore);
       setSearched(true);
     } catch (error: any) {
+      if (lastSearchRef.current === normalized) lastSearchRef.current = '';
       console.log('Respiratory search error:', error);
-      Alert.alert('Search failed', error?.message || 'Could not search respiratory equipment.');
+      if (!options.silent) Alert.alert('Search failed', error?.message || 'Could not search respiratory equipment.');
     } finally {
-      setLoading(false);
+      if (requestId === searchRequestRef.current) setLoading(false);
     }
+  }
+
+  useEffect(() => {
+    if (mode !== 'update') return;
+    if (skipNextUpdateAutoRef.current) {
+      skipNextUpdateAutoRef.current = false;
+      return;
+    }
+    const value = manualAssetTag.trim();
+    if (!value) {
+      deviceRequestRef.current += 1;
+      lastDeviceLookupRef.current = '';
+      hydrateForm(null);
+      setLogs([]);
+      setLookupFeedback('');
+      setLoading(false);
+      return;
+    }
+    if (value.length < 3) {
+      setLookupFeedback('');
+      return;
+    }
+    const timer = setTimeout(() => void loadDevice(value, { silentNotFound: true }), 450);
+    return () => clearTimeout(timer);
+  }, [manualAssetTag, mode]);
+
+  useEffect(() => {
+    if (mode !== 'search') return;
+    if (skipNextSearchAutoRef.current) {
+      skipNextSearchAutoRef.current = false;
+      return;
+    }
+    const value = searchText.trim();
+    if (!value) {
+      searchRequestRef.current += 1;
+      lastSearchRef.current = '';
+      setResults([]);
+      setSearched(false);
+      setLoading(false);
+      return;
+    }
+    if (value.length < 2) {
+      setResults([]);
+      setSearched(false);
+      return;
+    }
+    const timer = setTimeout(() => void runSearch(value, { silent: true }), 400);
+    return () => clearTimeout(timer);
+  }, [searchText, mode]);
+
+  async function handleOcrConfirm(value: { serialNumber: string; model: string }) {
+    skipNextUpdateAutoRef.current = true;
+    setManualAssetTag(value.serialNumber);
+    await loadDevice(value.serialNumber, { force: true });
   }
 
   async function loadMoreResults() {
@@ -430,7 +569,7 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
 
   async function openReadinessDevice(item: RespiratoryDevice) {
     closeReadinessSheet();
-    await loadDevice(item.assetTag);
+    await loadDevice(getRespiratoryDocumentId(item), { force: true });
   }
 
   async function loadMoreReadinessDevices() {
@@ -498,9 +637,9 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
         soiledRoomName: keepLastKnownLocation ? device.soiledRoomName || '' : targetType === 'soiledRoom' ? selectedSoiledRoom?.label || '' : '',
         notes: notes.trim(),
       };
-      await updateRespiratoryDeviceStatus(device.assetTag, patch, user);
+      await updateRespiratoryDeviceStatus(getRespiratoryDocumentId(device), patch, user);
       Alert.alert('Updated', 'Respiratory equipment location was updated.');
-      await loadDevice(device.assetTag);
+      await loadDevice(getRespiratoryDocumentId(device), { force: true });
     } catch (error: any) {
       console.log('Respiratory update error:', error);
       Alert.alert('Update failed', error?.message || 'Could not update this device.');
@@ -528,13 +667,13 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
 
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={Platform.OS === 'ios' ? Math.max(insets.top - 8, 0) : 0}>
-        <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: Math.max(insets.bottom + 36, 96) }]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={Platform.OS === 'ios' ? Math.max(insets.top - 8, 0) : 0}>
+        <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: Math.max(insets.bottom + 36, 96) }]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'} showsVerticalScrollIndicator={false}>
           <Header navigation={navigation} title="Respiratory Equipment" subtitle="Scan, search and update device location" mode={mode} setMode={setMode} />
 
           {mode === 'menu' && (
             <View style={s.menuGrid}>
-              <MenuCard icon="barcode-outline" title="Update Device Location" subtitle="Scan or enter Asset Tag, then update status and new location." onPress={() => setMode('update')} />
+              <MenuCard icon="barcode-outline" title="Update Device Location" subtitle="Scan or enter Asset Tag, Property Number, or Serial Number, then update status and location." onPress={() => setMode('update')} />
               <MenuCard icon="search-outline" title="Search Device" subtitle="Find devices by Asset Tag, type, status, location, store, or Soiled Room." onPress={() => setMode('search')} />
               <MenuCard icon="analytics-outline" title="Current Report" subtitle="View current status counts and recently updated devices." onPress={loadReport} loading={loading} />
               <MenuCard icon="speedometer-outline" title="Equipment Readiness" subtitle="Counts by device type: Available, In Use, Soiled/Cleaning, Maintenance, and Missing." onPress={openReadiness} loading={loadingReadiness} />
@@ -545,29 +684,37 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
             <>
               <PremiumCard>
                 <Text style={s.blockTitle}>Update Device Location</Text>
-                <Text style={s.blockSubtitle}>Scan the device barcode or enter the Asset Tag manually.</Text>
+                <Text style={s.blockSubtitle}>Scan or enter an Asset Tag, KFMC Property Number, or Serial Number. Lookup starts automatically.</Text>
                 <View style={s.scanRow}>
-                  <TouchableOpacity style={s.scanBtn} onPress={openScanner} activeOpacity={0.88} hitSlop={TAP_HIT_SLOP}>
+                  <TouchableOpacity style={s.scanBtn} onPress={() => openScanner('update')} activeOpacity={0.88} hitSlop={TAP_HIT_SLOP}>
                     <Ionicons name="barcode-outline" size={22} color="#fff" />
                     <Text style={s.scanBtnText}>Scan</Text>
                   </TouchableOpacity>
-                  <TextInput value={manualAssetTag} onChangeText={setManualAssetTag} placeholder="Asset Tag or KFMC Property No." placeholderTextColor={colors.mutedText} autoCapitalize="characters" style={[s.input, { flex: 1, marginBottom: 0 }]} />
+                  <TextInput value={manualAssetTag} onChangeText={setManualAssetTag} onSubmitEditing={() => loadDevice(manualAssetTag)} placeholder="Asset Tag, Property No. or Serial" placeholderTextColor={colors.mutedText} autoCapitalize="characters" autoCorrect={false} returnKeyType="search" style={[s.input, { flex: 1, marginBottom: 0 }]} />
                 </View>
-                <TouchableOpacity style={s.secondaryBtn} onPress={() => loadDevice(manualAssetTag)} activeOpacity={0.88}>
-                  {loading ? <ActivityIndicator color={colors.coral} /> : <Text style={s.secondaryBtnText}>Load Device</Text>}
+                <TouchableOpacity style={s.ocrLookupBtn} onPress={() => setOcrOpen(true)} activeOpacity={0.88}>
+                  <Ionicons name="scan-outline" size={20} color={colors.navy} />
+                  <Text style={s.ocrLookupText}>Scan Metal Plate</Text>
                 </TouchableOpacity>
+                <View style={s.autoLookupState}>
+                  {loading ? <ActivityIndicator color={colors.coral} size="small" /> : null}
+                  {!!lookupFeedback && <Text style={s.autoLookupText}>{lookupFeedback}</Text>}
+                </View>
               </PremiumCard>
 
               {!!device && (
                 <PremiumCard>
                   <View style={s.deviceTop}>
                     <View style={{ flex: 1 }}>
-                      <Text style={s.deviceTitle}>{device.assetTag}</Text>
+                      <Text style={s.deviceTitle}>{resolveRespiratoryEffectiveAssetTag(device) || device.assetTag}</Text>
                       <Text style={s.deviceMeta}>{device.deviceTypeName || 'Respiratory Device'}{device.model ? ` · ${device.model}` : ''}</Text>
                     </View>
                     <StatusPill label={device.statusName || 'Not Set'} />
                   </View>
+                  {!!resolveRespiratoryOfficialAssetTag(device) && <FieldRow label="Official Asset Tag" value={resolveRespiratoryOfficialAssetTag(device)} />}
+                  {!resolveRespiratoryOfficialAssetTag(device) && !!device.serialNumber && <FieldRow label="Identifier Source" value="Serial fallback" />}
                   {!!device.propertyNumber && <FieldRow label="KFMC Property Number" value={device.propertyNumber} />}
+                  {!!device.serialNumber && <FieldRow label="Serial Number" value={device.serialNumber} />}
                   <FieldRow label="Current Status" value={device.statusName || 'Not Set'} />
                   <FieldRow label="Current Location" value={currentLocationLabel(device)} />
                   <FieldRow label="Last Updated" value={device.updatedAt ? formatDateTime(device.updatedAt) : 'Never'} />
@@ -578,9 +725,9 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
                   </View>
 
                   {!!selectedStatus && <Text style={s.newLocationTitle}>New Location</Text>}
-                  {targetType === 'store' && <SearchableLookup title="Search stores" placeholder="Type store name or floor..." kind="stores" rows={lookups.stores} selectedId={storeId} onSelect={(row) => setStoreId(row.id)} emptyText="No stores found. Add stores from Profile > Operation." />}
-                  {targetType === 'location' && <SearchableLookup title="Search beds / rooms" placeholder="Type room, bed, ward, or unit..." kind="locations" rows={lookups.locations} selectedId={locationId} onSelect={(row) => setLocationId(row.id)} />}
-                  {targetType === 'soiledRoom' && <SearchableLookup title="Search Soiled Rooms" placeholder="Type Soiled Room name or floor..." kind="soiledRooms" rows={lookups.soiledRooms} selectedId={soiledRoomId} onSelect={(row) => setSoiledRoomId(row.id)} />}
+                  {targetType === 'store' && <SearchableLookup title="Search stores" placeholder="Type store name or floor..." rows={lookups.stores} selectedId={storeId} onSelect={(row) => setStoreId(row.id)} onClear={() => setStoreId('')} emptyText="No stores found. Add stores from Profile > Operation." />}
+                  {targetType === 'location' && <SearchableLookup title="Search beds / rooms" placeholder="Type room, bed, ward, or unit..." rows={lookups.locations} selectedId={locationId} onSelect={(row) => setLocationId(row.id)} onClear={() => setLocationId('')} />}
+                  {targetType === 'soiledRoom' && <SearchableLookup title="Search Soiled Rooms" placeholder="Type Soiled Room name or floor..." rows={lookups.soiledRooms} selectedId={soiledRoomId} onSelect={(row) => setSoiledRoomId(row.id)} onClear={() => setSoiledRoomId('')} />}
                   {targetType === 'none' && selectedStatus && <Text style={s.helperText}>{selectedStatus.id === 'missing' ? 'Missing requires notes. No new location is required.' : 'No new location is required for this status.'}</Text>}
 
                   <TextInput value={notes} onChangeText={setNotes} placeholder={selectedStatus?.id === 'missing' ? 'Notes required for Missing' : 'Notes'} placeholderTextColor={colors.mutedText} style={[s.input, s.notesInput]} multiline />
@@ -606,20 +753,21 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
           {mode === 'search' && (
             <PremiumCard>
               <Text style={s.blockTitle}>Search Device</Text>
-              <Text style={s.blockSubtitle}>Search is paged.</Text>
+              <Text style={s.blockSubtitle}>Results update automatically as you type or scan.</Text>
               <View style={s.searchRow}>
-                <TextInput value={searchText} onChangeText={setSearchText} placeholder="Asset Tag, KFMC property, type, status, location..." placeholderTextColor={colors.mutedText} style={[s.input, { flex: 1, marginBottom: 0 }]} />
-                <TouchableOpacity style={s.iconBtn} onPress={runSearch} activeOpacity={0.88} hitSlop={TAP_HIT_SLOP}>
-                  <Ionicons name="search" size={22} color="#fff" />
+                <TouchableOpacity style={s.iconBtn} onPress={() => openScanner('search')} activeOpacity={0.88} hitSlop={TAP_HIT_SLOP}>
+                  <Ionicons name="barcode-outline" size={22} color="#fff" />
                 </TouchableOpacity>
+                <TextInput value={searchText} onChangeText={setSearchText} onSubmitEditing={() => runSearch(searchText)} placeholder="Asset Tag, serial, property, type, status, location..." placeholderTextColor={colors.mutedText} autoCorrect={false} returnKeyType="search" style={[s.input, { flex: 1, marginBottom: 0 }]} />
+                {!!searchText && <TouchableOpacity style={s.clearSearchBtn} onPress={() => setSearchText('')} activeOpacity={0.88}><Ionicons name="close" size={20} color={colors.navy} /></TouchableOpacity>}
               </View>
               {loading && <ActivityIndicator color={colors.coral} style={{ marginTop: 12 }} />}
               {results.length ? (
                 <>
                   {results.map((row) => (
-                    <TouchableOpacity key={row.assetTag} style={s.resultRow} activeOpacity={0.88} onPress={() => loadDevice(row.assetTag)}>
+                    <TouchableOpacity key={getRespiratoryDocumentId(row)} style={s.resultRow} activeOpacity={0.88} onPress={() => loadDevice(getRespiratoryDocumentId(row), { force: true })}>
                       <View style={{ flex: 1 }}>
-                        <Text style={s.resultTitle}>{row.assetTag}{row.propertyNumber ? ` · ${row.propertyNumber}` : ''}</Text>
+                        <Text style={s.resultTitle}>{resolveRespiratoryEffectiveAssetTag(row) || row.assetTag}{row.propertyNumber ? ` · ${row.propertyNumber}` : ''}</Text>
                         <Text style={s.resultMeta}>{row.deviceTypeName || 'Device'} · {row.statusName || 'Not Set'} · {currentLocationLabel(row)}</Text>
                       </View>
                       <Ionicons name="chevron-forward" size={20} color={colors.mutedText} />
@@ -657,8 +805,8 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
                 ))}
               </View>
               {reportRows.map((row) => (
-                <View key={row.assetTag} style={s.reportRow}>
-                  <Text style={s.reportTag}>{row.assetTag}{row.propertyNumber ? ` · ${row.propertyNumber}` : ''}</Text>
+                <View key={getRespiratoryDocumentId(row)} style={s.reportRow}>
+                  <Text style={s.reportTag}>{resolveRespiratoryEffectiveAssetTag(row) || row.assetTag}{row.propertyNumber ? ` · ${row.propertyNumber}` : ''}</Text>
                   <Text style={s.reportDevice}>{[row.deviceTypeName || 'Device', row.model].filter(Boolean).join(' / ')}</Text>
                   <Text style={s.reportMeta}>{row.statusName || 'Not Set'} · {currentLocationLabel(row)}</Text>
                 </View>
@@ -710,9 +858,9 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
                   </View>
                   {loadingReadinessDevices ? <ActivityIndicator color={colors.coral} style={{ marginVertical: 12 }} /> : null}
                   {readinessDevices.map((item) => (
-                    <TouchableOpacity key={item.assetTag} style={s.resultRow} activeOpacity={0.88} onPress={() => loadDevice(item.assetTag)}>
+                    <TouchableOpacity key={getRespiratoryDocumentId(item)} style={s.resultRow} activeOpacity={0.88} onPress={() => loadDevice(getRespiratoryDocumentId(item), { force: true })}>
                       <View style={{ flex: 1 }}>
-                        <Text style={s.resultTitle}>{item.assetTag}{item.propertyNumber ? ` · ${item.propertyNumber}` : ''}</Text>
+                        <Text style={s.resultTitle}>{resolveRespiratoryEffectiveAssetTag(item) || item.assetTag}{item.propertyNumber ? ` · ${item.propertyNumber}` : ''}</Text>
                         <Text style={s.resultMeta}>{[item.deviceTypeName || 'Device', item.model].filter(Boolean).join(' / ')} · {currentLocationLabel(item)}</Text>
                       </View>
                       <Ionicons name="chevron-forward" size={20} color={colors.mutedText} />
@@ -762,9 +910,9 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
 
               <ScrollView style={s.readinessSheetList} contentContainerStyle={s.readinessSheetContent} showsVerticalScrollIndicator={false}>
                 {readinessDevices.map((item) => (
-                  <TouchableOpacity key={item.assetTag} style={s.readinessSheetRow} activeOpacity={0.88} onPress={() => openReadinessDevice(item)}>
+                  <TouchableOpacity key={getRespiratoryDocumentId(item)} style={s.readinessSheetRow} activeOpacity={0.88} onPress={() => openReadinessDevice(item)}>
                     <View style={{ flex: 1 }}>
-                      <Text style={s.readinessSheetRowTitle}>Asset Tag: {item.assetTag}</Text>
+                      <Text style={s.readinessSheetRowTitle}>{resolveRespiratoryOfficialAssetTag(item) ? 'Asset Tag' : 'Serial fallback'}: {resolveRespiratoryEffectiveAssetTag(item) || item.assetTag}</Text>
                       {!!item.propertyNumber && <Text style={s.readinessSheetRowMeta}>KFMC Property Number: {item.propertyNumber}</Text>}
                       <Text style={s.readinessSheetRowMeta}>{[item.deviceTypeName || 'Device', item.model].filter(Boolean).join(' / ')}</Text>
                       <Text style={s.readinessSheetRowMeta}>Current Location: {currentLocationLabel(item)}</Text>
@@ -785,18 +933,19 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
         </View>
       </Modal>
 
-      <Modal visible={scannerOpen} animationType="slide" onRequestClose={() => setScannerOpen(false)}>
+      <Modal visible={scannerOpen} animationType="slide" onRequestClose={() => { scanLockedRef.current = false; setScannerOpen(false); }}>
         <View style={s.scannerScreen}>
           <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr', 'ean13', 'ean8', 'code128', 'code39', 'code93', 'codabar', 'upc_a', 'upc_e', 'pdf417'] as any }} onBarcodeScanned={handleScan} />
-          <TouchableOpacity style={[s.closeScanner, { top: insets.top + 12 }]} onPress={() => setScannerOpen(false)} activeOpacity={0.88} hitSlop={TAP_HIT_SLOP}>
+          <TouchableOpacity style={[s.closeScanner, { top: insets.top + 12 }]} onPress={() => { scanLockedRef.current = false; setScannerOpen(false); }} activeOpacity={0.88} hitSlop={TAP_HIT_SLOP}>
             <Ionicons name="close" size={28} color={colors.text} />
           </TouchableOpacity>
           <View style={[s.scanHint, { bottom: insets.bottom + 24 }]}>
-            <Text style={s.scanHintTitle}>Scan Asset Tag or Property Number</Text>
-            <Text style={s.scanHintText}>Place either barcode inside the frame.</Text>
+            <Text style={s.scanHintTitle}>{scannerTarget === 'search' ? 'Scan to Search' : 'Scan Device Identifier'}</Text>
+            <Text style={s.scanHintText}>Scan an Asset Tag or KFMC Property Number. Serial barcodes are also supported.</Text>
           </View>
         </View>
       </Modal>
+      <EquipmentPlateScannerModal visible={ocrOpen} onClose={() => setOcrOpen(false)} onConfirm={handleOcrConfirm} />
     </SafeAreaView>
   );
 }
@@ -886,8 +1035,13 @@ const s = StyleSheet.create({
   newLocationTitle: { color: colors.text, fontSize: 15, fontWeight: '900', marginTop: 18, marginBottom: 6 },
   lookupSearchBlock: { marginTop: 10 },
   choiceTitle: { color: colors.text, fontSize: 13, fontWeight: '900', marginBottom: 8 },
-  selectedText: { color: colors.navy, fontSize: 12, fontWeight: '900', marginBottom: 8 },
-  lookupResult: { borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, padding: 12, marginTop: 8 },
+  selectedText: { color: colors.navy, fontSize: 13, fontWeight: '900', marginTop: 2 },
+  selectedLookupRow: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 16, backgroundColor: colors.blueSoft, padding: 10, marginBottom: 8 },
+  selectedLookupLabel: { color: colors.mutedText, fontSize: 10, fontWeight: '900', textTransform: 'uppercase' },
+  clearLookupBtn: { width: 34, height: 34, borderRadius: 13, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  lookupInputRow: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 9, borderRadius: 18, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: colors.cream, paddingHorizontal: 14 },
+  lookupInput: { flex: 1, minHeight: 52, color: colors.text, fontSize: 14, fontWeight: '800' },
+  lookupResult: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, padding: 12, marginTop: 8 },
   lookupResultOn: { borderColor: colors.navy, backgroundColor: colors.cream },
   lookupResultTitle: { color: colors.text, fontSize: 13, fontWeight: '900' },
   lookupResultMeta: { color: colors.mutedText, fontSize: 12, fontWeight: '700', marginTop: 4 },
@@ -897,6 +1051,11 @@ const s = StyleSheet.create({
   logDetail: { color: colors.navy, fontSize: 12, fontWeight: '800', lineHeight: 17, marginTop: 4 },
   logMeta: { color: colors.mutedText, fontSize: 12, fontWeight: '700', marginTop: 4 },
   searchRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  autoLookupState: { minHeight: 24, flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 },
+  ocrLookupBtn: { minHeight: 48, borderRadius: 8, backgroundColor: colors.blueSoft, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 10 },
+  ocrLookupText: { color: colors.navy, fontSize: 13, fontWeight: '900' },
+  autoLookupText: { color: colors.mutedText, fontSize: 12, fontWeight: '800' },
+  clearSearchBtn: { width: 44, height: 54, borderRadius: 18, backgroundColor: colors.cream, borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center' },
   iconBtn: { width: 54, height: 54, borderRadius: 18, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center' },
   resultRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 62, borderTopWidth: 1, borderTopColor: 'rgba(16,33,61,0.07)', paddingVertical: 10 },
   resultTitle: { color: colors.text, fontSize: 15, fontWeight: '900' },

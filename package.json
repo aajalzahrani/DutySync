@@ -3,6 +3,17 @@
   "version": "1.18.0",
   "private": true,
   "main": "index.tsx",
+  "expo": {
+    "doctor": {
+      "reactNativeDirectoryCheck": {
+        "exclude": [
+          "@react-native-ml-kit/text-recognition",
+          "firebase",
+          "xlsx"
+        ]
+      }
+    }
+  },
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
@@ -13,13 +24,15 @@
     "bump:version": "node scripts/bump-version.js",
     "android:aab": "npm run bump:version && cd android && gradlew.bat bundleRelease",
     "android:dev": "npm run bump:version && expo run:android",
-    "scheduling:smoke": "node scripts/scheduling-smoke-check.js && npx tsx scripts/scheduling-smoke-runner.ts"
+    "scheduling:smoke": "node scripts/scheduling-smoke-check.js && npx tsx scripts/scheduling-smoke-runner.ts",
+    "equipment:smoke": "npx tsx scripts/equipment-identifier-ocr-smoke.ts"
   },
   "dependencies": {
     "@expo/metro-runtime": "~5.0.5",
     "@expo/vector-icons": "14.1.0",
     "@react-native-async-storage/async-storage": "2.1.2",
     "@react-native-community/datetimepicker": "8.4.1",
+    "@react-native-ml-kit/text-recognition": "2.0.0",
     "@react-navigation/bottom-tabs": "^6.6.1",
     "@react-navigation/native": "^6.1.18",
     "@react-navigation/stack": "^6.4.1",

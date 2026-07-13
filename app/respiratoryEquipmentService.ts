@@ -7,6 +7,7 @@ import {
   getDoc,
   getDocs,
   DocumentData,
+  DocumentSnapshot,
   limit,
   orderBy,
   query,
@@ -21,6 +22,14 @@ import {
 } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
+import {
+  EquipmentIdentifierMatch,
+  findEquipmentByUniversalIdentifier,
+  getAssetTagSource,
+  getEffectiveAssetTag,
+  getOfficialAssetTag,
+  normalizeEquipmentIdentifier,
+} from './equipmentIdentifierUtils';
 
 export type RespiratoryEquipmentRole = 'owner' | 'operation' | 'line_manager' | 'supervisor' | 'employee' | 'orientee';
 
@@ -45,14 +54,21 @@ export type RespiratoryLookupItem = {
 };
 
 export type RespiratoryDevice = {
+  // documentId is the internal Firestore identity. assetTag/officialAssetTag remain hospital-issued fields.
+  // When the official tag is missing, serialNumber is used only as the fallback lookup identifier.
   assetTag: string;
   assetTagNormalized: string;
+  documentId?: string;
+  officialAssetTag?: string;
+  effectiveAssetTag?: string;
+  assetTagSource?: 'official' | 'official_asset_tag' | 'serial_fallback' | 'missing';
   propertyNumber?: string;
   propertyNumberNormalized?: string;
   scanKeys?: string[];
   deviceTypeId?: string;
   deviceTypeName?: string;
   serialNumber?: string;
+  serialNumberNormalized?: string;
   model?: string;
   manufacturer?: string;
   description?: string;
@@ -116,6 +132,12 @@ export type RespiratoryLookupSearchPage = {
   rows: RespiratoryLookupItem[];
   cursor: QueryDocumentSnapshot<DocumentData> | null;
   hasMore: boolean;
+};
+
+export type RespiratoryDeviceLookupResult = {
+  identifier: string;
+  matches: EquipmentIdentifierMatch<RespiratoryDevice>[];
+  authoritativeRead: boolean;
 };
 
 export type RespiratoryReadinessRow = {
@@ -189,16 +211,46 @@ export function canViewRespiratoryEquipment(role?: string) {
 }
 
 export function normalizeAssetTag(value?: any) {
-  return String(value || '').trim().replace(/\s+/g, '').toUpperCase();
+  return normalizeEquipmentIdentifier(value);
 }
 
-function makeScanKeys(assetTag?: any, propertyNumber?: any) {
+function makeScanKeys(assetTag?: any, propertyNumber?: any, serialNumber?: any, officialAssetTag?: any, effectiveAssetTag?: any) {
   const keys = new Set<string>();
-  const asset = normalizeAssetTag(assetTag);
-  const property = normalizeAssetTag(propertyNumber);
-  if (asset) keys.add(asset);
-  if (property) keys.add(property);
+  [assetTag, propertyNumber, serialNumber, officialAssetTag, effectiveAssetTag]
+    .map(normalizeAssetTag)
+    .filter(Boolean)
+    .forEach((value) => keys.add(value));
   return Array.from(keys);
+}
+
+export function resolveRespiratoryOfficialAssetTag(device?: Partial<RespiratoryDevice> | null) {
+  return getOfficialAssetTag(device);
+}
+
+export function resolveRespiratoryEffectiveAssetTag(device?: Partial<RespiratoryDevice> | null) {
+  return getEffectiveAssetTag(device);
+}
+
+export function getRespiratoryDocumentId(device?: Partial<RespiratoryDevice> | null) {
+  return cleanText(device?.documentId || device?.assetTag);
+}
+
+function hydrateRespiratoryDeviceIdentity(device: RespiratoryDevice, documentId: string): RespiratoryDevice {
+  const storedAssetTag = normalizeAssetTag(device.assetTag);
+  const officialAssetTag = resolveRespiratoryOfficialAssetTag(device);
+  const serialNumberNormalized = normalizeAssetTag(device.serialNumberNormalized || device.serialNumber);
+  const effectiveAssetTag = officialAssetTag || serialNumberNormalized;
+  const assetTagSource = getAssetTagSource({ ...device, officialAssetTag, serialNumber: serialNumberNormalized });
+  return {
+    ...device,
+    assetTag: storedAssetTag,
+    assetTagNormalized: normalizeAssetTag(device.assetTagNormalized || storedAssetTag),
+    documentId,
+    officialAssetTag,
+    effectiveAssetTag,
+    assetTagSource,
+    serialNumberNormalized,
+  };
 }
 
 function cleanText(value?: any) {
@@ -213,10 +265,13 @@ function makeSearchKey(device: Partial<RespiratoryDevice>) {
   return [
     device.assetTag,
     device.assetTagNormalized,
+    device.officialAssetTag,
+    device.effectiveAssetTag,
     device.propertyNumber,
     device.propertyNumberNormalized,
     device.deviceTypeName,
     device.serialNumber,
+    device.serialNumberNormalized,
     device.model,
     device.manufacturer,
     device.description,
@@ -276,11 +331,14 @@ function makeDeviceSearchTokens(device: Partial<RespiratoryDevice>) {
   const values = [
     device.assetTag,
     device.assetTagNormalized,
+    device.officialAssetTag,
+    device.effectiveAssetTag,
     device.propertyNumber,
     device.propertyNumberNormalized,
     device.deviceTypeName,
     device.model,
     device.serialNumber,
+    device.serialNumberNormalized,
     device.manufacturer,
     device.description,
     device.statusName,
@@ -381,30 +439,64 @@ export async function searchRespiratoryLookupItems(kind: RespiratoryLookupKind, 
   return { ...page, rows: filtered.slice(0, maxRows), hasMore: page.hasMore };
 }
 
-export async function getRespiratoryDevice(assetTagOrProperty: string) {
-  const normalized = normalizeAssetTag(assetTagOrProperty);
-  if (!normalized) return null;
+export async function getRespiratoryDevice(assetTagOrPropertyOrSerial: string) {
+  const result = await lookupRespiratoryDevices(assetTagOrPropertyOrSerial);
+  if (result.matches.length > 1) {
+    throw new Error(`Multiple active devices use ${result.identifier}. Select the correct record before continuing.`);
+  }
+  return result.matches[0]?.device || null;
+}
+
+export async function lookupRespiratoryDevices(
+  assetTagOrPropertyOrSerial: string,
+  localDevices: readonly RespiratoryDevice[] = [],
+): Promise<RespiratoryDeviceLookupResult> {
+  const normalized = normalizeAssetTag(assetTagOrPropertyOrSerial);
+  if (!normalized) return { identifier: '', matches: [], authoritativeRead: false };
+
+  const localMatches = findEquipmentByUniversalIdentifier(localDevices, normalized);
+  if (localMatches.length) return { identifier: normalized, matches: localMatches, authoritativeRead: false };
 
   const directSnap = await getDoc(doc(db, DEVICE_COLLECTION, normalized));
-  if (directSnap.exists()) {
-    const data = directSnap.data() as RespiratoryDevice;
-    if (data.active === false) return null;
-    return { ...data, assetTag: data.assetTag || directSnap.id, assetTagNormalized: data.assetTagNormalized || directSnap.id };
-  }
-
   const byScanKey = await getDocs(query(
     collection(db, DEVICE_COLLECTION),
     where('scanKeys', 'array-contains', normalized),
-    limit(2),
+    limit(3),
   ));
-  const found = byScanKey.docs.find((d) => (d.data() as RespiratoryDevice).active !== false);
-  if (!found) return null;
-  const data = found.data() as RespiratoryDevice;
-  return { ...data, assetTag: data.assetTag || found.id, assetTagNormalized: data.assetTagNormalized || found.id };
+  const devices = new Map<string, RespiratoryDevice>();
+  if (directSnap.exists() && (directSnap.data() as RespiratoryDevice).active !== false) {
+    devices.set(directSnap.id, hydrateRespiratoryDeviceIdentity(directSnap.data() as RespiratoryDevice, directSnap.id));
+  }
+  byScanKey.docs.forEach((snapshot) => {
+    const data = snapshot.data() as RespiratoryDevice;
+    if (data.active !== false) devices.set(snapshot.id, hydrateRespiratoryDeviceIdentity(data, snapshot.id));
+  });
+  const exactMatches = findEquipmentByUniversalIdentifier(Array.from(devices.values()), normalized);
+  if (exactMatches.length) return { identifier: normalized, matches: exactMatches, authoritativeRead: true };
+
+  // Temporary legacy fallback: older records may have the serial in searchTokens but not yet in scanKeys.
+  const legacyToken = normalizeSearchText(assetTagOrPropertyOrSerial);
+  if (!legacyToken) return { identifier: normalized, matches: [], authoritativeRead: true };
+  const byLegacySerial = await getDocs(query(
+    collection(db, DEVICE_COLLECTION),
+    where('searchTokens', 'array-contains', legacyToken),
+    limit(5),
+  ));
+  byLegacySerial.docs.forEach((d) => {
+    const data = d.data() as RespiratoryDevice;
+    if (data.active !== false && normalizeAssetTag(data.serialNumberNormalized || data.serialNumber) === normalized) {
+      devices.set(d.id, hydrateRespiratoryDeviceIdentity(data, d.id));
+    }
+  });
+  return {
+    identifier: normalized,
+    matches: findEquipmentByUniversalIdentifier(Array.from(devices.values()), normalized),
+    authoritativeRead: true,
+  };
 }
 
 function docsToDevices(docs: QueryDocumentSnapshot<DocumentData>[]) {
-  return docs.map((d) => ({ ...(d.data() as RespiratoryDevice), assetTag: (d.data() as any).assetTag || d.id }));
+  return docs.map((d) => hydrateRespiratoryDeviceIdentity(d.data() as RespiratoryDevice, d.id));
 }
 
 function pageFromDocs(docs: QueryDocumentSnapshot<DocumentData>[], maxRows: number): RespiratorySearchPage {
@@ -416,12 +508,19 @@ function pageFromDocs(docs: QueryDocumentSnapshot<DocumentData>[], maxRows: numb
   };
 }
 
+function looksLikeDeviceIdentifier(value: string) {
+  const normalized = normalizeAssetTag(value);
+  return normalized.length >= 4 && /\d/.test(normalized) && /^[A-Z0-9._/-]+$/.test(normalized);
+}
+
 export async function searchRespiratoryDevices(searchText: string, maxRows = 25): Promise<RespiratorySearchPage> {
   const raw = cleanText(searchText);
   if (!raw) return { rows: [], cursor: null, hasMore: false };
 
-  const exact = await getRespiratoryDevice(raw);
-  if (exact) return { rows: [exact], cursor: null, hasMore: false, exactMatch: true };
+  if (looksLikeDeviceIdentifier(raw)) {
+    const exact = await getRespiratoryDevice(raw);
+    if (exact) return { rows: [exact], cursor: null, hasMore: false, exactMatch: true };
+  }
 
   const normalizedRaw = normalizeSearchText(raw);
   const token = pickDeviceSearchToken(raw);
@@ -623,10 +722,10 @@ function actorInfo(user?: any) {
 }
 
 export async function updateRespiratoryDeviceStatus(assetTag: string, patch: Partial<RespiratoryDevice>, user?: any) {
-  const normalized = normalizeAssetTag(assetTag);
-  if (!normalized) throw new Error('Asset tag is required.');
+  const documentId = cleanText(assetTag);
+  if (!documentId) throw new Error('Device identifier is required.');
 
-  const ref = doc(db, DEVICE_COLLECTION, normalized);
+  const ref = doc(db, DEVICE_COLLECTION, documentId);
   const beforeSnap = await getDoc(ref);
   if (!beforeSnap.exists()) throw new Error('Device was not found.');
   const before = beforeSnap.data() as RespiratoryDevice;
@@ -642,7 +741,7 @@ export async function updateRespiratoryDeviceStatus(assetTag: string, patch: Par
   const cyclePatch: Partial<RespiratoryDevice> = {};
 
   if (beforeWasAvailableOrNotSet && nextIsActiveCycleStatus) {
-    cycleId = makeCycleId(normalized);
+    cycleId = makeCycleId(documentId);
     cycleEvent = 'started';
     cyclePatch.currentCycleId = cycleId;
     cyclePatch.cycleStatus = 'open';
@@ -662,10 +761,10 @@ export async function updateRespiratoryDeviceStatus(assetTag: string, patch: Par
   const next = {
     ...patch,
     ...cyclePatch,
-    assetTag: before.assetTag || normalized,
-    assetTagNormalized: normalized,
-    searchKey: makeSearchKey({ ...before, ...patch, assetTag: before.assetTag || normalized, assetTagNormalized: normalized }),
-    searchTokens: makeDeviceSearchTokens({ ...before, ...patch, assetTag: before.assetTag || normalized, assetTagNormalized: normalized }),
+    assetTag: before.assetTag || '',
+    assetTagNormalized: normalizeAssetTag(before.assetTagNormalized || before.assetTag),
+    searchKey: makeSearchKey({ ...before, ...patch }),
+    searchTokens: makeDeviceSearchTokens({ ...before, ...patch }),
     updatedAt: serverTimestamp(),
     updatedByEmployeeId: String(user?.employeeId || user?.id || ''),
     updatedByName: String(user?.fullName || user?.employeeName || user?.email || ''),
@@ -678,8 +777,8 @@ export async function updateRespiratoryDeviceStatus(assetTag: string, patch: Par
   const batch = writeBatch(db);
   batch.set(ref, next, { merge: true });
   batch.set(doc(collection(db, LOG_COLLECTION)), {
-    assetTag: before.assetTag || normalized,
-    assetTagNormalized: normalized,
+    assetTag: documentId,
+    assetTagNormalized: normalizeAssetTag(documentId),
     action,
     cycleId,
     cycleEvent,
@@ -697,17 +796,37 @@ export async function updateRespiratoryDeviceStatus(assetTag: string, patch: Par
 }
 
 export async function saveRespiratoryDeviceMaster(device: Partial<RespiratoryDevice>, user?: any) {
-  const assetTag = normalizeAssetTag(device.assetTag);
-  if (!assetTag) throw new Error('Asset Tag is required.');
+  const currentDocumentId = cleanText(device.documentId);
+  const officialAssetTag = normalizeAssetTag(device.officialAssetTag ?? (device.assetTagSource === 'serial_fallback' ? '' : device.assetTag));
+  const serialNumber = cleanText(device.serialNumber);
+  const serialNumberNormalized = normalizeAssetTag(serialNumber);
+  const requestedIdentity = officialAssetTag || serialNumberNormalized;
+  if (!requestedIdentity) throw new Error('Asset Tag or Serial Number is required.');
   if (!cleanText(device.deviceTypeName)) throw new Error('Device Type is required.');
 
-  const ref = doc(db, DEVICE_COLLECTION, assetTag);
-  const snap = await getDoc(ref);
+  const propertyNumber = normalizeAssetTag(device.propertyNumber);
+  const matches = await findExistingRespiratoryDeviceRefs(officialAssetTag, propertyNumber, serialNumberNormalized, currentDocumentId);
+  const currentMatch = currentDocumentId ? matches.find((match) => match.snap.id === currentDocumentId) : undefined;
+  const conflicts = matches.filter((match) => match.snap.id !== currentDocumentId);
+  if (conflicts.length) {
+    throw new Error(`Identifier conflict: ${requestedIdentity} is already linked to ${conflicts.length} other device record${conflicts.length === 1 ? '' : 's'}. No changes were saved.`);
+  }
+  const ref = currentDocumentId
+    ? doc(db, DEVICE_COLLECTION, currentDocumentId)
+    : officialAssetTag
+      ? doc(db, DEVICE_COLLECTION, officialAssetTag)
+      : doc(collection(db, DEVICE_COLLECTION));
+  const snap = currentMatch?.snap || await getDoc(ref);
+  if (!currentDocumentId && snap.exists()) {
+    throw new Error(`Identifier conflict: ${requestedIdentity} already belongs to another device. No changes were saved.`);
+  }
   const exists = snap.exists();
-  const existing = exists ? (snap.data() as RespiratoryDevice) : null;
+  const existing = exists ? hydrateRespiratoryDeviceIdentity(snap.data() as RespiratoryDevice, snap.id) : null;
+  const resolvedOfficialAssetTag = officialAssetTag || resolveRespiratoryOfficialAssetTag(existing);
+  const effectiveAssetTag = resolvedOfficialAssetTag || serialNumberNormalized;
+  const assetTagSource = resolvedOfficialAssetTag ? 'official_asset_tag' : 'serial_fallback';
   const deviceTypeName = cleanText(device.deviceTypeName);
   const deviceTypeId = device.deviceTypeId || makeLookupId(deviceTypeName);
-  const propertyNumber = normalizeAssetTag(device.propertyNumber);
 
   const payload: RespiratoryDevice = {
     ...(!exists ? {
@@ -726,21 +845,25 @@ export async function saveRespiratoryDeviceMaster(device: Partial<RespiratoryDev
       cycleClosedAt: null,
       lastClosedCycleId: null,
     } : {}),
-    assetTag,
-    assetTagNormalized: assetTag,
+    assetTag: resolvedOfficialAssetTag,
+    assetTagNormalized: resolvedOfficialAssetTag,
+    officialAssetTag: resolvedOfficialAssetTag,
+    effectiveAssetTag,
+    assetTagSource,
     propertyNumber,
     propertyNumberNormalized: propertyNumber,
-    scanKeys: makeScanKeys(assetTag, propertyNumber),
+    scanKeys: makeScanKeys(resolvedOfficialAssetTag, propertyNumber, serialNumberNormalized),
     deviceTypeId,
     deviceTypeName,
-    serialNumber: cleanText(device.serialNumber),
+    serialNumber,
+    serialNumberNormalized,
     model: cleanText(device.model),
     manufacturer: cleanText(device.manufacturer),
     description: cleanText(device.description),
     active: device.active !== false,
     notes: cleanText(device.notes),
-    searchKey: makeSearchKey({ ...existing, ...device, assetTag, assetTagNormalized: assetTag, deviceTypeName }),
-    searchTokens: makeDeviceSearchTokens({ ...existing, ...device, assetTag, assetTagNormalized: assetTag, propertyNumber, propertyNumberNormalized: propertyNumber, deviceTypeName }),
+    searchKey: makeSearchKey({ ...existing, ...device, assetTag: resolvedOfficialAssetTag, assetTagNormalized: resolvedOfficialAssetTag, officialAssetTag: resolvedOfficialAssetTag, effectiveAssetTag, assetTagSource, serialNumber, serialNumberNormalized, deviceTypeName }),
+    searchTokens: makeDeviceSearchTokens({ ...existing, ...device, assetTag: resolvedOfficialAssetTag, assetTagNormalized: resolvedOfficialAssetTag, officialAssetTag: resolvedOfficialAssetTag, effectiveAssetTag, assetTagSource, propertyNumber, propertyNumberNormalized: propertyNumber, serialNumber, serialNumberNormalized, deviceTypeName }),
   };
 
   const batch = writeBatch(db);
@@ -752,8 +875,8 @@ export async function saveRespiratoryDeviceMaster(device: Partial<RespiratoryDev
     updatedByName: String(user?.fullName || user?.employeeName || ''),
   }, { merge: true });
   batch.set(doc(collection(db, LOG_COLLECTION)), {
-    assetTag,
-    assetTagNormalized: assetTag,
+    assetTag: ref.id,
+    assetTagNormalized: normalizeAssetTag(ref.id),
     action: exists ? 'device_master_update' : 'device_create',
     changedAt: serverTimestamp(),
     ...actorInfo(user),
@@ -773,9 +896,9 @@ export async function saveRespiratoryDeviceMaster(device: Partial<RespiratoryDev
 }
 
 export async function deactivateRespiratoryDevice(assetTag: string, user?: any) {
-  const normalized = normalizeAssetTag(assetTag);
-  if (!normalized) throw new Error('Asset tag is required.');
-  const ref = doc(db, DEVICE_COLLECTION, normalized);
+  const documentId = cleanText(assetTag);
+  if (!documentId) throw new Error('Device identifier is required.');
+  const ref = doc(db, DEVICE_COLLECTION, documentId);
   const snap = await getDoc(ref);
   if (!snap.exists()) throw new Error('Device was not found.');
 
@@ -790,8 +913,8 @@ export async function deactivateRespiratoryDevice(assetTag: string, user?: any) 
     updatedByName: String(user?.fullName || user?.employeeName || '')
   }, { merge: true });
   batch.set(doc(collection(db, LOG_COLLECTION)), {
-    assetTag: normalized,
-    assetTagNormalized: normalized,
+    assetTag: documentId,
+    assetTagNormalized: normalizeAssetTag(documentId),
     action: 'device_retired',
     changedAt: serverTimestamp(),
     ...actorInfo(user),
@@ -892,6 +1015,7 @@ export function parseRespiratoryWorkbook(workbook: XLSX.WorkBook, fileName = 'Re
   const warnings: string[] = [];
   const devices: RespiratoryDevice[] = [];
   const seenDevices = new Map<string, number>();
+  const seenIdentifiers = new Map<string, number>();
   const deviceTypes: RespiratoryLookupItem[] = [];
   const statuses = parseStatusRows(sheetToRows(workbook, findSheet(sheetNames, ['Status Options', 'Statuses', 'Status'])));
   const locations = parseLocationRows(sheetToRows(workbook, findSheet(sheetNames, ['Locations', 'Location'])));
@@ -899,44 +1023,63 @@ export function parseRespiratoryWorkbook(workbook: XLSX.WorkBook, fileName = 'Re
   const stores = parseStoreRows(sheetToRows(workbook, findSheet(sheetNames, ['Stores', 'Store'])));
 
   equipmentRows.forEach((row, index) => {
-    const assetTag = normalizeAssetTag(getField(row, ASSET_ALIASES));
+    const officialAssetTag = normalizeAssetTag(getField(row, ASSET_ALIASES));
+    const serialNumber = cleanText(getField(row, SERIAL_ALIASES));
+    const serialNumberNormalized = normalizeAssetTag(serialNumber);
+    const assetTag = officialAssetTag;
     const deviceTypeName = normalizeDeviceTypeName(getField(row, TYPE_ALIASES));
-    if (!assetTag && !deviceTypeName && !rowHasData(row)) return;
-    if (!assetTag) {
-      errors.push(`Row ${index + 2}: Asset Tag is required.`);
+    if (!assetTag && !serialNumberNormalized && !deviceTypeName && !rowHasData(row)) return;
+    if (!assetTag && !serialNumberNormalized) {
+      errors.push(`Row ${index + 2}: Asset Tag or Serial Number is required.`);
       return;
     }
+    if (!officialAssetTag && serialNumberNormalized) {
+      warnings.push(`Row ${index + 2}: Asset Tag is empty. Serial Number ${serialNumberNormalized} will be used as the fallback identifier.`);
+    }
+    const identityKey = assetTag || serialNumberNormalized;
     if (!deviceTypeName) {
-      errors.push(`Row ${index + 2}: Device Type is required for ${assetTag}.`);
+      errors.push(`Row ${index + 2}: Device Type is required for ${identityKey}.`);
       return;
     }
-    const existingIndex = seenDevices.get(assetTag);
+    const existingIndex = seenDevices.get(identityKey);
     if (existingIndex !== undefined) {
-      warnings.push(`Duplicate ${assetTag} found in uploaded file. The latest row will be used.`);
+      errors.push(`Row ${index + 2}: Duplicate equipment identifier ${identityKey} appears in the uploaded file.`);
     }
-    seenDevices.set(assetTag, existingIndex ?? devices.length);
+    seenDevices.set(identityKey, existingIndex ?? devices.length);
     const typeId = makeLookupId(deviceTypeName);
     const category = cleanText(getField(row, CATEGORY_ALIASES));
     const typeSortOrder = numberOrDefault(getField(row, TYPE_SORT_ALIASES), 100 + deviceTypes.length);
     const notes = cleanText(getField(row, NOTES_ALIASES));
     const propertyNumber = normalizeAssetTag(getField(row, PROPERTY_ALIASES));
+    [officialAssetTag, propertyNumber, serialNumberNormalized].filter(Boolean).forEach((identifier) => {
+      const previousRow = seenIdentifiers.get(identifier);
+      if (previousRow !== undefined && previousRow !== index + 2) {
+        errors.push(`Row ${index + 2}: ${identifier} conflicts with another Asset Tag, Property Number, or Serial Number in row ${previousRow}.`);
+      } else {
+        seenIdentifiers.set(identifier, index + 2);
+      }
+    });
     const deviceToImport: RespiratoryDevice = {
       assetTag,
       assetTagNormalized: assetTag,
+      officialAssetTag,
+      effectiveAssetTag: officialAssetTag || serialNumberNormalized,
+      assetTagSource: officialAssetTag ? 'official_asset_tag' : 'serial_fallback',
       propertyNumber,
       propertyNumberNormalized: propertyNumber,
-      scanKeys: makeScanKeys(assetTag, propertyNumber),
+      scanKeys: makeScanKeys(assetTag, propertyNumber, serialNumberNormalized, officialAssetTag, officialAssetTag || serialNumberNormalized),
       deviceTypeId: typeId,
       deviceTypeName,
-      serialNumber: cleanText(getField(row, SERIAL_ALIASES)),
+      serialNumber,
+      serialNumberNormalized,
       model: cleanText(getField(row, MODEL_ALIASES)),
       manufacturer: cleanText(getField(row, MANUFACTURER_ALIASES)),
       description: cleanText(getField(row, DESCRIPTION_ALIASES)),
       notes,
       active: parseBoolean(getField(row, EQUIPMENT_ACTIVE_ALIASES), true),
     };
-    const targetIndex = seenDevices.get(assetTag);
-    if (targetIndex !== undefined && targetIndex < devices.length && devices[targetIndex]?.assetTag === assetTag) devices[targetIndex] = deviceToImport;
+    const targetIndex = seenDevices.get(identityKey);
+    if (targetIndex !== undefined && targetIndex < devices.length && (devices[targetIndex]?.assetTag || devices[targetIndex]?.serialNumberNormalized) === identityKey) devices[targetIndex] = deviceToImport;
     else devices.push(deviceToImport);
     addUniqueLookup(deviceTypes, deviceTypeName, { sortOrder: typeSortOrder, category, notes });
 
@@ -1125,22 +1268,65 @@ function buildLocationLabel(row: Record<string, any>) {
 }
 
 
-async function findExistingRespiratoryDeviceRef(assetTag: string, propertyNumber?: string) {
-  const directRef = doc(db, DEVICE_COLLECTION, assetTag);
-  const directSnap = await getDoc(directRef);
-  if (directSnap.exists()) return { ref: directRef, snap: directSnap, conflict: '' };
+type RespiratoryDeviceRefMatch = {
+  ref: ReturnType<typeof doc>;
+  snap: DocumentSnapshot<DocumentData>;
+};
 
+async function findExistingRespiratoryDeviceRefs(assetTag: string, propertyNumber?: string, serialNumber?: string, currentDocumentId?: string) {
+  const normalizedAsset = normalizeAssetTag(assetTag);
   const normalizedProperty = normalizeAssetTag(propertyNumber);
-  if (!normalizedProperty) return { ref: directRef, snap: directSnap, conflict: '' };
+  const normalizedSerial = normalizeAssetTag(serialNumber);
+  const matches = new Map<string, RespiratoryDeviceRefMatch>();
 
-  const propertySnap = await getDocs(query(
-    collection(db, DEVICE_COLLECTION),
-    where('scanKeys', 'array-contains', normalizedProperty),
-    limit(2),
-  ));
-  const match = propertySnap.docs.find((d) => d.id !== assetTag || normalizeAssetTag((d.data() as RespiratoryDevice).assetTag) !== assetTag);
-  if (!match) return { ref: directRef, snap: directSnap, conflict: '' };
-  return { ref: doc(db, DEVICE_COLLECTION, match.id), snap: match, conflict: match.id };
+  for (const documentId of Array.from(new Set([currentDocumentId, normalizedAsset, normalizedProperty, normalizedSerial].filter((value) => Boolean(value) && !String(value).includes('/'))))) {
+    const directRef = doc(db, DEVICE_COLLECTION, documentId);
+    const directSnap = await getDoc(directRef);
+    if (directSnap.exists()) matches.set(directSnap.id, { ref: directRef, snap: directSnap });
+  }
+
+  const candidateKeys = Array.from(new Set([
+    normalizeAssetTag(propertyNumber),
+    normalizeAssetTag(serialNumber),
+    normalizedAsset,
+  ].filter(Boolean)));
+  if (candidateKeys.length) {
+    const candidateSnap = await getDocs(query(
+      collection(db, DEVICE_COLLECTION),
+      where('scanKeys', 'array-contains-any', candidateKeys.slice(0, 10)),
+      limit(10),
+    ));
+    candidateSnap.docs.forEach((snapshot) => matches.set(snapshot.id, { ref: doc(db, DEVICE_COLLECTION, snapshot.id), snap: snapshot }));
+  }
+
+  for (const legacyIdentifier of [normalizedProperty, normalizedSerial].filter(Boolean)) {
+    const hasExactIdentifier = Array.from(matches.values()).some(({ snap }) => {
+      const data = snap.data() as RespiratoryDevice;
+      return [
+        resolveRespiratoryOfficialAssetTag(data),
+        normalizeAssetTag(data.propertyNumberNormalized || data.propertyNumber),
+        normalizeAssetTag(data.serialNumberNormalized || data.serialNumber),
+      ].includes(legacyIdentifier);
+    });
+    if (!hasExactIdentifier) {
+      const legacySnap = await getDocs(query(
+      collection(db, DEVICE_COLLECTION),
+      where('searchTokens', 'array-contains', normalizeSearchText(legacyIdentifier)),
+      limit(10),
+      ));
+      legacySnap.docs.forEach((snapshot) => {
+        const data = snapshot.data() as RespiratoryDevice;
+        if ([
+          resolveRespiratoryOfficialAssetTag(data),
+          normalizeAssetTag(data.propertyNumberNormalized || data.propertyNumber),
+          normalizeAssetTag(data.serialNumberNormalized || data.serialNumber),
+        ].includes(legacyIdentifier)) {
+          matches.set(snapshot.id, { ref: doc(db, DEVICE_COLLECTION, snapshot.id), snap: snapshot });
+        }
+      });
+    }
+  }
+  return Array.from(matches.values());
 }
 
 export async function commitRespiratoryImport(preview: RespiratoryImportPreview, user?: any) {
@@ -1186,15 +1372,25 @@ export async function commitRespiratoryImport(preview: RespiratoryImportPreview,
 
   for (const deviceRow of preview.devices) {
     const assetTag = normalizeAssetTag(deviceRow.assetTag);
+    const officialAssetTag = normalizeAssetTag(deviceRow.officialAssetTag);
     const propertyNumber = normalizeAssetTag(deviceRow.propertyNumber);
-    const match = await findExistingRespiratoryDeviceRef(assetTag, propertyNumber);
-    const ref = match.ref;
-    const existingSnap = match.snap;
+    const serialNumber = cleanText(deviceRow.serialNumber);
+    const serialNumberNormalized = normalizeAssetTag(deviceRow.serialNumberNormalized || serialNumber);
+    const matches = await findExistingRespiratoryDeviceRefs(assetTag, propertyNumber, serialNumberNormalized);
+    if (matches.length > 1) {
+      throw new Error(`Import stopped: ${assetTag || serialNumberNormalized} matches multiple equipment records. No ambiguous device was updated.`);
+    }
+    const match = matches[0];
+    const ref = match?.ref || (officialAssetTag ? doc(db, DEVICE_COLLECTION, officialAssetTag) : doc(collection(db, DEVICE_COLLECTION)));
+    const existingSnap = match?.snap || await getDoc(ref);
     const exists = existingSnap.exists();
-    const existing = exists ? (existingSnap.data() as RespiratoryDevice) : null;
-    const finalAssetTag = exists ? normalizeAssetTag(existing?.assetTag || ref.id) : assetTag;
-    if (match.conflict && finalAssetTag !== assetTag) {
-      preview.warnings.push(`Asset Tag ${assetTag} matched existing device ${finalAssetTag} by KFMC Property Number. Existing device was updated.`);
+    const existing = exists ? hydrateRespiratoryDeviceIdentity(existingSnap.data() as RespiratoryDevice, existingSnap.id) : null;
+    const finalAssetTag = officialAssetTag || resolveRespiratoryOfficialAssetTag(existing);
+    const resolvedOfficialAssetTag = officialAssetTag || resolveRespiratoryOfficialAssetTag(existing);
+    const effectiveAssetTag = resolvedOfficialAssetTag || serialNumberNormalized;
+    const assetTagSource = resolvedOfficialAssetTag ? 'official_asset_tag' : 'serial_fallback';
+    if (match && normalizeAssetTag(match.snap.id) !== assetTag) {
+      preview.warnings.push(`Equipment identifier ${assetTag || serialNumberNormalized} matched one existing device by Property Number or Serial Number. That device was updated.`);
     }
     const devicePayload: RespiratoryDevice = {
       ...(!exists ? {
@@ -1215,12 +1411,16 @@ export async function commitRespiratoryImport(preview: RespiratoryImportPreview,
       } : {}),
       assetTag: finalAssetTag,
       assetTagNormalized: finalAssetTag,
+      officialAssetTag: resolvedOfficialAssetTag,
+      effectiveAssetTag,
+      assetTagSource,
       propertyNumber,
       propertyNumberNormalized: propertyNumber,
-      scanKeys: makeScanKeys(finalAssetTag, propertyNumber),
+      scanKeys: makeScanKeys(resolvedOfficialAssetTag, propertyNumber, serialNumberNormalized),
       deviceTypeId: deviceRow.deviceTypeId,
       deviceTypeName: deviceRow.deviceTypeName,
-      serialNumber: deviceRow.serialNumber || '',
+      serialNumber,
+      serialNumberNormalized,
       model: deviceRow.model || '',
       manufacturer: deviceRow.manufacturer || '',
       description: deviceRow.description || '',
@@ -1231,16 +1431,26 @@ export async function commitRespiratoryImport(preview: RespiratoryImportPreview,
         ...deviceRow,
         assetTag: finalAssetTag,
         assetTagNormalized: finalAssetTag,
+        officialAssetTag: resolvedOfficialAssetTag,
+        effectiveAssetTag,
+        assetTagSource,
         propertyNumber,
         propertyNumberNormalized: propertyNumber,
+        serialNumber,
+        serialNumberNormalized,
       }),
       searchTokens: makeDeviceSearchTokens({
         ...existing,
         ...deviceRow,
         assetTag: finalAssetTag,
         assetTagNormalized: finalAssetTag,
+        officialAssetTag: resolvedOfficialAssetTag,
+        effectiveAssetTag,
+        assetTagSource,
         propertyNumber,
         propertyNumberNormalized: propertyNumber,
+        serialNumber,
+        serialNumberNormalized,
       }),
     };
     batch.set(ref, {
@@ -1251,8 +1461,8 @@ export async function commitRespiratoryImport(preview: RespiratoryImportPreview,
       updatedByName: String(user?.fullName || user?.employeeName || ''),
     }, { merge: true });
     batch.set(doc(collection(db, LOG_COLLECTION)), {
-      assetTag: finalAssetTag,
-      assetTagNormalized: finalAssetTag,
+      assetTag: ref.id,
+      assetTagNormalized: normalizeAssetTag(ref.id),
       action: exists ? 'device_master_update' : 'device_create',
       changedAt: serverTimestamp(),
       ...actorInfo(user),
