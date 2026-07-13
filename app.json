@@ -61,6 +61,9 @@
             "minSdkVersion": 24,
             "buildToolsVersion": "35.0.0",
             "kotlinVersion": "2.0.21"
+          },
+          "ios": {
+            "deploymentTarget": "15.5"
           }
         }
       ],
