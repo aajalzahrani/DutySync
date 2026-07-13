@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { EmptyBox, PremiumCard, formatDateTime, ui } from './DutySyncUI';
 import { colors, shadow } from './theme';
+import { canUseMobileSchedulingOperations } from './mobileSchedulingOperations';
 import {
   StaffDirectoryRecord,
   canViewStaffDirectory,
@@ -153,7 +154,7 @@ function StaffDetails({ record, navigation, user }: { record: StaffDirectoryReco
         <ContactButton icon="call-outline" label="Call" disabled={!phone} onPress={() => Linking.openURL(`tel:${phone}`)} />
         <ContactButton icon="mail-outline" label="Email" disabled={!email} onPress={() => Linking.openURL(`mailto:${email}`)} />
       </View>
-      {['owner', 'operation'].includes(String(user?.role || '').trim().toLowerCase()) ? <TouchableOpacity style={s.scheduleProfileButton} onPress={() => navigation.navigate('SchedulingEmployeeProfileEditor', { user, employeeId: staffDisplayId(record) })}><Ionicons name="calendar-outline" size={19} color={colors.navy} /><Text style={s.scheduleProfileText}>Review Scheduling Eligibility</Text></TouchableOpacity> : null}
+      {canUseMobileSchedulingOperations(['owner', 'operation'].includes(String(user?.role || '').trim().toLowerCase())) ? <TouchableOpacity style={s.scheduleProfileButton} onPress={() => navigation.navigate('SchedulingEmployeeProfileEditor', { user, employeeId: staffDisplayId(record) })}><Ionicons name="calendar-outline" size={19} color={colors.navy} /><Text style={s.scheduleProfileText}>Review Scheduling Eligibility</Text></TouchableOpacity> : null}
     </PremiumCard>
   );
 }

@@ -62,11 +62,7 @@ import StaffDirectoryScreen from './app/StaffDirectoryScreen';
 import OrienteeDirectoryScreen from './app/OrienteeDirectoryScreen';
 import RespiratoryEquipmentScreen from './app/RespiratoryEquipmentScreen';
 import RespiratoryEquipmentAdminScreen from './app/RespiratoryEquipmentAdminScreen';
-import SchedulingEmployeeProfilesReadinessScreen from './app/SchedulingEmployeeProfilesReadinessScreen';
-import SchedulingMasterDataScreen from './app/SchedulingMasterDataScreen';
-import SchedulingEmployeeProfileEditorScreen from './app/SchedulingEmployeeProfileEditorScreen';
-import SchedulingOwnerWorkflowScreen from './app/SchedulingOwnerWorkflowScreen';
-import ScheduleBuilderScreen from './app/ScheduleBuilderScreen';
+import MobileSchedulingUnavailableScreen from './app/MobileSchedulingUnavailableScreen';
 
 const Stack = createStackNavigator();
 const Tab   = createBottomTabNavigator();
@@ -644,11 +640,11 @@ export default function App() {
         <Stack.Screen name="OrienteeDirectory" component={OrienteeDirectoryScreen} />
         <Stack.Screen name="RespiratoryEquipment" component={RespiratoryEquipmentScreen} />
         <Stack.Screen name="RespiratoryEquipmentAdmin" component={RespiratoryEquipmentAdminScreen} />
-        <Stack.Screen name="ScheduleBuilder" component={ScheduleBuilderScreen} />
-        <Stack.Screen name="SchedulingMasterData" component={SchedulingMasterDataScreen} />
-        <Stack.Screen name="SchedulingEmployeeProfilesReadiness" component={SchedulingEmployeeProfilesReadinessScreen} />
-        <Stack.Screen name="SchedulingEmployeeProfileEditor" component={SchedulingEmployeeProfileEditorScreen} />
-        <Stack.Screen name="SchedulingOwnerWorkflow" component={SchedulingOwnerWorkflowScreen} />
+        <Stack.Screen name="ScheduleBuilder" component={MobileSchedulingUnavailableScreen} />
+        <Stack.Screen name="SchedulingMasterData" component={MobileSchedulingUnavailableScreen} />
+        <Stack.Screen name="SchedulingEmployeeProfilesReadiness" component={MobileSchedulingUnavailableScreen} />
+        <Stack.Screen name="SchedulingEmployeeProfileEditor" component={MobileSchedulingUnavailableScreen} />
+        <Stack.Screen name="SchedulingOwnerWorkflow" component={MobileSchedulingUnavailableScreen} />
         <Stack.Screen name="SwapRequest" component={SwapRequestScreen} />
         <Stack.Screen name="SwapInbox" component={SwapInboxScreen} />
         <Stack.Screen name="SwapApprovals" component={SwapApprovalsScreen} />

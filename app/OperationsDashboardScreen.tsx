@@ -35,6 +35,7 @@ import {
 import { getOperationalShiftContext, getOperationalShiftSlots, getServiceDateForShiftOnDashboard, type OperationalShiftCode } from './shiftTiming';
 import { loadConfirmedBookingLeaveImpactMap } from './bookingScheduleImpact';
 import { isDemoUser } from './demoData';
+import type { MobileSchedulingDisabledNotice } from './mobileSchedulingOperations';
 
 const TWO_HOURS = 2 * 60 * 60 * 1000;
 const OWNER_REFRESH_TTL = 10 * 60 * 1000;
@@ -284,6 +285,21 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   const latestDashboardLoadRef = useRef<{ seq: number; contextKey: string }>({ seq: 0, contextKey: '' });
   const lastValidSummaryRef = useRef<{ contextKey: string; summary: any } | null>(null);
   const canExportOfficialSchedule = ['owner', 'operation'].includes(roleKey(user?.role));
+
+  const mobileSchedulingDisabledNotice = route?.params?.mobileSchedulingDisabledNotice as MobileSchedulingDisabledNotice | undefined;
+  const shownMobileSchedulingNoticeRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const noticeId = String(mobileSchedulingDisabledNotice?.id || '').trim();
+    if (!noticeId || shownMobileSchedulingNoticeRef.current === noticeId) return;
+
+    shownMobileSchedulingNoticeRef.current = noticeId;
+    Alert.alert(
+      mobileSchedulingDisabledNotice?.title || 'Schedule management moved',
+      mobileSchedulingDisabledNotice?.message || 'Schedule management is moving to the DutySync Scheduler web workspace. Employee schedules remain available in DutySync.',
+    );
+    navigation?.setParams?.({ mobileSchedulingDisabledNotice: undefined });
+  }, [mobileSchedulingDisabledNotice?.id, mobileSchedulingDisabledNotice?.message, mobileSchedulingDisabledNotice?.title, navigation]);
 
   useEffect(() => {
     if (demo) {

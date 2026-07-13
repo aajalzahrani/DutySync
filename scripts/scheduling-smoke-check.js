@@ -188,6 +188,10 @@ if ([...reachableProductionModules].some((file) => path.normalize(file) === smok
 
 const appSource = fs.readFileSync(path.join(root, "App.tsx"), "utf8");
 const profileSource = fs.readFileSync(path.join(root, "app", "ProfileScreen.tsx"), "utf8");
+const staffDirectorySource = fs.readFileSync(path.join(root, "app", "StaffDirectoryScreen.tsx"), "utf8");
+const mobileSchedulingOperationsSource = fs.readFileSync(path.join(root, "app", "mobileSchedulingOperations.ts"), "utf8");
+const mobileSchedulingUnavailableSource = fs.readFileSync(path.join(root, "app", "MobileSchedulingUnavailableScreen.tsx"), "utf8");
+const dashboardSource = fs.readFileSync(path.join(root, "app", "OperationsDashboardScreen.tsx"), "utf8");
 const builderSource = fs.readFileSync(path.join(root, "app", "ScheduleBuilderScreen.tsx"), "utf8");
 const builderServiceSource = fs.readFileSync(path.join(root, "app", "scheduleBuilderService.ts"), "utf8");
 const mapperSmokeSource = fs.readFileSync(path.join(engineRoot, "staffDirectoryMapperSmokeTest.ts"), "utf8");
@@ -199,8 +203,34 @@ const staffDirectorySyncSource = fs.readFileSync(path.join(root, "functions", "s
 const rosterSyncSource = fs.readFileSync(path.join(root, "functions", "rosterSync.js"), "utf8");
 const ownerWorkflowRuntimeSource = fs.readFileSync(path.join(root, "app", "schedulingOwnerWorkflowRuntime.ts"), "utf8");
 
-if (!appSource.includes('name="ScheduleBuilder"') || !appSource.includes("component={ScheduleBuilderScreen}")) {
-  throw new Error("ScheduleBuilder is not registered as the production scheduling route.");
+const disabledMobileSchedulingRoutes = [
+  "ScheduleBuilder",
+  "SchedulingMasterData",
+  "SchedulingEmployeeProfilesReadiness",
+  "SchedulingEmployeeProfileEditor",
+  "SchedulingOwnerWorkflow",
+];
+
+if (!mobileSchedulingOperationsSource.includes("MOBILE_SCHEDULING_OPERATIONS_ENABLED = false")) {
+  throw new Error("Mobile scheduling operations must remain disabled by default.");
+}
+
+for (const routeName of disabledMobileSchedulingRoutes) {
+  if (!appSource.includes(`name="${routeName}" component={MobileSchedulingUnavailableScreen}`)) {
+    throw new Error(`Disabled mobile scheduling route is not guarded: ${routeName}`);
+  }
+}
+
+for (const screenImport of [
+  "ScheduleBuilderScreen",
+  "SchedulingMasterDataScreen",
+  "SchedulingEmployeeProfilesReadinessScreen",
+  "SchedulingEmployeeProfileEditorScreen",
+  "SchedulingOwnerWorkflowScreen",
+]) {
+  if (appSource.includes(`import ${screenImport}`)) {
+    throw new Error(`Disabled scheduling screen is still imported by the mobile navigator: ${screenImport}`);
+  }
 }
 
 for (const legacyRoute of ["SchedulingEngineWorkbench", "SchedulingRunPreview", "SchedulingProfileReview"]) {
@@ -209,16 +239,24 @@ for (const legacyRoute of ["SchedulingEngineWorkbench", "SchedulingRunPreview", 
   }
 }
 
-if (!profileSource.includes("navigation.navigate('ScheduleBuilder', { user })")) {
-  throw new Error("Profile does not open ScheduleBuilder as the production scheduling entry.");
+if (!profileSource.includes("canUseMobileSchedulingOperations(ownerOrOperation)")) {
+  throw new Error("Profile Schedule Builder visibility is not controlled by the central mobile scheduling gate.");
 }
 
-if (/navigation\.navigate\(['"]Scheduling(?!EmployeeProfilesReadiness|EmployeeProfileEditor|MasterData|OwnerWorkflow)/.test(profileSource)) {
-  throw new Error("Profile exposes a non-production scheduling route.");
+if (!staffDirectorySource.includes("canUseMobileSchedulingOperations(")) {
+  throw new Error("Staff Directory scheduling eligibility action is not controlled by the central mobile scheduling gate.");
 }
 
-if (!profileSource.includes("canOwnerPreviewSchedulingEngine(ownerOrOperation)") || !builderSource.includes("actor.role === 'owner' || actor.role === 'operation'")) {
-  throw new Error("Scheduling preparation is not gated to Owner and Operation roles.");
+if (!mobileSchedulingUnavailableSource.includes("navigation.replace('Dashboard'") || !mobileSchedulingUnavailableSource.includes("navigation.replace('MainTabs'")) {
+  throw new Error("Disabled scheduling routes do not redirect safely back into DutySync.");
+}
+
+if (!dashboardSource.includes("mobileSchedulingDisabledNotice") || !mobileSchedulingOperationsSource.includes("Employee schedules remain available in DutySync.")) {
+  throw new Error("The mobile scheduling migration notice is missing or unclear.");
+}
+
+if (!builderSource.includes("actor.role === 'owner' || actor.role === 'operation'")) {
+  throw new Error("Scheduling preparation role protection changed inside the preserved engine.");
 }
 
 if (!builderSource.includes("publishText !== 'ISSUE SCHEDULE'") || !builderServiceSource.includes("actor.role !== 'owner'")) {
@@ -241,8 +279,16 @@ if (!publishedCalendarSource.includes("loadEmployeeProjection") || /versionId:\s
   throw new Error("Published Schedule Calendar must use a focused employee projection without a whole-version fallback.");
 }
 
-if (!staffDirectorySyncSource.includes('doc(record.employeeIdNormalized)') || !staffDirectorySyncSource.includes('employeeId: employeeIdRaw')) {
-  throw new Error("Staff Data must preserve the padded source ID while using the established normalized employee document key.");
+const staffDirectoryPreservesSourceIdentity =
+  staffDirectorySyncSource.includes("selectExistingIdentityDocument(existing, record.employeeIdNormalized, record.employeeIdRaw") &&
+  staffDirectorySyncSource.includes("employeeId: record.employeeIdNormalized") &&
+  staffDirectorySyncSource.includes("employeeIdNormalized: record.employeeIdNormalized") &&
+  staffDirectorySyncSource.includes("employeeIdRaw: String(record.employeeIdRaw") &&
+  staffDirectorySyncSource.includes("employeeId: employeeIdRaw") &&
+  staffDirectorySyncSource.includes('doc(located.docId)');
+
+if (!staffDirectoryPreservesSourceIdentity) {
+  throw new Error("Staff Data identity sync must preserve the padded source ID while keeping canonical lookup fields and the duplicate-safe document selection path.");
 }
 
 if (!rosterSyncSource.includes('`${row.rosterType}_${row.employeeIdNormalized}_${row.year}_p${row.period}`') || !ownerWorkflowRuntimeSource.includes('schedulingEmployeeProjectionId(employeeId)')) {

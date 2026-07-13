@@ -10,7 +10,7 @@ import { auth } from './firebaseConfig';
 import { AppHeader, PremiumCard, getInitials, roleKey, ui } from './DutySyncUI';
 import { colors, shadow } from './theme';
 import { canViewStaffPersonnelFiles } from './personnelFileService';
-import { canOwnerPreviewSchedulingEngine } from './schedulingEngine/features';
+import { canUseMobileSchedulingOperations } from './mobileSchedulingOperations';
 
 type GroupRow = {
   key: string;
@@ -44,7 +44,7 @@ export default function ProfileScreen({ navigation, route }: any) {
   const normalizedRole = roleKey(user?.role);
   const ownerOrOperation = ['owner', 'operation'].includes(normalizedRole);
   const ownerOnly = normalizedRole === 'owner';
-  const showSchedulingEngine = canOwnerPreviewSchedulingEngine(ownerOrOperation);
+  const showSchedulingEngine = canUseMobileSchedulingOperations(ownerOrOperation);
   const canViewManagement = ownerOrOperation || canViewStaffPersonnelFiles(user?.role);
 
   const groups = useMemo<GroupRow[]>(
