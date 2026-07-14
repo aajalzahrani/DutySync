@@ -426,11 +426,17 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
                   <View style={s.iconBox}>
                     <Ionicons name="swap-horizontal-outline" size={22} color={colors.purple} />
                   </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={s.cardTitle}>Swap Request</Text>
-                    <Text style={s.cardSub}>{isReceiver ? `Requested by ${item.fromUserName || item.fromUserId}` : `Sent to ${item.toUserName || item.toUserId}`}</Text>
+                  <View style={s.cardHeadContent}>
+                    <View style={s.cardCopy}>
+                      <Text style={s.cardTitle} numberOfLines={2} ellipsizeMode="tail">Swap Request</Text>
+                      <Text style={s.cardSub} numberOfLines={2} ellipsizeMode="tail">
+                        {isReceiver ? `Requested by ${item.fromUserName || item.fromUserId}` : `Sent to ${item.toUserName || item.toUserId}`}
+                      </Text>
+                    </View>
+                    <View style={s.cardStatus}>
+                      <StatusBadge status={displayStatus(item.status, isReceiver)} />
+                    </View>
                   </View>
-                  <StatusBadge status={displayStatus(item.status, isReceiver)} />
                 </View>
 
                 <View style={s.detailBox}>
@@ -522,10 +528,13 @@ const s = StyleSheet.create({
   chipText: { color: colors.text, fontSize: 13, fontWeight: '900' },
   chipTextActive: { color: '#fff' },
   focusedCard: { borderColor: colors.coral, borderWidth: 2 },
-  cardHead: { flexDirection: 'row', gap: 12, alignItems: 'center' },
-  iconBox: { width: 46, height: 46, borderRadius: 18, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center' },
-  cardTitle: { color: colors.text, fontSize: 17, fontWeight: '900' },
-  cardSub: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 3 },
+  cardHead: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
+  cardHeadContent: { flex: 1, minWidth: 0, gap: 10 },
+  cardCopy: { minWidth: 0 },
+  cardStatus: { alignSelf: 'flex-start', maxWidth: '100%' },
+  iconBox: { width: 46, height: 46, borderRadius: 18, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  cardTitle: { color: colors.text, fontSize: 17, fontWeight: '900', flexShrink: 1 },
+  cardSub: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 3, lineHeight: 17, flexShrink: 1 },
   detailBox: { backgroundColor: 'rgba(16,33,61,0.035)', borderRadius: 18, padding: 14, marginTop: 14 },
   detailTitle: { color: colors.mutedText, fontSize: 12, fontWeight: '900', textTransform: 'uppercase' },
   detailText: { color: colors.text, fontSize: 15, fontWeight: '900', marginTop: 4 },
