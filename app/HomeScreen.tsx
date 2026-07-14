@@ -17,7 +17,8 @@ import { collection, doc, getDoc, getDocs, limit, orderBy, query, where } from '
 
 import { db } from './firebaseConfig';
 import { RosterItem, toIsoDate, useRoster } from './useRoster';
-import { useNotifications } from './useNotifications';
+import { useNotificationCenter } from './notifications/NotificationProvider';
+import { useAppSession } from './session/AppSessionContext';
 import { colors, shadow } from './theme';
 import {
   ActionTile,
@@ -33,7 +34,6 @@ import { getDemoRecentRequests, isDemoUser } from './demoData';
 import { PersonnelFileRecord, loadPersonnelFileForUser } from './personnelFileService';
 import { orienteeMatchesTrainer } from './orienteeUtils';
 import { getShiftInfoForPeriod } from './shiftTiming';
-import { reconcileShiftReminderFromSchedule } from './shiftReminder';
 
 type RecentRequest = {
   id: string;
@@ -45,15 +45,16 @@ type RecentRequest = {
 };
 
 export default function HomeScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const session = useAppSession();
+  const user = session.currentUser || route?.params?.user || {};
   const { width } = useWindowDimensions();
   const homeCardColumns = width >= 360 ? 2 : 1;
   const homeCardCellStyle = [s.homeCardCell, homeCardColumns === 1 && s.homeCardCellFull];
   const employeeId = user?.employeeId || user?.id || '';
-  const { loading, items, todayShift, nextShift, nextOff, nextVacation } = useRoster(employeeId);
+  const { loading, todayShift, nextShift, nextOff, nextVacation } = useRoster(employeeId);
   const currentRole = roleKey(user?.role);
   const isOrientee = currentRole === 'orientee';
-  const { unreadCount } = useNotifications(isOrientee ? '' : (employeeId || ''), isOrientee ? '' : (user?.id || ''));
+  const { unreadCount } = useNotificationCenter();
 
   const [recentRequests, setRecentRequests] = useState<RecentRequest[]>([]);
   const [requestStats, setRequestStats] = useState({ total: 0, approved: 0, pending: 0, rejected: 0 });
@@ -83,11 +84,6 @@ export default function HomeScreen({ navigation, route }: any) {
       appSub.remove();
     };
   }, [employeeId, navigation, showLoadStatsCard, isOrientee, todayShift?.date, todayShift?.rosterType, todayShift?.shiftCode]);
-
-  useEffect(() => {
-    if (!employeeId || loading || isDemoUser(user)) return;
-    void reconcileShiftReminderFromSchedule(employeeId, items);
-  }, [employeeId, loading, items]);
 
   useEffect(() => {
     void loadHeroTrainees();
@@ -239,7 +235,7 @@ export default function HomeScreen({ navigation, route }: any) {
           subtitle={`${user?.fullName || 'Employee'}  ${formatRole(user?.role)}`}
           user={user}
           unreadCount={unreadCount}
-          onBell={isOrientee ? undefined : () => navigation.navigate('Alerts', { user })}
+          onBell={() => navigation.navigate('Alerts', { user })}
         />
 
         {loading ? (
@@ -318,7 +314,7 @@ export default function HomeScreen({ navigation, route }: any) {
                 </View>
               )}
             </View>
-            {!isOrientee && unreadCount > 0 && (
+            {unreadCount > 0 && (
               <>
                 <SectionTitle title="Important Alerts" action="View All" onPress={() => navigation.navigate('Alerts', { user })} />
                 <TouchableOpacity activeOpacity={0.85} onPress={() => navigation.navigate('Alerts', { user })}>

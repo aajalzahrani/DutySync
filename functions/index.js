@@ -32,6 +32,22 @@ const {
   evaluateEducationMatches,
   isEducation9DCode,
 } = require('./orienteeMatching');
+const { normalizeRole } = require('./roles');
+const {
+  collectDeliveryTargets,
+  createNotificationOnce,
+  disableAllNotificationDevicesForEmployee,
+  isEligibleNotificationRecipient,
+  isValidExpoPushToken,
+  maskPushToken,
+  notificationEligibility,
+  registerDevice,
+  updateOwnedDevice,
+} = require('./notificationReliability');
+const {
+  SwapDecisionError,
+  finalizeSwapDecisionTransaction,
+} = require('./swapDecision');
 
 admin.initializeApp();
 
@@ -42,15 +58,6 @@ const PRIMARY_OWNER_EMPLOYEE_ID = '7838';
 
 function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase();
-}
-
-function normalizeRole(role) {
-  const value = String(role || 'employee').trim().toLowerCase().replace(/[\s-]+/g, '_');
-  if (value === 'owner' || value === 'own' || value === 'admin') return 'owner';
-  if (value === 'operation' || value === 'operations') return 'operation';
-  if (value === 'line_manager' || value === 'linemanager') return 'line_manager';
-  if (value === 'supervisor' || value === 'sup' || value === 'shift_supervisor') return 'supervisor';
-  return 'employee';
 }
 
 function normalizeEmployeeIdForSecurity(value) {
@@ -408,23 +415,29 @@ async function getEmployeeByIdOrEmail(value) {
   return getEmployeeByEmployeeId(identifier);
 }
 
-async function notifyOwnersAboutAccessRequest(requestId, title, message) {
-  const snap = await db.collection('employees')
-    .where('role', '==', 'owner')
-    .get();
-
-  const owners = snap.docs.map((doc) => ({ id: doc.id, data: doc.data() || {} }));
-  await Promise.all(owners.map((owner) => createNotificationForUserIfNotRecentDuplicate(
-    owner.id || owner.data.employeeId,
-    title,
-    message,
-    {
-      type: 'access_request',
-      targetType: 'access_request',
-      targetId: requestId,
+async function notifyPrimaryOwnerAboutAccessRequest(requestId, message) {
+  const owner = await getEmployeeByEmployeeId(PRIMARY_OWNER_EMPLOYEE_ID);
+  if (!owner) return { id: '', created: false, reason: 'primary_owner_not_found' };
+  return createNotificationOnce({
+    db,
+    admin,
+    eventKey: `access_request:${requestId}:${PRIMARY_OWNER_EMPLOYEE_ID}`,
+    recipientEmployeeId: PRIMARY_OWNER_EMPLOYEE_ID,
+    type: 'access_request',
+    title: 'New Access Request',
+    body: message,
+    pushTitle: 'New Access Request',
+    pushBody: 'A new access request is waiting for review.',
+    entityType: 'access_request',
+    entityId: requestId,
+    targetRoute: 'AccessRequests',
+    data: {
+      requestId,
+      relatedId: requestId,
+      delivery: { inApp: true, push: true },
+      shouldPush: true,
     },
-    30
-  )));
+  });
 }
 
 async function assertOwner(context, payload = {}) {
@@ -501,6 +514,155 @@ async function assertRosterUploader(context, payload = {}) {
 
   return { ...employee, callerUid: uid, role };
 }
+
+async function resolveAuthenticatedEmployee(context, payload = {}) {
+  let uid = context?.auth?.uid || '';
+  let tokenEmail = normalizeEmail(context?.auth?.token?.email);
+  const suppliedToken = String(payload.idToken || payload.authToken || '').trim();
+  if (!uid && suppliedToken) {
+    try {
+      const decoded = await auth.verifyIdToken(suppliedToken);
+      uid = decoded.uid || '';
+      tokenEmail = normalizeEmail(decoded.email);
+    } catch (error) {
+      console.log('Authenticated employee token verification failed:', error?.code || error?.message || error);
+    }
+  }
+  if (!uid) throw new functions.https.HttpsError('unauthenticated', 'Authentication is required.');
+
+  const byUid = await db.collection('employees').where('authUid', '==', uid).limit(1).get();
+  if (!byUid.empty) {
+    const docSnap = byUid.docs[0];
+    return { id: docSnap.id, ref: docSnap.ref, data: docSnap.data() || {}, callerUid: uid };
+  }
+  if (tokenEmail) {
+    const employee = await getEmployeeByEmail(tokenEmail);
+    if (employee) return { ...employee, callerUid: uid };
+  }
+  throw new functions.https.HttpsError('permission-denied', 'Employee profile is not linked to this account.');
+}
+
+function mapNotificationDeviceError(error) {
+  const code = String(error?.message || error || '');
+  if (code === 'invalid_device_id' || code === 'invalid_expo_push_token') {
+    return new functions.https.HttpsError('invalid-argument', code === 'invalid_device_id' ? 'Invalid installation identifier.' : 'Invalid Expo push token.');
+  }
+  if (code === 'device_not_owned') return new functions.https.HttpsError('permission-denied', 'This notification device belongs to another account.');
+  if (code === 'missing_employee_id') return new functions.https.HttpsError('failed-precondition', 'Employee ID is missing.');
+  return error;
+}
+
+function mapSwapDecisionError(error) {
+  if (error instanceof SwapDecisionError) {
+    return new functions.https.HttpsError(error.code, error.message);
+  }
+  return error;
+}
+
+exports.finalizeSwapDecision = functions.https.onCall(async (data, context) => {
+  const payload = data && data.data ? data.data : data || {};
+  const swapId = String(payload.swapId || '').trim();
+  const decision = String(payload.decision || '').trim();
+  if (!swapId || !decision) {
+    throw new functions.https.HttpsError('invalid-argument', 'swapId and decision are required.');
+  }
+
+  const employee = await resolveAuthenticatedEmployee(context);
+  const access = evaluateEmployeeAccess(employee.data, todayIsoRiyadh());
+  if (!access.allowed) {
+    throw new functions.https.HttpsError('permission-denied', 'This account cannot perform management actions.');
+  }
+
+  try {
+    return await finalizeSwapDecisionTransaction({
+      db,
+      admin,
+      actor: employee,
+      swapId,
+      decision,
+    });
+  } catch (error) {
+    throw mapSwapDecisionError(error);
+  }
+});
+
+exports.registerNotificationDevice = functions.https.onCall(async (data, context) => {
+  const payload = data && data.data ? data.data : data || {};
+  const employee = await resolveAuthenticatedEmployee(context, payload);
+  const eligibility = notificationEligibility(employee.data, new Date());
+  if (!eligibility.eligible) {
+    throw new functions.https.HttpsError('permission-denied', 'This account is not eligible for notifications.');
+  }
+  try {
+    return await registerDevice({
+      db,
+      admin,
+      employee: employee.data,
+      employeeDocId: employee.id,
+      authUid: employee.callerUid,
+      payload,
+    });
+  } catch (error) {
+    throw mapNotificationDeviceError(error);
+  }
+});
+
+exports.setNotificationDeviceEnabled = functions.https.onCall(async (data, context) => {
+  const payload = data && data.data ? data.data : data || {};
+  const employee = await resolveAuthenticatedEmployee(context, payload);
+  if (payload.enabled === true && !isEligibleNotificationRecipient(employee.data, new Date())) {
+    throw new functions.https.HttpsError('permission-denied', 'This account is not eligible for notifications.');
+  }
+  try {
+    return await updateOwnedDevice({
+      db,
+      admin,
+      employee: employee.data,
+      employeeDocId: employee.id,
+      deviceId: String(payload.deviceId || ''),
+      enabled: payload.enabled === true,
+      reason: payload.enabled === true ? '' : 'UserDisabled',
+    });
+  } catch (error) {
+    throw mapNotificationDeviceError(error);
+  }
+});
+
+exports.disableCurrentNotificationDevice = functions.https.onCall(async (data, context) => {
+  const payload = data && data.data ? data.data : data || {};
+  const employee = await resolveAuthenticatedEmployee(context, payload);
+  try {
+    return await updateOwnedDevice({
+      db,
+      admin,
+      employee: employee.data,
+      employeeDocId: employee.id,
+      deviceId: String(payload.deviceId || ''),
+      enabled: false,
+      reason: String(payload.reason || 'Logout').slice(0, 80),
+    });
+  } catch (error) {
+    throw mapNotificationDeviceError(error);
+  }
+});
+
+exports.syncNotificationDevicesOnEmployeeAccessChange = functionsV1.firestore
+  .document('employees/{employeeDocId}')
+  .onWrite(async (change) => {
+    const before = change.before.exists ? change.before.data() || {} : {};
+    const after = change.after.exists ? change.after.data() || {} : null;
+    const wasBlocked = before.isActive === false || before.accessApproved === false || before.manuallyDisabled === true;
+    const isBlocked = !after || after.isActive === false || after.accessApproved === false || after.manuallyDisabled === true;
+    if (!isBlocked || wasBlocked) return null;
+    const employeeId = String(after?.employeeIdNormalized || after?.employeeId || before.employeeIdNormalized || before.employeeId || change.before.id || '').trim();
+    await disableAllNotificationDevicesForEmployee({
+      db,
+      admin,
+      employeeId,
+      reason: after ? 'AccountDisabled' : 'AccountDeleted',
+    });
+    return null;
+  });
 
 exports.activateEmployeeAccount = functions.https.onCall(async (data, context) => {
   const payload = data && data.data ? data.data : data || {};
@@ -664,6 +826,12 @@ exports.deleteEmployeeAccount = functions.https.onCall(async (data, context) => 
     }
   }
 
+  await disableAllNotificationDevicesForEmployee({
+    db,
+    admin,
+    employeeId: employee.data.employeeIdNormalized || employee.data.employeeId || employee.id,
+    reason: 'AccountDeleted',
+  });
   await employee.ref.delete();
   return { ok: true };
 });
@@ -695,13 +863,17 @@ exports.submitAccessRequest = functions.https.onCall(async (data) => {
   });
 
   try {
-    await notifyOwnersAboutAccessRequest(
+    await notifyPrimaryOwnerAboutAccessRequest(
       requestRef.id,
-      'New Access Request',
       `${fullName} requested ${requestedRole.replace('_', ' ')} access.`
     );
   } catch (error) {
-    console.log('notifyOwnersAboutAccessRequest error:', error?.code || error?.message || error);
+    console.log('Access request notification error:', error?.code || error?.message || error);
+    await requestRef.set({
+      notificationDeliveryStatus: 'failed',
+      notificationDeliveryError: String(error?.code || error?.message || 'notification_failed').slice(0, 160),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true }).catch(() => null);
   }
 
   return { ok: true, requestId: requestRef.id };
@@ -773,6 +945,7 @@ exports.reviewAccessRequest = functions.https.onCall(async (data, context) => {
 
 function pickNotificationUserId(data) {
   return String(
+    data.recipientEmployeeId ||
     data.userId ||
     data.employeeId ||
     data.employeeDocId ||
@@ -785,12 +958,21 @@ async function getEmployeeForPush(userId) {
   if (!userId) return null;
 
   const direct = await db.collection("employees").doc(userId).get();
-  if (direct.exists) return { id: direct.id, data: direct.data() || {} };
+  if (direct.exists) return { id: direct.id, ref: direct.ref, data: direct.data() || {} };
+
+  const normalizedEmployeeId = normalizeEmployeeIdForSecurity(userId);
+  if (normalizedEmployeeId) {
+    const byNormalizedEmployeeId = await db.collection("employees").where("employeeIdNormalized", "==", normalizedEmployeeId).limit(1).get();
+    if (!byNormalizedEmployeeId.empty) {
+      const doc = byNormalizedEmployeeId.docs[0];
+      return { id: doc.id, ref: doc.ref, data: doc.data() || {} };
+    }
+  }
 
   const byEmployeeId = await db.collection("employees").where("employeeId", "==", userId).limit(1).get();
   if (!byEmployeeId.empty) {
     const doc = byEmployeeId.docs[0];
-    return { id: doc.id, data: doc.data() || {} };
+    return { id: doc.id, ref: doc.ref, data: doc.data() || {} };
   }
 
   const normalizedEmail = String(userId || "").trim().toLowerCase();
@@ -798,7 +980,7 @@ async function getEmployeeForPush(userId) {
     const byEmail = await db.collection("employees").where("email", "==", normalizedEmail).limit(1).get();
     if (!byEmail.empty) {
       const doc = byEmail.docs[0];
-      return { id: doc.id, data: doc.data() || {} };
+      return { id: doc.id, ref: doc.ref, data: doc.data() || {} };
     }
   }
 
@@ -894,7 +1076,7 @@ exports.markNotificationRead = functions.https.onCall(async (data, context) => {
   }
 
   const employeeKeys = new Set(
-    [employee.id, employee.data.employeeId, tokenEmail]
+    [employee.id, employee.data.employeeId, employee.data.employeeIdNormalized, tokenEmail]
       .map((v) => String(v || "").trim())
       .filter(Boolean)
   );
@@ -935,7 +1117,8 @@ exports.markNotificationRead = functions.https.onCall(async (data, context) => {
   );
 
   await db.runTransaction(async (tx) => {
-    const latest = await tx.get(notifRef);
+    const summaryRefs = summaryIds.map((summaryId) => db.collection("notificationSummaries").doc(summaryId));
+    const [latest, ...summarySnaps] = await tx.getAll(notifRef, ...summaryRefs);
     if (!latest.exists) return;
     const row = latest.data() || {};
     const syncNotification = isSystemSyncNotification(row);
@@ -948,9 +1131,9 @@ exports.markNotificationRead = functions.https.onCall(async (data, context) => {
       });
     }
 
-    for (const summaryId of summaryIds) {
-      const summaryRef = db.collection("notificationSummaries").doc(summaryId);
-      const summarySnap = await tx.get(summaryRef);
+    for (let index = 0; index < summaryIds.length; index += 1) {
+      const summaryRef = summaryRefs[index];
+      const summarySnap = summarySnaps[index];
       const current = Number((summarySnap.data() || {}).unreadCount || 0);
       tx.set(summaryRef, {
         unreadCount: Math.max(0, current - (alreadyRead || syncNotification ? 0 : 1)),
@@ -962,6 +1145,68 @@ exports.markNotificationRead = functions.https.onCall(async (data, context) => {
   await Promise.all(summaryIds.map((summaryId) => refreshNotificationSummaryCount(summaryId)));
 
   return { ok: true };
+});
+
+async function loadBroadcastAudience(targetScope) {
+  const [employeesSnap, activeDevicesSnap] = await Promise.all([
+    db.collection('employees').limit(1500).get(),
+    db.collection('notificationDevices').where('enabled', '==', true).limit(1500).get(),
+  ]);
+  const activeDeviceEmployees = new Set();
+  activeDevicesSnap.docs.forEach((docSnap) => {
+    const row = docSnap.data() || {};
+    if (row.registrationStatus !== 'active' || row.permissionStatus !== 'granted' || !isValidExpoPushToken(row.expoPushToken)) return;
+    const employeeId = normalizeEmployeeIdForSecurity(row.employeeId);
+    if (employeeId) activeDeviceEmployees.add(employeeId);
+  });
+
+  const recipients = [];
+  const excludedReasons = {};
+  const exclude = (reason) => { excludedReasons[reason] = Number(excludedReasons[reason] || 0) + 1; };
+  employeesSnap.docs.forEach((docSnap) => {
+    const employee = docSnap.data() || {};
+    if (!matchesBroadcastTarget(employee, targetScope)) {
+      exclude('role_mismatch');
+      return;
+    }
+    const employeeId = normalizeEmployeeIdForSecurity(employee.employeeIdNormalized || employee.employeeId || docSnap.id);
+    if (!employeeId) {
+      exclude('missing_employee_id');
+      return;
+    }
+    const eligibility = notificationEligibility(employee, new Date());
+    if (!eligibility.eligible) {
+      exclude(eligibility.reason);
+      return;
+    }
+    const hasLegacyFallback = isValidExpoPushToken(employee.pushToken || employee.expoPushToken);
+    if (!activeDeviceEmployees.has(employeeId) && !hasLegacyFallback) {
+      exclude('no_active_device');
+      return;
+    }
+    recipients.push({ id: docSnap.id, employeeId, data: employee });
+  });
+  return {
+    recipients,
+    eligibleCount: recipients.length,
+    excludedCount: Object.values(excludedReasons).reduce((sum, count) => sum + Number(count || 0), 0),
+    excludedReasons,
+  };
+}
+
+exports.previewBroadcastRecipients = functions.https.onCall(async (data, context) => {
+  const payload = data && data.data ? data.data : data || {};
+  await assertOwner(context, payload);
+  const targetScope = normalizeBroadcastTargetScope(payload.targetScope || 'all');
+  if (!targetScope) throw new functions.https.HttpsError('invalid-argument', 'Invalid broadcast target.');
+  const audience = await loadBroadcastAudience(targetScope);
+  return {
+    eligibleCount: audience.eligibleCount,
+    excludedCount: audience.excludedCount,
+    excludedReasons: audience.excludedReasons,
+    targetScope,
+    targetLabel: getBroadcastTargetLabel(targetScope),
+  };
 });
 
 async function refreshNotificationSummaryCount(summaryId) {
@@ -1013,52 +1258,21 @@ exports.sendBroadcastNotification = functions.https.onCall(async (data, context)
     throw new functions.https.HttpsError("invalid-argument", "Invalid broadcast target.");
   }
 
-  const employeesSnap = await db.collection("employees").where("isActive", "==", true).get();
-  const recipients = employeesSnap.docs
-    .map((doc) => ({ id: doc.id, data: doc.data() || {} }))
-    .filter((item) => String(item.id || item.data.employeeId || "").trim())
-    .filter((item) => matchesBroadcastTarget(item.data, targetScope));
+  const audience = await loadBroadcastAudience(targetScope);
+  const recipients = audience.recipients;
 
   if (!recipients.length) {
-    throw new functions.https.HttpsError("not-found", `No active ${getBroadcastTargetLabel(targetScope).toLowerCase()} found.`);
+    throw new functions.https.HttpsError("not-found", `No eligible ${getBroadcastTargetLabel(targetScope).toLowerCase()} found.`);
   }
 
-  const broadcastRef = db.collection("broadcasts").doc();
-  const writer = db.bulkWriter();
+  const requestedBroadcastId = String(payload.broadcastId || '').trim();
+  if (requestedBroadcastId && !/^[A-Za-z0-9_-]{12,80}$/.test(requestedBroadcastId)) {
+    throw new functions.https.HttpsError('invalid-argument', 'Invalid broadcast identifier.');
+  }
+  const broadcastRef = requestedBroadcastId ? db.collection('broadcasts').doc(requestedBroadcastId) : db.collection("broadcasts").doc();
   const sentAt = admin.firestore.FieldValue.serverTimestamp();
   const preview = body.length > 240 ? `${body.slice(0, 237)}...` : body;
   const targetLabel = getBroadcastTargetLabel(targetScope);
-
-  recipients.forEach((employee) => {
-    const userId = String(employee.data.employeeId || employee.id || "").trim();
-    if (!userId) return;
-    const notificationRef = db.collection("notifications").doc();
-
-    writer.set(notificationRef, {
-      userId,
-      employeeId: userId,
-      type: "broadcast",
-      targetType: "broadcast",
-      targetId: broadcastRef.id,
-      requestId: "",
-      bookingId: "",
-      swapId: "",
-      title,
-      message: body,
-      body,
-      status: "sent",
-      read: false,
-      isRead: false,
-      createdAt: sentAt,
-      targetScope,
-      targetLabel,
-      broadcastId: broadcastRef.id,
-      broadcastByUid: owner.callerUid,
-      broadcastByName: String(owner.data.fullName || owner.data.employeeName || owner.data.name || owner.id || "").trim(),
-    });
-  });
-
-  await writer.close();
 
   await broadcastRef.set({
     title,
@@ -1069,11 +1283,44 @@ exports.sendBroadcastNotification = functions.https.onCall(async (data, context)
     sentByUid: owner.callerUid,
     sentByName: String(owner.data.fullName || owner.data.employeeName || owner.data.name || owner.id || "").trim(),
     recipientCount: recipients.length,
+    excludedCount: audience.excludedCount,
+    excludedReasons: audience.excludedReasons,
     createdAt: sentAt,
-    status: "sent",
+    status: "sending",
   }, { merge: true });
 
-  return { ok: true, recipientCount: recipients.length, broadcastId: broadcastRef.id, targetScope, targetLabel };
+  const results = await Promise.all(recipients.map((employee) => createNotificationOnce({
+    db,
+    admin,
+    eventKey: `broadcast:${broadcastRef.id}:${employee.employeeId}`,
+    recipientEmployeeId: employee.employeeId,
+    type: 'broadcast',
+    title,
+    body,
+    pushTitle: title,
+    pushBody: body,
+    entityType: 'broadcast',
+    entityId: broadcastRef.id,
+    targetRoute: 'Alerts',
+    data: {
+      status: 'sent',
+      targetScope,
+      targetLabel,
+      broadcastId: broadcastRef.id,
+      relatedId: broadcastRef.id,
+      broadcastByUid: owner.callerUid,
+      broadcastByName: String(owner.data.fullName || owner.data.employeeName || owner.data.name || owner.id || '').trim(),
+      delivery: { inApp: true, push: true },
+      shouldPush: true,
+    },
+  })));
+  await broadcastRef.set({
+    status: 'sent',
+    createdNotificationCount: results.filter((result) => result.created).length,
+    completedAt: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
+
+  return { ok: true, recipientCount: recipients.length, excludedCount: audience.excludedCount, excludedReasons: audience.excludedReasons, broadcastId: broadcastRef.id, targetScope, targetLabel };
 });
 
 async function cleanupScheduleSyncFailureAlertsForUser(userId, limitInput = 200) {
@@ -1156,7 +1403,7 @@ exports.clearScheduleSyncFailureAlertsHttp = onRequest(async (req, res) => {
   }
 });
 
-async function sendExpoPushMessage(token, title, body, data) {
+async function sendExpoPushBatch(messages) {
   const response = await fetch("https://exp.host/--/api/v2/push/send", {
     method: "POST",
     headers: {
@@ -1164,17 +1411,93 @@ async function sendExpoPushMessage(token, title, body, data) {
       "Accept-Encoding": "gzip, deflate",
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({
-      to: token,
-      sound: "default",
-      title,
-      body,
-      data: data || {},
-    }),
+    body: JSON.stringify(messages),
   });
-
   const text = await response.text();
-  return { ok: response.ok, status: response.status, text };
+  let json = null;
+  try { json = JSON.parse(text); } catch (_) {}
+  const tickets = Array.isArray(json?.data) ? json.data : json?.data ? [json.data] : [];
+  return { ok: response.ok, status: response.status, tickets, error: String(json?.errors?.[0]?.message || '').slice(0, 200) };
+}
+
+async function fetchExpoPushReceipts(ticketIds) {
+  const response = await fetch('https://exp.host/--/api/v2/push/getReceipts', {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Accept-Encoding': 'gzip, deflate',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ ids: ticketIds }),
+  });
+  const text = await response.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch (_) {}
+  return { ok: response.ok, status: response.status, receipts: json?.data || {}, error: String(json?.errors?.[0]?.message || '').slice(0, 200) };
+}
+
+function pushTokenHash(token) {
+  return crypto.createHash('sha256').update(String(token || '')).digest('hex');
+}
+
+function pushContentForNotification(notification, title, body) {
+  const type = String(notification.type || '').trim().toLowerCase();
+  if (notification.pushTitle || notification.pushBody) {
+    return { title: String(notification.pushTitle || title || 'DutySync'), body: String(notification.pushBody || 'A DutySync update is available.') };
+  }
+  if (type === 'request' || type === 'approval' || type === 'rejection' || type === 'access_request') {
+    return { title: type === 'access_request' ? 'New Access Request' : 'Request Updated', body: type === 'access_request' ? 'A new access request is waiting for review.' : 'A request was updated.' };
+  }
+  if (type === 'booking') return { title: 'Booking Updated', body: 'A booking was updated.' };
+  if (type === 'swap') return { title: 'Swap Updated', body: 'A swap request was updated.' };
+  if (type === 'event') return { title: 'Shift Event Updated', body: 'A shift event was updated.' };
+  if (type === 'trainer_updated') return { title: 'Trainer Updated', body };
+  return { title: String(title || 'DutySync'), body: String(body || 'A DutySync update is available.') };
+}
+
+async function disableInvalidDeliveryTarget(target, employee, reason) {
+  if (target.deviceId && target.deviceId !== 'legacy') {
+    await db.collection('notificationDevices').doc(target.deviceId).set({
+      enabled: false,
+      registrationStatus: 'disabled',
+      disabledAt: admin.firestore.FieldValue.serverTimestamp(),
+      disabledReason: reason,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+    return;
+  }
+  if (!employee?.ref) return;
+  const expectedHash = pushTokenHash(target.token);
+  await db.runTransaction(async (tx) => {
+    const latest = await tx.get(employee.ref);
+    if (!latest.exists) return;
+    const row = latest.data() || {};
+    const currentToken = String(row.pushToken || row.expoPushToken || '').trim();
+    if (!currentToken || pushTokenHash(currentToken) !== expectedHash) return;
+    tx.set(employee.ref, {
+      pushToken: admin.firestore.FieldValue.delete(),
+      expoPushToken: admin.firestore.FieldValue.delete(),
+      pushTokenDisabledAt: admin.firestore.FieldValue.serverTimestamp(),
+      pushTokenDisabledReason: reason,
+    }, { merge: true });
+  });
+}
+
+async function queueExpoReceipt(ticketId, notificationId, target, recipientEmployeeId) {
+  if (!ticketId) return;
+  await db.collection('pushDeliveryReceipts').doc(ticketId).set({
+    ticketId,
+    notificationId,
+    deviceId: target.deviceId,
+    recipientEmployeeId,
+    tokenHash: pushTokenHash(target.token),
+    legacy: target.legacy === true,
+    status: 'pending',
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    nextCheckAt: admin.firestore.Timestamp.fromMillis(Date.now() + 15 * 60 * 1000),
+    attemptCount: 0,
+    lastErrorCode: null,
+  }, { merge: true });
 }
 
 async function countUnreadNotificationOnCreate(snap, notification, userId, title, body) {
@@ -1203,6 +1526,7 @@ async function countUnreadNotificationOnCreate(snap, notification, userId, title
     tx.set(snap.ref, {
       userId: cleanUserId,
       employeeId: String(row.employeeId || notification.employeeId || cleanUserId),
+      recipientEmployeeId: String(row.recipientEmployeeId || notification.recipientEmployeeId || cleanUserId),
       body,
       targetType: String(row.targetType || row.type || notification.targetType || notification.type || "alert"),
       targetId: String(row.targetId || row.requestId || row.bookingId || row.swapId || ""),
@@ -1415,19 +1739,6 @@ async function findOrienteeNotificationRecipient(assignment = {}) {
   return "";
 }
 
-function trainerAssignmentNotificationMessage({ before = {}, after = {} }) {
-  const targetArea = normalizeTrainerAssignmentText(after.targetArea || after.trainerRosterType || "");
-  const targetShift = normalizeTrainerAssignmentText(after.targetShift || "");
-  const targetParts = [targetArea ? targetArea.toUpperCase() : "your shift", targetShift ? targetShift.charAt(0).toUpperCase() + targetShift.slice(1) : ""].filter(Boolean);
-  const targetLabel = targetParts.join(" ").trim() || "your shift";
-  const newTrainer = normalizeTrainerAssignmentText(after.trainerName || "your trainer");
-  const oldTrainer = normalizeTrainerAssignmentText(before.trainerName || "");
-  if (oldTrainer && oldTrainer.toLowerCase() !== newTrainer.toLowerCase()) {
-    return `Your trainer for ${targetLabel} has been changed to ${newTrainer}.`;
-  }
-  return `Your trainer for ${targetLabel} has been updated to ${newTrainer}.`;
-}
-
 exports.notifyOrienteeTrainerAssignmentChanged = functionsV1.firestore
   .document("orienteeManualAssignments/{assignmentId}")
   .onWrite(async (change, context) => {
@@ -1438,6 +1749,8 @@ exports.notifyOrienteeTrainerAssignmentChanged = functionsV1.firestore
     const beforeTrainerKey = normalizeTrainerAssignmentText(before.trainerEmployeeIdNormalized || before.trainerEmployeeId || before.trainerName).toLowerCase();
     const afterTrainerKey = normalizeTrainerAssignmentText(after.trainerEmployeeIdNormalized || after.trainerEmployeeId || after.trainerName).toLowerCase();
     if (!afterTrainerKey || beforeTrainerKey === afterTrainerKey) return null;
+    const orienteeCode = normalizeTrainerAssignmentText(after.orienteeCode || after.shiftCode).toUpperCase();
+    if (!orienteeCode.startsWith('O')) return null;
 
     const recipientId = await findOrienteeNotificationRecipient(after);
     if (!recipientId) {
@@ -1445,34 +1758,37 @@ exports.notifyOrienteeTrainerAssignmentChanged = functionsV1.firestore
       return null;
     }
 
-    const message = trainerAssignmentNotificationMessage({ before, after });
-    const notificationId = `orientee_trainer_${crypto.createHash("sha1").update(`${context.params.assignmentId}:${afterTrainerKey}`).digest("hex").slice(0, 32)}`;
-    await db.collection("notifications").doc(notificationId).set({
-      userId: recipientId,
-      employeeId: recipientId,
-      type: "orientee_trainer",
-      subtype: "trainer_updated",
-      category: "orientee",
-      targetType: "orientee_manual_assignment",
-      targetId: context.params.assignmentId,
-      relatedId: context.params.assignmentId,
-      title: "Trainer Updated",
-      message,
+    const recipient = await getEmployeeForPush(recipientId);
+    if (!recipient || !isEligibleNotificationRecipient(recipient.data || {}, new Date())) return null;
+    const newTrainerDisplayName = normalizeTrainerAssignmentText(after.trainerName || after.trainerEmployeeIdNormalized || after.trainerEmployeeId);
+    if (!newTrainerDisplayName) return null;
+    const message = `Your assigned trainer has been changed to ${newTrainerDisplayName}.`;
+    await createNotificationOnce({
+      db,
+      admin,
+      eventKey: `trainer_updated:${recipientId}:${context.params.assignmentId}:${afterTrainerKey}`,
+      recipientEmployeeId: recipientId,
+      type: 'trainer_updated',
+      title: 'Trainer Updated',
       body: message,
-      read: false,
-      isRead: false,
-      delivery: { inApp: true, push: true },
-      shouldPush: true,
-      priority: "normal",
-      eventDate: normalizeDateString(after.date),
-      orienteeName: normalizeTrainerAssignmentText(after.orienteeName),
-      orienteeCode: normalizeTrainerAssignmentText(after.orienteeCode),
-      trainerName: normalizeTrainerAssignmentText(after.trainerName),
-      trainerShiftCode: normalizeTrainerAssignmentText(after.trainerShiftCode),
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: false }).catch(async (error) => {
-      if (String(error?.code || "") === "6" || String(error?.message || "").toLowerCase().includes("already exists")) return;
-      throw error;
+      pushTitle: 'Trainer Updated',
+      pushBody: message,
+      entityType: 'orientee_manual_assignment',
+      entityId: context.params.assignmentId,
+      targetRoute: 'Alerts',
+      data: {
+        traineeEmployeeId: recipientId,
+        newTrainerEmployeeId: normalizeTrainerAssignmentText(after.trainerEmployeeIdNormalized || after.trainerEmployeeId),
+        assignmentId: context.params.assignmentId,
+        relatedId: context.params.assignmentId,
+        category: 'orientee',
+        delivery: { inApp: true, push: true },
+        shouldPush: true,
+        priority: 'normal',
+        eventDate: normalizeDateString(after.date),
+        orienteeCode,
+        trainerName: newTrainerDisplayName,
+      },
     });
     return null;
   });
@@ -1832,20 +2148,21 @@ exports.sendPushOnNotificationCreated = functionsV1.firestore.document("notifica
     }
 
     const employeeData = employee.data || {};
-    if (employeeData.notificationsEnabled === false) {
-      console.log("Push skipped: notifications disabled", userId);
+    const eligibility = notificationEligibility(employeeData, new Date());
+    if (!eligibility.eligible) {
+      console.log("Push skipped: recipient ineligible", userId, eligibility.reason);
       await snap.ref.set({
-        pushStatus: "skipped_disabled",
+        pushStatus: `skipped_${eligibility.reason}`,
         pushCheckedAt: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true });
       return null;
     }
 
-    const token = String(employeeData.pushToken || employeeData.expoPushToken || "").trim();
-    if (!token) {
-      console.log("Push skipped: no push token", userId);
+    const targets = await collectDeliveryTargets({ db, employee: employeeData, employeeDocId: employee.id });
+    if (!targets.length) {
+      console.log("Push skipped: no active notification device", userId);
       await snap.ref.set({
-        pushStatus: "skipped_no_token",
+        pushStatus: "skipped_no_active_device",
         pushCheckedAt: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true });
       return null;
@@ -1853,7 +2170,9 @@ exports.sendPushOnNotificationCreated = functionsV1.firestore.document("notifica
 
     const payloadData = {
       notificationId: context.params.id,
+      recipientEmployeeId: String(notification.recipientEmployeeId || userId),
       type: String(notification.type || ""),
+      targetRoute: String(notification.targetRoute || ""),
       targetType: String(notification.targetType || ""),
       targetId: String(notification.targetId || notification.requestId || notification.bookingId || notification.swapId || ""),
       eventId: String(notification.eventId || ""),
@@ -1861,19 +2180,135 @@ exports.sendPushOnNotificationCreated = functionsV1.firestore.document("notifica
       bookingId: String(notification.bookingId || ""),
       swapId: String(notification.swapId || ""),
     };
-
-    const result = await sendExpoPushMessage(token, title, body, payloadData);
-    console.log("Expo push result:", result.text);
-
+    const pushContent = pushContentForNotification(notification, title, body);
+    const messages = targets.map((target) => ({
+      to: target.token,
+      sound: 'default',
+      title: pushContent.title,
+      body: pushContent.body,
+      data: payloadData,
+    }));
+    const result = await sendExpoPushBatch(messages);
+    let queued = 0;
+    let immediateFailures = 0;
+    for (let index = 0; index < targets.length; index += 1) {
+      const target = targets[index];
+      const ticket = result.tickets[index] || {};
+      const errorCode = String(ticket?.details?.error || ticket?.message || '');
+      if (ticket.status === 'ok' && ticket.id) {
+        await queueExpoReceipt(ticket.id, context.params.id, target, String(notification.recipientEmployeeId || userId));
+        queued += 1;
+      } else {
+        immediateFailures += 1;
+        if (errorCode === 'DeviceNotRegistered') await disableInvalidDeliveryTarget(target, employee, 'DeviceNotRegistered');
+        console.log('Expo push ticket failed:', maskPushToken(target.token), errorCode || `HTTP_${result.status}`);
+      }
+    }
     await snap.ref.set({
-      pushStatus: result.ok ? "sent" : "failed",
+      pushStatus: result.ok && queued > 0 ? "ticketed" : "failed",
       pushHttpStatus: result.status,
-      pushResponse: result.text.slice(0, 900),
+      pushTargetCount: targets.length,
+      pushReceiptQueuedCount: queued,
+      pushImmediateFailureCount: immediateFailures,
+      pushLastError: result.error || null,
       pushSentAt: admin.firestore.FieldValue.serverTimestamp(),
     }, { merge: true });
 
     return null;
   });
+
+async function disableReceiptDeliveryTarget(receipt, reason) {
+  const deviceId = String(receipt.deviceId || '');
+  if (deviceId && deviceId !== 'legacy') {
+    await db.collection('notificationDevices').doc(deviceId).set({
+      enabled: false,
+      registrationStatus: 'disabled',
+      disabledAt: admin.firestore.FieldValue.serverTimestamp(),
+      disabledReason: reason,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+    return;
+  }
+  const employee = await getEmployeeForPush(String(receipt.recipientEmployeeId || ''));
+  if (!employee?.ref) return;
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(employee.ref);
+    if (!snap.exists) return;
+    const row = snap.data() || {};
+    const token = String(row.pushToken || row.expoPushToken || '').trim();
+    if (!token || pushTokenHash(token) !== String(receipt.tokenHash || '')) return;
+    tx.set(employee.ref, {
+      pushToken: admin.firestore.FieldValue.delete(),
+      expoPushToken: admin.firestore.FieldValue.delete(),
+      pushTokenDisabledAt: admin.firestore.FieldValue.serverTimestamp(),
+      pushTokenDisabledReason: reason,
+    }, { merge: true });
+  });
+}
+
+exports.processPushDeliveryReceipts = functionsV1.pubsub
+  .schedule('*/30 * * * *')
+  .timeZone('Asia/Riyadh')
+  .onRun(async () => {
+    const now = Date.now();
+    const pendingSnap = await db.collection('pushDeliveryReceipts').where('status', '==', 'pending').limit(100).get();
+    const due = pendingSnap.docs.filter((docSnap) => timestampMillisForFunction(docSnap.data()?.nextCheckAt) <= now);
+    if (due.length) {
+      const response = await fetchExpoPushReceipts(due.map((docSnap) => docSnap.id));
+      const writer = db.bulkWriter();
+      for (const docSnap of due) {
+        const row = docSnap.data() || {};
+        const receipt = response.receipts[docSnap.id];
+        const attempts = Number(row.attemptCount || 0) + 1;
+        if (receipt?.status === 'ok') {
+          writer.set(docSnap.ref, {
+            status: 'completed',
+            completedAt: admin.firestore.FieldValue.serverTimestamp(),
+            attemptCount: attempts,
+            lastErrorCode: null,
+          }, { merge: true });
+          continue;
+        }
+        const errorCode = String(receipt?.details?.error || receipt?.message || response.error || (response.ok ? 'ReceiptPending' : `HTTP_${response.status}`));
+        if (errorCode === 'DeviceNotRegistered') {
+          await disableReceiptDeliveryTarget(row, 'DeviceNotRegistered');
+          writer.set(docSnap.ref, {
+            status: 'failed_permanent',
+            completedAt: admin.firestore.FieldValue.serverTimestamp(),
+            attemptCount: attempts,
+            lastErrorCode: errorCode,
+          }, { merge: true });
+          continue;
+        }
+        const exhausted = attempts >= 5;
+        writer.set(docSnap.ref, {
+          status: exhausted ? 'failed' : 'pending',
+          attemptCount: attempts,
+          lastErrorCode: errorCode.slice(0, 120),
+          nextCheckAt: exhausted ? null : admin.firestore.Timestamp.fromMillis(now + Math.min(6 * 60, 30 * Math.pow(2, attempts - 1)) * 60 * 1000),
+          ...(exhausted ? { completedAt: admin.firestore.FieldValue.serverTimestamp() } : {}),
+        }, { merge: true });
+      }
+      await writer.close();
+    }
+
+    const completedSnap = await db.collection('pushDeliveryReceipts').where('status', '==', 'completed').limit(100).get();
+    const retentionCutoff = now - 7 * 24 * 60 * 60 * 1000;
+    const cleanupWriter = db.bulkWriter();
+    completedSnap.docs.forEach((docSnap) => {
+      if (timestampMillisForFunction(docSnap.data()?.completedAt) < retentionCutoff) cleanupWriter.delete(docSnap.ref);
+    });
+    await cleanupWriter.close();
+    return null;
+  });
+
+function timestampMillisForFunction(value) {
+  if (value && typeof value.toMillis === 'function') return value.toMillis();
+  if (value && typeof value.toDate === 'function') return value.toDate().getTime();
+  if (typeof value?.seconds === 'number') return value.seconds * 1000;
+  const parsed = new Date(value || 0).getTime();
+  return Number.isFinite(parsed) ? parsed : 0;
+}
 
 function getSyncSecretFromRequest(req) {
   return String(

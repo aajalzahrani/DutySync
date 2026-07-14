@@ -1,0 +1,8 @@
+{
+  "owner": ["owner", "own", "admin"],
+  "operation": ["operation", "operations", "ops", "operator"],
+  "line_manager": ["line_manager", "linemanager", "line_manger", "lm", "manager"],
+  "supervisor": ["supervisor", "sup", "shift_supervisor"],
+  "orientee": ["orientee", "orientees", "trainee", "trainees", "student"],
+  "employee": ["employee", "emp", "staff", "user"]
+}

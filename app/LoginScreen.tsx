@@ -13,18 +13,17 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
-import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
+import { onAuthStateChanged, signInWithEmailAndPassword } from 'firebase/auth';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 
 import { auth, db } from './firebaseConfig';
-import { registerForPushNotifications } from './usePushNotifications';
 import { colors, shadow } from './theme';
 import { hasAcceptedCurrentPolicy } from './policy';
 import { DEMO_USER } from './demoData';
 import { canonicalEmployeeId, evaluateEffectiveEmployeeAccess } from './employeeAccess';
+import { useAppSession } from './session/AppSessionContext';
 
 const DEFAULT_EMAIL_DOMAIN = 'kfmc.med.sa';
 
@@ -77,6 +76,7 @@ async function waitForAuthSessionReady(timeoutMs = 4000) {
 }
 
 export default function LoginScreen({ navigation }: any) {
+  const { setSessionUser, signOutSafely } = useAppSession();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -104,6 +104,7 @@ export default function LoginScreen({ navigation }: any) {
       const user = await loadEmployeeByEmail(workEmail);
 
       if (!user) {
+        await signOutSafely();
         Alert.alert('Login failed', 'Your email is not linked to an employee record. Please contact RCA Operation.');
         return;
       }
@@ -111,9 +112,7 @@ export default function LoginScreen({ navigation }: any) {
       try {
         canonicalId = canonicalEmployeeId(user.employeeId || user.employeeIdNormalized || user.id);
       } catch {
-        try {
-          await signOut(auth);
-        } catch {}
+        await signOutSafely();
         Alert.alert('Login failed', 'This employee record has an invalid Employee ID. Please contact RCA Operation.');
         return;
       }
@@ -121,9 +120,7 @@ export default function LoginScreen({ navigation }: any) {
       user.employeeIdNormalized = canonicalId;
       const access = evaluateEffectiveEmployeeAccess(user);
       if (!access.allowed) {
-        try {
-          await signOut(auth);
-        } catch {}
+        await signOutSafely();
         if (access.reason === 'source_not_started' && access.effectiveAccessStartDate) {
           Alert.alert('Access not started', `Your app access starts on ${access.effectiveAccessStartDate}.`);
         } else {
@@ -132,8 +129,7 @@ export default function LoginScreen({ navigation }: any) {
         return;
       }
 
-      await registerForPushNotifications(user.employeeId || user.id);
-      await AsyncStorage.setItem('currentUser', JSON.stringify(user));
+      await setSessionUser(user, 'verified');
 
       if (user.mustChangePassword === true) {
         navigation.reset({ index: 0, routes: [{ name: 'ForceChangePassword', params: { user } }] });
@@ -156,7 +152,7 @@ export default function LoginScreen({ navigation }: any) {
   }
 
   async function handleDemo() {
-    await AsyncStorage.setItem('currentUser', JSON.stringify(DEMO_USER));
+    await setSessionUser(DEMO_USER, 'verified');
     navigation.reset({ index: 0, routes: [{ name: 'MainTabs', params: { user: DEMO_USER, screen: 'HomeTab' } }] });
   }
 

@@ -12,7 +12,6 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { httpsCallable } from 'firebase/functions';
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
@@ -21,10 +20,11 @@ import { signInWithEmailAndPassword } from 'firebase/auth';
 import { auth, cloudFunctions, db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { PremiumCard, ui } from './DutySyncUI';
-import { registerForPushNotifications } from './usePushNotifications';
 import { canonicalEmployeeId, INVALID_EMPLOYEE_ID_MESSAGE } from './employeeAccess';
+import { useAppSession } from './session/AppSessionContext';
 
 export default function ActivateAccountScreen({ navigation }: any) {
+  const { setSessionUser } = useAppSession();
   const [employeeId, setEmployeeId] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -72,9 +72,10 @@ export default function ActivateAccountScreen({ navigation }: any) {
       const employee = await loadEmployeeByEmail(workEmail);
       if (!employee) throw new Error('Employee profile was not found after activation.');
 
-      await registerForPushNotifications(employee.employeeId || employee.id);
-      await AsyncStorage.setItem('currentUser', JSON.stringify(employee));
-      navigation.reset({ index: 0, routes: [{ name: 'PolicyScreen', params: { user: employee, requireAccept: true } }] });
+      const canonicalId = canonicalEmployeeId(employee.employeeIdNormalized || employee.employeeId || employee.id);
+      const sessionEmployee = { ...employee, employeeId: canonicalId, employeeIdNormalized: canonicalId };
+      await setSessionUser(sessionEmployee, 'verified');
+      navigation.reset({ index: 0, routes: [{ name: 'PolicyScreen', params: { user: sessionEmployee, requireAccept: true } }] });
     } catch (error: any) {
       console.log('Activate account error:', error);
       const message = error?.message || 'Could not activate the account.';

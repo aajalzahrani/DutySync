@@ -1,7 +1,7 @@
 // App.tsx
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, I18nManager, Image, Linking, Platform, Text, TouchableOpacity, View } from 'react-native';
-import { NavigationContainer } from '@react-navigation/native';
+import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
@@ -13,10 +13,8 @@ import { httpsCallable } from 'firebase/functions';
 import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
 import * as Application from 'expo-application';
 
-import { useNotifications } from './app/useNotifications';
 import { colors, getRoleConfig } from './app/theme';
 import { canUseDashboard, isManagementRole, roleKey } from './app/DutySyncUI';
-import { useNotificationListener } from './app/usePushNotifications';
 import { AppAlertProvider } from './app/AppAlert';
 import { hasAcceptedCurrentPolicy } from './app/policy';
 import { ONBOARDING_KEY, hasCompletedOnboarding, markOnboardingComplete } from './app/onboarding';
@@ -24,6 +22,10 @@ import { DEMO_USER, isDemoUser } from './app/demoData';
 import { cloudFunctions, db } from './app/firebaseConfig';
 import { preparePlatformAds } from './app/prepareAds';
 import { canonicalEmployeeId, evaluateEffectiveEmployeeAccess } from './app/employeeAccess';
+import { AppSessionProvider, useAppSession, type SessionVerificationStatus } from './app/session/AppSessionContext';
+import { NotificationProvider, useNotificationCenter } from './app/notifications/NotificationProvider';
+import { NotificationResponseCoordinator } from './app/notifications/NotificationResponseCoordinator';
+import { setForegroundNotificationContext } from './app/notifications/foregroundNotificationPolicy';
 
 import LoginScreen              from './app/LoginScreen';
 import ActivateAccountScreen    from './app/ActivateAccountScreen';
@@ -66,6 +68,7 @@ import MobileSchedulingUnavailableScreen from './app/MobileSchedulingUnavailable
 
 const Stack = createStackNavigator();
 const Tab   = createBottomTabNavigator();
+const navigationRef = createNavigationContainerRef<any>();
 function PolicyScreenWrapper({ navigation, route }: any) {
   const user = route?.params?.user;
   const requireAccept = route?.params?.requireAccept ?? true;
@@ -80,23 +83,19 @@ function PolicyScreenWrapper({ navigation, route }: any) {
 }
 
 function MainTabs({ route, navigation }: any) {
-  const user = route?.params?.user || {};
+  const session = useAppSession();
+  const user = session.currentUser || route?.params?.user || {};
   const role = user?.role || 'employee';
   const normalizedRole = roleKey(role);
   const demo = isDemoUser(user);
   const roleCfg = getRoleConfig(role);
   const orientee = normalizedRole === 'orientee';
-  const management = !orientee && (demo || isManagementRole(role));
-  const dashboardAccess = !orientee && (demo || canUseDashboard(role));
+  const sessionVerified = demo || session.verificationStatus === 'verified';
+  const management = sessionVerified && !orientee && (demo || isManagementRole(role));
+  const dashboardAccess = sessionVerified && !orientee && (demo || canUseDashboard(role));
   const bookingsAccess = !orientee && (demo || ['owner', 'operation', 'line_manager', 'supervisor', 'employee'].includes(normalizedRole));
   const eventsAccess = !orientee && (demo || ['owner', 'operation', 'line_manager', 'supervisor'].includes(normalizedRole));
-  const notificationsDisabled = orientee || demo;
-  const { unreadCount } = useNotifications(
-    notificationsDisabled ? '' : (user?.employeeId || ''),
-    notificationsDisabled ? '' : (user?.id || ''),
-  );
-
-  useNotificationListener(navigation, notificationsDisabled ? { ...user, role: orientee ? 'orientee' : user?.role, notificationsDisabled: true } : user);
+  const { unreadCount } = useNotificationCenter();
 
   useEffect(() => {
     let mounted = true;
@@ -134,6 +133,12 @@ function MainTabs({ route, navigation }: any) {
   ];
 
   return (
+    <View style={{ flex: 1 }}>
+    {session.verificationStatus === 'stale_offline' && (
+      <View style={badge.offlineBanner}>
+        <Text style={badge.offlineText}>Limited offline mode. Management actions are unavailable until your session is verified.</Text>
+      </View>
+    )}
     <Tab.Navigator
       screenOptions={({ route: r }) => ({
         headerShown: false,
@@ -183,6 +188,7 @@ function MainTabs({ route, navigation }: any) {
         />
       ))}
     </Tab.Navigator>
+    </View>
   );
 }
 
@@ -464,6 +470,7 @@ function ForceUpdateScreen({ state, onRetry }: { state: ForceUpdateState; onRetr
 
 export default function App() {
   const [initialUser, setInitialUser] = useState<any>(null);
+  const [initialSessionStatus, setInitialSessionStatus] = useState<SessionVerificationStatus>('signed_out');
   const [hasSeenOnboarding, setHasSeenOnboarding] = useState(false);
   const [booting, setBooting] = useState(true);
   const [forceUpdateState, setForceUpdateState] = useState<ForceUpdateState | null>(null);
@@ -494,6 +501,7 @@ export default function App() {
         if (parsedUser) {
           if (isDemoUser(parsedUser)) {
             setInitialUser(parsedUser);
+            setInitialSessionStatus('verified');
           } else {
             try {
               const { user: refreshedUser, revoked } = await revalidateCachedUser(parsedUser);
@@ -502,18 +510,24 @@ export default function App() {
               if (revoked || !refreshedUser) {
                 await AsyncStorage.removeItem('currentUser').catch(() => null);
                 setInitialUser(null);
+                setInitialSessionStatus('signed_out');
               } else {
                 parsedUser = refreshedUser;
                 await AsyncStorage.setItem('currentUser', JSON.stringify(refreshedUser));
                 setInitialUser(refreshedUser);
+                setInitialSessionStatus('verified');
               }
             } catch (error) {
               console.log('Cached user revalidation warning:', error);
-              if (mounted) setInitialUser(parsedUser);
+              if (mounted) {
+                setInitialUser(parsedUser);
+                setInitialSessionStatus('stale_offline');
+              }
             }
           }
         } else {
           setInitialUser(null);
+          setInitialSessionStatus('signed_out');
         }
 
         if (parsedUser && !isDemoUser(parsedUser)) {
@@ -594,8 +608,21 @@ export default function App() {
     <GestureHandlerRootView style={{ flex: 1 }}>
     <SafeAreaProvider>
     <StatusBar style="dark" translucent={false} backgroundColor={colors.cream} />
+    <AppSessionProvider initialUser={initialUser} initialStatus={initialSessionStatus}>
+    <NotificationProvider>
     <AppAlertProvider>
-    <NavigationContainer>
+    <NavigationContainer
+      ref={navigationRef}
+      onReady={() => {
+        const route = navigationRef.getCurrentRoute();
+        setForegroundNotificationContext(route?.name || '', route?.params as any);
+      }}
+      onStateChange={() => {
+        const route = navigationRef.getCurrentRoute();
+        setForegroundNotificationContext(route?.name || '', route?.params as any);
+      }}
+    >
+      <NotificationResponseCoordinator navigationRef={navigationRef} />
       <Stack.Navigator
         initialRouteName={initialRouteName}
         screenOptions={{
@@ -651,6 +678,8 @@ export default function App() {
       </Stack.Navigator>
     </NavigationContainer>
     </AppAlertProvider>
+    </NotificationProvider>
+    </AppSessionProvider>
     </SafeAreaProvider>
     </GestureHandlerRootView>
   );
@@ -720,6 +749,8 @@ const forceUpdate = {
 };
 
 const badge = {
+  offlineBanner: { backgroundColor: '#FFF4D6', borderBottomWidth: 1, borderBottomColor: '#E7C868', paddingHorizontal: 16, paddingVertical: 9 },
+  offlineText: { color: '#5C4711', fontSize: 12, fontWeight: '800' as const, lineHeight: 17, textAlign: 'center' as const },
   wrap: {
     position: 'absolute' as const,
     top: -4,

@@ -1,4 +1,3 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { useState } from 'react';
 import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -10,9 +9,11 @@ import { colors, shadow } from './theme';
 import { PremiumCard, ui } from './DutySyncUI';
 import { POLICY_VERSION, PRIVACY_POLICY_TEXT, USER_POLICY_TEXT } from './policy';
 import { hasCompletedOnboarding } from './onboarding';
+import { useAppSession } from './session/AppSessionContext';
 
 export default function PrivacyPolicyScreen({ navigation, route, user: propUser, requireAccept = false, onAccept }: any) {
-  const user = propUser || route?.params?.user || {};
+  const { currentUser, setSessionUser } = useAppSession();
+  const user = currentUser || propUser || route?.params?.user || {};
   const mustAccept = requireAccept || route?.params?.requireAccept;
   const [saving, setSaving] = useState(false);
 
@@ -44,7 +45,7 @@ export default function PrivacyPolicyScreen({ navigation, route, user: propUser,
         privacyAcceptedVersion: POLICY_VERSION,
         policyAcceptedAt: serverTimestamp(),
       }, { merge: true });
-      await AsyncStorage.setItem('currentUser', JSON.stringify(updatedUser));
+      await setSessionUser(updatedUser, 'verified');
       if (onAccept) onAccept(updatedUser);
       else if (await hasCompletedOnboarding()) {
         const next = getPostPolicyDestination(updatedUser);

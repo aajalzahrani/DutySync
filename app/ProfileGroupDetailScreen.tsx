@@ -1,10 +1,10 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Application from 'expo-application';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   ScrollView,
   StyleSheet,
@@ -29,7 +29,8 @@ import {
   canViewStaffPersonnelFiles,
 } from './personnelFileService';
 import { isDemoUser } from './demoData';
-import { registerForPushNotifications } from './usePushNotifications';
+import { useAppSession } from './session/AppSessionContext';
+import { useNotificationCenter } from './notifications/NotificationProvider';
 
 type GroupKey =
   | 'myProfile'
@@ -45,6 +46,10 @@ type GroupKey =
   | 'personnelFileControls';
 
 const TAP_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 } as const;
+
+function createBroadcastId() {
+  return `broadcast_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+}
 
 function normalizeRole(role: any) {
   return roleKey(role);
@@ -75,25 +80,28 @@ function SettingRow({ label, value, onValueChange, disabled }: any) {
 }
 
 export default function ProfileGroupDetailScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const session = useAppSession();
+  const user = session.currentUser || route?.params?.user || {};
+  const { currentDeviceState, setDeviceEnabled } = useNotificationCenter();
   const groupKey = (route?.params?.groupKey || 'myProfile') as GroupKey;
   const insets = useSafeAreaInsets();
   const demo = isDemoUser(user);
   const normalizedRole = normalizeRole(user?.role);
-  const ownerOnly = normalizedRole === 'owner';
-  const ownerOrOperation = ['owner', 'operation'].includes(normalizedRole);
+  const verifiedForManagement = demo || session.verificationStatus === 'verified';
+  const ownerOnly = verifiedForManagement && normalizedRole === 'owner';
+  const ownerOrOperation = verifiedForManagement && ['owner', 'operation'].includes(normalizedRole);
   const canViewManagement = ownerOrOperation || canViewStaffPersonnelFiles(user?.role);
   const canViewStaffAndOrienteeDirectories = ['owner', 'operation', 'line_manager', 'supervisor', 'admin', 'management'].includes(normalizedRole);
-  const employeeDocId = String(user?.id || user?.employeeId || '').trim();
-
-  const [notificationsEnabled, setNotificationsEnabled] = useState(user?.notificationsEnabled !== false);
-  const [loadingNotificationsSetting, setLoadingNotificationsSetting] = useState(false);
   const [savingNotificationsSetting, setSavingNotificationsSetting] = useState(false);
   const [rosterModal, setRosterModal] = useState(false);
   const [broadcasting, setBroadcasting] = useState(false);
   const [broadcastTitle, setBroadcastTitle] = useState('');
   const [broadcastBody, setBroadcastBody] = useState('');
   const [broadcastTargetScope, setBroadcastTargetScope] = useState<'all' | 'supervisor' | 'line_manager' | 'operation'>('all');
+  const [broadcastId, setBroadcastId] = useState(createBroadcastId);
+  const [broadcastPreview, setBroadcastPreview] = useState<{ eligibleCount: number; excludedCount: number; excludedReasons: Record<string, number> } | null>(null);
+  const [loadingBroadcastPreview, setLoadingBroadcastPreview] = useState(false);
+  const [broadcastPreviewError, setBroadcastPreviewError] = useState('');
   const [loadingPersonnelFileControls, setLoadingPersonnelFileControls] = useState(false);
   const [savingPersonnelFileControls, setSavingPersonnelFileControls] = useState(false);
   const [personnelFileControls, setPersonnelFileControls] = useState({
@@ -105,21 +113,6 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
 
   useEffect(() => {
     let mounted = true;
-
-    async function loadNotificationSetting() {
-      if (groupKey !== 'notifications' || demo || !employeeDocId) return;
-      try {
-        setLoadingNotificationsSetting(true);
-        const snap = await getDoc(doc(db, 'employees', employeeDocId));
-        if (!mounted) return;
-        const nextEnabled = snap.exists() ? (snap.data() as any)?.notificationsEnabled !== false : user?.notificationsEnabled !== false;
-        setNotificationsEnabled(nextEnabled);
-      } catch (error) {
-        console.log('Notification setting load error:', error);
-      } finally {
-        if (mounted) setLoadingNotificationsSetting(false);
-      }
-    }
 
     async function loadPersonnelFileControls() {
       if (groupKey !== 'personnelFileControls' || !ownerOnly || demo) return;
@@ -144,13 +137,36 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
       }
     }
 
-    void loadNotificationSetting();
     void loadPersonnelFileControls();
 
     return () => {
       mounted = false;
     };
-  }, [demo, employeeDocId, groupKey, ownerOnly, user?.notificationsEnabled]);
+  }, [demo, groupKey, ownerOnly]);
+
+  useEffect(() => {
+    if (groupKey !== 'broadcastNotification' || !ownerOnly || demo) return;
+    let active = true;
+    async function loadPreview() {
+      setLoadingBroadcastPreview(true);
+      setBroadcastPreviewError('');
+      try {
+        const callable = httpsCallable(cloudFunctions, 'previewBroadcastRecipients');
+        const response: any = await callable({ targetScope: broadcastTargetScope });
+        if (active) setBroadcastPreview(response?.data || null);
+      } catch (error) {
+        console.log('Broadcast preview error:', error);
+        if (active) {
+          setBroadcastPreview(null);
+          setBroadcastPreviewError('Recipient preview is unavailable. Sending is disabled until it can be verified.');
+        }
+      } finally {
+        if (active) setLoadingBroadcastPreview(false);
+      }
+    }
+    void loadPreview();
+    return () => { active = false; };
+  }, [broadcastTargetScope, demo, groupKey, ownerOnly]);
 
   const groupMeta = useMemo(() => {
     const map: Record<GroupKey, { title: string; subtitle: string }> = {
@@ -170,35 +186,11 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
   }, [groupKey]);
 
   async function updateNotificationsEnabled(nextEnabled: boolean) {
-    const previousEnabled = notificationsEnabled;
-    const safeNextEnabled = !!nextEnabled;
-
     try {
       setSavingNotificationsSetting(true);
-      setNotificationsEnabled(safeNextEnabled);
-
-      const updatedUser = { ...user, notificationsEnabled: safeNextEnabled };
-
-      if (employeeDocId && !demo) {
-        await setDoc(doc(db, 'employees', employeeDocId), {
-          notificationsEnabled: safeNextEnabled,
-          notificationsUpdatedAt: serverTimestamp(),
-          notificationsUpdatedBy: user?.employeeId || user?.email || '',
-        }, { merge: true });
-      }
-
-      await AsyncStorage.setItem('currentUser', JSON.stringify(updatedUser));
-
-      if (safeNextEnabled && employeeDocId && !demo) {
-        try {
-          await registerForPushNotifications(employeeDocId);
-        } catch (pushError) {
-          console.log('Notification re-register error:', pushError);
-        }
-      }
+      if (!demo) await setDeviceEnabled(!!nextEnabled);
     } catch (error) {
       console.log('Notification setting save error:', error);
-      setNotificationsEnabled(previousEnabled);
       Alert.alert('Could not update notifications', 'Please check your connection and try again.');
     } finally {
       setSavingNotificationsSetting(false);
@@ -259,9 +251,10 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
       }
       const idToken = await currentAuthUser.getIdToken(true);
       const callable = httpsCallable(cloudFunctions, 'sendBroadcastNotification');
-      await callable({ title, body, idToken, targetScope: broadcastTargetScope });
+      await callable({ title, body, idToken, targetScope: broadcastTargetScope, broadcastId });
       setBroadcastTitle('');
       setBroadcastBody('');
+      setBroadcastId(createBroadcastId());
       Alert.alert('Sent', 'Broadcast notification sent successfully.');
       navigation.goBack();
     } catch (error) {
@@ -296,24 +289,31 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
           </PremiumCard>
         );
       case 'notifications':
+        const permissionDenied = currentDeviceState?.permissionStatus === 'denied';
+        const deviceEnabled = currentDeviceState?.enabled === true;
         return (
           <PremiumCard>
-            {loadingNotificationsSetting ? (
+            {!currentDeviceState && !demo ? (
               <ActivityIndicator color={colors.coral} style={{ marginVertical: 18 }} />
             ) : (
               <>
-                <Text style={s.blockTitle}>Push Notifications</Text>
-                <Text style={s.blockSubtitle}>Enabled on this device.</Text>
+                <Text style={s.blockTitle}>Notifications on this device</Text>
+                <Text style={s.blockSubtitle}>{permissionDenied ? 'Permission denied' : deviceEnabled ? 'Enabled on this device' : 'Disabled on this device'}</Text>
                 <View style={s.settingRow}>
-                  <Text style={s.settingLabel}>Device push alerts</Text>
+                  <Text style={s.settingLabel}>Notifications on this device</Text>
                   <Switch
-                    value={!!notificationsEnabled}
+                    value={deviceEnabled}
                     onValueChange={updateNotificationsEnabled}
-                    disabled={savingNotificationsSetting || demo}
+                    disabled={savingNotificationsSetting || demo || permissionDenied}
                     trackColor={{ false: colors.border, true: colors.sage }}
                     thumbColor="#fff"
                   />
                 </View>
+                {permissionDenied && (
+                  <TouchableOpacity style={s.secondaryBtn} onPress={() => Linking.openSettings()} activeOpacity={0.86}>
+                    <Text style={s.secondaryBtnText}>Open Settings</Text>
+                  </TouchableOpacity>
+                )}
                 {!!demo && <Text style={s.helperText}>Demo mode does not save notification preferences.</Text>}
               </>
             )}
@@ -551,7 +551,18 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                 </TouchableOpacity>
               ))}
             </View>
-            <TouchableOpacity style={[s.primaryBtn, broadcasting && { opacity: 0.65 }]} onPress={sendBroadcast} disabled={broadcasting} activeOpacity={0.88}>
+            {loadingBroadcastPreview ? (
+              <ActivityIndicator color={colors.coral} style={{ marginVertical: 10 }} />
+            ) : broadcastPreview ? (
+              <View style={s.previewBox}>
+                <Text style={s.previewTitle}>{broadcastPreview.eligibleCount} eligible, {broadcastPreview.excludedCount} excluded</Text>
+                {Object.entries(broadcastPreview.excludedReasons).map(([reason, count]) => (
+                  <Text key={reason} style={s.previewReason}>{reason.replace(/_/g, ' ')}: {count}</Text>
+                ))}
+              </View>
+            ) : null}
+            {!!broadcastPreviewError && <Text style={s.previewError}>{broadcastPreviewError}</Text>}
+            <TouchableOpacity style={[s.primaryBtn, (broadcasting || !broadcastPreview) && { opacity: 0.65 }]} onPress={sendBroadcast} disabled={broadcasting || !broadcastPreview} activeOpacity={0.88}>
               {broadcasting ? <ActivityIndicator color="#fff" /> : <Text style={s.primaryBtnText}>Send to Selected Group</Text>}
             </TouchableOpacity>
           </PremiumCard>
@@ -786,6 +797,10 @@ const s = StyleSheet.create({
   scopeChipTextActive: {
     color: '#fff',
   },
+  previewBox: { borderRadius: 16, backgroundColor: colors.cream, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, marginBottom: 12 },
+  previewTitle: { color: colors.text, fontSize: 14, fontWeight: '900', marginBottom: 6 },
+  previewReason: { color: colors.mutedText, fontSize: 12, fontWeight: '700', lineHeight: 17, textTransform: 'capitalize' },
+  previewError: { color: colors.red, fontSize: 12, fontWeight: '800', lineHeight: 17, marginBottom: 12 },
   primaryBtn: {
     minHeight: 56,
     borderRadius: 20,
@@ -797,6 +812,20 @@ const s = StyleSheet.create({
   primaryBtnText: {
     color: '#fff',
     fontSize: 15,
+    fontWeight: '900',
+  },
+  secondaryBtn: {
+    minHeight: 48,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: colors.lightBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 12,
+  },
+  secondaryBtnText: {
+    color: colors.navy,
+    fontSize: 14,
     fontWeight: '900',
   },
   subsection: {

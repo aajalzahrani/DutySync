@@ -15,29 +15,27 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { httpsCallable } from 'firebase/functions';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   Timestamp,
   addDoc,
-  arrayUnion,
   collection,
   doc,
   getDocs,
   limit,
   orderBy,
   query,
-  serverTimestamp,
   updateDoc,
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { onAuthStateChanged } from 'firebase/auth';
 import { auth, cloudFunctions, db } from './firebaseConfig';
+import { useAppSession } from './session/AppSessionContext';
 import { colors, shadow } from './theme';
 import { formatDateTime, formatHumanDate, PremiumCard, roleKey } from './DutySyncUI';
 import { getPeriodForDate } from './usePeriodCalculation';
 import { RequestTimelineEvent, makeTimelineEvent } from './requestTimeline';
-import { applyApprovedSwapToSchedule } from './swapSchedule';
+import { finalizeSwapDecision } from './swapDecisionService';
 import RosterImport from './components/RosterImport';
 import { BOOKING_LEAVE_TYPES, normalizeLeaveTypeName } from './leaveTypes';
 
@@ -158,10 +156,11 @@ async function waitForPortalAuthReady(timeoutMs = 4000) {
 }
 
 export default function OperationsPortalScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const { currentUser, signOutSafely, verificationStatus } = useAppSession();
+  const user = currentUser || route?.params?.user || {};
   const currentRole = roleKey(user?.role);
-  const isOwner = OWNER_ACCESS.includes(currentRole);
-  const allowed = PORTAL_ACCESS.includes(currentRole);
+  const isOwner = verificationStatus === 'verified' && OWNER_ACCESS.includes(currentRole);
+  const allowed = verificationStatus === 'verified' && PORTAL_ACCESS.includes(currentRole);
   const { width } = useWindowDimensions();
   const desktop = width >= 1180;
   const queueTabs = useMemo(
@@ -566,67 +565,13 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
   }
 
   async function decideSwap(item: PortalSwap, decision: 'approved' | 'rejected_by_supervisor') {
-    const approved = decision === 'approved';
     try {
-      if (approved) await applyApprovedSwapToSchedule(item, user);
-      const actorName = user?.fullName || user?.employeeId || 'Operation';
-      const title = approved ? 'Swap Approved by Operation' : 'Swap Rejected by Operation';
-      const requesterMessage = approved
-        ? `Your swap with ${item.toUserName} was approved by Operation.`
-        : `Your swap with ${item.toUserName} was rejected by Operation.`;
-      const receiverMessage = approved
-        ? `The swap with ${item.fromUserName} was approved by Operation.`
-        : `The swap with ${item.fromUserName} was rejected by Operation.`;
-      await updateDoc(doc(db, 'swaps', item.id), {
-        status: decision,
-        operationDecision: approved ? 'Approved' : 'Rejected',
-        decisionBy: actorName,
-        decisionByRole: 'operation',
-        supervisorDecisionAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-        timeline: arrayUnion(
-          makeTimelineEvent(
-            approved ? 'operation_approved' : 'operation_rejected',
-            approved ? 'Operation Approved' : 'Operation Rejected',
-            actorName
-          )
-        ),
-      });
-      await Promise.all([
-        addDoc(collection(db, 'notifications'), {
-          userId: item.fromUserId,
-          employeeId: item.fromUserId,
-          employeeDocId: item.fromUserId,
-          title,
-          message: requesterMessage,
-          type: 'swap',
-          targetType: 'swap',
-          targetId: item.id,
-          swapId: item.id,
-          status: decision,
-          isRead: false,
-          createdAt: Timestamp.now(),
-        }),
-        addDoc(collection(db, 'notifications'), {
-          userId: item.toUserId,
-          employeeId: item.toUserId,
-          employeeDocId: item.toUserId,
-          title,
-          message: receiverMessage,
-          type: 'swap',
-          targetType: 'swap',
-          targetId: item.id,
-          swapId: item.id,
-          status: decision,
-          isRead: false,
-          createdAt: Timestamp.now(),
-        }),
-      ]);
+      await finalizeSwapDecision(item.id, decision, verificationStatus);
 
       await loadPortal(true);
-    } catch (error) {
+    } catch (error: any) {
       console.log('Portal swap decision error:', error);
-      Alert.alert('Action failed', 'Could not update this swap request.');
+      Alert.alert('Action failed', error?.message || 'Could not update this swap request.');
     }
   }
 
@@ -661,14 +606,8 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
   }
 
   async function handleSignOut() {
-    try {
-      await signOut(auth);
-    } catch (error) {
-      console.log('Portal sign out error:', error);
-    } finally {
-      await AsyncStorage.removeItem('currentUser').catch(() => null);
-      navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
-    }
+    await signOutSafely();
+    navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
   }
 
   if (!allowed) {

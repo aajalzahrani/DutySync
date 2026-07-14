@@ -1,3 +1,5 @@
+import { normalizeRole } from './roles';
+
 export const colors = {
   navy: '#061B35',
   navy2: '#0B274A',
@@ -160,17 +162,7 @@ export const ROLE_CONFIG: Record<UserRole, RoleConfig> = {
 };
 
 export function getRoleConfig(role?: string): RoleConfig {
-  const raw = String(role || 'employee').trim().toLowerCase();
-  const value = raw.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-
-  if (['owner', 'own', 'admin'].includes(value)) return ROLE_CONFIG.owner;
-  if (['operation', 'operations', 'ops', 'operator'].includes(value)) return ROLE_CONFIG.operation;
-  if (['line_manager', 'linemanager', 'line_manger', 'lm', 'manager'].includes(value)) return ROLE_CONFIG.line_manager;
-  if (['supervisor', 'sup', 'shift_supervisor'].includes(value)) return ROLE_CONFIG.supervisor;
-  if (['orientee', 'orientees', 'trainee', 'trainees', 'student'].includes(value)) return ROLE_CONFIG.orientee;
-  if (['employee', 'emp', 'staff', 'user'].includes(value)) return ROLE_CONFIG.employee;
-
-  return ROLE_CONFIG.employee;
+  return ROLE_CONFIG[normalizeRole(role)];
 }
 
 export const statusConfig = {

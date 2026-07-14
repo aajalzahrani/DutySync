@@ -1,16 +1,16 @@
 ﻿import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Application from 'expo-application';
-import { signOut } from 'firebase/auth';
 import React, { useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 
-import { auth } from './firebaseConfig';
 import { AppHeader, PremiumCard, getInitials, roleKey, ui } from './DutySyncUI';
 import { colors, shadow } from './theme';
 import { canViewStaffPersonnelFiles } from './personnelFileService';
 import { canUseMobileSchedulingOperations } from './mobileSchedulingOperations';
+import { isDemoUser } from './demoData';
+import { useAppSession } from './session/AppSessionContext';
 
 type GroupRow = {
   key: string;
@@ -39,13 +39,15 @@ function formatRoleLabel(role?: string) {
 }
 
 export default function ProfileScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const { currentUser, signOutSafely, verificationStatus } = useAppSession();
+  const user = currentUser || route?.params?.user || {};
   const insets = useSafeAreaInsets();
   const normalizedRole = roleKey(user?.role);
-  const ownerOrOperation = ['owner', 'operation'].includes(normalizedRole);
-  const ownerOnly = normalizedRole === 'owner';
+  const verifiedForManagement = isDemoUser(user) || verificationStatus === 'verified';
+  const ownerOrOperation = verifiedForManagement && ['owner', 'operation'].includes(normalizedRole);
+  const ownerOnly = verifiedForManagement && normalizedRole === 'owner';
   const showSchedulingEngine = canUseMobileSchedulingOperations(ownerOrOperation);
-  const canViewManagement = ownerOrOperation || canViewStaffPersonnelFiles(user?.role);
+  const canViewManagement = verifiedForManagement && (ownerOrOperation || canViewStaffPersonnelFiles(user?.role));
 
   const groups = useMemo<GroupRow[]>(
     () => [
@@ -162,14 +164,8 @@ export default function ProfileScreen({ navigation, route }: any) {
   }
 
   async function handleLogout() {
-    try {
-      await signOut(auth);
-    } catch (error) {
-      console.log('Sign out warning:', error);
-    } finally {
-      await AsyncStorage.removeItem('currentUser').catch(() => null);
-      navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
-    }
+    await signOutSafely();
+    navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
   }
 
   function renderGroupRow(group: GroupRow) {

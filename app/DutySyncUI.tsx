@@ -11,6 +11,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { colors, radius, shadow } from './theme';
+import { canUseDashboard as roleCanUseDashboard, isManagementRole as roleIsManagementRole, roleKey as sharedRoleKey } from './roles';
 
 const TAP_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 } as const;
 
@@ -43,25 +44,15 @@ export function formatDateTime(value?: any) {
 }
 
 export function roleKey(role?: string) {
-  const raw = String(role || 'employee').trim().toLowerCase();
-  const value = raw.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-
-  if (['owner', 'own', 'admin'].includes(value)) return 'owner';
-  if (['operation', 'operations', 'ops', 'operator'].includes(value)) return 'operation';
-  if (['line_manager', 'linemanager', 'line_manger', 'lm', 'manager'].includes(value)) return 'line_manager';
-  if (['supervisor', 'sup', 'shift_supervisor'].includes(value)) return 'supervisor';
-  if (['orientee', 'orientees', 'trainee', 'trainees', 'student'].includes(value)) return 'orientee';
-  if (['employee', 'emp', 'staff', 'user'].includes(value)) return 'employee';
-
-  return 'employee';
+  return sharedRoleKey(role);
 }
 
 export function isManagementRole(role?: string) {
-  return ['owner', 'line_manager', 'operation'].includes(roleKey(role));
+  return roleIsManagementRole(role);
 }
 
 export function canUseDashboard(role?: string) {
-  return ['owner', 'line_manager', 'operation', 'supervisor'].includes(roleKey(role));
+  return roleCanUseDashboard(role);
 }
 
 export function AppHeader({ title, subtitle, user, onBell, unreadCount = 0 }: any) {

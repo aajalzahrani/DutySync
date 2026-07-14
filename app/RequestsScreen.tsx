@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { addDoc, arrayUnion, collection, doc, getDocs, limit, onSnapshot, query, serverTimestamp, updateDoc, where, Timestamp, orderBy } from 'firebase/firestore';
+import { addDoc, collection, doc, getDocs, limit, onSnapshot, query, updateDoc, where, Timestamp, orderBy } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
@@ -23,7 +23,8 @@ import { RequestTimelineEvent, makeTimelineEvent } from './requestTimeline';
 import { chunkIds, loadManagedEmployeeIds } from './managerScope';
 import { getDemoRequests, isDemoUser } from './demoData';
 import DutySyncAdBanner from './DutySyncAdBanner';
-import { applyApprovedSwapToSchedule } from './swapSchedule';
+import { useAppSession } from './session/AppSessionContext';
+import { finalizeSwapDecision } from './swapDecisionService';
 
 const FILTERS = ['All', 'Vacation Requests', 'Swap Requests', 'Days OFF Requests'];
 const ACTIVE_REQUEST_STATUSES = ['Pending', 'Pending Employee Response', 'Pending Operation Approval'];
@@ -65,11 +66,13 @@ type SwapApprovalRow = {
 };
 
 export default function RequestsScreen({ navigation, route }: any) {
+  const { verificationStatus } = useAppSession();
   const user = route?.params?.user || {};
   const requestRoleKey = String(user?.role || 'employee').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
   const normalizedRole = roleKey(user?.role);
-  const canDecideRequests = ['owner', 'operation', 'operations', 'ops'].includes(requestRoleKey);
-  const management = isManagementRole(user?.role);
+  const sessionAllowsManagement = isDemoUser(user) || verificationStatus === 'verified';
+  const canDecideRequests = sessionAllowsManagement && ['owner', 'operation', 'operations', 'ops'].includes(requestRoleKey);
+  const management = sessionAllowsManagement && isManagementRole(user?.role);
   const [requests, setRequests] = useState<StaffRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -299,25 +302,11 @@ export default function RequestsScreen({ navigation, route }: any) {
         style: approving ? 'default' : 'destructive',
         onPress: async () => {
           try {
-            if (approving) await applyApprovedSwapToSchedule(item, user);
-            const actorName = user?.fullName || user?.employeeName || user?.employeeId || 'Operation';
-            await updateDoc(doc(db, 'swaps', item.id), {
-              status: decision,
-              operationDecision: approving ? 'Approved by Operation' : 'Rejected by Operation',
-              operationDecisionBy: actorName,
-              operationDecisionAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-              timeline: arrayUnion({
-                step: approving ? 'operation_approved' : 'operation_rejected',
-                label: approving ? 'Operation Approved' : 'Operation Rejected',
-                by: actorName,
-                at: new Date().toISOString(),
-              }),
-            });
+            await finalizeSwapDecision(item.id, decision, verificationStatus);
             setSwapApprovals((prev) => prev.filter((row) => row.id !== item.id));
-          } catch (error) {
+          } catch (error: any) {
             console.log('Swap approval decision error:', error);
-            Alert.alert('Error', 'Could not update swap request.');
+            Alert.alert('Error', error?.message || 'Could not update swap request.');
           }
         },
       },

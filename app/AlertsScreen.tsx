@@ -1,7 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  DeviceEventEmitter,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -9,75 +8,14 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { httpsCallable } from 'firebase/functions';
-import {
-  collection,
-  doc,
-  getDocs,
-  limit,
-  query,
-  serverTimestamp,
-  where,
-  writeBatch,
-} from 'firebase/firestore';
-
-import { auth, cloudFunctions, db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { EmptyBox, FieldRow, PremiumCard, formatDateTime, roleKey, ui } from './DutySyncUI';
-import { getDemoAlerts, isDemoUser } from './demoData';
-import { shouldShowUserAlert } from './notificationVisibility';
+import { useAppSession } from './session/AppSessionContext';
+import { useNotificationCenter, type NotificationItem } from './notifications/NotificationProvider';
 
-type AlertItem = {
-  id: string;
-  userId: string;
-  employeeId: string;
-  title: string;
-  message: string;
-  type: string;
-  status: string;
-  relatedId: string;
-  requestId: string;
-  bookingId: string;
-  swapId: string;
-  targetId: string;
-  isRead: boolean;
-  createdAt?: any;
-};
-
-const NOTIFICATIONS_CACHE_PREFIX = 'dutysync:notifications:v2';
-
-function normalizeAlert(id: string, raw: any): AlertItem {
-  const userId = String(raw?.userId || '');
-  const employeeId = String(raw?.employeeId || '');
-  const requestId = String(raw?.requestId || '');
-  const bookingId = String(raw?.bookingId || '');
-  const swapId = String(raw?.swapId || '');
-  const targetId = String(raw?.targetId || '');
-  const relatedId = String(raw?.relatedId || targetId || requestId || bookingId || swapId || '');
-  return {
-    id,
-    userId,
-    employeeId,
-    title: String(raw?.title || 'Alert'),
-    message: String(raw?.message || raw?.body || ''),
-    type: String(raw?.type || '').toLowerCase(),
-    status: String(raw?.status || '').toLowerCase(),
-    relatedId,
-    requestId,
-    bookingId,
-    swapId,
-    targetId,
-    isRead: raw?.isRead === true || raw?.read === true,
-    createdAt: raw?.createdAt || null,
-  };
-}
-
-function isVisibleAlert(item: AlertItem) {
-  return shouldShowUserAlert(item);
-}
+type AlertItem = NotificationItem;
 
 function getTime(item: AlertItem) {
   const value = item.createdAt;
@@ -96,106 +34,34 @@ function toneForAlert(item: AlertItem) {
 }
 
 export default function AlertsScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const session = useAppSession();
+  const user = session.currentUser || {};
   const focusAlertId = route?.params?.alertId || route?.params?.notificationId || '';
-  const [loading, setLoading] = useState(true);
+  const safeMessage = String(route?.params?.safeMessage || '');
+  const { notifications: alerts, loading, error, hasMore, markRead, loadMore, refresh } = useNotificationCenter();
   const [refreshing, setRefreshing] = useState(false);
-  const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [tab, setTab] = useState<'unread' | 'all'>('unread');
   const [expandedId, setExpandedId] = useState<string>(focusAlertId);
-  const readInFlightRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    loadAlerts();
-  }, [user?.employeeId, user?.id]);
-
-  useEffect(() => {
-    const unsubscribe = navigation?.addListener?.('focus', () => loadAlerts(true));
-    return unsubscribe;
-  }, [navigation, user?.employeeId, user?.id]);
-
-  async function loadAlerts(isRefresh = false) {
-    try {
-      if (isRefresh) setRefreshing(true);
-      else setLoading(true);
-
-      const keys = Array.from(
-        new Set(
-          [user?.employeeId, user?.id]
-            .map((x) => String(x || '').trim())
-            .filter(Boolean)
-        )
-      );
-
-      if (keys.length === 0) {
-        setAlerts([]);
-        return;
-      }
-
-      if (isDemoUser(user)) {
-        setAlerts(getDemoAlerts().map((item: any) => normalizeAlert(item.id, item)).filter(isVisibleAlert).sort((a, b) => getTime(b) - getTime(a)));
-        return;
-      }
-
-      const snaps = await Promise.all(keys.flatMap((key) => [
-        getDocs(query(collection(db, 'notifications'), where('userId', '==', key), limit(40))),
-        getDocs(query(collection(db, 'notifications'), where('employeeId', '==', key), limit(40))),
-      ]));
-      const byId = new Map<string, AlertItem>();
-      snaps.forEach((snapshot) => {
-        snapshot.docs.forEach((d) => byId.set(d.id, normalizeAlert(d.id, d.data())));
-      });
-
-      const list = Array.from(byId.values()).filter(isVisibleAlert).sort((a, b) => {
-        if (a.isRead !== b.isRead) return a.isRead ? 1 : -1;
-        return getTime(b) - getTime(a);
-      }).slice(0, 60);
-      setAlerts(list);
-
-      if (focusAlertId && list.some((item) => item.id === focusAlertId)) setTab('all');
-      else setTab('unread');
-    } catch (error) {
-      console.log('Alerts load error:', error);
-      setAlerts([]);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
+    if (focusAlertId && alerts.some((item) => item.id === focusAlertId)) {
+      setTab('all');
+      setExpandedId(focusAlertId);
     }
+  }, [alerts, focusAlertId]);
+
+  async function refreshAlerts() {
+    setRefreshing(true);
+    try { await refresh(); } finally { setRefreshing(false); }
   }
 
   async function markAlertRead(item: AlertItem) {
-    if (item.isRead) return;
-    if (!item.id || readInFlightRef.current.has(item.id)) return;
-    readInFlightRef.current.add(item.id);
-
-    const summaryKeys = getNotificationKeys(user, item);
-    const nextUnreadCount = Math.max(0, alerts.filter((x) => x.id !== item.id && !x.isRead).length);
-
-    setAlerts((prev) => prev.map((x) => x.id === item.id ? { ...x, isRead: true } : x));
-    DeviceEventEmitter.emit('dutysync:notifications:read', {
-      keys: summaryKeys,
-      notificationId: item.id,
-      unreadCount: nextUnreadCount,
-    });
-    await clearNotificationCaches(summaryKeys);
-
-    try {
-      if (!isDemoUser(user)) {
-        const token = await auth.currentUser?.getIdToken?.().catch(() => '');
-        const callable = httpsCallable(cloudFunctions, 'markNotificationRead');
-        await callable({ notificationId: item.id, idToken: token || '' });
-      }
-    } catch (error) {
-      console.log('Mark alert read error:', error);
-      await markAlertReadDirectly(item, summaryKeys, nextUnreadCount);
-    } finally {
-      readInFlightRef.current.delete(item.id);
-    }
+    if (!item.isRead) await markRead(item.id);
   }
 
   async function openAlert(item: AlertItem) {
     await markAlertRead(item);
-    const hasTarget = Boolean(item.type === 'swap' || item.type === 'booking' || item.type === 'event' || item.requestId || item.bookingId || item.swapId || item.targetId || item.relatedId);
+    const hasTarget = Boolean(item.type === 'access_request' || item.type === 'swap' || item.type === 'booking' || item.type === 'event' || item.requestId || item.bookingId || item.swapId || item.eventId || item.entityId || item.relatedId);
     if (hasTarget) {
       await openRelated(item, true);
       return;
@@ -205,29 +71,33 @@ export default function AlertsScreen({ navigation, route }: any) {
 
   async function openRelated(item: AlertItem, skipMarkRead = false) {
     if (!skipMarkRead) await markAlertRead(item);
-    const related = item.relatedId || item.requestId || item.bookingId || item.swapId || item.targetId;
+    const related = item.relatedId || item.requestId || item.bookingId || item.swapId || item.eventId || item.entityId;
+    if (item.type === 'access_request') {
+      navigation.navigate('AccessRequests', { requestId: item.requestId || related });
+      return;
+    }
     if (item.type === 'swap') {
       const reviewer = ['owner', 'operation'].includes(roleKey(user?.role));
       if ((reviewer || item.status.includes('pending_supervisor')) && (item.status.includes('pending_supervisor') || item.status.includes('operation'))) {
-        navigation.navigate('SwapApprovals', { user, swapId: related });
+        navigation.navigate('SwapApprovals', { swapId: related });
       } else {
-        navigation.navigate('SwapInbox', { user, swapId: related });
+        navigation.navigate('SwapInbox', { swapId: related });
       }
       return;
     }
 
     if (item.type === 'booking') {
-      navigation.navigate('Bookings', { user, bookingId: related });
+      navigation.navigate('Bookings', { bookingId: related });
       return;
     }
 
     if (item.type === 'event') {
-      navigation.navigate('Events', { user, eventId: related });
+      navigation.navigate('Events', { eventId: related });
       return;
     }
 
     if (item.requestId || related) {
-      navigation.navigate('MainTabs', { screen: 'RequestsTab', params: { user, requestId: related } });
+      navigation.navigate('MainTabs', { screen: 'RequestsTab', params: { requestId: related } });
     }
   }
 
@@ -252,7 +122,7 @@ export default function AlertsScreen({ navigation, route }: any) {
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
       <ScrollView
         contentContainerStyle={ui.scroll}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadAlerts(true)} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refreshAlerts} />}
         showsVerticalScrollIndicator={false}
       >
         <View style={s.header}>
@@ -272,6 +142,9 @@ export default function AlertsScreen({ navigation, route }: any) {
             <Text style={[s.chipText, tab === 'all' && s.chipTextActive]}>All</Text>
           </TouchableOpacity>
         </View>
+
+        {!!safeMessage && <Text style={s.recoverableMessage}>{safeMessage}</Text>}
+        {!!error && <Text style={s.recoverableMessage}>{error}</Text>}
 
         {tab === 'unread' && unreadCount > 1 && (
           <View style={s.digestCard}>
@@ -315,9 +188,9 @@ export default function AlertsScreen({ navigation, route }: any) {
                       <FieldRow label="Type" value={displayType(item.type)} />
                       <FieldRow label="Status" value={displayStatus(item.status)} />
                       <FieldRow label="Created" value={formatDateTime(item.createdAt)} />
-                      <FieldRow label="Reference" value={item.relatedId || item.requestId || item.bookingId || item.swapId || item.targetId || 'Not available'} />
+                       <FieldRow label="Reference" value={item.relatedId || item.requestId || item.bookingId || item.swapId || item.eventId || item.entityId || 'Not available'} />
                       <Text style={s.detailsMessage}>{item.message || 'No message provided.'}</Text>
-                      {(item.relatedId || item.requestId || item.bookingId || item.swapId || item.targetId) ? (
+                       {(item.relatedId || item.requestId || item.bookingId || item.swapId || item.eventId || item.entityId) ? (
                         <TouchableOpacity style={s.actionBtn} onPress={() => openRelated(item)} activeOpacity={0.86}>
                           <Ionicons name={item.type === 'swap' ? 'swap-horizontal-outline' : item.type === 'booking' ? 'ticket-outline' : 'open-outline'} size={18} color="#fff" />
                           <Text style={s.actionText}>{actionLabel(item, user)}</Text>
@@ -330,46 +203,14 @@ export default function AlertsScreen({ navigation, route }: any) {
             );
           })
         )}
+        {tab === 'all' && hasMore && !loading && (
+          <TouchableOpacity style={s.loadMoreBtn} onPress={loadMore} activeOpacity={0.86}>
+            <Text style={s.loadMoreText}>Load older alerts</Text>
+          </TouchableOpacity>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
-}
-
-function getNotificationKeys(user: any, item?: AlertItem) {
-  return Array.from(new Set([
-    user?.employeeId,
-    user?.id,
-    user?.email,
-    item?.userId,
-    item?.employeeId,
-  ].map((value) => String(value || '').trim()).filter(Boolean)));
-}
-
-async function clearNotificationCaches(keys: string[]) {
-  const uniqueKeys = Array.from(new Set(keys.filter(Boolean)));
-  if (!uniqueKeys.length) return;
-  const cacheKeys = uniqueKeys.flatMap((key) => [
-    `${NOTIFICATIONS_CACHE_PREFIX}:${key}`,
-    ...uniqueKeys.map((other) => `${NOTIFICATIONS_CACHE_PREFIX}:${key}_${other}`),
-  ]);
-  await Promise.all(Array.from(new Set(cacheKeys)).map((key) => AsyncStorage.removeItem(key).catch(() => {})));
-}
-
-async function markAlertReadDirectly(item: AlertItem, keys: string[], unreadCount: number) {
-  if (!item?.id || !keys.length) return;
-  const batch = writeBatch(db);
-  batch.set(doc(db, 'notifications', item.id), {
-    isRead: true,
-    read: true,
-    readAt: serverTimestamp(),
-  }, { merge: true });
-  keys.forEach((key) => {
-    batch.set(doc(db, 'notificationSummaries', key), {
-      unreadCount,
-      updatedAt: serverTimestamp(),
-    }, { merge: true });
-  });
-  await batch.commit();
 }
 
 function displayType(type: string) {
@@ -425,5 +266,8 @@ const s = StyleSheet.create({
   digestIcon: { width: 38, height: 38, borderRadius: 14, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
   digestTitle: { color: colors.text, fontSize: 14, fontWeight: '900' },
   digestText: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 2 },
+  recoverableMessage: { color: colors.red, fontSize: 13, fontWeight: '800', lineHeight: 18, marginBottom: 12 },
+  loadMoreBtn: { minHeight: 48, borderRadius: 17, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
+  loadMoreText: { color: colors.navy, fontSize: 13, fontWeight: '900' },
 });
 

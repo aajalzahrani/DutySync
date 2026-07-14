@@ -12,7 +12,6 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { updatePassword } from 'firebase/auth';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
@@ -21,9 +20,11 @@ import { auth, db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { PremiumCard, ui } from './DutySyncUI';
 import { hasAcceptedCurrentPolicy } from './policy';
+import { useAppSession } from './session/AppSessionContext';
 
 export default function ForceChangePasswordScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const { currentUser, setSessionUser } = useAppSession();
+  const user = currentUser || route?.params?.user || {};
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [saving, setSaving] = useState(false);
@@ -60,7 +61,7 @@ export default function ForceChangePasswordScreen({ navigation, route }: any) {
         passwordChangedAt: serverTimestamp(),
       });
       const updatedUser = { ...user, mustChangePassword: false };
-      await AsyncStorage.setItem('currentUser', JSON.stringify(updatedUser));
+      await setSessionUser(updatedUser, 'verified');
       if (!hasAcceptedCurrentPolicy(updatedUser)) {
         navigation.reset({ index: 0, routes: [{ name: 'PolicyScreen', params: { user: updatedUser, requireAccept: true } }] });
         return;

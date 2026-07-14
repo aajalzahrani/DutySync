@@ -1,0 +1,270 @@
+"use strict";
+
+const assert = require("assert");
+const fs = require("fs");
+const path = require("path");
+
+const notification = require("../functions/notificationReliability");
+const serverRoles = require("../functions/roles");
+
+const ROOT = path.resolve(__dirname, "..");
+
+function source(relativePath) {
+  return fs.readFileSync(path.join(ROOT, relativePath), "utf8");
+}
+
+function fakeDevicesDb(rows) {
+  return {
+    collection(name) {
+      assert.equal(name, "notificationDevices");
+      return {
+        where(field, operator, value) {
+          assert.equal(field, "employeeId");
+          assert.equal(operator, "==");
+          return {
+            limit() {
+              return {
+                async get() {
+                  return {
+                    docs: rows.filter((row) => row.employeeId === value).map((row, index) => ({ id: row.deviceId || `device-${index}`, data: () => row })),
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+}
+
+const fakeAdmin = {
+  firestore: {
+    FieldValue: {
+      serverTimestamp: () => ({ serverTimestamp: true }),
+    },
+  },
+};
+
+const tests = [];
+function test(name, fn) {
+  tests.push({ name, fn });
+}
+
+test("server role aliases normalize to canonical values", () => {
+  assert.equal(serverRoles.normalizeRole("Admin"), "owner");
+  assert.equal(serverRoles.normalizeRole("Operations"), "operation");
+  assert.equal(serverRoles.normalizeRole("Line Manager"), "line_manager");
+  assert.equal(serverRoles.normalizeRole("Trainee"), "orientee");
+});
+
+test("dynamic expiration blocks notification delivery", () => {
+  const employee = {
+    identitySyncVersion: 1,
+    staffProfile: { status: "Active", lastWorkingDate: "2026-07-31" },
+  };
+  assert.equal(notification.notificationEligibility(employee, new Date("2026-07-31T12:00:00Z")).eligible, true);
+  assert.equal(notification.notificationEligibility(employee, new Date("2026-08-01T12:00:00Z")).eligible, false);
+});
+
+test("manual account blocks override active source access", () => {
+  const result = notification.notificationEligibility({ staffActive: true, manuallyDisabled: true }, new Date());
+  assert.equal(result.eligible, false);
+  assert.equal(result.reason, "manual_disabled");
+});
+
+test("legacy account preference does not override an enabled device", async () => {
+  const db = fakeDevicesDb([{ deviceId: "d1", employeeId: "1306", expoPushToken: "ExpoPushToken[active_token]", enabled: true, registrationStatus: "active", permissionStatus: "granted" }]);
+  const targets = await notification.collectDeliveryTargets({ db, employee: { employeeId: "1306", notificationsEnabled: false }, employeeDocId: "001306" });
+  assert.equal(targets.length, 1);
+  assert.equal(targets[0].legacy, false);
+});
+
+test("legacy fallback remains available when permitted", async () => {
+  const db = fakeDevicesDb([]);
+  const targets = await notification.collectDeliveryTargets({ db, employee: { employeeId: "1306", pushToken: "ExpoPushToken[legacy_token]" }, employeeDocId: "001306" });
+  assert.equal(targets.length, 1);
+  assert.equal(targets[0].legacy, true);
+});
+
+test("legacy disabled preference suppresses only legacy fallback", async () => {
+  const db = fakeDevicesDb([]);
+  const targets = await notification.collectDeliveryTargets({ db, employee: { employeeId: "1306", pushToken: "ExpoPushToken[legacy_token]", notificationsEnabled: false }, employeeDocId: "001306" });
+  assert.equal(targets.length, 0);
+});
+
+test("notification document IDs are deterministic", () => {
+  const first = notification.notificationDocumentId("event:stable:1306");
+  const second = notification.notificationDocumentId("event:stable:1306");
+  assert.equal(first, second);
+  assert.notEqual(first, notification.notificationDocumentId("event:stable:2407"));
+});
+
+test("canonical notification documents preserve string employee IDs", () => {
+  const document = notification.buildNotificationDocument({
+    admin: fakeAdmin,
+    eventKey: "event:stable:001306",
+    recipientEmployeeId: "001306",
+    type: "swap",
+    title: "Title",
+    body: "Body",
+    entityType: "swap",
+    entityId: "swap-1",
+  });
+  assert.equal(document.recipientEmployeeId, "1306");
+  assert.equal(typeof document.recipientEmployeeId, "string");
+  assert.equal(document.read, false);
+  assert.equal(document.isRead, false);
+});
+
+test("access requests notify only the primary owner employee", () => {
+  const functionsSource = source("functions/index.js");
+  assert(functionsSource.includes("const PRIMARY_OWNER_EMPLOYEE_ID = '7838'"));
+  assert(functionsSource.includes("notifyPrimaryOwnerAboutAccessRequest"));
+  assert(!/collection\(['\"]employees['\"]\)\.where\(['\"]role['\"]/.test(functionsSource.slice(functionsSource.indexOf("notifyPrimaryOwnerAboutAccessRequest"), functionsSource.indexOf("async function assertOwner"))));
+});
+
+test("Trainer Updated uses the approved exact title and body template", () => {
+  const functionsSource = source("functions/index.js");
+  const start = functionsSource.indexOf("exports.notifyOrienteeTrainerAssignmentChanged");
+  const end = functionsSource.indexOf("async function getOperationRecipients", start);
+  const block = functionsSource.slice(start, end);
+  assert(block.includes("title: 'Trainer Updated'"));
+  assert(block.includes("Your assigned trainer has been changed to ${newTrainerDisplayName}."));
+});
+
+test("Trainer Updated in-app creation does not require a push token", () => {
+  const functionsSource = source("functions/index.js");
+  const start = functionsSource.indexOf("exports.notifyOrienteeTrainerAssignmentChanged");
+  const end = functionsSource.indexOf("async function getOperationRecipients", start);
+  const block = functionsSource.slice(start, end);
+  assert(!block.includes("collectDeliveryTargets"));
+  assert(block.includes("createNotificationOnce"));
+});
+
+test("notification provider owns one canonical live listener", () => {
+  const provider = source("app/notifications/NotificationProvider.tsx");
+  assert.equal((provider.match(/onSnapshot\(/g) || []).length, 1);
+  assert(provider.includes("where('recipientEmployeeId', '==', employeeId)"));
+});
+
+test("Expo token changes force device re-registration", () => {
+  const provider = source("app/notifications/NotificationProvider.tsx");
+  assert(provider.includes("Notifications.addPushTokenListener"));
+  assert(provider.includes("refreshCurrentDevice(true)"));
+});
+
+test("logout detaches the current device and persists offline retry", () => {
+  const registration = source("app/notifications/deviceRegistration.ts");
+  const session = source("app/session/AppSessionContext.tsx");
+  assert(registration.includes("PENDING_DETACH_KEY"));
+  assert(registration.includes("disableCurrentNotificationDeviceForLogout"));
+  assert(session.includes("disableCurrentNotificationDeviceForLogout(user)"));
+});
+
+test("cold-start and foreground notification responses share one coordinator", () => {
+  const coordinator = source("app/notifications/NotificationResponseCoordinator.tsx");
+  assert(coordinator.includes("addNotificationResponseReceivedListener"));
+  assert(coordinator.includes("getLastNotificationResponseAsync"));
+  assert(coordinator.includes("PENDING_KEY"));
+});
+
+test("notification response dedupe and recipient validation are persisted", () => {
+  const coordinator = source("app/notifications/NotificationResponseCoordinator.tsx");
+  assert(coordinator.includes("HANDLED_KEY"));
+  assert(coordinator.includes("pending.recipientEmployeeId !== employeeId"));
+  assert(coordinator.includes("markResponseHandled"));
+});
+
+test("orientee users can open personal Alerts", () => {
+  const home = source("app/HomeScreen.tsx");
+  assert(home.includes("onBell={() => navigation.navigate('Alerts', { user })}"));
+  assert(!home.includes("onBell={isOrientee ? undefined"));
+});
+
+test("badge lifecycle follows the shared unread count", () => {
+  const provider = source("app/notifications/NotificationProvider.tsx");
+  const session = source("app/session/AppSessionContext.tsx");
+  assert(provider.includes("Notifications.setBadgeCountAsync(unreadCount)"));
+  assert(session.includes("Notifications.setBadgeCountAsync(0)"));
+});
+
+test("denied notification permission exposes Open Settings", () => {
+  const settings = source("app/ProfileGroupDetailScreen.tsx");
+  assert(settings.includes("Linking.openSettings()"));
+  assert(settings.includes("Open Settings"));
+});
+
+test("stale offline management actions are hidden or rejected", () => {
+  const requests = source("app/RequestsScreen.tsx");
+  const profile = source("app/ProfileScreen.tsx");
+  const swapService = source("app/swapDecisionService.ts");
+  assert(requests.includes("verificationStatus === 'verified'"));
+  assert(profile.includes("verificationStatus === 'verified'"));
+  assert(swapService.includes("verificationStatus !== 'verified'"));
+});
+
+test("invalid Expo tokens are disabled from tickets and receipts", () => {
+  const functionsSource = source("functions/index.js");
+  assert(functionsSource.includes("errorCode === 'DeviceNotRegistered'"));
+  assert(functionsSource.includes("disableReceiptDeliveryTarget"));
+  assert(functionsSource.includes("disabledReason: reason"));
+});
+
+test("receipt retry is bounded", () => {
+  const functionsSource = source("functions/index.js");
+  assert(functionsSource.includes("const exhausted = attempts >= 5"));
+  assert(functionsSource.includes("Math.pow(2, attempts - 1)"));
+});
+
+test("required notification Functions are exported", () => {
+  const functionsSource = source("functions/index.js");
+  [
+    "registerNotificationDevice",
+    "setNotificationDeviceEnabled",
+    "disableCurrentNotificationDevice",
+    "syncNotificationDevicesOnEmployeeAccessChange",
+    "markNotificationRead",
+    "previewBroadcastRecipients",
+    "sendBroadcastNotification",
+    "notifyOrienteeTrainerAssignmentChanged",
+    "sendPushOnNotificationCreated",
+    "processPushDeliveryReceipts",
+  ].forEach((name) => assert(functionsSource.includes(`exports.${name}`), `${name} export is missing`));
+});
+
+test("deleted legacy notification modules have no runtime references", () => {
+  const runtimeFiles = ["App.tsx"];
+  function collect(directory) {
+    fs.readdirSync(directory, { withFileTypes: true }).forEach((entry) => {
+      const full = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== "archivev1") collect(full);
+      } else if (/\.(ts|tsx|js)$/.test(entry.name)) runtimeFiles.push(path.relative(ROOT, full));
+    });
+  }
+  collect(path.join(ROOT, "app"));
+  const combined = runtimeFiles.map(source).join("\n");
+  ["shiftReminder", "sendPush", "useNotifications", "usePushNotifications"].forEach((name) => {
+    assert(!new RegExp(`(?:from|require\\s*\\()\\s*['\"][^'\"]*${name}`).test(combined), `${name} remains imported`);
+  });
+});
+
+test("OTA runtime values remain fixed", () => {
+  const appConfig = JSON.parse(source("app.json"));
+  assert.equal(appConfig.expo.version, "1.28.81");
+  assert.equal(appConfig.expo.android.versionCode, 131);
+  assert.equal(appConfig.expo.ios.buildNumber, "131");
+  assert.equal(appConfig.expo.runtimeVersion.policy, "appVersion");
+});
+
+(async () => {
+  for (const row of tests) {
+    await row.fn();
+    console.log(`PASS: ${row.name}`);
+  }
+  console.log(`Notification reliability smoke passed: ${tests.length}/${tests.length}`);
+})().catch((error) => {
+  console.error(error?.stack || error);
+  process.exitCode = 1;
+});

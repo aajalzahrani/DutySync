@@ -12,23 +12,20 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import {
-  arrayUnion,
   collection,
   doc,
   getDoc,
   getDocs,
   limit,
   query,
-  serverTimestamp,
-  updateDoc,
   where,
 } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
+import { useAppSession } from './session/AppSessionContext';
+import { finalizeSwapDecision } from './swapDecisionService';
 import { colors, shadow } from './theme';
 import { EmptyBox, PremiumCard, StatusBadge, formatDateTime, formatHumanDate, ui } from './DutySyncUI';
-import { makeTimelineEvent } from './requestTimeline';
-import { applyApprovedSwapToSchedule } from './swapSchedule';
 
 type SwapRow = {
   id: string;
@@ -75,6 +72,7 @@ function sortableTime(item: SwapRow) {
 }
 
 export default function SwapApprovalsScreen({ navigation, route }: any) {
+  const { verificationStatus } = useAppSession();
   const user = route?.params?.user || {};
   const focusSwapId = route?.params?.swapId || route?.params?.relatedId || '';
   const [loading, setLoading] = useState(true);
@@ -125,27 +123,13 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
         style: approved ? 'default' : 'destructive',
         onPress: async () => {
           try {
-            if (approved) await applyApprovedSwapToSchedule(item, user);
-            await updateDoc(doc(db, 'swaps', item.id), {
-              status: decision,
-              operationDecision: approved ? 'Approved' : 'Rejected',
-              decisionBy: user?.fullName || user?.employeeId || (byOnCall ? 'On-call' : 'Operation'),
-              decisionByRole: byOnCall ? 'on_call' : 'operation',
-              supervisorDecisionAt: serverTimestamp(),
-              ...(byOnCall ? { onCallDecisionAt: serverTimestamp(), onCallName: onCallLabel } : {}),
-              updatedAt: serverTimestamp(),
-              timeline: arrayUnion(makeTimelineEvent(
-                approved ? (byOnCall ? 'on_call_approved' : 'operation_approved') : (byOnCall ? 'on_call_rejected' : 'operation_rejected'),
-                approved ? (byOnCall ? 'On-call Approved' : 'Operation Approved') : (byOnCall ? 'On-call Rejected' : 'Operation Rejected'),
-                user?.fullName || user?.employeeId || (byOnCall ? 'On-call' : 'Operation')
-              )),
-            });
+            await finalizeSwapDecision(item.id, decision, verificationStatus);
 
             Alert.alert(approved ? 'Approved' : 'Rejected', 'The request status was updated. Both employees can track it from Shift Swap Inbox.');
             loadSwaps(true);
-          } catch (error) {
+          } catch (error: any) {
             console.log('Swap decision error:', error);
-            Alert.alert('Error', 'Could not update the swap request.');
+            Alert.alert('Error', error?.message || 'Could not update the swap request.');
           }
         },
       },
