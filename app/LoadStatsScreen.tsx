@@ -26,15 +26,20 @@ type LoadGroup = 'cc' | 'gc' | 'er' | 'clinics';
 type ShiftCode = 'DAY' | 'NIGHT';
 type ShiftPeriod = 'this' | 'next';
 
-export default function LoadStatsScreen({ route }: any) {
+export default function LoadStatsScreen({ route, navigation }: any) {
   const user = route?.params?.user || {};
   const currentRole = roleKey(user?.role);
   const canPickGroup = ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
-  const routeInitialGroup = normalizeLoadGroup(route?.params?.initialGroup);
+  const routeInitialGroup = normalizeLoadGroup(route?.params?.group || route?.params?.initialGroup);
+  const routeInitialDate = normalizeLoadDate(route?.params?.date);
+  const routeInitialShift = normalizeLoadShift(route?.params?.shift);
+  const routeDisplayLabel = String(route?.params?.displayLabel || '').trim();
   const allowedGroup = routeInitialGroup || inferUserLoadGroup(user);
   const [group, setGroup] = useState<LoadGroup>(canPickGroup ? (routeInitialGroup || 'cc') : allowedGroup);
   const [period, setPeriod] = useState<ShiftPeriod>('this');
   const [shiftOverride, setShiftOverride] = useState<ShiftCode | null>(null);
+  const [routeContextActive, setRouteContextActive] = useState(!!routeInitialDate && !!routeInitialShift);
+  const [clockAnchor, setClockAnchor] = useState(() => new Date());
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [hours, setHours] = useState<Record<string, string>>({});
@@ -47,8 +52,12 @@ export default function LoadStatsScreen({ route }: any) {
   const [lastUpdatedLabel, setLastUpdatedLabel] = useState('');
 
   const shiftInfo = useMemo(
-    () => (group === 'clinics' ? getClinicShiftInfo(period) : getShiftInfo(period, shiftOverride)),
-    [group, period, shiftOverride],
+    () => routeContextActive && routeInitialDate && routeInitialShift
+      ? { date: routeInitialDate, shift: routeInitialShift }
+      : group === 'clinics'
+        ? getClinicShiftInfo(period, clockAnchor)
+        : getShiftInfo(period, shiftOverride, clockAnchor),
+    [clockAnchor, group, period, routeContextActive, routeInitialDate, routeInitialShift, shiftOverride],
   );
   const areas = group === 'cc' ? CC_LOAD_AREAS : group === 'gc' ? GC_LOAD_AREAS : group === 'clinics' ? CLINIC_LOAD_AREAS : ER_LOAD_AREAS;
 
@@ -59,6 +68,26 @@ export default function LoadStatsScreen({ route }: any) {
   useEffect(() => {
     loadForSelection();
   }, [group, shiftInfo.date, shiftInfo.shift]);
+
+  useEffect(() => {
+    const unsubscribe = navigation?.addListener?.('focus', () => {
+      if (!routeContextActive) setClockAnchor(new Date());
+    });
+    return unsubscribe;
+  }, [navigation, routeContextActive]);
+
+  function selectPeriod(nextPeriod: ShiftPeriod) {
+    setClockAnchor(new Date());
+    setRouteContextActive(false);
+    setPeriod(nextPeriod);
+    setShiftOverride(null);
+  }
+
+  function selectShift(nextShift: ShiftCode) {
+    setClockAnchor(new Date());
+    setRouteContextActive(false);
+    setShiftOverride(nextShift);
+  }
 
   async function loadForSelection() {
     try {
@@ -153,22 +182,22 @@ export default function LoadStatsScreen({ route }: any) {
       <ScrollView contentContainerStyle={ui.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <AppHeader
           title={`Load Stats · ${group.toUpperCase()}`}
-          subtitle={group === 'clinics' ? 'Enter clinic staffing needs' : 'Enter shift working hours'}
+          subtitle={routeContextActive && routeDisplayLabel ? routeDisplayLabel : group === 'clinics' ? 'Enter clinic staffing needs' : 'Enter shift working hours'}
           user={user}
         />
 
         <PremiumCard style={s.card}>
           <Text style={s.sectionTitle}>{group === 'clinics' ? 'Clinic Period' : 'Shift Period'}</Text>
           <View style={s.chipRow}>
-            <ChoiceChip label="This Shift" active={period === 'this'} onPress={() => { setPeriod('this'); setShiftOverride(null); }} />
-            <ChoiceChip label="Next Shift" active={period === 'next'} onPress={() => { setPeriod('next'); setShiftOverride(null); }} />
+            <ChoiceChip label="This Shift" active={period === 'this' && !routeContextActive} onPress={() => selectPeriod('this')} />
+            <ChoiceChip label="Next Shift" active={period === 'next' && !routeContextActive} onPress={() => selectPeriod('next')} />
           </View>
           {group !== 'clinics' && (
             <>
               <Text style={s.sectionTitle}>Shift</Text>
               <View style={s.chipRow}>
-                <ChoiceChip label="Day" active={shiftInfo.shift === 'DAY'} onPress={() => setShiftOverride('DAY')} />
-                <ChoiceChip label="Night" active={shiftInfo.shift === 'NIGHT'} onPress={() => setShiftOverride('NIGHT')} />
+                <ChoiceChip label="Day" active={shiftInfo.shift === 'DAY'} onPress={() => selectShift('DAY')} />
+                <ChoiceChip label="Night" active={shiftInfo.shift === 'NIGHT'} onPress={() => selectShift('NIGHT')} />
               </View>
             </>
           )}
@@ -243,6 +272,16 @@ function normalizeLoadGroup(value: any): LoadGroup | null {
   return null;
 }
 
+function normalizeLoadDate(value: any) {
+  const text = String(value || '').trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : '';
+}
+
+function normalizeLoadShift(value: any): ShiftCode | null {
+  const text = String(value || '').trim().toUpperCase();
+  return text === 'DAY' || text === 'NIGHT' ? text : null;
+}
+
 function inferUserLoadGroup(user: any): LoadGroup {
   const raw = [user?.loadStatsArea, user?.coverageArea, user?.area, user?.rosterType, user?.department, user?.unit, user?.roleScope]
     .map((v) => String(v || '').toLowerCase())
@@ -252,8 +291,7 @@ function inferUserLoadGroup(user: any): LoadGroup {
   return 'cc';
 }
 
-function getShiftInfo(period: ShiftPeriod, override: ShiftCode | null) {
-  const now = new Date();
+function getShiftInfo(period: ShiftPeriod, override: ShiftCode | null, now = new Date()) {
   const slots = getOperationalShiftSlots(now);
   const baseSlot = period === 'next' ? slots.next : slots.current;
 
@@ -277,8 +315,8 @@ function getShiftInfo(period: ShiftPeriod, override: ShiftCode | null) {
   return { date: toIsoDate(date), shift: override };
 }
 
-function getClinicShiftInfo(period: ShiftPeriod) {
-  const today = new Date();
+function getClinicShiftInfo(period: ShiftPeriod, now = new Date()) {
+  const today = now;
   const thisClinicDate = nextClinicBusinessDate(today);
   const nextClinicDate = nextClinicBusinessDate(addDays(thisClinicDate, 1));
   const target = period === 'next' ? nextClinicDate : thisClinicDate;

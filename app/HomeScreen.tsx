@@ -299,7 +299,15 @@ export default function HomeScreen({ navigation, route }: any) {
 
               {showLoadStatsCard && (
                 <View style={homeCardCellStyle}>
-                  <TouchableOpacity activeOpacity={0.88} onPress={() => navigation.navigate('LoadStats', { user, initialGroup: loadStatsContext?.group, rosterUploadId: loadStatsContext?.rosterUploadId })} style={s.managementTile}>
+                  <TouchableOpacity activeOpacity={0.88} onPress={() => navigation.navigate('LoadStats', {
+                    user,
+                    group: loadStatsContext?.group,
+                    initialGroup: loadStatsContext?.group,
+                    rosterUploadId: loadStatsContext?.rosterUploadId,
+                    date: loadStatsContext?.date,
+                    shift: loadStatsContext?.shift,
+                    displayLabel: loadStatsContext ? `${String(loadStatsContext.group || '').toUpperCase()} ${loadStatsContext.shift === 'NIGHT' ? 'Night' : 'Day'} Shift` : '',
+                  })} style={s.managementTile}>
                     <View style={s.loadStatsIcon}><Ionicons name="stats-chart-outline" size={22} color={colors.coral} /></View>
                     <View style={{ flex: 1 }}>
                       <Text style={s.loadStatsTitle}>Load Status</Text>

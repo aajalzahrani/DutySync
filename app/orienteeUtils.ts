@@ -41,6 +41,16 @@ export type ParsedOrienteeCode = {
   isUnassigned: boolean;
 };
 
+export type ResolvedOrienteeTargetContext = {
+  date: string;
+  sourceArea: OrienteeAreaKey;
+  sourceShift: OrienteeShiftKey;
+  targetArea: OrienteeAreaKey;
+  targetShift: OrienteeShiftKey;
+  trainerNumber: string;
+  parsed: ParsedOrienteeCode;
+};
+
 export function normalizeOrienteeAreaKey(value: any): OrienteeAreaKey {
   const text = String(value || '').trim().toLowerCase();
   if (!text || text === 'same') return '';
@@ -216,6 +226,40 @@ export function resolveOrienteeTrainerShift(entry: OrienteeLike, currentShift?: 
   );
   if (parsed.targetShift === 'current' && selectedShift) return selectedShift;
   return parsed.targetShift || selectedShift;
+}
+
+export function resolveOrienteeTargetContext(
+  entry: OrienteeLike,
+  selectedDate?: any,
+  selectedShift?: any,
+  selectedArea?: any,
+): ResolvedOrienteeTargetContext {
+  const cardShift = normalizeOrienteeShiftKey(selectedShift);
+  const cardArea = normalizeOrienteeAreaKey(selectedArea);
+  const sourceArea = normalizeOrienteeAreaKey(entry?.sourceRosterType || entry?.rosterType || cardArea);
+  const sourceShift = normalizeOrienteeShiftKey(entry?.sourceShift || entry?.targetShift || entry?.trainerShift);
+  const parsed = parseOrienteeCode(
+    entry?.orienteeCode || entry?.shiftCode,
+    sourceArea || cardArea,
+    sourceShift || cardShift,
+  );
+  const resolvedArea = normalizeOrienteeAreaKey(
+    resolveOrienteeTrainerArea(entry) || parsed.targetArea || sourceArea || cardArea,
+  );
+  const explicitShift = [entry?.targetShift, entry?.trainerShift, parsed.targetShift, sourceShift]
+    .map(normalizeOrienteeShiftKey)
+    .find((value) => value === 'day' || value === 'night');
+  const targetShift = explicitShift || (cardShift === 'day' || cardShift === 'night' ? cardShift : '');
+
+  return {
+    date: String(selectedDate || '').trim(),
+    sourceArea,
+    sourceShift,
+    targetArea: resolvedArea,
+    targetShift,
+    trainerNumber: String(entry?.trainerNumber || parsed.trainerNumber || '').replace(/^0+/, ''),
+    parsed,
+  };
 }
 
 export function orienteeMatchesArea(entry: OrienteeLike, selectedArea: any) {

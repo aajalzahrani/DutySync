@@ -27,14 +27,13 @@ import {
   normalizeOrienteeShiftKey,
   orienteeMatchesTrainer,
   orienteeTrainerCodeCandidates,
-  parseOrienteeCode,
-  resolveOrienteeTrainerArea,
-  resolveOrienteeTrainerShift,
+  resolveOrienteeTargetContext,
   trainerMatchesOrienteeShift,
 } from './orienteeUtils';
 import { getOperationalShiftContext, getOperationalShiftSlots, getServiceDateForShiftOnDashboard, type OperationalShiftCode } from './shiftTiming';
 import { loadConfirmedBookingLeaveImpactMap } from './bookingScheduleImpact';
 import { isDemoUser } from './demoData';
+import { getExactLoadStats, isExactLoadStatsContext, loadStatsContextId } from './loadStatsContext';
 import type { MobileSchedulingDisabledNotice } from './mobileSchedulingOperations';
 
 const TWO_HOURS = 2 * 60 * 60 * 1000;
@@ -461,8 +460,8 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         const baseNextCoverage = normalizeCoverageDay(usableCachedSummary.nextCoverage || fallbackCoverageDay(nextSlot.date, nextSlot.shift));
         const cachedWeeklyCoverage = Array.isArray(usableCachedSummary.weeklyCoverage) ? usableCachedSummary.weeklyCoverage.map(normalizeCoverageDay) : [baseTodayCoverage];
         const eventDates = uniqueStrings([baseTodayCoverage.date, baseNextCoverage.date, ...cachedWeeklyCoverage.map((day: CoverageDay) => day.date)]);
-        const [todayLoadStats, eventImpactsByDate] = await Promise.all([
-          loadLoadStatsForDate(baseTodayCoverage.date),
+        const [loadStatsByContext, eventImpactsByDate] = await Promise.all([
+          loadLoadStatsForCoverageBlocks([currentSlot, nextSlot]),
           loadActiveEventImpactMap(eventDates),
         ]);
         const liveRequestsSnapshot = await loadLiveRequestsSnapshot(usableCachedSummary.requestsSnapshot);
@@ -474,7 +473,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
           todayCoverage: adjustedTodayCoverage,
           nextCoverage: adjustedNextCoverage,
           weeklyCoverage: adjustedWeeklyCoverage,
-          loadStatsToday: todayLoadStats,
+          loadStatsByContext,
           staffAdjustmentsToday: {},
           requestsSnapshot: liveRequestsSnapshot,
           scheduleStatus,
@@ -501,8 +500,8 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
 
       const { current: baseTodayCoverage, next: baseNextCoverage } = await loadOperationalCoveragePair();
       const eventDates = uniqueStrings([baseTodayCoverage.date, baseNextCoverage.date, ...weeklyCoverage.map((day) => day.date)]);
-      const [todayLoadStats, eventImpactsByDate] = await Promise.all([
-        loadLoadStatsForDate(baseTodayCoverage.date),
+      const [loadStatsByContext, eventImpactsByDate] = await Promise.all([
+        loadLoadStatsForCoverageBlocks([slotsForLoad.current, slotsForLoad.next]),
         loadActiveEventImpactMap(eventDates),
       ]);
       const liveRequestsSnapshot = await loadLiveRequestsSnapshot(summarySnap.exists() ? (summarySnap.data() as any)?.requestsSnapshot : cachedSummary?.requestsSnapshot);
@@ -519,7 +518,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         todayCoverage,
         nextCoverage,
         weeklyCoverage: adjustedWeeklyCoverage,
-        loadStatsToday: todayLoadStats,
+        loadStatsByContext,
         staffAdjustmentsToday: {},
         requestsSnapshot: liveRequestsSnapshot,
         scheduleStatus,
@@ -599,10 +598,10 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
 
   const shiftCoverageBlocks = useMemo(() => {
     return getCoverageSectionsOrdered(
-      buildCoverageShiftBlock(today, currentCoverageShift, c, data.loadStatsToday, 'current'),
-      buildCoverageShiftBlock(nextCoverage, nextCoverageShift, c, data.loadStatsToday, 'next'),
+      buildCoverageShiftBlock(today, currentCoverageShift, c, data.loadStatsByContext, 'current'),
+      buildCoverageShiftBlock(nextCoverage, nextCoverageShift, c, data.loadStatsByContext, 'next'),
     );
-  }, [today, nextCoverage, currentCoverageShift, nextCoverageShift, c, data.loadStatsToday]);
+  }, [today, nextCoverage, currentCoverageShift, nextCoverageShift, c, data.loadStatsByContext]);
 
   const activeShift = currentCoverageShift === 'night' ? 'Night' : 'Day';
   const totalActive = getCoverageTotalForShift(today, currentCoverageShift);
@@ -1318,12 +1317,12 @@ function getCoverageAreaValue(day: CoverageDay, area: 'cc' | 'gc' | 'er', shift:
   return shift === 'night' ? safeNumber(day.erNight) : safeNumber(day.erDay);
 }
 
-function getCoverageLoadStats(loadStatsToday: any, area: 'cc' | 'gc' | 'er', shift: CoverageShiftKey): LoadStatsGroupSummary | null {
+function getCoverageLoadStats(loadStatsByContext: any, date: string, area: 'cc' | 'gc' | 'er', shift: CoverageShiftKey): LoadStatsGroupSummary | null {
   const shiftKey = shift === 'night' ? 'NIGHT' : 'DAY';
-  return loadStatsToday?.[shiftKey]?.[area] || null;
+  return getExactLoadStats<LoadStatsGroupSummary>(loadStatsByContext, { date, shift: shiftKey, group: area });
 }
 
-function buildCoverageShiftBlock(day: CoverageDay, shift: CoverageShiftKey, coverageSettings: any, loadStatsToday: any, keyPrefix: string) {
+function buildCoverageShiftBlock(day: CoverageDay, shift: CoverageShiftKey, coverageSettings: any, loadStatsByContext: any, keyPrefix: string) {
   return {
     key: `${keyPrefix}-${day.date}-${shift}`,
     date: day.date,
@@ -1331,9 +1330,9 @@ function buildCoverageShiftBlock(day: CoverageDay, shift: CoverageShiftKey, cove
     title: getCoverageTitleForShift(shift),
     total: getCoverageTotalForShift(day, shift),
     items: [
-      makeCoverageTileItem('CC Staff', 'cc', shift, getCoverageAreaValue(day, 'cc', shift), getCoverageMinimumTotal(coverageSettings, 'cc', shift), 'medical-outline', day, getCoverageLoadStats(loadStatsToday, 'cc', shift)),
-      makeCoverageTileItem('GC Staff', 'gc', shift, getCoverageAreaValue(day, 'gc', shift), getCoverageMinimumTotal(coverageSettings, 'gc', shift), 'people-outline', day, getCoverageLoadStats(loadStatsToday, 'gc', shift)),
-      makeCoverageTileItem('ER Staff', 'er', shift, getCoverageAreaValue(day, 'er', shift), getCoverageMinimumTotal(coverageSettings, 'er', shift), 'flash-outline', day, getCoverageLoadStats(loadStatsToday, 'er', shift)),
+      makeCoverageTileItem('CC Staff', 'cc', shift, getCoverageAreaValue(day, 'cc', shift), getCoverageMinimumTotal(coverageSettings, 'cc', shift), 'medical-outline', day, getCoverageLoadStats(loadStatsByContext, day.date, 'cc', shift)),
+      makeCoverageTileItem('GC Staff', 'gc', shift, getCoverageAreaValue(day, 'gc', shift), getCoverageMinimumTotal(coverageSettings, 'gc', shift), 'people-outline', day, getCoverageLoadStats(loadStatsByContext, day.date, 'gc', shift)),
+      makeCoverageTileItem('ER Staff', 'er', shift, getCoverageAreaValue(day, 'er', shift), getCoverageMinimumTotal(coverageSettings, 'er', shift), 'flash-outline', day, getCoverageLoadStats(loadStatsByContext, day.date, 'er', shift)),
     ],
   };
 }
@@ -1381,28 +1380,26 @@ function makeCoverageTileItem(title: string, area: 'cc' | 'gc' | 'er', shift: 'd
 }
 
 
-async function loadLoadStatsForDate(date: string) {
-  const ids = [
-    `${date}_DAY_CC`,
-    `${date}_DAY_GC`,
-    `${date}_DAY_ER`,
-    `${date}_NIGHT_CC`,
-    `${date}_NIGHT_GC`,
-    `${date}_NIGHT_ER`,
-  ];
-  const snaps = await Promise.all(ids.map((id) => getDoc(doc(db, 'loadStatsShifts', id))));
-  const result: any = { DAY: { cc: null, gc: null, er: null }, NIGHT: { cc: null, gc: null, er: null } };
+async function loadLoadStatsForCoverageBlocks(blocks: Array<{ date: string; shift: string }>) {
+  const contexts = Array.from(new Map(blocks.flatMap((block) => ['cc', 'gc', 'er'].map((group) => {
+    const context = {
+      date: String(block.date || '').trim(),
+      shift: String(block.shift || '').toUpperCase() === 'NIGHT' ? 'NIGHT' as const : 'DAY' as const,
+      group,
+    };
+    return [loadStatsContextId(context.date, context.shift, context.group), context] as const;
+  }))).values());
+  const snaps = await Promise.all(contexts.map((context) =>
+    getDoc(doc(db, 'loadStatsShifts', loadStatsContextId(context.date, context.shift, context.group)))
+  ));
+  const result: Record<string, LoadStatsGroupSummary> = {};
   snaps.forEach((snap, index) => {
     if (!snap.exists()) return;
     const data: any = snap.data();
-    const expectedShift = ids[index].includes('_NIGHT_') ? 'NIGHT' : 'DAY';
-    const fallbackGroup = ids[index].endsWith('_GC') ? 'gc' : ids[index].endsWith('_ER') ? 'er' : 'cc';
-    const savedDate = String(data.date || date).trim();
-    const shift = String(data.shift || expectedShift).toUpperCase();
-    const group = String(data.group || fallbackGroup).toLowerCase();
-    if (savedDate !== date || shift !== expectedShift || group !== fallbackGroup) return;
-    result[shift] = result[shift] || {};
-    result[shift][group] = normalizeLoadStatsSummary(data, date, shift, group as 'cc' | 'gc' | 'er');
+    const expected = contexts[index];
+    if (!isExactLoadStatsContext(data, expected)) return;
+    const id = loadStatsContextId(expected.date, expected.shift, expected.group);
+    result[id] = normalizeLoadStatsSummary(data, expected.date, expected.shift, expected.group as 'cc' | 'gc' | 'er');
   });
   return result;
 }
@@ -1901,37 +1898,12 @@ function getOrienteeMatchingAreaForStaffMember(member: OnDutyStaffMember, fallba
 }
 
 function getOrienteeTargetContext(entry: OrienteeStaffMember, tile: SelectedCoverageTile | null) {
-  const tileArea = normalizeOrienteeAreaKey(tile?.area);
-  const tileShift = getTileDefaultShift(tile);
-  const sourceArea = normalizeOrienteeAreaKey(entry?.sourceRosterType || entry?.rosterType || tileArea);
-  const sourceShift = normalizeOrienteeShiftKey(entry?.sourceShift || entry?.targetShift || entry?.trainerShift);
-  const parsed = parseOrienteeCode(
-    entry?.orienteeCode || entry?.shiftCode,
-    sourceArea || tileArea,
-    sourceShift,
+  return resolveOrienteeTargetContext(
+    entry,
+    tile?.date,
+    getTileMatchingShift(tile),
+    tile?.area,
   );
-  const resolvedShift = resolveOrienteeTrainerShift(entry, sourceShift);
-  const parsedShift = normalizeOrienteeShiftKey(parsed.targetShift);
-  const targetShift = normalizeOrienteeShiftKey(
-    resolvedShift && resolvedShift !== 'current'
-      ? resolvedShift
-      : parsedShift && parsedShift !== 'current'
-        ? parsedShift
-        : sourceShift || ''
-  );
-  const targetArea = normalizeOrienteeAreaKey(
-    resolveOrienteeTrainerArea(entry) || parsed.targetArea || sourceArea || tileArea
-  );
-  const trainerNumber = String(entry?.trainerNumber || parsed.trainerNumber || '').replace(/^0+/, '');
-
-  return {
-    parsed,
-    sourceArea,
-    sourceShift,
-    targetArea,
-    targetShift,
-    trainerNumber,
-  };
 }
 
 function orienteeMatchesSelectedTileContext(entry: OrienteeStaffMember, tile: SelectedCoverageTile | null) {
@@ -1941,7 +1913,7 @@ function orienteeMatchesSelectedTileContext(entry: OrienteeStaffMember, tile: Se
   const isEducationTile = rawArea === 'educator9d' || tileArea === 'education';
   if (!isEducationTile && !selectedAreaSupportsOrientees(tileArea)) return false;
 
-  const tileShift = getTileDefaultShift(tile);
+  const tileShift = getTileMatchingShift(tile);
   const context = getOrienteeTargetContext(entry, tile);
   if (!context.targetShift || context.targetShift !== tileShift) return false;
 
@@ -1971,12 +1943,11 @@ function orienteeManualDocId(date: string, orienteeKey: string) {
 }
 
 function orienteeKeyForEntry(entry: OrienteeStaffMember, tile?: SelectedCoverageTile | null) {
-  const date = String(tile?.date || '').trim();
-  const sourceArea = normalizeOrienteeAreaKey(entry?.sourceRosterType || entry?.rosterType || tile?.area);
-  const sourceShift = normalizeOrienteeShiftKey(entry?.sourceShift || entry?.targetShift || entry?.trainerShift || tile?.shift);
+  const context = getOrienteeTargetContext(entry, tile || null);
+  const date = String(context.date || tile?.date || '').trim();
   const code = String(entry?.orienteeCode || entry?.shiftCode || 'O').trim().toUpperCase();
   const person = String(entry?.employeeIdNormalized || entry?.employeeId || entry?.employeeName || '').trim().toLowerCase();
-  return [date, sourceArea || 'unknown', sourceShift || 'unknown', code || 'O', person || 'unknown'].join('|');
+  return [date, context.targetArea || 'unknown', context.targetShift || 'unknown', code || 'O', person || 'unknown'].join('|');
 }
 
 function formatAreaLabel(area: any) {
@@ -1998,9 +1969,16 @@ function getTileDefaultShift(tile: SelectedCoverageTile | null) {
   return 'day';
 }
 
-function getTrainerPoolForTile(tile: SelectedCoverageTile | null) {
+function getTileMatchingShift(tile: SelectedCoverageTile | null) {
+  const rawArea = String(tile?.area || '').toLowerCase();
+  const area = normalizeOrienteeAreaKey(rawArea);
+  if (rawArea === 'educator9d' || area === 'education') return 'day';
+  return getTileDefaultShift(tile);
+}
+
+function getTrainerPoolForTile(tile: SelectedCoverageTile | null, targetShift?: any) {
   if (!tile) return [];
-  const tileShift = getTileDefaultShift(tile);
+  const requiredShift = normalizeOrienteeShiftKey(targetShift);
   const all = [
     ...(tile.coverageDay?.onDutyStaffDay || []),
     ...(tile.coverageDay?.onDutyStaffNight || []),
@@ -2010,7 +1988,7 @@ function getTrainerPoolForTile(tile: SelectedCoverageTile | null) {
   const seen = new Set<string>();
   return all.filter((member) => {
     if (!member || member.isExcluded || isOrienteeShiftCode(member.shiftCode)) return false;
-    if (tileShift && !trainerMatchesOrienteeShift(member, tileShift)) return false;
+    if (requiredShift && !trainerMatchesOrienteeShift(member, requiredShift)) return false;
     const memberArea = normalizeOrienteeAreaKey(member.area || member.category || member.rosterType);
     if (memberArea === 'admin') return false;
     const key = staffKey(member);
@@ -2022,10 +2000,28 @@ function getTrainerPoolForTile(tile: SelectedCoverageTile | null) {
 
 function getManualAssignmentForEntry(entry: OrienteeStaffMember, tile: SelectedCoverageTile | null, manualAssignments: OrienteeManualAssignment[]) {
   const key = orienteeKeyForEntry(entry, tile);
-  return manualAssignments.find((item) => item.status !== 'inactive' && item.orienteeKey === key)
-    || manualAssignments.find((item) => item.status !== 'inactive'
-      && String(item.orienteeCode || '').trim().toUpperCase() === String(entry.orienteeCode || entry.shiftCode || '').trim().toUpperCase()
-      && String(item.orienteeName || '').trim().toLowerCase() === String(entry.employeeName || '').trim().toLowerCase());
+  const date = String(tile?.date || '').trim();
+  const context = getOrienteeTargetContext(entry, tile);
+  const activeAssignments = manualAssignments.filter((item) => item.status !== 'inactive' && String(item.date || '') === date);
+  const exact = activeAssignments.find((item) => item.orienteeKey === key);
+  if (exact) return exact;
+
+  const entryId = String(entry.employeeIdNormalized || entry.employeeId || '').trim().toLowerCase();
+  const entryCode = String(entry.orienteeCode || entry.shiftCode || '').trim().toUpperCase();
+  const entryName = String(entry.employeeName || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  return activeAssignments.find((item) => {
+    const storedKeyParts = String(item.orienteeKey || '').split('|');
+    const assignmentArea = normalizeOrienteeAreaKey(item.targetArea || item.sourceArea || storedKeyParts[1]);
+    if (!assignmentArea || assignmentArea !== context.targetArea) return false;
+    const storedShift = normalizeOrienteeShiftKey(item.targetShift || storedKeyParts[2]);
+    const assignmentShift = storedShift === 'current' ? getTileMatchingShift(tile) : storedShift;
+    if (!assignmentShift || assignmentShift !== context.targetShift) return false;
+
+    const assignmentId = String(item.orienteeEmployeeIdNormalized || item.orienteeEmployeeId || '').trim().toLowerCase();
+    if (entryId && assignmentId) return entryId === assignmentId;
+    return String(item.orienteeCode || '').trim().toUpperCase() === entryCode
+      && String(item.orienteeName || '').trim().replace(/\s+/g, ' ').toLowerCase() === entryName;
+  });
 }
 
 function getMatchedOrienteesForMember(
@@ -2058,7 +2054,7 @@ function buildOrienteeDetailsRows(tile: SelectedCoverageTile | null, manualAssig
   if (!tile) return [];
   const orienteeStaff = getRelevantOrienteesForSelectedTile(tile);
   const trainerPool = getTrainerPoolForTile(tile);
-  const tileShift = getTileDefaultShift(tile);
+  const tileShift = getTileMatchingShift(tile);
 
   return orienteeStaff.map((entry) => {
     const context = getOrienteeTargetContext(entry, tile);
@@ -2078,7 +2074,7 @@ function buildOrienteeDetailsRows(tile: SelectedCoverageTile | null, manualAssig
     const manualTrainer = manual ? trainerPool.find((member) => {
       const manualId = String(manual.trainerEmployeeIdNormalized || manual.trainerEmployeeId || manual.trainerName || '').trim().toLowerCase();
       const memberId = String(member.employeeIdNormalized || member.employeeId || member.employeeName || '').trim().toLowerCase();
-      return !!manualId && manualId === memberId;
+      return !!manualId && manualId === memberId && trainerMatchesOrienteeShift(member, targetShift);
     }) : null;
 
     const resolvedTrainer = manualTrainer || (manual ? null : automaticTrainer);
@@ -2476,12 +2472,26 @@ function CoverageStaffModal({ selected, user, navigation, rosterUploadId, onChan
     };
   }, [addOpen, manualId, manualLookupCache]);
 
-  async function readManualAssignmentsForDate(date: string) {
-    const q = query(collection(db, 'orienteeManualAssignments'), where('date', '==', date));
+  function assignmentMayApplyToTile(item: OrienteeManualAssignment, tile: SelectedCoverageTile | null) {
+    if (!tile || String(item.date || '') !== String(tile.date || '')) return false;
+    const rawArea = String(tile.area || '').toLowerCase();
+    const tileArea = normalizeOrienteeAreaKey(rawArea);
+    if (rawArea === 'educator9d' || tileArea === 'education') return true;
+
+    const storedKeyParts = String(item.orienteeKey || '').split('|');
+    const assignmentArea = normalizeOrienteeAreaKey(item.targetArea || item.sourceArea || storedKeyParts[1]);
+    if (!assignmentArea || assignmentArea !== tileArea) return false;
+    const storedShift = normalizeOrienteeShiftKey(item.targetShift || storedKeyParts[2]);
+    const assignmentShift = storedShift === 'current' ? getTileMatchingShift(tile) : storedShift;
+    return !!assignmentShift && assignmentShift === getTileMatchingShift(tile);
+  }
+
+  async function readManualAssignmentsForDate(date: string, tile: SelectedCoverageTile | null) {
+    const q = query(collection(db, 'orienteeManualAssignments'), where('date', '==', date), limit(200));
     const snap = await getDocs(q);
     return snap.docs
       .map((item) => ({ id: item.id, ...(item.data() as any) }))
-      .filter((item) => item.status !== 'inactive');
+      .filter((item) => item.status !== 'inactive' && assignmentMayApplyToTile(item, tile));
   }
 
   async function refreshOrienteeMatchesWithFeedback() {
@@ -2495,7 +2505,7 @@ function CoverageStaffModal({ selected, user, navigation, rosterUploadId, onChan
     setRefreshingMatches(true);
     setMatchesRefreshMessage('Refreshing matches...');
     try {
-      const assignments = await readManualAssignmentsForDate(currentSelected.date);
+      const assignments = await readManualAssignmentsForDate(currentSelected.date, currentSelected);
       setManualAssignments(assignments);
       setMatchRefreshKey((value) => value + 1);
       const now = new Date();
@@ -2519,7 +2529,7 @@ function CoverageStaffModal({ selected, user, navigation, rosterUploadId, onChan
         return;
       }
       try {
-        const assignments = await readManualAssignmentsForDate(currentSelected.date);
+        const assignments = await readManualAssignmentsForDate(currentSelected.date, currentSelected);
         if (!mounted) return;
         setManualAssignments(assignments);
       } catch (error) {
@@ -2529,7 +2539,7 @@ function CoverageStaffModal({ selected, user, navigation, rosterUploadId, onChan
     }
     void loadManualAssignments();
     return () => { mounted = false; };
-  }, [currentSelected?.date]);
+  }, [currentSelected?.date, currentSelected?.shift, currentSelected?.area]);
 
   useEffect(() => {
     let mounted = true;
@@ -2894,6 +2904,18 @@ function CoverageStaffModal({ selected, user, navigation, rosterUploadId, onChan
   async function saveOrienteeManualAssignment(row: OrienteeDetailRow, trainer: OnDutyStaffMember) {
     if (!currentSelected) return;
     if (savingOrienteeAssignment) return;
+    const nextTrainerKey = String(trainer.employeeIdNormalized || trainer.employeeId || trainer.employeeName || '').trim().toLowerCase();
+    const currentTrainerKey = String(
+      row.manualAssignment?.trainerEmployeeIdNormalized
+      || row.manualAssignment?.trainerEmployeeId
+      || row.manualAssignment?.trainerName
+      || '',
+    ).trim().toLowerCase();
+    if (nextTrainerKey && nextTrainerKey === currentTrainerKey) {
+      setPendingOrienteeAssignment(null);
+      setAssignOrientee(null);
+      return;
+    }
     try {
       setSavingOrienteeAssignment(true);
       const assignment: OrienteeManualAssignment = {
@@ -2916,7 +2938,7 @@ function CoverageStaffModal({ selected, user, navigation, rosterUploadId, onChan
         assignedByName: user?.fullName || user?.name || '',
         assignedAt: serverTimestamp(),
       };
-      const docId = orienteeManualDocId(currentSelected.date, row.key);
+      const docId = row.manualAssignment?.id || orienteeManualDocId(currentSelected.date, row.key);
       await setDoc(doc(db, 'orienteeManualAssignments', docId), assignment, { merge: true });
       setManualAssignments((prev) => {
         const without = prev.filter((item) => item.orienteeKey !== row.key && item.id !== docId);
@@ -4211,7 +4233,10 @@ function buildDemoDashboardBundle() {
     todayCoverage: today,
     nextCoverage: next,
     weeklyCoverage,
-    loadStatsToday: buildDemoLoadStats(today.date),
+    loadStatsByContext: buildDemoLoadStatsByContext([
+      { date: today.date, shift: today.activeShift },
+      { date: next.date, shift: next.activeShift },
+    ]),
     requestsSnapshot: normalizeRequestsSnapshot({
       vacationRequests: 6,
       shiftSwapRequests: 3,
@@ -4378,6 +4403,19 @@ function buildDemoLoadStats(date: string) {
       er: makeStats('NIGHT', 'er', 24, 3),
     },
   };
+}
+
+function buildDemoLoadStatsByContext(blocks: Array<{ date: string; shift: string }>) {
+  const result: Record<string, LoadStatsGroupSummary> = {};
+  blocks.forEach((block) => {
+    const shift = String(block.shift || '').toLowerCase() === 'night' ? 'NIGHT' : 'DAY';
+    const dateStats = buildDemoLoadStats(block.date)?.[shift] || {};
+    (['cc', 'gc', 'er'] as const).forEach((group) => {
+      const stats = dateStats[group];
+      if (stats) result[loadStatsContextId(block.date, shift, group)] = stats;
+    });
+  });
+  return result;
 }
 
 function fallbackSummary() {

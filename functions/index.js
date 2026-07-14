@@ -26,6 +26,12 @@ const {
   evaluateEmployeeAccess,
   todayIsoRiyadh,
 } = require('./employeeIdentity');
+const {
+  collectEducationOrientees,
+  educationReminderDedupeKey,
+  evaluateEducationMatches,
+  isEducation9DCode,
+} = require('./orienteeMatching');
 
 admin.initializeApp();
 
@@ -1657,7 +1663,7 @@ function collectEducation9DStaff(coverageDocs) {
     lists.forEach((member) => {
       const code = coverageMemberCode(member);
       const employeeId = coverageMemberEmployeeId(member);
-      if (/^9D\d+$/i.test(code) && employeeId) {
+      if (isEducation9DCode(code) && employeeId) {
         recipients.set(employeeId, {
           employeeId,
           employeeName: String(member?.employeeName || member?.name || "").trim(),
@@ -1669,51 +1675,41 @@ function collectEducation9DStaff(coverageDocs) {
   return Array.from(recipients.values());
 }
 
-function isUnmatchedOrientee(item) {
-  const status = String(item?.status || item?.matchStatus || item?.assignmentStatus || "").trim().toLowerCase();
-  if (status.includes("unmatched") || status.includes("unassigned") || status === "manual_required") return true;
-  if (item?.unmatched === true || item?.unassigned === true || item?.trainerUnavailable === true) return true;
-  const hasTrainer = !!String(item?.trainerEmployeeId || item?.trainerId || item?.trainerName || "").trim();
-  const code = String(item?.shiftCode || item?.code || "").trim().toUpperCase();
-  return /^O/.test(code) && !hasTrainer;
-}
-
-function collectUnmatchedOrientees(coverageDocs) {
-  const items = [];
-  coverageDocs.forEach((coverage) => {
-    [
-      "orienteeStaff",
-      "orientees",
-      "unmatchedOrientees",
-      "unassignedOrientees",
-      "orienteeAssignments",
-    ].forEach((key) => {
-      const list = Array.isArray(coverage?.[key]) ? coverage[key] : [];
-      list.forEach((item) => {
-        if (isUnmatchedOrientee(item)) items.push(item);
-      });
-    });
-  });
-  return items;
-}
-
 async function loadTodayCoverageDocs(date) {
-  const byDate = await db.collection("rosterDailyCoverage").where("date", "==", date).limit(20).get();
-  if (!byDate.empty) return byDate.docs.map((docSnap) => docSnap.data() || {});
-
-  const fallbackIds = ["cc", "gc", "ambulatory", "admin"].map((type) => `${date}_${type}`);
-  const docs = await Promise.all(fallbackIds.map((id) => db.collection("rosterDailyCoverage").doc(id).get()));
+  const ids = ["cc", "gc", "ambulatory", "admin"].map((type) => `${date}_${type}`);
+  const docs = await Promise.all(ids.map((id) => db.collection("rosterDailyCoverage").doc(id).get()));
   return docs.filter((docSnap) => docSnap.exists).map((docSnap) => docSnap.data() || {});
 }
 
-async function createOrienteeEducationNotification({ recipientId, date, unmatchedCount }) {
+async function loadOrienteeManualAssignmentsForDate(date) {
+  const snapshot = await db.collection("orienteeManualAssignments").where("date", "==", date).limit(200).get();
+  return snapshot.docs
+    .map((docSnap) => ({ id: docSnap.id, ...(docSnap.data() || {}) }))
+    .filter((item) => String(item.status || "active").trim().toLowerCase() !== "inactive");
+}
+
+function educationReminderMessage(unassignedCount, unmatchedCount) {
+  if (unassignedCount && unmatchedCount) {
+    return `Education reminder: ${unassignedCount} unassigned and ${unmatchedCount} unmatched orientee${unassignedCount + unmatchedCount === 1 ? "" : "s"} need review today.`;
+  }
+  const count = unassignedCount || unmatchedCount;
+  const label = unassignedCount ? "unassigned" : "unmatched";
+  return `Education reminder: ${count} ${label} orientee${count === 1 ? "" : "s"} need review today.`;
+}
+
+async function createOrienteeEducationNotification({ recipientId, date, unmatchedCount, unassignedCount }) {
   const cleanRecipientId = eventRecipientId(recipientId);
-  if (!cleanRecipientId) return "";
-  const dedupeKey = `orientee_education_matching:${date}:${cleanRecipientId}`;
-  const notificationRef = db.collection("notifications").doc(`orientee_education_matching_${crypto.createHash("sha1").update(dedupeKey).digest("hex").slice(0, 32)}`);
-  await db.runTransaction(async (tx) => {
+  if (!cleanRecipientId) return { id: "", created: false };
+  const dedupeKey = educationReminderDedupeKey(date, cleanRecipientId);
+  const legacyDedupeKey = `orientee_education_matching:${date}:${cleanRecipientId}`;
+  const notificationRef = db.collection("notifications").doc(`education_orientee_matching_${crypto.createHash("sha1").update(dedupeKey).digest("hex").slice(0, 32)}`);
+  const legacyNotificationRef = db.collection("notifications").doc(`orientee_education_matching_${crypto.createHash("sha1").update(legacyDedupeKey).digest("hex").slice(0, 32)}`);
+  const message = educationReminderMessage(unassignedCount, unmatchedCount);
+  const created = await db.runTransaction(async (tx) => {
     const existing = await tx.get(notificationRef);
-    if (existing.exists) return;
+    if (existing.exists) return false;
+    const legacyExisting = await tx.get(legacyNotificationRef);
+    if (legacyExisting.exists) return false;
     tx.set(notificationRef, {
       userId: cleanRecipientId,
       employeeId: cleanRecipientId,
@@ -1722,8 +1718,8 @@ async function createOrienteeEducationNotification({ recipientId, date, unmatche
       targetType: "coverage",
       targetId: date,
       title: "Orientee matching review",
-      message: `${unmatchedCount} orientee${unmatchedCount === 1 ? "" : "s"} need trainer review today.`,
-      body: `${unmatchedCount} orientee${unmatchedCount === 1 ? "" : "s"} need trainer review today.`,
+      message,
+      body: message,
       eventDate: date,
       read: false,
       isRead: false,
@@ -1733,8 +1729,9 @@ async function createOrienteeEducationNotification({ recipientId, date, unmatche
       dedupeKey,
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
     });
+    return true;
   });
-  return notificationRef.id;
+  return { id: notificationRef.id, created };
 }
 
 exports.dailyOrienteeEducationMatchingReminder = functionsV1.pubsub
@@ -1748,9 +1745,9 @@ exports.dailyOrienteeEducationMatchingReminder = functionsV1.pubsub
       return null;
     }
 
-    const unmatched = collectUnmatchedOrientees(coverageDocs);
-    if (!unmatched.length) {
-      console.log("dailyOrienteeEducationMatchingReminder skipped: no unmatched orientees", today);
+    const orientees = collectEducationOrientees(coverageDocs, today);
+    if (!orientees.length) {
+      console.log("dailyOrienteeEducationMatchingReminder skipped: no Education orientees", today);
       return null;
     }
 
@@ -1760,14 +1757,28 @@ exports.dailyOrienteeEducationMatchingReminder = functionsV1.pubsub
       return null;
     }
 
+    const manualAssignments = await loadOrienteeManualAssignmentsForDate(today);
+    const matching = evaluateEducationMatches({
+      coverageDocs,
+      manualAssignments,
+      date: today,
+      selectedShift: "day",
+    });
+    const needsReview = matching.unassigned + matching.unmatched;
+    if (!needsReview) {
+      console.log("dailyOrienteeEducationMatchingReminder skipped: no orientees need review", today);
+      return null;
+    }
+
     let sent = 0;
     for (const staff of educationStaff) {
-      const id = await createOrienteeEducationNotification({
+      const notification = await createOrienteeEducationNotification({
         recipientId: staff.employeeId,
         date: today,
-        unmatchedCount: unmatched.length,
+        unmatchedCount: matching.unmatched,
+        unassignedCount: matching.unassigned,
       });
-      if (id) sent += 1;
+      if (notification.created) sent += 1;
     }
     console.log("dailyOrienteeEducationMatchingReminder sent:", sent, "date:", today);
     return null;
