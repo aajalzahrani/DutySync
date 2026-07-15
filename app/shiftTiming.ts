@@ -11,6 +11,11 @@ export type OperationalShiftContext = {
   serviceDate: string;
 };
 
+export type OperationalCalendarClock = {
+  calendarDate: string;
+  hour: number;
+};
+
 export const DAY_SHIFT_START_HOUR = 7;
 export const NIGHT_SHIFT_START_HOUR = 19;
 
@@ -30,6 +35,47 @@ function addDays(date: Date, count: number) {
   const next = new Date(date);
   next.setDate(next.getDate() + count);
   return next;
+}
+
+export function addIsoDateDays(dateKey: string, count: number) {
+  const match = dateKey.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) throw new Error(`Invalid calendar date: ${dateKey}`);
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  date.setUTCDate(date.getUTCDate() + count);
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+}
+
+export function getIsoDateDayOfWeek(dateKey: string) {
+  const match = dateKey.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) throw new Error(`Invalid calendar date: ${dateKey}`);
+  return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))).getUTCDay();
+}
+
+export function getOperationalShiftSlotsForCalendarClock({
+  calendarDate,
+  hour,
+}: OperationalCalendarClock): {
+  current: OperationalShiftSlot;
+  next: OperationalShiftSlot;
+} {
+  if (hour < DAY_SHIFT_START_HOUR) {
+    return {
+      current: { date: addIsoDateDays(calendarDate, -1), shift: 'NIGHT' },
+      next: { date: calendarDate, shift: 'DAY' },
+    };
+  }
+
+  if (hour < NIGHT_SHIFT_START_HOUR) {
+    return {
+      current: { date: calendarDate, shift: 'DAY' },
+      next: { date: calendarDate, shift: 'NIGHT' },
+    };
+  }
+
+  return {
+    current: { date: calendarDate, shift: 'NIGHT' },
+    next: { date: addIsoDateDays(calendarDate, 1), shift: 'DAY' },
+  };
 }
 
 export function getOperationalShiftContext(now = new Date()): OperationalShiftContext {
@@ -75,13 +121,10 @@ export function getOperationalShiftSlots(now = new Date()): {
   current: OperationalShiftSlot;
   next: OperationalShiftSlot;
 } {
-  const context = getOperationalShiftContext(now);
-  const currentShift = context.activeShift === 'Night' ? 'NIGHT' : 'DAY';
-  const nextShift = currentShift === 'NIGHT' ? 'DAY' : 'NIGHT';
-  return {
-    current: { date: context.serviceDate, shift: currentShift },
-    next: { date: getServiceDateForShiftOnDashboard(now, nextShift === 'NIGHT' ? 'Night' : 'Day'), shift: nextShift },
-  };
+  return getOperationalShiftSlotsForCalendarClock({
+    calendarDate: toIsoDateLocal(now),
+    hour: now.getHours(),
+  });
 }
 
 export function getShiftInfoForPeriod(period: 'this' | 'next', now = new Date()) {

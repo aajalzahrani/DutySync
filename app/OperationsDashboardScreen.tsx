@@ -29,12 +29,20 @@ import {
   resolveOrienteeTargetContext,
   trainerMatchesOrienteeShift,
 } from './orienteeUtils';
-import { getOperationalShiftContext, getOperationalShiftSlots, getServiceDateForShiftOnDashboard, type OperationalShiftCode } from './shiftTiming';
+import { getOperationalShiftSlots, type OperationalShiftCode } from './shiftTiming';
 import { loadConfirmedBookingLeaveImpactMap } from './bookingScheduleImpact';
 import { isDemoUser } from './demoData';
 import { getExactLoadStats, isExactLoadStatsContext, loadStatsContextId } from './loadStatsContext';
 import type { MobileSchedulingDisabledNotice } from './mobileSchedulingOperations';
 import { classifyScheduleCode } from './scheduleCodeContract';
+import {
+  buildDashboardContext,
+  createDashboardLoadToken,
+  dashboardContextKey,
+  isCurrentDashboardLoadToken,
+} from './dashboard/dashboardContext';
+import type { DashboardContext, DashboardLoadToken } from './dashboard/dashboardTypes';
+import { createClinicMidnightScheduler, type ClinicMidnightScheduler } from './dashboard/clinicMidnightRollover';
 
 const TWO_HOURS = 2 * 60 * 60 * 1000;
 const OWNER_REFRESH_TTL = 10 * 60 * 1000;
@@ -288,9 +296,15 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   const [coverage, setCoverage] = useState<any>(null);
   const [onCallWeek, setOnCallWeek] = useState<any[]>([]);
   const [selectedCoverageTile, setSelectedCoverageTile] = useState<SelectedCoverageTile | null>(null);
+  const selectedCoverageTileRef = useRef<SelectedCoverageTile | null>(null);
+  const [dashboardContext, setDashboardContext] = useState<DashboardContext>(() => buildDashboardContext({
+    now: new Date(),
+    userRole: roleKey(user?.role),
+  }));
   const [officialExportVisible, setOfficialExportVisible] = useState(false);
   const inFlightDashboardLoadRef = useRef<{ key: string; promise: Promise<void> } | null>(null);
-  const latestDashboardLoadRef = useRef<{ seq: number; contextKey: string }>({ seq: 0, contextKey: '' });
+  const latestDashboardLoadRef = useRef<DashboardLoadToken>({ id: 0, contextKey: '', context: dashboardContext });
+  const clinicMidnightSchedulerRef = useRef<ClinicMidnightScheduler | null>(null);
   const lastValidSummaryRef = useRef<{ contextKey: string; summary: any } | null>(null);
   const canExportOfficialSchedule = ['owner', 'operation'].includes(roleKey(user?.role));
 
@@ -318,6 +332,27 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     loadDashboard();
     const unsubscribe = navigation?.addListener?.('focus', () => loadDashboard());
     return unsubscribe;
+  }, [navigation, demo, user?.employeeId, user?.id, user?.email, user?.role]);
+
+  useEffect(() => {
+    const scheduler = createClinicMidnightScheduler({
+      getNow: () => new Date(),
+      onMidnight: handleClinicMidnightRollover,
+    });
+    clinicMidnightSchedulerRef.current?.clear();
+    clinicMidnightSchedulerRef.current = scheduler;
+    scheduler.schedule();
+
+    const unsubscribeFocus = navigation?.addListener?.('focus', scheduler.schedule);
+    const unsubscribeBlur = navigation?.addListener?.('blur', scheduler.clear);
+    return () => {
+      unsubscribeFocus?.();
+      unsubscribeBlur?.();
+      scheduler.clear();
+      if (clinicMidnightSchedulerRef.current === scheduler) {
+        clinicMidnightSchedulerRef.current = null;
+      }
+    };
   }, [navigation, demo, user?.employeeId, user?.id, user?.email, user?.role]);
 
   useEffect(() => {
@@ -363,8 +398,54 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe?.());
   }, [demo, liveEventDatesKey]);
 
-  function loadDemoDashboard() {
-    const bundle = buildDemoDashboardBundle();
+  function selectCoverageTile(tile: SelectedCoverageTile | null) {
+    selectedCoverageTileRef.current = tile;
+    setSelectedCoverageTile(tile);
+    setDashboardContext((current) => {
+      const selectedShift = normalizeDashboardShift(tile?.coverageDay?.activeShift || tile?.shift) || current.currentSlot.shift;
+      const selectedDateKey = isIsoDate(tile?.date) ? tile.date : current.currentSlot.dateKey;
+      return Object.freeze({
+        ...current,
+        selectedDateKey,
+        selectedShift,
+        loadStatsDateKey: selectedDateKey,
+        loadStatsShift: selectedShift,
+      });
+    });
+  }
+
+  function buildLoadContext(now: Date) {
+    const selectedTile = selectedCoverageTileRef.current;
+    const selectedShift = normalizeDashboardShift(
+      selectedTile?.coverageDay?.activeShift || selectedTile?.shift,
+    );
+    return buildDashboardContext({
+      now,
+      selectedDateKey: isIsoDate(selectedTile?.date) ? selectedTile?.date : undefined,
+      selectedShift: selectedShift || undefined,
+      userRole: roleKey(user?.role),
+    });
+  }
+
+  function handleClinicMidnightRollover(capturedNow: Date) {
+    const nextContext = buildLoadContext(capturedNow);
+    const token = createDashboardLoadToken(latestDashboardLoadRef.current.id, nextContext);
+    latestDashboardLoadRef.current = token;
+    setDashboardContext(nextContext);
+
+    if (demo) {
+      loadDemoDashboard(nextContext);
+      return;
+    }
+
+    if (!hasClinicCoverageForContext(lastValidSummaryRef.current?.summary, nextContext)) {
+      void loadDashboard(true, true, capturedNow);
+    }
+  }
+
+  function loadDemoDashboard(loadContext = buildLoadContext(new Date())) {
+    setDashboardContext(loadContext);
+    const bundle = buildDemoDashboardBundle(loadContext);
     setSummary(bundle.summary);
     setCoverage(bundle.coverage);
     setOnCallWeek(bundle.onCallWeek);
@@ -372,9 +453,10 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     setRefreshing(false);
   }
 
-  async function loadDashboard(force = false, bypassCooldown = false) {
-    const slotsForLoad = getOperationalShiftSlots(new Date());
-    const contextKey = dashboardCoverageContextKey(slotsForLoad);
+  async function loadDashboard(force = false, bypassCooldown = false, capturedNow = new Date()) {
+    const loadContext = buildLoadContext(capturedNow);
+    const slotsForLoad = operationalSlotsFromDashboardContext(loadContext);
+    const contextKey = dashboardContextKey(loadContext);
     const requestKey = `${contextKey}:${force || bypassCooldown ? 'force' : 'normal'}`;
     const existingLoad = inFlightDashboardLoadRef.current;
     if (existingLoad?.key === requestKey) {
@@ -382,10 +464,11 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       return;
     }
 
-    const seq = latestDashboardLoadRef.current.seq + 1;
-    latestDashboardLoadRef.current = { seq, contextKey };
+    const token = createDashboardLoadToken(latestDashboardLoadRef.current.id, loadContext);
+    latestDashboardLoadRef.current = token;
+    setDashboardContext(loadContext);
 
-    const promise = runDashboardLoad(force, bypassCooldown, slotsForLoad, contextKey, seq);
+    const promise = runDashboardLoad(force, bypassCooldown, slotsForLoad, token);
     inFlightDashboardLoadRef.current = { key: requestKey, promise };
     try {
       await promise;
@@ -396,9 +479,9 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     }
   }
 
-  async function runDashboardLoad(force: boolean, bypassCooldown: boolean, slotsForLoad: ReturnType<typeof getOperationalShiftSlots>, contextKey: string, seq: number) {
-    const isCurrentRequest = () => latestDashboardLoadRef.current.seq === seq
-      && latestDashboardLoadRef.current.contextKey === contextKey;
+  async function runDashboardLoad(force: boolean, bypassCooldown: boolean, slotsForLoad: ReturnType<typeof getOperationalShiftSlots>, token: DashboardLoadToken) {
+    const { context: loadContext, contextKey } = token;
+    const isCurrentRequest = () => isCurrentDashboardLoadToken(latestDashboardLoadRef.current, token);
     const commitValidSummary = (nextSummary: any) => {
       if (!isCurrentRequest()) return false;
       lastValidSummaryRef.current = { contextKey, summary: nextSummary };
@@ -408,7 +491,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
 
     try {
       if (demo) {
-        if (isCurrentRequest()) loadDemoDashboard();
+        if (isCurrentRequest()) loadDemoDashboard(loadContext);
         return;
       }
       const [cachedSummary, cachedCoverage, cachedOnCall] = await Promise.all([
@@ -465,9 +548,11 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
 
       if (canLightRefresh) {
         const { current: currentSlot, next: nextSlot } = slotsForLoad;
-        const baseTodayCoverage = normalizeCoverageDay(usableCachedSummary.todayCoverage || fallbackCoverageDay(currentSlot.date, currentSlot.shift));
-        const baseNextCoverage = normalizeCoverageDay(usableCachedSummary.nextCoverage || fallbackCoverageDay(nextSlot.date, nextSlot.shift));
-        const cachedWeeklyCoverage = Array.isArray(usableCachedSummary.weeklyCoverage) ? usableCachedSummary.weeklyCoverage.map(normalizeCoverageDay) : [baseTodayCoverage];
+        const baseTodayCoverage = normalizeCoverageDay(usableCachedSummary.todayCoverage, currentSlot.date, currentSlot.shift);
+        const baseNextCoverage = normalizeCoverageDay(usableCachedSummary.nextCoverage, nextSlot.date, nextSlot.shift);
+        const cachedWeeklyCoverage = Array.isArray(usableCachedSummary.weeklyCoverage)
+          ? usableCachedSummary.weeklyCoverage.map((day: any) => normalizeCoverageDay(day, day?.date || loadContext.riyadhCalendarDateKey))
+          : [baseTodayCoverage];
         const eventDates = uniqueStrings([baseTodayCoverage.date, baseNextCoverage.date, ...cachedWeeklyCoverage.map((day: CoverageDay) => day.date)]);
         const [loadStatsByContext, eventImpactsByDate] = await Promise.all([
           loadLoadStatsForCoverageBlocks([currentSlot, nextSlot]),
@@ -487,7 +572,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
           requestsSnapshot: liveRequestsSnapshot,
           scheduleStatus,
           coverageSource: 'rosterDailyCoverage',
-          lastRefreshAt: new Date().toISOString(),
+          lastRefreshAt: loadContext.capturedAtIso,
           refreshMode: 'light',
         };
         commitValidSummary(nextSummary);
@@ -503,11 +588,11 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       const [summarySnap, coverageSnap, weeklyCoverage, nextOnCall] = await Promise.all([
         getDoc(doc(db, 'summaries', 'dashboard_current')),
         getDoc(doc(db, 'settings', 'coverage')),
-        loadWeeklyRosterCoverage(),
-        loadOnCallForwardWeek(),
+        loadWeeklyRosterCoverage(loadContext),
+        loadOnCallForwardWeek(loadContext),
       ]);
 
-      const { current: baseTodayCoverage, next: baseNextCoverage } = await loadOperationalCoveragePair();
+      const { current: baseTodayCoverage, next: baseNextCoverage } = await loadOperationalCoveragePair(loadContext);
       const eventDates = uniqueStrings([baseTodayCoverage.date, baseNextCoverage.date, ...weeklyCoverage.map((day) => day.date)]);
       const [loadStatsByContext, eventImpactsByDate] = await Promise.all([
         loadLoadStatsForCoverageBlocks([slotsForLoad.current, slotsForLoad.next]),
@@ -518,7 +603,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       const todayCoverage = applyEventImpactsToCoverageDay(baseTodayCoverage, eventImpactsByDate[baseTodayCoverage.date] || []);
       const nextCoverage = applyEventImpactsToCoverageDay(baseNextCoverage, eventImpactsByDate[baseNextCoverage.date] || []);
       const baseSummary = {
-        ...fallbackSummary(),
+        ...fallbackSummary(loadContext),
         ...(usableCachedSummary && typeof usableCachedSummary === 'object' ? usableCachedSummary : {}),
         ...(summarySnap.exists() ? summarySnap.data() : {}),
       };
@@ -532,7 +617,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         requestsSnapshot: liveRequestsSnapshot,
         scheduleStatus,
         coverageSource: 'rosterDailyCoverage',
-        lastRefreshAt: new Date().toISOString(),
+        lastRefreshAt: loadContext.capturedAtIso,
       };
       const nextCoverageSettings = normalizeCoverageSettings(coverageSnap.exists() ? coverageSnap.data() : null);
 
@@ -572,33 +657,21 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     }
   }
 
-  const data = summary || fallbackSummary();
+  const data = summary || fallbackSummary(dashboardContext);
   const c = coverage || fallbackCoverageSettings();
-  const { current: currentSlot, next: nextSlot } = getOperationalShiftSlots(new Date());
+  const { current: currentSlot, next: nextSlot } = operationalSlotsFromDashboardContext(dashboardContext);
   const currentCoverageShift = getCoverageShiftFromSlot(currentSlot.shift);
   const nextCoverageShift = getCoverageShiftFromSlot(nextSlot.shift);
-  const today = normalizeCoverageDay(data.todayCoverage || fallbackCoverageDay(currentSlot.date, currentSlot.shift));
-  const nextCoverage = normalizeCoverageDay(data.nextCoverage || fallbackCoverageDay(nextSlot.date, nextSlot.shift));
-  const weeklyCoverage: CoverageDay[] = (Array.isArray(data.weeklyCoverage) ? data.weeklyCoverage : [today]).map(normalizeCoverageDay);
+  const today = normalizeCoverageDay(data.todayCoverage, currentSlot.date, currentSlot.shift);
+  const nextCoverage = normalizeCoverageDay(data.nextCoverage, nextSlot.date, nextSlot.shift);
+  const weeklyCoverage: CoverageDay[] = (Array.isArray(data.weeklyCoverage) ? data.weeklyCoverage : [today])
+    .map((day: any) => normalizeCoverageDay(day, day?.date || dashboardContext.riyadhCalendarDateKey));
   const clinicCoverageDays = useMemo(() => {
-    const baseDays = weeklyCoverage.length ? weeklyCoverage : [today];
-    const nextBusinessDays = baseDays.filter((item) => isClinicBusinessDay(item.date));
-    if (nextBusinessDays.length >= 2) return nextBusinessDays;
-
-    const existingDates = new Set(baseDays.map((item) => item.date));
-    const fallbackDays = [...nextBusinessDays];
-    let cursor = new Date();
-
-    while (fallbackDays.length < 2) {
-      const iso = toIsoDate(cursor);
-      if (isClinicBusinessDay(iso) && !existingDates.has(iso)) {
-        fallbackDays.push(fallbackCoverageDay(iso));
-      }
-      cursor = addDays(cursor, 1);
-    }
-
-    return fallbackDays;
-  }, [weeklyCoverage, today]);
+    const daysByDate = new Map(weeklyCoverage.map((item) => [item.date, item]));
+    return [dashboardContext.clinicCalendarDateKey, dashboardContext.nextClinicCalendarDateKey].map(
+      (date) => daysByDate.get(date) || fallbackCoverageDay(date, 'DAY'),
+    );
+  }, [weeklyCoverage, dashboardContext.clinicCalendarDateKey, dashboardContext.nextClinicCalendarDateKey]);
 
   const weeklySharedMax = useMemo(
     () => weeklyCoverage.reduce((maxValue, item) => Math.max(maxValue, safeNumber(item.dayShift), safeNumber(item.nightShift)), 1),
@@ -690,7 +763,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
                     subtitle={formatShortDate(block.date)}
                     total={block.total}
                     items={block.items}
-                    onTilePress={setSelectedCoverageTile}
+                    onTilePress={selectCoverageTile}
                   />
                 </React.Fragment>
               ))}
@@ -713,17 +786,17 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
             <SectionHeader icon="heart-outline" title="Clinics" subtitle="Next clinic days" />
             <ClinicsDayCard
               title="Clinics Today"
-              date={clinicCoverageDays[0]?.date}
-              item={clinicCoverageDays[0] || fallbackCoverageDay(nextClinicBusinessDateIso(new Date()))}
+              date={dashboardContext.clinicCalendarDateKey}
+              item={clinicCoverageDays[0]}
               settings={c}
-              onTilePress={setSelectedCoverageTile}
+              onTilePress={selectCoverageTile}
             />
             <ClinicsDayCard
               title="Next Clinic Day"
-              date={clinicCoverageDays[1]?.date}
-              item={clinicCoverageDays[1] || fallbackCoverageDay(nextClinicBusinessDateIso(addDays(new Date(), 1)))}
+              date={dashboardContext.nextClinicCalendarDateKey}
+              item={clinicCoverageDays[1]}
               settings={c}
-              onTilePress={setSelectedCoverageTile}
+              onTilePress={selectCoverageTile}
             />
 
             <SectionHeader icon="school-outline" title="Education" subtitle="Educator coverage" />
@@ -737,7 +810,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
                   ideal={getEducationIdealCount(c)}
                   staffCount={makeDetailTileItem('Today 9D', 'educator9d', 'education', weeklyCoverage[0]?.educator9D || 0, getEducationIdealCount(c), 'school-outline', weeklyCoverage[0] || fallbackCoverageDay(toIsoDate(new Date()))).value}
                   orienteeCount={countOrienteesForEducationTile(weeklyCoverage[0])}
-                  onPress={() => setSelectedCoverageTile(makeDetailTileItem('Today 9D', 'educator9d', 'education', weeklyCoverage[0]?.educator9D || 0, getEducationIdealCount(c), 'school-outline', weeklyCoverage[0] || fallbackCoverageDay(toIsoDate(new Date()))))}
+                  onPress={() => selectCoverageTile(makeDetailTileItem('Today 9D', 'educator9d', 'education', weeklyCoverage[0]?.educator9D || 0, getEducationIdealCount(c), 'school-outline', weeklyCoverage[0] || fallbackCoverageDay(toIsoDate(new Date()))))}
                 />
                 <ClinicTile
                   icon="calendar-number-outline"
@@ -747,7 +820,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
                   ideal={getEducationIdealCount(c)}
                   staffCount={makeDetailTileItem('Tomorrow 9D', 'educator9d', 'education', weeklyCoverage[1]?.educator9D || 0, getEducationIdealCount(c), 'calendar-number-outline', weeklyCoverage[1] || fallbackCoverageDay(toIsoDate(addDays(new Date(), 1)))).value}
                   orienteeCount={countOrienteesForEducationTile(weeklyCoverage[1])}
-                  onPress={() => setSelectedCoverageTile(makeDetailTileItem('Tomorrow 9D', 'educator9d', 'education', weeklyCoverage[1]?.educator9D || 0, getEducationIdealCount(c), 'calendar-number-outline', weeklyCoverage[1] || fallbackCoverageDay(toIsoDate(addDays(new Date(), 1))))) }
+                  onPress={() => selectCoverageTile(makeDetailTileItem('Tomorrow 9D', 'educator9d', 'education', weeklyCoverage[1]?.educator9D || 0, getEducationIdealCount(c), 'calendar-number-outline', weeklyCoverage[1] || fallbackCoverageDay(toIsoDate(addDays(new Date(), 1))))) }
                 />
               </View>
             </PremiumCard>
@@ -810,12 +883,12 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
           settings={c}
           onChanged={(nextSelected) => {
             if (nextSelected) {
-              setSelectedCoverageTile(nextSelected);
-              setSummary((prev: any) => mergeSelectedTileIntoSummary(prev || fallbackSummary(), nextSelected));
+              selectCoverageTile(nextSelected);
+              setSummary((prev: any) => mergeSelectedTileIntoSummary(prev || fallbackSummary(dashboardContext), nextSelected));
             }
             void loadDashboard(true, true);
           }}
-          onClose={() => setSelectedCoverageTile(null)}
+          onClose={() => selectCoverageTile(null)}
         />
         <OfficialScheduleExportModal
           visible={officialExportVisible}
@@ -829,15 +902,15 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   );
 }
 
-async function loadWeeklyRosterCoverage() {
-  const slots = getOperationalShiftSlots(new Date());
+async function loadWeeklyRosterCoverage(context: DashboardContext) {
+  const slots = operationalSlotsFromDashboardContext(context);
   const startDate = parseIsoDateLocal(slots.current.date);
   const dates = Array.from({ length: 7 }, (_, index) => toIsoDate(addDays(startDate, index)));
   const docsByDate = await loadCoverageDocsByDates(dates);
 
-  return dates.map((date, dateIndex) => {
+  return dates.map((date) => {
     const docs = docsByDate[date] || COVERAGE_TYPES.map((type) => ({ rosterType: type }));
-    return buildCoverageDay(date, docs);
+    return buildCoverageDay(date, docs, undefined, context);
   });
 }
 
@@ -922,26 +995,17 @@ function normalizeEventArea(value: any) {
   return area;
 }
 
-async function loadOperationalCoveragePair(now = new Date()) {
-  const context = getOperationalShiftContext(now);
-  const currentShift = (context.activeShift === 'Night' ? 'NIGHT' : 'DAY') as OperationalShiftCode;
-  const nextShift = (currentShift === 'NIGHT' ? 'DAY' : 'NIGHT') as OperationalShiftCode;
-  const slots = {
-    current: { date: context.serviceDate, shift: currentShift },
-    next: {
-      date: getServiceDateForShiftOnDashboard(now, nextShift === 'NIGHT' ? 'Night' : 'Day'),
-      shift: nextShift,
-    },
-  };
+async function loadOperationalCoveragePair(context: DashboardContext) {
+  const slots = operationalSlotsFromDashboardContext(context);
   const docsByDate = await loadCoverageDocsByDates([slots.current.date, slots.next.date]);
   return {
-    current: buildCoverageDay(slots.current.date, docsByDate[slots.current.date] || [], slots.current.shift),
-    next: buildCoverageDay(slots.next.date, docsByDate[slots.next.date] || [], slots.next.shift),
+    current: buildCoverageDay(slots.current.date, docsByDate[slots.current.date] || [], slots.current.shift, context),
+    next: buildCoverageDay(slots.next.date, docsByDate[slots.next.date] || [], slots.next.shift, context),
   };
 }
 
-function buildCoverageDay(date: string, docs: any[], forcedShift?: OperationalShiftCode): CoverageDay {
-  const slots = getOperationalShiftSlots(new Date());
+function buildCoverageDay(date: string, docs: any[], forcedShift: OperationalShiftCode | undefined, context: DashboardContext): CoverageDay {
+  const slots = operationalSlotsFromDashboardContext(context);
   const activeShift = forcedShift
     ? forcedShift.toLowerCase() as 'day' | 'night'
     : date === slots.current.date
@@ -2245,8 +2309,9 @@ async function loadScheduleStatus() {
   }
 }
 
-async function loadOnCallForwardWeek() {
-  const dates = Array.from({ length: 7 }, (_, index) => toIsoDate(addDays(new Date(), index)));
+async function loadOnCallForwardWeek(context: DashboardContext) {
+  const startDate = parseIsoDateLocal(context.riyadhCalendarDateKey);
+  const dates = Array.from({ length: 7 }, (_, index) => toIsoDate(addDays(startDate, index)));
   const snaps = await Promise.all(dates.map((date) => getDoc(doc(db, 'onCallDaily', date))));
   return snaps.map((snap, index) => snap.exists() ? { date: dates[index], ...snap.data() } : { date: dates[index], onCallName: '' });
 }
@@ -3814,7 +3879,7 @@ function WeeklyBar({ item, maxValue }: { item: CoverageDay; maxValue: number }) 
 }
 
 function ClinicsDayCard({ title, date, item, settings, onTilePress }: any) {
-  const clinicDay = item || fallbackCoverageDay(date || toIsoDate(new Date()));
+  const clinicDay = item || fallbackCoverageDay(date || '1970-01-01', 'DAY');
   const tiles = [
     makeDetailTileItem('PFT', 'pft', 'clinic', clinicDay.activePftClinic || 0, getClinicIdealCount(settings, 'pft'), 'fitness-outline', clinicDay),
     makeDetailTileItem('PR', 'pr', 'clinic', clinicDay.activePrClinic || 0, getClinicIdealCount(settings, 'pr'), 'heart-outline', clinicDay),
@@ -3998,8 +4063,8 @@ function percentOf(value: any, ideal: any) {
   return clampPercent(Math.round((numerator / denominator) * 100));
 }
 
-function normalizeCoverageDay(value: any): CoverageDay {
-  const fallback = fallbackCoverageDay(toIsoDate(new Date()));
+function normalizeCoverageDay(value: any, fallbackDate = '1970-01-01', forcedShift?: OperationalShiftCode): CoverageDay {
+  const fallback = fallbackCoverageDay(fallbackDate, forcedShift);
   const source = value && typeof value === 'object' ? value : fallback;
   const date = isIsoDate(source.date) ? source.date : fallback.date;
   const activeShift = source.activeShift === 'night' ? 'night' : 'day';
@@ -4038,11 +4103,11 @@ function normalizeCoverageDay(value: any): CoverageDay {
   };
 }
 
-function summaryMatchesOperationalSlots(summary: any, slots = getOperationalShiftSlots(new Date())) {
+function summaryMatchesOperationalSlots(summary: any, slots: ReturnType<typeof getOperationalShiftSlots>) {
   if (!summary || typeof summary !== 'object') return false;
   if (!isResolvedDashboardSummary(summary)) return false;
-  const current = normalizeCoverageDay(summary.todayCoverage || fallbackCoverageDay(slots.current.date, slots.current.shift));
-  const next = normalizeCoverageDay(summary.nextCoverage || fallbackCoverageDay(slots.next.date, slots.next.shift));
+  const current = normalizeCoverageDay(summary.todayCoverage, slots.current.date, slots.current.shift);
+  const next = normalizeCoverageDay(summary.nextCoverage, slots.next.date, slots.next.shift);
   return current.date === slots.current.date
     && current.activeShift === getCoverageShiftFromSlot(slots.current.shift)
     && next.date === slots.next.date
@@ -4058,8 +4123,14 @@ function isResolvedDashboardSummary(summary: any) {
   return Array.isArray(summary.weeklyCoverage) && summary.weeklyCoverage.length > 0;
 }
 
-function dashboardCoverageContextKey(slots: ReturnType<typeof getOperationalShiftSlots>) {
-  return `${slots.current.date}:${slots.current.shift}:${slots.next.date}:${slots.next.shift}`;
+function hasClinicCoverageForContext(summary: any, context: DashboardContext) {
+  const dates = new Set(
+    (Array.isArray(summary?.weeklyCoverage) ? summary.weeklyCoverage : [])
+      .map((day: any) => String(day?.date || '').trim())
+      .filter(isIsoDate),
+  );
+  return dates.has(context.clinicCalendarDateKey)
+    && dates.has(context.nextClinicCalendarDateKey);
 }
 
 function dashboardScopeKey(user: any) {
@@ -4131,6 +4202,19 @@ function toIsoDate(date: Date) {
   return `${y}-${m}-${d}`;
 }
 
+function operationalSlotsFromDashboardContext(context: DashboardContext): ReturnType<typeof getOperationalShiftSlots> {
+  return {
+    current: {
+      date: context.currentSlot.dateKey,
+      shift: context.currentSlot.shift === 'night' ? 'NIGHT' : 'DAY',
+    },
+    next: {
+      date: context.nextSlot.dateKey,
+      shift: context.nextSlot.shift === 'night' ? 'NIGHT' : 'DAY',
+    },
+  };
+}
+
 function uniqueStrings(values: any[]) {
   return Array.from(new Set(values.map((value) => String(value || '').trim()).filter(Boolean)));
 }
@@ -4200,10 +4284,10 @@ function fallbackCoverageSettings() {
 }
 
 function fallbackCoverageDay(date: string, forcedShift?: OperationalShiftCode): CoverageDay {
-  const slots = getOperationalShiftSlots(new Date());
+  const slots = forcedShift ? null : getOperationalShiftSlots(new Date());
   const activeShift = forcedShift
     ? forcedShift.toLowerCase() as 'day' | 'night'
-    : date === slots.current.date
+    : date === slots?.current.date
       ? (slots.current.shift === 'NIGHT' ? 'night' : 'day')
       : 'day';
   return {
@@ -4233,9 +4317,9 @@ function fallbackCoverageDay(date: string, forcedShift?: OperationalShiftCode): 
   };
 }
 
-function buildDemoDashboardBundle() {
-  const now = new Date();
-  const slots = getOperationalShiftSlots(now);
+function buildDemoDashboardBundle(context: DashboardContext) {
+  const now = new Date(context.capturedAtIso);
+  const slots = operationalSlotsFromDashboardContext(context);
   const currentDate = parseIsoDateLocal(slots.current.date);
   const today = buildDemoCoverageDay(slots.current.date, getCoverageShiftFromSlot(slots.current.shift));
   const next = buildDemoCoverageDay(slots.next.date, getCoverageShiftFromSlot(slots.next.shift));
@@ -4245,14 +4329,14 @@ function buildDemoDashboardBundle() {
     return buildDemoCoverageDay(date, shift);
   });
   const summary = {
-    ...fallbackSummary(),
+    ...fallbackSummary(context),
     todayCoverage: today,
     nextCoverage: next,
     weeklyCoverage,
     loadStatsByContext: buildDemoLoadStatsByContext([
       { date: today.date, shift: today.activeShift },
       { date: next.date, shift: next.activeShift },
-    ]),
+    ], context.capturedAtIso),
     requestsSnapshot: normalizeRequestsSnapshot({
       vacationRequests: 6,
       shiftSwapRequests: 3,
@@ -4393,7 +4477,7 @@ function buildDemoCoverageStaff(area: string, areaLabel: string, shiftCode: stri
   };
 }
 
-function buildDemoLoadStats(date: string) {
+function buildDemoLoadStats(date: string, capturedAtIso: string) {
   const makeStats = (shift: 'DAY' | 'NIGHT', group: 'cc' | 'gc' | 'er', totalHours: number, totalRequiredStaff: number) => ({
     group,
     date,
@@ -4401,7 +4485,7 @@ function buildDemoLoadStats(date: string) {
     totalHours,
     totalRequiredStaff,
     totalPatients: 0,
-    updatedAt: new Date().toISOString(),
+    updatedAt: capturedAtIso,
     updatedByName: 'Demo Supervisor',
     areas: {
       Demo: { hours: totalHours, requiredStaff: totalRequiredStaff, patientCount: 0 },
@@ -4421,11 +4505,11 @@ function buildDemoLoadStats(date: string) {
   };
 }
 
-function buildDemoLoadStatsByContext(blocks: Array<{ date: string; shift: string }>) {
+function buildDemoLoadStatsByContext(blocks: Array<{ date: string; shift: string }>, capturedAtIso: string) {
   const result: Record<string, LoadStatsGroupSummary> = {};
   blocks.forEach((block) => {
     const shift = String(block.shift || '').toLowerCase() === 'night' ? 'NIGHT' : 'DAY';
-    const dateStats = buildDemoLoadStats(block.date)?.[shift] || {};
+    const dateStats = buildDemoLoadStats(block.date, capturedAtIso)?.[shift] || {};
     (['cc', 'gc', 'er'] as const).forEach((group) => {
       const stats = dateStats[group];
       if (stats) result[loadStatsContextId(block.date, shift, group)] = stats;
@@ -4434,8 +4518,8 @@ function buildDemoLoadStatsByContext(blocks: Array<{ date: string; shift: string
   return result;
 }
 
-function fallbackSummary() {
-  const slots = getOperationalShiftSlots(new Date());
+function fallbackSummary(context: DashboardContext) {
+  const slots = operationalSlotsFromDashboardContext(context);
   const today = fallbackCoverageDay(slots.current.date, slots.current.shift);
   const next = fallbackCoverageDay(slots.next.date, slots.next.shift);
   return {
@@ -4531,22 +4615,6 @@ function compareNatural(a: string, b: string) {
     numeric: true,
     sensitivity: 'base',
   });
-}
-
-function isClinicBusinessDay(dateIso?: string) {
-  const date = dateIso ? parseIsoDateLocal(dateIso) : new Date();
-  const day = date.getDay();
-  return day !== 5 && day !== 6;
-}
-
-function nextClinicBusinessDateIso(startDate: Date) {
-  let cursor = startDate;
-  for (let i = 0; i < 14; i += 1) {
-    const iso = toIsoDate(cursor);
-    if (isClinicBusinessDay(iso)) return iso;
-    cursor = addDays(cursor, 1);
-  }
-  return toIsoDate(startDate);
 }
 
 function parseIsoDateLocal(dateIso: string) {
