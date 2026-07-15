@@ -1,5 +1,14 @@
 "use strict";
 
+const {
+  classifyScheduleCode,
+  isEducation9DCode,
+  isOrienteeCode,
+  normalizeScheduleCode,
+  parseOrienteeCode: parseCanonicalOrienteeCode,
+  resolveOrienteeTrainerTarget,
+} = require("./shared/domain/scheduleCodes");
+
 function normalizeArea(value) {
   const text = String(value || "").trim().toLowerCase();
   if (!text || text === "same") return "";
@@ -19,88 +28,71 @@ function normalizeShift(value) {
 }
 
 function normalizeCode(value) {
-  return String(value || "").trim().toUpperCase().replace(/\s+/g, "").replace(/[^A-Z0-9]/g, "");
-}
-
-function isOrienteeCode(value) {
-  const code = normalizeCode(value);
-  return !!code && code !== "OFF" && !code.startsWith("OFF") && (code === "O" || /^O[A-Z0-9]*$/.test(code));
-}
-
-function isEducation9DCode(value) {
-  return normalizeCode(value).startsWith("9D");
+  return normalizeScheduleCode(value).replace(/[^A-Z0-9]/g, "");
 }
 
 function educationReminderDedupeKey(date, employeeId) {
   return `education_orientee_matching:${String(date || "").trim()}:${String(employeeId || "").trim()}`;
 }
 
-function extractTrainerNumber(value) {
-  const match = String(value || "").trim().toUpperCase().match(/(\d+)(?!.*\d)/);
-  return match ? match[1].replace(/^0+/, "") || "0" : "";
-}
-
 function parseOrienteeCode(value, sourceArea, selectedShift) {
-  const code = normalizeCode(value);
-  const source = normalizeArea(sourceArea);
-  const fallbackShift = normalizeShift(selectedShift) || "current";
-  if (!isOrienteeCode(code)) return { normalizedCode: code, trainerNumber: "", targetArea: "", targetShift: "", isUnassigned: false };
-
-  const trainerNumber = (code.match(/\d+/g) || []).join("").replace(/^0+/, "");
-  const suffix = code.replace(/^O+/, "");
-  const hasC = suffix.includes("C");
-  const hasG = suffix.includes("G");
-  const hasN = suffix.includes("N");
-  if (source === "ambulatory") {
-    const ambiguousArea = hasC && hasG;
-    const routedArea = ambiguousArea ? "unassigned" : hasC ? "cc" : hasG ? "gc" : "";
-    const trainerCodeSuffix = suffix.replace(/[CGN]/g, "");
-    const specificAmbulatoryCode = !routedArea && /[A-Z]/.test(trainerCodeSuffix) && /\d/.test(trainerCodeSuffix);
-    const targetArea = routedArea || (specificAmbulatoryCode ? "ambulatory" : "unassigned");
-    return {
-      normalizedCode: code || "O",
-      trainerNumber,
-      targetArea,
-      targetShift: hasN ? "night" : "day",
-      isUnassigned: !trainerNumber || !targetArea || targetArea === "unassigned" || ambiguousArea,
-    };
-  }
-
-  return {
-    normalizedCode: code || "O",
-    trainerNumber,
-    targetArea: source,
-    targetShift: hasN ? "night" : fallbackShift,
-    isUnassigned: !trainerNumber,
-  };
+  return parseCanonicalOrienteeCode(value, {
+    sourceArea: normalizeArea(sourceArea),
+    currentShift: normalizeShift(selectedShift),
+  });
 }
 
 function resolveTargetContext(entry, selectedDate, selectedShift, selectedArea) {
   const cardShift = normalizeShift(selectedShift);
   const cardArea = normalizeArea(selectedArea);
   const sourceArea = normalizeArea(entry?.sourceRosterType || entry?.rosterType || cardArea);
-  const sourceShift = normalizeShift(entry?.sourceShift || entry?.targetShift || entry?.trainerShift);
+  const sourceShift = normalizeShift(entry?.sourceShift || entry?.targetShift || entry?.trainerShift || cardShift);
+  const resolved = resolveOrienteeTrainerTarget({
+    orienteeCode: entry?.orienteeCode || entry?.shiftCode,
+    sourceRosterType: sourceArea || cardArea,
+    sourceSheetName: entry?.sourceSheetName,
+    sourceShift,
+  });
   const parsed = parseOrienteeCode(entry?.orienteeCode || entry?.shiftCode, sourceArea || cardArea, sourceShift || cardShift);
   const storedArea = normalizeArea(entry?.targetArea);
   const trainerArea = normalizeArea(entry?.trainerRosterType || entry?.trainerScope);
-  const targetArea = storedArea && storedArea !== "unassigned"
-    ? storedArea
+  const resolvedArea = normalizeArea(resolved.targetArea);
+  const targetArea = resolved.valid && resolvedArea && resolvedArea !== "unassigned"
+    ? resolvedArea
+    : storedArea && storedArea !== "unassigned"
+      ? storedArea
     : parsed.targetArea && parsed.targetArea !== "unassigned"
       ? parsed.targetArea
       : trainerArea && trainerArea !== "unassigned"
         ? trainerArea
         : sourceArea || cardArea;
-  const explicitShift = [entry?.targetShift, entry?.trainerShift, parsed.targetShift, sourceShift]
+  const explicitShift = [resolved.targetShift, entry?.targetShift, entry?.trainerShift, parsed.targetShift, sourceShift]
     .map(normalizeShift)
     .find((shift) => shift === "day" || shift === "night");
   const targetShift = explicitShift || (cardShift === "day" || cardShift === "night" ? cardShift : "");
+  const specialTarget = resolved.targetResolutionType === "special_schedule_code";
+  const trainerNumber = specialTarget
+    ? ""
+    : String(resolved.trainerNumber || entry?.trainerNumber || parsed.trainerNumber || "").replace(/^0+/, "");
+  const derivedTargetTrainerCode = resolved.derivedTargetTrainerCode
+    || String(entry?.derivedTargetTrainerCode || "")
+    || (trainerNumber && (targetShift === "day" || targetShift === "night")
+      ? `${targetShift === "night" ? "N" : "D"}${trainerNumber}`
+      : "");
   return {
     date: String(selectedDate || "").trim(),
     sourceArea,
     sourceShift,
     targetArea,
     targetShift,
-    trainerNumber: String(entry?.trainerNumber || parsed.trainerNumber || "").replace(/^0+/, ""),
+    trainerNumber,
+    derivedTargetTrainerCode,
+    targetResolutionType: resolved.targetResolutionType,
+    specialTargetCode: resolved.specialTargetCode,
+    orienteeMetadataNumber: resolved.orienteeMetadataNumber
+      || (specialTarget ? String(entry?.orienteeMetadataNumber || "") : ""),
+    targetCategory: resolved.targetCategory,
+    targetDurationHours: resolved.targetDurationHours,
     parsed,
   };
 }
@@ -115,44 +107,21 @@ function trainerMatchesShift(trainer, targetShift) {
   return !/^N/.test(code) && !code.includes("NIGHT");
 }
 
-function orienteeTargetsSpecificTrainerCode(value) {
-  const code = normalizeCode(value);
-  if (!isOrienteeCode(code)) return false;
-  return /[A-Z]/.test(code.replace(/^O+/, "").replace(/[CGN]/g, ""));
-}
-
-function trainerCodeCandidates(value, targetShift) {
-  const code = normalizeCode(value);
-  if (!isOrienteeCode(code)) return [];
-  const suffix = code.replace(/^O+/, "");
-  if (!suffix) return [];
-  const shift = normalizeShift(targetShift);
-  const number = (code.match(/\d+/g) || []).join("").replace(/^0+/, "");
-  const candidates = new Set();
-  const add = (candidate) => {
-    const normalized = normalizeCode(candidate);
-    if (normalized) candidates.add(normalized);
-  };
-  add(suffix);
-  add(suffix.replace(/N/g, ""));
-  if (number) add(number);
-  if (number && shift) add(`${shift === "night" ? "N" : "D"}${number}`);
-  return Array.from(candidates);
-}
-
 function orienteeMatchesTrainer(trainer, entry, selectedArea, selectedShift) {
   if (trainer?.isExcluded || isOrienteeCode(trainer?.shiftCode)) return false;
   const context = resolveTargetContext(entry, "", selectedShift, selectedArea);
-  const orienteeCode = entry?.orienteeCode || entry?.shiftCode;
   const trainerCode = normalizeCode(trainer?.shiftCode);
-  if (orienteeTargetsSpecificTrainerCode(orienteeCode)) {
-    if (!trainerCodeCandidates(orienteeCode, context.targetShift).includes(trainerCode)) return false;
-  } else {
-    const trainerNumber = extractTrainerNumber(trainer?.shiftCode);
-    if (!trainerNumber || !context.trainerNumber || trainerNumber !== context.trainerNumber) return false;
-  }
+  const derivedTargetTrainerCode = normalizeCode(
+    context.derivedTargetTrainerCode || entry?.derivedTargetTrainerCode
+  );
+  if (!derivedTargetTrainerCode || trainerCode !== derivedTargetTrainerCode) return false;
 
-  const trainerArea = normalizeArea(trainer?.rosterType || trainer?.category || trainer?.area);
+  const specialTrainerClassification = context.targetResolutionType === "special_schedule_code"
+    ? classifyScheduleCode(trainer?.shiftCode, { rosterType: trainer?.rosterType || trainer?.category })
+    : null;
+  const trainerArea = normalizeArea(
+    specialTrainerClassification?.area || trainer?.rosterType || trainer?.category || trainer?.area
+  );
   const selected = normalizeArea(selectedArea);
   if (selected && trainerArea && selected !== trainerArea) return false;
   if (!trainerArea || (context.targetArea && context.targetArea !== (selected || trainerArea))) return false;
@@ -172,9 +141,14 @@ function orienteeKey(entry, context) {
 function collectEducationOrientees(coverageDocs, date) {
   const seen = new Set();
   const result = [];
+  const requestedDate = String(date || "").trim();
   for (const coverage of coverageDocs || []) {
+    const coverageDate = String(coverage?.date || "").trim();
+    if (requestedDate && coverageDate && coverageDate !== requestedDate) continue;
     const sourceRosterType = normalizeArea(coverage?.rosterType);
     for (const item of Array.isArray(coverage?.orienteeStaff) ? coverage.orienteeStaff : []) {
+      const itemDate = String(item?.date || "").trim();
+      if (requestedDate && itemDate && itemDate !== requestedDate) continue;
       const code = normalizeCode(item?.orienteeCode || item?.shiftCode);
       if (!isOrienteeCode(code)) continue;
       const employeeId = personKey(item?.employeeIdNormalized || item?.employeeId);
@@ -189,16 +163,21 @@ function collectEducationOrientees(coverageDocs, date) {
   return result;
 }
 
-function collectTrainerPool(coverageDocs) {
+function collectTrainerPool(coverageDocs, date) {
   const seen = new Set();
   const result = [];
+  const requestedDate = String(date || "").trim();
   for (const coverage of coverageDocs || []) {
+    const coverageDate = String(coverage?.date || "").trim();
+    if (requestedDate && coverageDate && coverageDate !== requestedDate) continue;
     const lists = [
       ...(Array.isArray(coverage?.onDutyStaffDay) ? coverage.onDutyStaffDay : []),
       ...(Array.isArray(coverage?.onDutyStaffNight) ? coverage.onDutyStaffNight : []),
       ...(Array.isArray(coverage?.coverageStaff) ? coverage.coverageStaff : []),
     ];
     for (const member of lists) {
+      const memberDate = String(member?.date || "").trim();
+      if (requestedDate && memberDate && memberDate !== requestedDate) continue;
       if (!member || member.isExcluded || isOrienteeCode(member.shiftCode)) continue;
       const area = normalizeArea(member.rosterType || member.category || member.area);
       if (area === "admin") continue;
@@ -245,7 +224,7 @@ function findTrainerForManualAssignment(assignment, trainerPool, targetShift) {
 
 function evaluateEducationMatches({ coverageDocs = [], manualAssignments = [], date, selectedShift = "day" }) {
   const orientees = collectEducationOrientees(coverageDocs, date);
-  const trainerPool = collectTrainerPool(coverageDocs);
+  const trainerPool = collectTrainerPool(coverageDocs, date);
   const rows = orientees.map((entry) => {
     const context = resolveTargetContext(entry, date, selectedShift, "education");
     const manual = findManualAssignment(entry, context, manualAssignments);
@@ -257,7 +236,7 @@ function evaluateEducationMatches({ coverageDocs = [], manualAssignments = [], d
       ? "manual"
       : automaticTrainer
         ? "matched"
-        : context.trainerNumber || hasManualReference
+        : context.derivedTargetTrainerCode || context.trainerNumber || hasManualReference
           ? "unmatched"
           : "unassigned";
     return { entry, context, manual, trainer: resolvedTrainer, status };

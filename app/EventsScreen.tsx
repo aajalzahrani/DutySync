@@ -33,6 +33,7 @@ import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { AppHeader, EmptyBox, FieldRow, PremiumCard, StatusBadge, formatDateTime, formatHumanDate, roleKey, ui } from './DutySyncUI';
 import { chunkIds, loadManagedEmployeeIds } from './managerScope';
+import { classifyScheduleCode, isOrienteeCode as isCanonicalOrienteeCode } from './scheduleCodeContract';
 import { isDemoUser } from './demoData';
 
 type ShiftKey = 'day' | 'night';
@@ -1298,9 +1299,8 @@ function getCoverageStaffForSlot(coverage: any, shift: ShiftKey) {
 function memberMatchesShift(member: any, shift: ShiftKey) {
   const explicit = String(member?.shift || member?.sourceShift || member?.shiftType || '').trim().toLowerCase();
   if (explicit === 'day' || explicit === 'night') return explicit === shift;
-  const code = String(member?.shiftCode || member?.code || '').trim().toUpperCase();
-  if (/^N/.test(code)) return shift === 'night';
-  if (/^D/.test(code) || /^9/.test(code) || /^6/.test(code) || code === 'ED') return shift === 'day';
+  const result = classifyScheduleCode(member?.shiftCode || member?.code, { rosterType: member?.sourceRosterType || member?.rosterType });
+  if (result.shift) return result.shift === shift;
   return shift === 'day';
 }
 
@@ -1353,14 +1353,9 @@ function normalizeAreaSignal(value: any) {
 }
 
 function inferMemberAreaFromCode(value: any) {
-  const code = String(value || '').trim().toUpperCase();
-  const number = Number((code.match(/\d+/) || [''])[0]);
-  if (Number.isFinite(number) && number >= 40 && number <= 45) return 'er';
-  if (/^9D\d+/.test(code) || code === 'ED') return 'education';
-  if (/^[96]/.test(code)) return 'admin';
-  if (/^CC|^DC|^NC/.test(code)) return 'cc';
-  if (/^GC|^DG|^NG/.test(code)) return 'gc';
-  if (code.includes('AMB') || /^P\d+/.test(code) || /^RH\d*/.test(code) || /^BR\d*/.test(code) || /^C\d+/.test(code)) return 'ambulatory';
+  const result = classifyScheduleCode(value);
+  if (['cc', 'gc', 'er', 'ambulatory', 'education'].includes(String(result.area || ''))) return result.area || '';
+  if (result.category === 'admin_day' || result.classification === 'short_day') return 'admin';
   return '';
 }
 
@@ -1570,8 +1565,7 @@ function normalizeEmployeeId(value: any) {
 }
 
 function isOrienteeCode(value: any) {
-  const code = String(value || '').trim().toUpperCase();
-  return /^O/.test(code) && code !== 'OFF';
+  return isCanonicalOrienteeCode(value);
 }
 
 function toIsoDate(date: Date) {

@@ -26,7 +26,6 @@ import {
   normalizeOrienteeCode,
   normalizeOrienteeShiftKey,
   orienteeMatchesTrainer,
-  orienteeTrainerCodeCandidates,
   resolveOrienteeTargetContext,
   trainerMatchesOrienteeShift,
 } from './orienteeUtils';
@@ -35,6 +34,7 @@ import { loadConfirmedBookingLeaveImpactMap } from './bookingScheduleImpact';
 import { isDemoUser } from './demoData';
 import { getExactLoadStats, isExactLoadStatsContext, loadStatsContextId } from './loadStatsContext';
 import type { MobileSchedulingDisabledNotice } from './mobileSchedulingOperations';
+import { classifyScheduleCode } from './scheduleCodeContract';
 
 const TWO_HOURS = 2 * 60 * 60 * 1000;
 const OWNER_REFRESH_TTL = 10 * 60 * 1000;
@@ -122,6 +122,7 @@ type OnDutyStaffMember = {
   shift: string;
   shiftCode: string;
   shiftLabel?: string;
+  date?: string;
   isExcluded?: boolean;
   adjustmentStatus?: 'excluded' | 'manual' | 'transferred';
 };
@@ -150,6 +151,14 @@ type OrienteeStaffMember = {
   targetArea?: string;
   targetShift?: string;
   sourceShift?: string;
+  date?: string;
+  sourceSheetName?: string;
+  derivedTargetTrainerCode?: string;
+  targetResolutionType?: string;
+  specialTargetCode?: string;
+  orienteeMetadataNumber?: string;
+  targetCategory?: string;
+  targetDurationHours?: number | null;
   orienteeUnassigned?: boolean;
   shiftCode?: string;
   shiftLabel?: string;
@@ -1113,10 +1122,9 @@ function takeEventEmployee(list: OnDutyStaffMember[], event: DashboardEventImpac
 }
 
 function inferAreaFromShiftCode(code: any, fallback: string) {
-  const normalized = String(code || '').trim().toUpperCase();
-  const number = Number((normalized.match(/\d+/) || [''])[0]);
-  if (number >= 40 && number <= 45) return 'er';
   const base = normalizeEventArea(fallback);
+  const result = classifyScheduleCode(code, { rosterType: base });
+  if (['cc', 'gc', 'er', 'ambulatory', 'education'].includes(String(result.area || ''))) return result.area || base || '';
   return base || '';
 }
 
@@ -1163,6 +1171,7 @@ function collectOnDutyStaff(docs: any[], shift: 'day' | 'night') {
         shift,
         shiftCode,
         shiftLabel: String(item?.shiftLabel || '').trim(),
+        date: String(item?.date || doc?.date || '').trim(),
       });
     });
   });
@@ -1195,6 +1204,7 @@ function collectCoverageStaff(docs: any[]) {
         shift: String(item?.shift || '').trim(),
         shiftCode,
         shiftLabel: String(item?.shiftLabel || '').trim(),
+        date: String(item?.date || doc?.date || '').trim(),
       });
     });
   });
@@ -1235,6 +1245,16 @@ function collectOrienteeStaff(docs: any[]) {
         targetArea: String(item?.targetArea || '').trim().toLowerCase(),
         targetShift: String(item?.targetShift || '').trim().toLowerCase(),
         sourceShift: String(item?.sourceShift || item?.shift || doc?.shift || '').trim().toLowerCase(),
+        date: String(item?.date || doc?.date || '').trim(),
+        sourceSheetName: String(item?.sourceSheetName || '').trim(),
+        derivedTargetTrainerCode: String(item?.derivedTargetTrainerCode || '').trim().toUpperCase(),
+        targetResolutionType: String(item?.targetResolutionType || '').trim(),
+        specialTargetCode: String(item?.specialTargetCode || '').trim().toUpperCase(),
+        orienteeMetadataNumber: String(item?.orienteeMetadataNumber || '').trim(),
+        targetCategory: String(item?.targetCategory || '').trim(),
+        targetDurationHours: item?.targetDurationHours == null || item?.targetDurationHours === ''
+          ? null
+          : Number.isFinite(Number(item.targetDurationHours)) ? Number(item.targetDurationHours) : null,
         orienteeUnassigned: item?.orienteeUnassigned === true,
         shiftCode: String(item?.shiftCode || '').trim(),
         shiftLabel: String(item?.shiftLabel || '').trim(),
@@ -1979,6 +1999,7 @@ function getTileMatchingShift(tile: SelectedCoverageTile | null) {
 function getTrainerPoolForTile(tile: SelectedCoverageTile | null, targetShift?: any) {
   if (!tile) return [];
   const requiredShift = normalizeOrienteeShiftKey(targetShift);
+  const selectedDate = String(tile.date || tile.coverageDay?.date || '').trim();
   const all = [
     ...(tile.coverageDay?.onDutyStaffDay || []),
     ...(tile.coverageDay?.onDutyStaffNight || []),
@@ -1988,6 +2009,8 @@ function getTrainerPoolForTile(tile: SelectedCoverageTile | null, targetShift?: 
   const seen = new Set<string>();
   return all.filter((member) => {
     if (!member || member.isExcluded || isOrienteeShiftCode(member.shiftCode)) return false;
+    const memberDate = String(member.date || '').trim();
+    if (selectedDate && memberDate && memberDate !== selectedDate) return false;
     if (requiredShift && !trainerMatchesOrienteeShift(member, requiredShift)) return false;
     const memberArea = normalizeOrienteeAreaKey(member.area || member.category || member.rosterType);
     if (memberArea === 'admin') return false;
@@ -2064,6 +2087,7 @@ function buildOrienteeDetailsRows(tile: SelectedCoverageTile | null, manualAssig
     const targetArea = context.targetArea || sourceArea || normalizeOrienteeAreaKey(tile.area);
     const targetShift = context.targetShift || tileShift;
     const trainerNumber = context.trainerNumber;
+    const derivedTargetTrainerCode = context.derivedTargetTrainerCode;
     const key = orienteeKeyForEntry(entry, tile);
     const manual = getManualAssignmentForEntry(entry, tile, manualAssignments);
 
@@ -2082,12 +2106,13 @@ function buildOrienteeDetailsRows(tile: SelectedCoverageTile | null, manualAssig
     const hasManualTrainer = !!manualTrainer;
     const hasTrainer = !!resolvedTrainer || hasManualTrainer;
     const trainerName = resolvedTrainer?.employeeName || manual?.trainerName || '';
-    const trainerCode = resolvedTrainer?.shiftCode || manual?.trainerShiftCode || (trainerNumber ? `#${trainerNumber}` : '');
+    const trainerCode = resolvedTrainer?.shiftCode || manual?.trainerShiftCode
+      || derivedTargetTrainerCode || (trainerNumber ? `#${trainerNumber}` : '');
     const status: OrienteeDetailRow['status'] = hasManualTrainer
       ? 'manual'
       : resolvedTrainer
         ? 'matched'
-        : trainerNumber || hasManualReference
+        : derivedTargetTrainerCode || trainerNumber || hasManualReference
           ? 'unmatched'
           : 'unassigned';
     const reason = status === 'matched'
@@ -2134,6 +2159,8 @@ function getEducationOrienteesForCoverageDay(day?: CoverageDay | null) {
   const unique: OrienteeStaffMember[] = [];
 
   orienteeStaff.forEach((entry) => {
+    const entryDate = String(entry?.date || '').trim();
+    if (serviceDate && entryDate && entryDate !== serviceDate) return;
     const code = normalizeOrienteeCode(entry?.orienteeCode || entry?.shiftCode);
     if (!isOrienteeShiftCode(code)) return;
 
@@ -2807,12 +2834,6 @@ function CoverageStaffModal({ selected, user, navigation, rosterUploadId, onChan
       ].filter(Boolean);
       return memberKeys.some((key) => currentTrainerKeys.has(key));
     };
-    const takenTrainerKeys = new Set(
-      orienteeDetailRows
-        .filter((item) => item.hasTrainer && item.key !== row.key)
-        .map((item) => String(item.trainerEmployeeId || item.trainerName || '').trim().toLowerCase())
-        .filter(Boolean)
-    );
     const all = getTrainerPoolForTile(currentSelected);
     const orienteeCandidate: OrienteeStaffMember = {
       employeeName: row.orienteeName,
@@ -2826,12 +2847,9 @@ function CoverageStaffModal({ selected, user, navigation, rosterUploadId, onChan
     };
     const targetShift = normalizeOrienteeShiftKey(row.targetShift || getTileDefaultShift(currentSelected));
     const targetArea = normalizeOrienteeAreaKey(row.targetArea || row.sourceArea || currentSelected.area);
-    const codeCandidates = new Set(orienteeTrainerCodeCandidates(row.orienteeCode, targetShift));
-
     const sameShiftAvailable = all.filter((member) => {
       const memberKey = trainerPersonKey(member);
-      const current = isCurrentTrainer(member);
-      if (!memberKey || (!current && takenTrainerKeys.has(memberKey))) return false;
+      if (!memberKey) return false;
 
       const memberCode = normalizeOrienteeCode(member.shiftCode);
       const memberShift = normalizeOrienteeShiftKey(member.shift);
@@ -2849,9 +2867,7 @@ function CoverageStaffModal({ selected, user, navigation, rosterUploadId, onChan
     });
 
     const withSuggestionFlag: TrainerCandidate[] = sameShiftAvailable.map((member) => {
-      const memberCode = normalizeOrienteeCode(member.shiftCode);
-      const suggested = orienteeMatchesTrainer(member, orienteeCandidate, row.targetArea || row.sourceArea, targetShift)
-        || codeCandidates.has(memberCode);
+      const suggested = orienteeMatchesTrainer(member, orienteeCandidate, row.targetArea || row.sourceArea, targetShift);
       return { ...member, __suggestedTrainer: suggested, __currentTrainer: isCurrentTrainer(member) };
     });
 

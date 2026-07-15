@@ -9,6 +9,7 @@ import { db } from './firebaseConfig';
 import { getOperationalShiftSlots, type OperationalShiftCode } from './shiftTiming';
 import { isOrienteeShiftCode } from './orienteeUtils';
 import { loadConfirmedBookingLeaveImpactMap } from './bookingScheduleImpact';
+import { classifyScheduleCode } from './scheduleCodeContract';
 
 const COVERAGE_TYPES = [
   'cc',
@@ -727,29 +728,16 @@ function normalizeExportAreaGroup(value: any) {
 }
 
 function inferExportAreaFromCode(value: any, areaHint: any) {
-  const raw = String(value || '').trim().toUpperCase();
-  if (raw === 'CC') return 'cc';
-  if (raw === 'GC') return 'gc';
-  if (raw === 'ER') return 'er';
-  if (raw === 'AMB' || raw === 'AMBULATORY') return 'ambulatory';
   const code = compactShiftCode(value);
   const hint = normalizeExportArea(areaHint);
   if (!code) return '';
-  if (/^O/i.test(code)) return 'orientee';
-  if (/^9D\d+$/i.test(code) || code === 'ED') return 'education';
-  if (/^(AMB|BR\d*|RH\d*|P\d+|PR\d+)$/i.test(code)) return 'ambulatory';
-  if (isStrictAdminExportCode(code)) return 'admin';
-  const match = code.match(/^[DN](\d{1,2})$/i);
-  if (match) {
-    const number = Number(match[1]);
-    if (number >= 40 && number <= 45) return 'er';
-    if (hint === 'gc') return 'gc';
-    if (hint === 'er') return 'er';
-    if (hint === 'cc') return 'cc';
-    return 'cc';
-  }
-  if (code === 'CC') return 'cc';
-  if (code === 'GC') return 'gc';
+  const result = classifyScheduleCode(code, { rosterType: hint });
+  if (result.isOrientee) return 'orientee';
+  if (result.area === 'education' || result.category === 'education_shift') return 'education';
+  if (result.area === 'ambulatory') return 'ambulatory';
+  if (result.area === 'er' || result.area === 'cc' || result.area === 'gc') return result.area;
+  if (result.category === 'admin_day' || result.classification === 'short_day') return 'admin';
+  if (result.area === 'cctt_bronch' || result.area === 'respiratory_assistance') return hint || '';
   return '';
 }
 
@@ -774,12 +762,7 @@ function normalizeAdminSourceShift(member: any): 'day' | 'night' | '' {
 }
 
 function inferExportShiftFromCode(value: any): 'day' | 'night' | '' {
-  const code = String(value || '').trim().toUpperCase();
-  if (!code) return '';
-  if (/^N\d*/.test(code) || code === 'NS' || code === 'AN' || code === 'PN') return 'night';
-  if (/^D\d*/.test(code) || code === 'DS' || code === 'AD' || code === 'PD') return 'day';
-  if (/^(9|6|ED|AMB|BR|RH|P|PR)/.test(code)) return 'day';
-  return '';
+  return classifyScheduleCode(value).shift || '';
 }
 
 function formatExportShiftCode(member: OnDutyStaffMember) {
@@ -799,8 +782,8 @@ function isScheduleSourceLabel(value: any) {
 }
 
 function isStrictAdminExportCode(value: any) {
-  const code = compactShiftCode(value);
-  return /^9$/.test(code) || /^6$/.test(code) || /^9B$/.test(code) || /^9C$/.test(code) || /^9D\d*$/.test(code);
+  const result = classifyScheduleCode(compactShiftCode(value));
+  return result.category === 'admin_day' || result.classification === 'short_day';
 }
 
 function exportCodeGroup(value: any, row?: ExportScheduleRow) {
@@ -812,15 +795,14 @@ function exportCodeGroup(value: any, row?: ExportScheduleRow) {
     if (raw === 'AMB' || raw === 'AMBULATORY') return 'ambulatory';
     return '';
   }
-  if (/^O/i.test(code)) return 'orientee';
-  if (/^9D\d+$/i.test(code) || code === 'ED') return 'education';
-  if (/^(BR\d*|RH\d*|P\d+|PR\d+)$/i.test(code)) return 'ambulatory';
-  if (/^[DN]\d{1,2}$/i.test(code)) {
-    if (row?.areas?.some((area) => normalizeExportAreaGroup(area) === 'gc')) return 'gc';
-    return 'cc_er';
-  }
-  if (isStrictAdminExportCode(code)) return 'admin';
-  if (/^9[A-Z0-9]+$/i.test(code)) return 'education';
+  const hint = row?.areas?.some((area) => normalizeExportAreaGroup(area) === 'gc') ? 'gc' : 'cc';
+  const result = classifyScheduleCode(code, { rosterType: hint });
+  if (result.isOrientee) return 'orientee';
+  if (result.area === 'education' || result.category === 'education_shift') return 'education';
+  if (result.area === 'ambulatory') return 'ambulatory';
+  if (result.area === 'gc') return 'gc';
+  if (result.area === 'cc' || result.area === 'er') return 'cc_er';
+  if (result.category === 'admin_day' || result.classification === 'short_day') return 'admin';
   return '';
 }
 
@@ -1572,10 +1554,10 @@ function eventPersonKey(event: DashboardEventImpact, date: string, shift: string
 }
 
 function inferAreaFromShiftCode(code: any, fallback: string) {
-  const normalized = String(code || '').trim().toUpperCase();
-  const number = Number((normalized.match(/\d+/) || [''])[0]);
-  if (number >= 40 && number <= 45) return 'er';
-  return normalizeEventArea(fallback) || '';
+  const base = normalizeEventArea(fallback) || '';
+  const result = classifyScheduleCode(code, { rosterType: base });
+  if (['cc', 'gc', 'er', 'ambulatory', 'education'].includes(String(result.area || ''))) return result.area || base;
+  return base;
 }
 
 function normalizeEventArea(value: any) {

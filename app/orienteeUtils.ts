@@ -1,3 +1,11 @@
+import {
+  classifyScheduleCode,
+  isOrienteeCode as isCanonicalOrienteeCode,
+  normalizeScheduleCode,
+  parseOrienteeCode as parseCanonicalOrienteeCode,
+  resolveOrienteeTrainerTarget,
+} from './scheduleCodeContract';
+
 export type OrienteeAreaKey = 'cc' | 'gc' | 'ambulatory' | 'education' | 'er' | 'admin' | 'unassigned' | string;
 export type OrienteeShiftKey = 'day' | 'night' | 'current' | '';
 
@@ -26,9 +34,17 @@ export type OrienteeLike = {
   targetArea?: string;
   targetShift?: string;
   sourceShift?: string;
+  sourceSheetName?: string;
+  derivedTargetTrainerCode?: string;
+  targetResolutionType?: string;
+  specialTargetCode?: string;
+  orienteeMetadataNumber?: string;
+  targetCategory?: string;
+  targetDurationHours?: number | null;
   orienteeUnassigned?: boolean;
   sourceRosterType?: string;
   rosterType?: string;
+  originalDutyCode?: string;
 };
 
 export type ParsedOrienteeCode = {
@@ -39,6 +55,15 @@ export type ParsedOrienteeCode = {
   targetShift: OrienteeShiftKey;
   isCrossArea: boolean;
   isUnassigned: boolean;
+  valid: boolean;
+  canonical: boolean;
+  derivedTargetTrainerCode: string;
+  targetResolutionType: 'numeric_trainer' | 'special_schedule_code' | 'unassigned' | 'unsupported';
+  specialTargetCode: 'AD' | 'DS' | 'PD' | 'BR1' | null;
+  orienteeMetadataNumber: string;
+  targetCategory: string | null;
+  targetDurationHours: number | null;
+  warnings: string[];
 };
 
 export type ResolvedOrienteeTargetContext = {
@@ -48,6 +73,12 @@ export type ResolvedOrienteeTargetContext = {
   targetArea: OrienteeAreaKey;
   targetShift: OrienteeShiftKey;
   trainerNumber: string;
+  derivedTargetTrainerCode: string;
+  targetResolutionType: 'numeric_trainer' | 'special_schedule_code' | 'unassigned' | 'unsupported';
+  specialTargetCode: 'AD' | 'DS' | 'PD' | 'BR1' | null;
+  orienteeMetadataNumber: string;
+  targetCategory: string | null;
+  targetDurationHours: number | null;
   parsed: ParsedOrienteeCode;
 };
 
@@ -71,74 +102,19 @@ export function normalizeOrienteeShiftKey(value: any): OrienteeShiftKey {
 }
 
 export function normalizeOrienteeCode(value: any) {
-  return String(value || '')
-    .trim()
-    .toUpperCase()
-    .replace(/\s+/g, '')
-    .replace(/[^A-Z0-9]/g, '');
+  return normalizeScheduleCode(value).replace(/[^A-Z0-9]/g, '');
 }
 
 export function isOrienteeShiftCode(value: any) {
-  const code = normalizeOrienteeCode(value);
-  if (!code) return false;
-  if (code === 'OFF' || code.startsWith('OFF')) return false;
-  return code === 'O' || /^O[A-Z0-9]*$/.test(code);
+  return isCanonicalOrienteeCode(value);
 }
 
 export function parseOrienteeCode(value: any, sourceArea?: any, currentShift?: any): ParsedOrienteeCode {
-  const code = normalizeOrienteeCode(value);
-  const source = normalizeOrienteeAreaKey(sourceArea);
-  const fallbackShift = normalizeOrienteeShiftKey(currentShift) || 'current';
-
-  if (!isOrienteeShiftCode(code)) {
-    return {
-      isOrientee: false,
-      normalizedCode: code,
-      trainerNumber: '',
-      targetArea: '',
-      targetShift: '',
-      isCrossArea: false,
-      isUnassigned: false,
-    };
-  }
-
-  const trainerNumber = (code.match(/\d+/g)?.join('') || '').replace(/^0+/, '') || '';
-  const suffix = code.replace(/^O+/, '');
-  const hasC = suffix.includes('C');
-  const hasG = suffix.includes('G');
-  const hasN = suffix.includes('N');
-  const isAmbulatorySource = source === 'ambulatory';
-
-  // Ambulatory orientee codes route to CC/GC trainers by the code letters:
-  // OC21 -> Day CC trainer 21, OG21 -> Day GC trainer 21,
-  // ONC21/OCN21 -> Night CC trainer 21, ONG21/OGN21 -> Night GC trainer 21.
-  // Ambulatory itself is only the orientee source, not the trainer target group.
-  if (isAmbulatorySource) {
-    const ambiguousArea = hasC && hasG;
-    const routedArea: OrienteeAreaKey = ambiguousArea ? 'unassigned' : hasC ? 'cc' : hasG ? 'gc' : '';
-    const trainerCodeSuffix = suffix.replace(/[CGN]/g, '');
-    const hasSpecificAmbulatoryTrainerCode = !routedArea && /[A-Z]/.test(trainerCodeSuffix) && /\d/.test(trainerCodeSuffix);
-    const targetArea: OrienteeAreaKey = routedArea || (hasSpecificAmbulatoryTrainerCode ? 'ambulatory' : 'unassigned');
-    return {
-      isOrientee: true,
-      normalizedCode: code || 'O',
-      trainerNumber,
-      targetArea,
-      targetShift: hasN ? 'night' : 'day',
-      isCrossArea: !!routedArea,
-      isUnassigned: !trainerNumber || !targetArea || targetArea === 'unassigned' || ambiguousArea,
-    };
-  }
-
-  return {
-    isOrientee: true,
-    normalizedCode: code || 'O',
-    trainerNumber,
-    targetArea: source,
-    targetShift: hasN ? 'night' : fallbackShift,
-    isCrossArea: false,
-    isUnassigned: !trainerNumber,
-  };
+  const parsed = parseCanonicalOrienteeCode(value, {
+    sourceArea: normalizeOrienteeAreaKey(sourceArea),
+    currentShift: normalizeOrienteeShiftKey(currentShift),
+  });
+  return parsed as ParsedOrienteeCode;
 }
 
 export function extractTrainerNumber(value: any) {
@@ -173,18 +149,18 @@ export function orienteeTrainerCodeCandidates(value: any, targetShift?: any) {
   return Array.from(candidates);
 }
 
-function orienteeTargetsSpecificTrainerCode(value: any) {
-  const code = normalizeOrienteeCode(value);
-  if (!isOrienteeShiftCode(code)) return false;
-  const suffix = code.replace(/^O+/, '');
-  // Routing letters C/G/N identify target area/shift for orientees; they should not
-  // force an exact trainer shift-code match such as C21 or NC21. Match the trainer
-  // by scoped target shift + target group + numeric suffix instead.
-  const routingOnly = suffix.replace(/[CGN]/g, '');
-  return /[A-Z]/.test(routingOnly);
-}
-
 export function resolveOrienteeTrainerArea(entry: OrienteeLike) {
+  const sourceArea = normalizeOrienteeAreaKey(entry?.sourceRosterType || entry?.rosterType);
+  const sourceShift = normalizeOrienteeShiftKey(entry?.sourceShift || entry?.targetShift || entry?.trainerShift);
+  const resolved = resolveOrienteeTrainerTarget({
+    orienteeCode: entry?.orienteeCode || entry?.shiftCode,
+    sourceRosterType: sourceArea,
+    sourceSheetName: entry?.sourceSheetName,
+    sourceShift,
+  });
+  const derivedArea = normalizeOrienteeAreaKey(resolved.targetArea);
+  if (resolved.valid && derivedArea && derivedArea !== 'unassigned') return derivedArea;
+
   const storedTargetArea = normalizeOrienteeAreaKey(entry?.targetArea);
   if (storedTargetArea && storedTargetArea !== 'unassigned') return storedTargetArea;
 
@@ -210,6 +186,17 @@ export function resolveOrienteeTrainerArea(entry: OrienteeLike) {
 
 export function resolveOrienteeTrainerShift(entry: OrienteeLike, currentShift?: any) {
   const selectedShift = normalizeOrienteeShiftKey(currentShift);
+  const sourceArea = normalizeOrienteeAreaKey(entry?.sourceRosterType || entry?.rosterType);
+  const sourceShift = normalizeOrienteeShiftKey(entry?.sourceShift || entry?.targetShift || entry?.trainerShift);
+  const resolved = resolveOrienteeTrainerTarget({
+    orienteeCode: entry?.orienteeCode || entry?.shiftCode,
+    sourceRosterType: sourceArea,
+    sourceSheetName: entry?.sourceSheetName,
+    sourceShift: sourceShift || selectedShift,
+  });
+  const derivedShift = normalizeOrienteeShiftKey(resolved.targetShift);
+  if (resolved.valid && (derivedShift === 'day' || derivedShift === 'night')) return derivedShift;
+
   const storedTargetShift = normalizeOrienteeShiftKey(entry?.targetShift);
   if (storedTargetShift && storedTargetShift !== 'current') return storedTargetShift;
 
@@ -237,19 +224,35 @@ export function resolveOrienteeTargetContext(
   const cardShift = normalizeOrienteeShiftKey(selectedShift);
   const cardArea = normalizeOrienteeAreaKey(selectedArea);
   const sourceArea = normalizeOrienteeAreaKey(entry?.sourceRosterType || entry?.rosterType || cardArea);
-  const sourceShift = normalizeOrienteeShiftKey(entry?.sourceShift || entry?.targetShift || entry?.trainerShift);
+  const sourceShift = normalizeOrienteeShiftKey(entry?.sourceShift || entry?.targetShift || entry?.trainerShift || cardShift);
+  const resolved = resolveOrienteeTrainerTarget({
+    orienteeCode: entry?.orienteeCode || entry?.shiftCode,
+    sourceRosterType: sourceArea || cardArea,
+    sourceSheetName: entry?.sourceSheetName,
+    sourceShift,
+  });
   const parsed = parseOrienteeCode(
     entry?.orienteeCode || entry?.shiftCode,
     sourceArea || cardArea,
     sourceShift || cardShift,
   );
   const resolvedArea = normalizeOrienteeAreaKey(
-    resolveOrienteeTrainerArea(entry) || parsed.targetArea || sourceArea || cardArea,
+    (resolved.valid && resolved.targetArea !== 'unassigned' ? resolved.targetArea : '')
+      || resolveOrienteeTrainerArea(entry) || parsed.targetArea || sourceArea || cardArea,
   );
-  const explicitShift = [entry?.targetShift, entry?.trainerShift, parsed.targetShift, sourceShift]
+  const explicitShift = [resolved.targetShift, entry?.targetShift, entry?.trainerShift, parsed.targetShift, sourceShift]
     .map(normalizeOrienteeShiftKey)
     .find((value) => value === 'day' || value === 'night');
   const targetShift = explicitShift || (cardShift === 'day' || cardShift === 'night' ? cardShift : '');
+  const specialTarget = resolved.targetResolutionType === 'special_schedule_code';
+  const trainerNumber = specialTarget
+    ? ''
+    : String(resolved.trainerNumber || entry?.trainerNumber || parsed.trainerNumber || '').replace(/^0+/, '');
+  const derivedTargetTrainerCode = resolved.derivedTargetTrainerCode
+    || String(entry?.derivedTargetTrainerCode || '')
+    || (trainerNumber && (targetShift === 'day' || targetShift === 'night')
+      ? `${targetShift === 'night' ? 'N' : 'D'}${trainerNumber}`
+      : '');
 
   return {
     date: String(selectedDate || '').trim(),
@@ -257,7 +260,14 @@ export function resolveOrienteeTargetContext(
     sourceShift,
     targetArea: resolvedArea,
     targetShift,
-    trainerNumber: String(entry?.trainerNumber || parsed.trainerNumber || '').replace(/^0+/, ''),
+    trainerNumber,
+    derivedTargetTrainerCode,
+    targetResolutionType: resolved.targetResolutionType,
+    specialTargetCode: resolved.specialTargetCode,
+    orienteeMetadataNumber: resolved.orienteeMetadataNumber
+      || (specialTarget ? String(entry?.orienteeMetadataNumber || '') : ''),
+    targetCategory: resolved.targetCategory,
+    targetDurationHours: resolved.targetDurationHours,
     parsed,
   };
 }
@@ -289,25 +299,13 @@ export function trainerMatchesOrienteeShift(trainer: TrainerLike, targetShift: O
 
 export function orienteeMatchesTrainer(trainer: TrainerLike, entry: OrienteeLike, selectedArea?: any, selectedShift?: any) {
   if (trainer?.isExcluded || isOrienteeShiftCode(trainer?.shiftCode)) return false;
-
-  const parsed = parseOrienteeCode(
-    entry?.orienteeCode || entry?.shiftCode,
-    entry?.sourceRosterType || entry?.rosterType || selectedArea,
-    entry?.sourceShift || selectedShift,
-  );
-  const targetShift = resolveOrienteeTrainerShift(entry, selectedShift) || parsed.targetShift || normalizeOrienteeShiftKey(selectedShift);
-  const orienteeCode = entry?.orienteeCode || entry?.shiftCode;
+  const context = resolveOrienteeTargetContext(entry, '', selectedShift, selectedArea);
+  const targetShift = context.targetShift;
   const trainerCode = normalizeOrienteeCode(trainer?.shiftCode);
-  const targetCodes = orienteeTrainerCodeCandidates(orienteeCode, targetShift);
-  const hasExactCodeTarget = orienteeTargetsSpecificTrainerCode(orienteeCode);
-
-  if (hasExactCodeTarget) {
-    if (!targetCodes.includes(trainerCode)) return false;
-  } else {
-    const trainerNumber = extractTrainerNumber(trainer?.shiftCode);
-    const orienteeNumber = parsed.trainerNumber || String(entry?.trainerNumber || '').replace(/^0+/, '') || '';
-    if (!trainerNumber || !orienteeNumber || trainerNumber !== orienteeNumber) return false;
-  }
+  const derivedTargetTrainerCode = normalizeOrienteeCode(
+    context.derivedTargetTrainerCode || entry?.derivedTargetTrainerCode,
+  );
+  if (!derivedTargetTrainerCode || trainerCode !== derivedTargetTrainerCode) return false;
 
   // Prefer the roster/group area over the physical sub-area when matching
   // orientees to trainers. CC schedule rows can carry a sub-area such as "er"
@@ -315,14 +313,18 @@ export function orienteeMatchesTrainer(trainer: TrainerLike, entry: OrienteeLike
   // from the CC roster even when the trainer row area is "er".
   const trainerRosterArea = normalizeOrienteeAreaKey(trainer?.rosterType || trainer?.category);
   const trainerSubArea = normalizeOrienteeAreaKey(trainer?.area);
-  const trainerOwnArea = trainerRosterArea || trainerSubArea;
+  const specialTrainerClassification = context.targetResolutionType === 'special_schedule_code'
+    ? classifyScheduleCode(trainer?.shiftCode, { rosterType: trainer?.rosterType || trainer?.category })
+    : null;
+  const trainerOwnArea = normalizeOrienteeAreaKey(specialTrainerClassification?.area)
+    || trainerRosterArea || trainerSubArea;
   const selected = normalizeOrienteeAreaKey(selectedArea);
   if (selected && trainerOwnArea && selected !== trainerOwnArea) return false;
 
   const trainerArea = selected || trainerOwnArea;
   if (!trainerArea) return false;
 
-  const targetArea = resolveOrienteeTrainerArea(entry) || parsed.targetArea;
+  const targetArea = context.targetArea || resolveOrienteeTrainerArea(entry);
   if (targetArea && targetArea !== trainerArea) return false;
   if (!targetArea && !orienteeMatchesArea(entry, trainerArea)) return false;
 

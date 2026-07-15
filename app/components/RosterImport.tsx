@@ -36,6 +36,11 @@ import {
 
 import { auth, cloudFunctions, db } from '../firebaseConfig';
 import {
+  classifyScheduleCode,
+  isEducation9DCode,
+  normalizeScheduleCode,
+} from '../scheduleCodeContract';
+import {
   RosterType,
   ShiftType,
   classifyShift,
@@ -1501,7 +1506,7 @@ function normalizeText(value: any) {
 }
 
 function normalizeShiftCode(value: any) {
-  return String(value || '').replace(/\s+/g, '').trim().toUpperCase();
+  return normalizeScheduleCode(value);
 }
 
 function startsWithLetterCode(value: any) {
@@ -1514,22 +1519,7 @@ function isValidationEligibleCode(value: any) {
 }
 
 function isSupervisorShiftCode(value: any) {
-  return SUPERVISOR_SHIFT_CODES.has(normalizeShiftCode(value));
-}
-
-
-
-const NON_COVERAGE_CODES = new Set([
-  'R', 'EL', 'V', 'EF', 'EA', 'HL', 'ND', 'FD', 'RD', 'PB9', 'PB12', 'SL', 'TO', 'OT',
-  'OR', 'PL', 'BL', 'STL', 'EXL', 'UL', 'DL', 'ML', 'PTL', 'MTL', 'MTEL',
-  'ACL', 'MX', 'GSO', 'BLS', 'NRP', 'ACLS', 'PALS', 'O', 'OFF'
-]);
-
-const SUPERVISOR_SHIFT_CODES = new Set(['NS', 'PN', 'AN', 'DS', 'AD', 'PD']);
-const EDUCATOR_9D_CODE = /^9D\d+$/i;
-
-function cleanCodeToken(value: any) {
-  return String(value || '').trim().toUpperCase().replace(/\s+/g, '');
+  return classifyScheduleCode(value).classification === 'supervisor';
 }
 
 type CoverageAnalysis = {
@@ -1542,107 +1532,21 @@ type CoverageAnalysis = {
 };
 
 function analyzeCoverageCode(rawCode: any, sourceRosterType: RosterType): CoverageAnalysis {
-  const code = cleanCodeToken(rawCode);
-  const words = String(rawCode || '').toUpperCase();
-  const empty = !code;
-
-  const base: CoverageAnalysis = {
-    shift: null,
-    area: null,
-    clinic: null,
-    effectiveRosterType: sourceRosterType,
-    isOff: empty || code === 'O' || code === 'OFF',
-    isLeave: false,
+  const result = classifyScheduleCode(rawCode, { rosterType: sourceRosterType });
+  const effectiveRosterType = result.area === 'cc' || result.area === 'gc'
+    ? result.area
+    : sourceRosterType;
+  const clinic = ['pft', 'pr', 'bronchoscopy', 'racd', 'ambulatory'].includes(String(result.category || ''))
+    ? result.category as CoverageAnalysis['clinic']
+    : null;
+  return {
+    shift: result.shift,
+    area: result.area as CoverageAnalysis['area'],
+    clinic,
+    effectiveRosterType,
+    isOff: !result.normalizedCode || result.classification === 'off' || result.isOutOfService || result.isOrientee,
+    isLeave: result.isLeave || result.classification === 'overtime',
   };
-
-  if (!code) return base;
-
-  if (code === 'ED') {
-    return { ...base, shift: 'day' };
-  }
-
-  if (NON_COVERAGE_CODES.has(code)) {
-    return { ...base, isLeave: !base.isOff };
-  }
-
-  if (code.includes('AMBULATORY') || code.includes('AMB')) {
-    return { ...base, shift: 'day', clinic: 'ambulatory' };
-  }
-
-  if (sourceRosterType === 'ambulatory') {
-    if (['P1', 'P7', 'P11', 'P15'].includes(code)) return { ...base, shift: 'day', clinic: 'pft' };
-    if (code === 'RH1') return { ...base, shift: 'day', clinic: 'pr' };
-    if (code === 'BR1') return { ...base, shift: 'day', clinic: 'bronchoscopy' };
-    if (code === 'C1') return { ...base, shift: 'day', clinic: 'racd' };
-    if (code === 'CC') return { ...base, shift: 'day', area: 'cc', effectiveRosterType: 'cc' };
-    if (code === 'GC') return { ...base, shift: 'day', area: 'gc', effectiveRosterType: 'gc' };
-  }
-
-  const compact = code.replace(/[-_/]/g, '');
-  const hasAmbulatory = compact.includes('AMBULATORY') || compact.includes('AMB');
-  const hasGC = /(^|[^A-Z])GC([^A-Z]|$)/.test(words) || compact.includes('GC');
-  const hasCC = /(^|[^A-Z])CC([^A-Z]|$)/.test(words) || compact.includes('CC');
-  const defaultArea = sourceRosterType === 'cc' || sourceRosterType === 'gc' ? sourceRosterType : null;
-
-  if (hasAmbulatory) {
-    return { ...base, shift: 'day', clinic: 'ambulatory' };
-  }
-
-  if (compact === 'CC' || (hasCC && !hasGC)) {
-    return { ...base, shift: 'day', area: 'cc', effectiveRosterType: 'cc' };
-  }
-
-  if (compact === 'GC' || (hasGC && !hasCC)) {
-    return { ...base, shift: 'day', area: 'gc', effectiveRosterType: 'gc' };
-  }
-
-  if (['DS', 'AD', 'PD'].includes(compact)) {
-    return { ...base, shift: 'day', area: defaultArea };
-  }
-
-  if (['NS', 'AN', 'PN'].includes(compact)) {
-    return { ...base, shift: 'night', area: defaultArea };
-  }
-
-  const erMatch = compact.match(/^([DN])(\d+)$/);
-  if (erMatch && Number(erMatch[2]) >= 40) {
-    return { ...base, shift: erMatch[1] === 'D' ? 'day' : 'night', area: 'er', effectiveRosterType: sourceRosterType };
-  }
-
-  if (/^DG\d*$/.test(compact) || (hasGC && (compact.startsWith('D') || compact.startsWith('GC') && compact.includes('D')))) return { ...base, shift: 'day', area: 'gc', effectiveRosterType: 'gc' };
-  if (/^NG\d*$/.test(compact) || (hasGC && (compact.startsWith('N') || compact.startsWith('GC') && compact.includes('N')))) return { ...base, shift: 'night', area: 'gc', effectiveRosterType: 'gc' };
-  if (/^DC\d*$/.test(compact) || (hasCC && (compact.startsWith('D') || compact.startsWith('CC') && compact.includes('D')))) return { ...base, shift: 'day', area: 'cc', effectiveRosterType: 'cc' };
-  if (/^NC\d*$/.test(compact) || (hasCC && (compact.startsWith('N') || compact.startsWith('CC') && compact.includes('N')))) return { ...base, shift: 'night', area: 'cc', effectiveRosterType: 'cc' };
-
-  if (compact === 'D' || /^D\d+$/.test(compact)) {
-    if (sourceRosterType === 'cc') return { ...base, shift: 'day', area: 'cc' };
-    if (sourceRosterType === 'gc') return { ...base, shift: 'day', area: 'gc' };
-    return { ...base, shift: 'day', area: null };
-  }
-
-  if (compact === 'N' || /^N\d+$/.test(compact)) {
-    if (sourceRosterType === 'cc') return { ...base, shift: 'night', area: 'cc' };
-    if (sourceRosterType === 'gc') return { ...base, shift: 'night', area: 'gc' };
-    return { ...base, shift: 'night', area: null };
-  }
-
-  if (['DAY', 'DAYS'].includes(compact)) {
-    if (sourceRosterType === 'cc') return { ...base, shift: 'day', area: 'cc' };
-    if (sourceRosterType === 'gc') return { ...base, shift: 'day', area: 'gc' };
-    return { ...base, shift: 'day', area: null };
-  }
-
-  if (['NIGHT', 'NIGHTS'].includes(compact)) {
-    if (sourceRosterType === 'cc') return { ...base, shift: 'night', area: 'cc' };
-    if (sourceRosterType === 'gc') return { ...base, shift: 'night', area: 'gc' };
-    return { ...base, shift: 'night', area: null };
-  }
-
-  if (compact.startsWith('9') || compact.startsWith('6')) {
-    return { ...base, shift: 'day', area: null };
-  }
-
-  return base;
 }
 
 function stableStringify(value: any): string {
@@ -1862,8 +1766,8 @@ function buildCoverageReconciliationWarnings(rows: ParsedRosterRow[], rosterType
 
     const analysis = analyzeCoverageCode(code, rosterType);
     if (analysis.isLeave || analysis.isOff) return;
-    if (SUPERVISOR_SHIFT_CODES.has(code)) return;
-    if (EDUCATOR_9D_CODE.test(code)) return;
+    if (isSupervisorShiftCode(code)) return;
+    if (isEducation9DCode(code)) return;
     if (code.startsWith('9') || code.startsWith('6')) return;
     if (code === 'ED') return;
     if (analysis.shift || analysis.area || analysis.clinic) return;
@@ -2180,7 +2084,7 @@ async function saveCoverageSummaries(rows: ParsedRosterRow[], rosterType: Roster
       return;
     }
 
-    if (SUPERVISOR_SHIFT_CODES.has(code)) {
+    if (isSupervisorShiftCode(code)) {
       if (['DS', 'AD', 'PD'].includes(code)) grouped[row.date].supervisorDay++;
       if (['NS', 'AN', 'PN'].includes(code)) grouped[row.date].supervisorNight++;
       return;
@@ -2191,7 +2095,7 @@ async function saveCoverageSummaries(rows: ParsedRosterRow[], rosterType: Roster
       return;
     }
 
-    if (EDUCATOR_9D_CODE.test(code)) {
+    if (isEducation9DCode(code)) {
       grouped[row.date].educator9D++;
       return;
     }
@@ -2226,7 +2130,7 @@ async function saveCoverageSummaries(rows: ParsedRosterRow[], rosterType: Roster
       code !== 'ED' &&
       !code.startsWith('9') &&
       !code.startsWith('6') &&
-      !SUPERVISOR_SHIFT_CODES.has(code)
+      !isSupervisorShiftCode(code)
     ) {
       grouped[row.date].other++;
     }
@@ -2452,7 +2356,7 @@ function buildSwapWorkContext(rows: ParsedRosterRow[], rosterType: RosterType) {
 
   Object.values(byEmployee).forEach((employeeRows) => {
     const sorted = [...employeeRows].sort((a, b) => a.date.localeCompare(b.date));
-    const hasSupervisorShift = sorted.some((row) => SUPERVISOR_SHIFT_CODES.has(normalizeShiftCode(row.shiftCode)));
+    const hasSupervisorShift = sorted.some((row) => isSupervisorShiftCode(row.shiftCode));
     const workFlags = sorted.map((row) => {
       const analysis = analyzeCoverageCode(row.shiftCode, rosterType);
       return !!analysis.shift && !analysis.isOff && !analysis.isLeave;

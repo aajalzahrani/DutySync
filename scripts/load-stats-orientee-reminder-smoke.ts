@@ -175,9 +175,10 @@ test('all matched means no unassigned or unmatched reminder count', () => {
   assert.equal(result.unmatched + result.unassigned, 0);
 });
 
-test('Education recipients require a schedule code beginning with 9D', () => {
-  assert.equal(isEducation9DCode('9D'), true);
+test('Education recipients require 9D followed by at least one digit', () => {
+  assert.equal(isEducation9DCode('9D'), false);
   assert.equal(isEducation9DCode('9D1'), true);
+  assert.equal(isEducation9DCode('9DA'), false);
   assert.equal(isEducation9DCode('D9'), false);
   assert.equal(isEducation9DCode('O9D'), false);
 });

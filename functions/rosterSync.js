@@ -1,43 +1,21 @@
 ﻿const XLSX = require("xlsx");
 
+const {
+  classifyScheduleCode,
+  findFirstOutOfServiceDate,
+  getDisplayLabelForCode,
+  isEducation9DCode,
+  isOrienteeCode,
+  normalizeScheduleCode,
+  resolveOrienteeTrainerTarget,
+} = require("./shared/domain/scheduleCodes");
+
 const MONTHS = {
   jan: 0, january: 0, feb: 1, february: 1, mar: 2, march: 2,
   apr: 3, april: 3, may: 4, jun: 5, june: 5, jul: 6, july: 6,
   aug: 7, august: 7, sep: 8, sept: 8, september: 8, oct: 9,
   october: 9, nov: 10, november: 10, dec: 11, december: 11,
 };
-
-const NON_COVERAGE_CODES = new Set([
-  "R", "EL", "V", "EF", "EA", "HL", "ND", "FD", "RD", "PB9", "PB12",
-  "SL", "TO", "OT", "OR", "PL", "BL", "STL", "EXL", "UL", "DL",
-  "ML", "PTL", "MTL", "MTEL", "ACL", "MX", "GSO", "BLS", "NRP", "ACLS",
-  "PALS", "O", "OFF",
-]);
-
-const NON_COVERAGE_LABELS = {
-  R: "Request Off", EL: "Emergency Leave", V: "Vacation", EF: "Eid AlFitr",
-  EA: "Eid AlAdha", HL: "Hajj Leave", ND: "National Day",
-  FD: "Foundation Day", RD: "Respiratory Day", PB9: "Pay Back",
-  PB12: "Pay Back", SL: "Sick Leave", TO: "Time Owing", OT: "Overtime",
-  OR: "Operating Room", ED: "Education Day", PL: "Professional Leave",
-  BL: "Business Leave", STL: "Study Leave", EXL: "Examination Leave",
-  UL: "Unpaid Leave", DL: "Death Leave", ML: "Marriage Leave",
-  PTL: "Paternity Leave", MTL: "Maternity Leave", MTEL: "Maternity Extend Leave",
-  ACL: "Accompany Leave", MX: "Official Mission", GSO: "General Staff Orientation",
-  BLS: "Life Support", NRP: "Life Support", ACLS: "Life Support", PALS: "Life Support",
-};
-
-const AMBULATORY_LABELS = {
-  P1: "PFT Clinic",
-  P7: "PFT Clinic",
-  P11: "PFT Clinic",
-  P15: "PFT Clinic",
-  RH1: "PR Clinic",
-  BR1: "Bronchoscopy Clinic",
-  C1: "RACD Coordinator",
-};
-
-const SUPERVISOR_SHIFT_CODES = new Set(["NS", "PN", "AN", "DS", "AD", "PD"]);
 
 const MAX_ROSTER_SCAN_ROWS = 2500;
 const MAX_ROSTER_SCAN_COLS = 44;
@@ -132,7 +110,7 @@ function summarizeEmployeeIdTypes(rows) {
 }
 
 function normalizeShiftCode(value) {
-  return String(value || "").replace(/\s+/g, "").trim().toUpperCase();
+  return normalizeScheduleCode(value);
 }
 
 function startsWithLetterCode(value) {
@@ -149,7 +127,7 @@ function isDigitPrefixedShiftCode(value) {
 }
 
 function isSupervisorShiftCode(value) {
-  return SUPERVISOR_SHIFT_CODES.has(normalizeShiftCode(value));
+  return classifyScheduleCode(value).classification === "supervisor";
 }
 
 function cleanCodeToken(value) {
@@ -168,8 +146,7 @@ function logOrienteeDebug(event, payload) {
 }
 
 function isPotentialOrienteeCode(value) {
-  const code = cleanCodeToken(value).replace(/[^A-Z0-9]/g, "");
-  return !!code && code.startsWith("O") && code !== "OFF" && !code.startsWith("OFF");
+  return isOrienteeCode(value);
 }
 
 function stableStringify(value) {
@@ -248,132 +225,95 @@ function getRosterTypeLabel(rosterType) {
   return String(rosterType || "").toUpperCase();
 }
 
-const EDUCATOR_9D_CODE = /^9D\d+$/i;
-
 function classifyShift(code) {
-  const value = normalizeShiftCode(code);
-  if (!value || value === "O" || value === "OFF") return "OFF";
-  if (value === "ED") return "DAY_SHIFT";
-  if (EDUCATOR_9D_CODE.test(value)) return "DAY_SHIFT";
-  if (NON_COVERAGE_LABELS[value]) return "VACATION";
-  if (["DS", "AD", "PD"].includes(value)) return "SUPERVISOR_DAY";
-  if (["NS", "AN", "PN"].includes(value)) return "SUPERVISOR_NIGHT";
-  if (value.includes("AMBULATORY") || value.includes("AMB")) return "DAY_SHIFT";
-  if (AMBULATORY_LABELS[value] || value === "CC" || value === "GC" || value === "DC" || value === "DG" || /^D[CG]\d*$/.test(value)) return "DAY_SHIFT";
-  if (value === "NC" || value === "NG" || /^N[CG]\d*$/.test(value)) return "NIGHT_SHIFT";
-  if (value === "D" || /^D\d+$/i.test(value)) return "DAY_SHIFT";
-  if (value === "N" || /^N\d+$/i.test(value)) return "NIGHT_SHIFT";
-  if (value === "ED") return "DAY_SHIFT";
-  if (value.startsWith("9")) return "ADMIN_DAY";
-  if (value.startsWith("6")) return "SHORT_DAY";
+  const result = classifyScheduleCode(code);
+  if (!result.normalizedCode || result.classification === "off" || result.isOrientee || result.isOutOfService) return "OFF";
+  if (result.isLeave || result.classification === "overtime") return "VACATION";
+  if (result.category === "supervisor_day") return "SUPERVISOR_DAY";
+  if (result.category === "supervisor_night") return "SUPERVISOR_NIGHT";
+  if (result.classification === "short_day") return "SHORT_DAY";
+  if (result.classification === "nine_duty" || result.classification === "operation_room_rotation") return "ADMIN_DAY";
+  if (result.shift === "day") return "DAY_SHIFT";
+  if (result.shift === "night") return "NIGHT_SHIFT";
   return "OTHER";
 }
 
 function getShiftTime(code) {
-  const value = normalizeShiftCode(code);
-  if (!value || value === "O" || value === "OFF") return { startTime: null, endTime: null };
-  if (["DS", "AD", "PD"].includes(value)) return { startTime: "07:00", endTime: "19:00" };
-  if (["NS", "AN", "PN"].includes(value)) return { startTime: "19:00", endTime: "07:00" };
-  if (value === "ED") return { startTime: "07:00", endTime: "16:00" };
-  if (EDUCATOR_9D_CODE.test(value)) return { startTime: "07:00", endTime: "16:00" };
-  if (AMBULATORY_LABELS[value] || value === "CC" || value === "GC") return { startTime: "07:00", endTime: "16:00" };
-  if (value === "DC" || value === "DG" || /^D[CG]\d*$/.test(value)) return { startTime: "07:00", endTime: "19:00" };
-  if (value === "NC" || value === "NG" || /^N[CG]\d*$/.test(value)) return { startTime: "19:00", endTime: "07:00" };
-  if (value === "D" || /^D\d+$/i.test(value)) return { startTime: "07:00", endTime: "19:00" };
-  if (value === "N" || /^N\d+$/i.test(value)) return { startTime: "19:00", endTime: "07:00" };
-  if (value.startsWith("9")) return { startTime: "07:00", endTime: "16:00" };
-  if (value.startsWith("6")) return { startTime: "10:00", endTime: "16:00" };
-  return { startTime: null, endTime: null };
+  const result = classifyScheduleCode(code);
+  if (!result.isWorking || !result.shift || !result.durationHours) return { startTime: null, endTime: null };
+  if (result.shift === "night") return { startTime: "19:00", endTime: "07:00" };
+  if (result.durationHours === 6) return { startTime: "10:00", endTime: "16:00" };
+  return { startTime: "07:00", endTime: result.durationHours === 9 ? "16:00" : "19:00" };
 }
 
 function getShiftLabel(code, rosterType) {
-  const value = normalizeShiftCode(code);
-  if (!value || value === "O" || value === "OFF") return "Off Duty";
-  if (value === "ED") return "ED Education Day Shift";
-  if (EDUCATOR_9D_CODE.test(value)) return `${value} Education Day`;
-  if (value.includes("AMBULATORY") || value.includes("AMB")) return `${value} Ambulatory Shift`;
-  if (AMBULATORY_LABELS[value]) return `${value} ${AMBULATORY_LABELS[value]}`;
-  if (value === "CC") return "CC Critical Care Day Shift";
-  if (value === "GC") return "GC General Care Day Shift";
-  if (value === "DC" || /^DC\d+$/.test(value)) return `${value} Critical Care Day Shift`;
-  if (value === "NC" || /^NC\d+$/.test(value)) return `${value} Critical Care Night Shift`;
-  if (value === "DG" || /^DG\d+$/.test(value)) return `${value} General Care Day Shift`;
-  if (value === "NG" || /^NG\d+$/.test(value)) return `${value} General Care Night Shift`;
-  const supervisorMap = {
-    DS: "Day Shift Supervisor", AD: "Adult Day Supervisor", PD: "Pediatric Day Supervisor",
-    NS: "Night Shift Supervisor", AN: "Adult Night Supervisor", PN: "Pediatric Night Supervisor",
-  };
-  if (supervisorMap[value]) return supervisorMap[value];
-  if (NON_COVERAGE_LABELS[value]) return `${value} ${NON_COVERAGE_LABELS[value]}`;
-  const match = value.match(/^([DN])(\d+)$/);
-  if (match) {
-    const number = Number(match[2]);
-    const shiftName = match[1] === "D" ? "Day" : "Night";
-    if (number >= 40) return `${value} ER ${shiftName} Coverage`;
-    if (rosterType === "cc") return `${value} Critical Care ${shiftName} Shift`;
-    if (rosterType === "gc") return `${value} General Care ${shiftName} Shift`;
-    if (rosterType === "ambulatory") return `${value} Ambulatory ${shiftName} Shift`;
-    return `${value} ${shiftName} Shift`;
-  }
-  if (value === "D") return rosterType === "cc" ? "D Critical Care Day Shift" : rosterType === "gc" ? "D General Care Day Shift" : "D Day Shift";
-  if (value === "N") return rosterType === "cc" ? "N Critical Care Night Shift" : rosterType === "gc" ? "N General Care Night Shift" : "N Night Shift";
-  if (value.startsWith("9")) return `${value} Admin Day`;
-  if (value.startsWith("6")) return `${value} Admin Day`;
-  return value;
+  return getDisplayLabelForCode(code, { rosterType });
 }
 
-function parseOrienteeCode(rawCode, sourceRosterType) {
-  const code = cleanCodeToken(rawCode).replace(/[^A-Z0-9]/g, "");
-  if (!code || code === "OFF" || code.startsWith("OFF")) return null;
-  if (!code.startsWith("O")) return null;
-
-  const trainerNumber = (code.match(/\d+/g) || []).join("").replace(/^0+/, "");
-  const hasC = code.includes("C");
-  const hasG = code.includes("G");
-  const hasN = code.includes("N");
-
-  if (hasC || hasG) {
-    const trainerRosterType = hasC ? "cc" : "gc";
-    return {
-      code,
-      trainerNumber,
-      trainerScope: trainerRosterType,
-      trainerRosterType,
-      trainerShift: hasN ? "night" : "day",
-      targetArea: trainerRosterType,
-      targetShift: hasN ? "night" : "day",
-      unassigned: !trainerNumber,
-    };
-  }
-
+function parseOrienteeCode(rawCode, sourceRosterType, sourceContext = {}) {
+  if (!isOrienteeCode(rawCode)) return null;
+  const parsed = resolveOrienteeTrainerTarget({
+    orienteeCode: rawCode,
+    sourceRosterType,
+    sourceSheetName: sourceContext.sourceSheetName,
+    sourceShift: sourceContext.sourceShift,
+  });
+  const usableArea = parsed.targetArea && parsed.targetArea !== "unassigned" ? parsed.targetArea : sourceRosterType || "";
   return {
-    code,
-    trainerNumber,
-    trainerScope: trainerNumber ? "same" : "unassigned",
-    trainerRosterType: trainerNumber ? (sourceRosterType || "") : (sourceRosterType || ""),
-    trainerShift: "current",
-    targetArea: sourceRosterType || "",
-    targetShift: "current",
-    unassigned: !trainerNumber,
+    code: parsed.normalizedOrienteeCode,
+    valid: parsed.valid,
+    canonical: parsed.canonical,
+    trainerNumber: parsed.trainerNumber,
+    trainerScope: !parsed.derivedTargetTrainerCode ? "unassigned" : usableArea === sourceRosterType ? "same" : usableArea,
+    trainerRosterType: usableArea,
+    trainerShift: parsed.targetShift,
+    targetArea: parsed.targetArea || usableArea,
+    targetShift: parsed.targetShift,
+    sourceShift: parsed.sourceShift,
+    derivedTargetTrainerCode: parsed.derivedTargetTrainerCode,
+    targetResolutionType: parsed.targetResolutionType,
+    specialTargetCode: parsed.specialTargetCode || "",
+    orienteeMetadataNumber: parsed.orienteeMetadataNumber || "",
+    targetCategory: parsed.targetCategory || "",
+    targetDurationHours: parsed.targetDurationHours,
+    usedAmbulatoryNightSyntax: parsed.usedAmbulatoryNightSyntax,
+    warnings: parsed.warnings,
+    unassigned: !parsed.valid || !parsed.derivedTargetTrainerCode,
   };
 }
 
-function analyzeCoverageCode(rawCode, sourceRosterType) {
-  const code = cleanCodeToken(rawCode);
-  const words = String(rawCode || "").toUpperCase();
-  const orientee = parseOrienteeCode(code, sourceRosterType);
+function analyzeCoverageCode(rawCode, sourceRosterType, sourceContext = {}) {
+  const code = normalizeScheduleCode(rawCode);
+  const canonical = classifyScheduleCode(code, { rosterType: sourceRosterType, sourceArea: sourceRosterType });
+  const orientee = parseOrienteeCode(code, sourceRosterType, sourceContext);
+  const clinic = ["pft", "pr", "bronchoscopy", "racd", "ambulatory"].includes(String(canonical.category || ""))
+    ? canonical.category
+    : canonical.isEducationDuty ? "education" : null;
+  const area = clinic ? null : canonical.area;
   const base = {
-    shift: null,
-    area: null,
-    clinic: null,
-    effectiveRosterType: sourceRosterType,
-    isOff: !code || code === "OFF",
-    isLeave: false,
+    shift: canonical.shift,
+    area,
+    clinic,
+    category: canonical.category || null,
+    effectiveRosterType: canonical.area === "cc" || canonical.area === "gc" ? canonical.area : sourceRosterType,
+    isOff: !code || canonical.classification === "off" || canonical.isOutOfService,
+    isLeave: canonical.isLeave || canonical.classification === "overtime",
+    isOutOfService: canonical.isOutOfService,
+    isOvertime: canonical.classification === "overtime",
+    isWorking: canonical.isWorking,
     isOrientee: false,
     trainerNumber: "",
     trainerScope: "",
     trainerRosterType: "",
     orienteeCode: "",
+    sourceShift: "",
+    derivedTargetTrainerCode: "",
+    targetResolutionType: "unsupported",
+    specialTargetCode: "",
+    orienteeMetadataNumber: "",
+    targetCategory: "",
+    targetDurationHours: null,
+    orienteeResolutionWarnings: [],
   };
   if (!code) return base;
   if (orientee) {
@@ -386,46 +326,30 @@ function analyzeCoverageCode(rawCode, sourceRosterType) {
       trainerShift: orientee.trainerShift || "",
       targetArea: orientee.targetArea || orientee.trainerRosterType || sourceRosterType || "",
       targetShift: orientee.targetShift || "",
+      sourceShift: orientee.sourceShift || "",
+      derivedTargetTrainerCode: orientee.derivedTargetTrainerCode || "",
+      targetResolutionType: orientee.targetResolutionType || "unsupported",
+      specialTargetCode: orientee.specialTargetCode || "",
+      orienteeMetadataNumber: orientee.orienteeMetadataNumber || "",
+      targetCategory: orientee.targetCategory || "",
+      targetDurationHours: orientee.targetDurationHours,
+      orienteeResolutionCanonical: !!orientee.canonical,
+      orienteeResolutionValid: !!orientee.valid,
+      orienteeResolutionWarnings: orientee.warnings || [],
       orienteeUnassigned: !!orientee.unassigned,
       orienteeCode: orientee.code || code,
       isOff: false,
     };
   }
-  if (code === "ED") return { ...base, shift: "day" };
-  if (EDUCATOR_9D_CODE.test(code)) return { ...base, shift: "day", clinic: "education" };
-  if (NON_COVERAGE_CODES.has(code)) return { ...base, isLeave: !base.isOff };
-  if (sourceRosterType === "ambulatory") {
-    if (code.includes("AMBULATORY") || code.includes("AMB")) return { ...base, shift: "day", clinic: "ambulatory" };
-    if (["P1", "P7", "P11", "P15"].includes(code)) return { ...base, shift: "day", clinic: "pft" };
-    if (code === "RH1") return { ...base, shift: "day", clinic: "pr" };
-    if (code === "BR1") return { ...base, shift: "day", clinic: "bronchoscopy" };
-    if (code === "C1") return { ...base, shift: "day", clinic: "racd" };
-    if (code === "CC") return { ...base, shift: "day", area: "cc", effectiveRosterType: "cc" };
-    if (code === "GC") return { ...base, shift: "day", area: "gc", effectiveRosterType: "gc" };
-  }
-  const compact = code.replace(/[-_/]/g, "");
-  const hasAmbulatory = compact.includes("AMBULATORY") || compact.includes("AMB");
-  const hasGC = /(^|[^A-Z])GC([^A-Z]|$)/.test(words) || compact.includes("GC");
-  const hasCC = /(^|[^A-Z])CC([^A-Z]|$)/.test(words) || compact.includes("CC");
-  const defaultArea = sourceRosterType === "cc" || sourceRosterType === "gc" ? sourceRosterType : null;
-  if (hasAmbulatory) return { ...base, shift: "day", clinic: "ambulatory" };
-  if (compact === "CC" || (hasCC && !hasGC)) return { ...base, shift: "day", area: "cc", effectiveRosterType: "cc" };
-  if (compact === "GC" || (hasGC && !hasCC)) return { ...base, shift: "day", area: "gc", effectiveRosterType: "gc" };
-  if (["DS", "AD", "PD"].includes(compact)) return { ...base, shift: "day", area: defaultArea };
-  if (["NS", "AN", "PN"].includes(compact)) return { ...base, shift: "night", area: defaultArea };
-  const erMatch = compact.match(/^([DN])(\d+)$/);
-  if (erMatch && Number(erMatch[2]) >= 40) return { ...base, shift: erMatch[1] === "D" ? "day" : "night", area: "er" };
-  if (/^DG\d*$/.test(compact) || (hasGC && (compact.startsWith("D") || (compact.startsWith("GC") && compact.includes("D"))))) return { ...base, shift: "day", area: "gc", effectiveRosterType: "gc" };
-  if (/^NG\d*$/.test(compact) || (hasGC && (compact.startsWith("N") || (compact.startsWith("GC") && compact.includes("N"))))) return { ...base, shift: "night", area: "gc", effectiveRosterType: "gc" };
-  if (/^DC\d*$/.test(compact) || (hasCC && (compact.startsWith("D") || (compact.startsWith("CC") && compact.includes("D"))))) return { ...base, shift: "day", area: "cc", effectiveRosterType: "cc" };
-  if (/^NC\d*$/.test(compact) || (hasCC && (compact.startsWith("N") || (compact.startsWith("CC") && compact.includes("N"))))) return { ...base, shift: "night", area: "cc", effectiveRosterType: "cc" };
-  if (compact === "D" || /^D\d+$/.test(compact)) return { ...base, shift: "day", area: defaultArea };
-  if (compact === "N" || /^N\d+$/.test(compact)) return { ...base, shift: "night", area: defaultArea };
-  if (["DAY", "DAYS"].includes(compact)) return { ...base, shift: "day", area: defaultArea };
-  if (["NIGHT", "NIGHTS"].includes(compact)) return { ...base, shift: "night", area: defaultArea };
-    if (compact.startsWith("9") || compact.startsWith("6")) return { ...base, shift: "day", area: null };
-    return base;
-  }
+  return base;
+}
+
+function getRowOrienteeSourceContext(row) {
+  return {
+    sourceSheetName: row && row.sourceSheetName || "",
+    sourceShift: row && row.sourceShift || "",
+  };
+}
 
 function parseWorkbook(workbook, rosterType, sourceFile) {
   const rows = [];
@@ -503,7 +427,7 @@ function parseWorkbook(workbook, rosterType, sourceFile) {
           ? toIsoDate(new Date(periodStartDate.getFullYear(), periodStartDate.getMonth(), periodStartDate.getDate() + index))
           : item.dateIso;
         const shiftCode = normalizeShiftCode(matrix[r]?.[col] || "");
-        const analysis = analyzeCoverageCode(shiftCode, rosterType);
+        const analysis = analyzeCoverageCode(shiftCode, rosterType, { sourceSheetName: sheetName });
         const effectiveRosterType = analysis.effectiveRosterType || rosterType;
         const time = getShiftTime(shiftCode);
         const periodInfo = getPeriodForDate(date);
@@ -524,6 +448,8 @@ function parseWorkbook(workbook, rosterType, sourceFile) {
           period: periodInfo.period,
           year: periodInfo.year,
           sourceFile,
+          sourceSheetName: sheetName,
+          sourceShift: analysis.sourceShift || "",
         });
       });
     }
@@ -811,7 +737,7 @@ function analyzeShiftRuns(sortedRows, rosterType) {
     if (!checkedRows.length) return { date, row: dayRows[0], isWork: false, isChecked: false };
 
     const workRow = checkedRows.find((row) => {
-      const analysis = analyzeCoverageCode(row.shiftCode, rosterType);
+      const analysis = analyzeCoverageCode(row.shiftCode, rosterType, getRowOrienteeSourceContext(row));
       return !!analysis.shift && !analysis.isOff && !analysis.isLeave;
     });
     return { date, row: workRow || checkedRows[0], isWork: !!workRow, isChecked: true };
@@ -851,6 +777,8 @@ function makeRosterHash(docData) {
     year: docData.year,
     startDate: docData.startDate,
     endDate: docData.endDate,
+    outOfServiceEffectiveDate: docData.outOfServiceEffectiveDate || "",
+    outOfServiceSourceCode: docData.outOfServiceSourceCode || "",
     shifts: compactShifts,
   });
 }
@@ -863,6 +791,9 @@ function makeSummaryHash(summary) {
     activePrClinic: summary.activePrClinic, activeBronchoscopyClinic: summary.activeBronchoscopyClinic,
     activeAmbulatoryClinic: summary.activeAmbulatoryClinic,
     racdCoordinator: summary.racdCoordinator, educator9D: summary.educator9D,
+    ccttBronchDay: summary.ccttBronchDay, ccttBronchNight: summary.ccttBronchNight,
+    respiratoryAssistanceDay: summary.respiratoryAssistanceDay,
+    operationRoomRotation: summary.operationRoomRotation, outOfService: summary.outOfService,
     supervisorDay: summary.supervisorDay, supervisorNight: summary.supervisorNight,
     adminDay: summary.adminDay, shortDay: summary.shortDay, educationShift: summary.educationShift,
     other: summary.other, vacation: summary.vacation, off: summary.off, totalRows: summary.totalRows,
@@ -894,7 +825,19 @@ function makeSummaryHash(summary) {
       trainerShift: member.trainerShift,
       targetArea: member.targetArea,
       targetShift: member.targetShift,
+      sourceSheetName: member.sourceSheetName || "",
+      sourceShift: member.sourceShift || "",
+      derivedTargetTrainerCode: member.derivedTargetTrainerCode || "",
+      targetResolutionType: member.targetResolutionType || "unsupported",
+      specialTargetCode: member.specialTargetCode || "",
+      orienteeMetadataNumber: member.orienteeMetadataNumber || "",
+      targetCategory: member.targetCategory || "",
+      targetDurationHours: member.targetDurationHours == null ? null : member.targetDurationHours,
+      orienteeResolutionCanonical: !!member.orienteeResolutionCanonical,
+      orienteeResolutionValid: !!member.orienteeResolutionValid,
+      orienteeResolutionWarnings: member.orienteeResolutionWarnings || [],
       orienteeUnassigned: member.orienteeUnassigned,
+      originalDutyCode: member.originalDutyCode || "",
     })),
   });
 }
@@ -1002,6 +945,13 @@ async function saveEmployeeRosters(ctx, rows, uploadKey) {
     };
   });
 
+  Object.values(grouped).forEach((data) => {
+    const scheduleByDate = Object.fromEntries(Object.entries(data.shifts).map(([date, shift]) => [date, shift.code]));
+    const cutoff = findFirstOutOfServiceDate(scheduleByDate);
+    data.outOfServiceEffectiveDate = cutoff ? cutoff.effectiveDate : "";
+    data.outOfServiceSourceCode = cutoff ? cutoff.sourceCode : "";
+  });
+
   const entries = Object.entries(grouped).map(([docId, data]) => [docId, { ...data, rosterHash: makeRosterHash(data) }]);
   const existingDocs = await loadExistingDocsByIds(ctx, "employeeRosters", entries.map(([docId]) => docId));
   const batchState = { db, batch: db.batch(), pending: 0 };
@@ -1094,7 +1044,19 @@ function makeOrienteeStaffMember(row, analysis) {
     trainerShift: analysis.trainerShift || "",
     targetArea: analysis.targetArea || analysis.trainerRosterType || row.rosterType || "",
     targetShift: analysis.targetShift || "",
+    sourceSheetName: row.sourceSheetName || "",
+    sourceShift: analysis.sourceShift || row.sourceShift || "",
+    derivedTargetTrainerCode: analysis.derivedTargetTrainerCode || "",
+    targetResolutionType: analysis.targetResolutionType || "unsupported",
+    specialTargetCode: analysis.specialTargetCode || "",
+    orienteeMetadataNumber: analysis.orienteeMetadataNumber || "",
+    targetCategory: analysis.targetCategory || "",
+    targetDurationHours: analysis.targetDurationHours == null ? null : analysis.targetDurationHours,
+    orienteeResolutionCanonical: !!analysis.orienteeResolutionCanonical,
+    orienteeResolutionValid: !!analysis.orienteeResolutionValid,
+    orienteeResolutionWarnings: analysis.orienteeResolutionWarnings || [],
     orienteeUnassigned: !!analysis.orienteeUnassigned,
+    originalDutyCode: String(row.originalDutyCode || ""),
     shiftCode: row.shiftCode || "",
     shiftLabel: row.shiftLabel || "",
     date: row.date,
@@ -1125,7 +1087,9 @@ function addOnDutyStaff(summary, row, analysis, seenByDateShiftArea) {
 function addOrienteeStaff(summary, row, analysis, seenByDateShiftArea) {
   const scope = String(analysis.trainerScope || "").toLowerCase();
   const trainerNumber = String(analysis.trainerNumber || "").trim();
-  const seenKey = `orienteeStaff|${row.employeeIdNormalized || row.employeeId || row.employeeName}|${analysis.orienteeCode || row.shiftCode}|${scope}|${trainerNumber}`;
+  const targetArea = String(analysis.targetArea || "").toLowerCase();
+  const targetShift = String(analysis.targetShift || "").toLowerCase();
+  const seenKey = `orienteeStaff|${row.employeeIdNormalized || row.employeeId || row.employeeName}|${analysis.orienteeCode || row.shiftCode}|${scope}|${targetArea}|${targetShift}|${trainerNumber}`;
   if (seenByDateShiftArea.has(seenKey)) {
     logOrienteeDebug("duplicate-skipped", {
       date: row.date,
@@ -1134,9 +1098,12 @@ function addOrienteeStaff(summary, row, analysis, seenByDateShiftArea) {
       employeeId: row.employeeId,
       parsed: {
         sourceRosterType: row.rosterType,
+        sourceSheetName: row.sourceSheetName,
+        sourceShift: analysis.sourceShift || row.sourceShift,
         targetArea: analysis.targetArea,
         targetShift: analysis.targetShift,
         trainerNumber: analysis.trainerNumber,
+        derivedTargetTrainerCode: analysis.derivedTargetTrainerCode,
         trainerScope: analysis.trainerScope,
         trainerRosterType: analysis.trainerRosterType,
         trainerShift: analysis.trainerShift,
@@ -1154,9 +1121,12 @@ function addOrienteeStaff(summary, row, analysis, seenByDateShiftArea) {
     employeeId: row.employeeId,
     parsed: {
       sourceRosterType: row.rosterType,
+      sourceSheetName: row.sourceSheetName,
+      sourceShift: analysis.sourceShift || row.sourceShift,
       targetArea: analysis.targetArea,
       targetShift: analysis.targetShift,
       trainerNumber: analysis.trainerNumber,
+      derivedTargetTrainerCode: analysis.derivedTargetTrainerCode,
       trainerScope: analysis.trainerScope,
       trainerRosterType: analysis.trainerRosterType,
       trainerShift: analysis.trainerShift,
@@ -1176,6 +1146,8 @@ async function saveCoverageSummaries(ctx, rows, rosterType, sourceFile) {
         date: row.date, rosterType, ccDay: 0, ccNight: 0, gcDay: 0, gcNight: 0,
         erDay: 0, erNight: 0, activePftClinic: 0, activePrClinic: 0,
         activeBronchoscopyClinic: 0, activeAmbulatoryClinic: 0, racdCoordinator: 0, educator9D: 0,
+        ccttBronchDay: 0, ccttBronchNight: 0, respiratoryAssistanceDay: 0,
+        operationRoomRotation: 0, outOfService: 0,
         supervisorDay: 0, supervisorNight: 0, adminDay: 0, shortDay: 0, educationShift: 0,
         other: 0, vacation: 0, off: 0, totalRows: 0, sourceFile,
         onDutyStaffDay: [], onDutyStaffNight: [], coverageStaff: [], orienteeStaff: [],
@@ -1189,7 +1161,7 @@ async function saveCoverageSummaries(ctx, rows, rosterType, sourceFile) {
       grouped[row.date].off++;
       return;
     }
-    const analysis = analyzeCoverageCode(code, rosterType);
+    const analysis = analyzeCoverageCode(code, rosterType, getRowOrienteeSourceContext(row));
     if (isPotentialOrienteeCode(code)) {
       logOrienteeDebug("parsed", {
         date: row.date,
@@ -1197,9 +1169,12 @@ async function saveCoverageSummaries(ctx, rows, rosterType, sourceFile) {
         employeeName: row.employeeName,
         employeeId: row.employeeId,
         sourceRosterType: row.rosterType,
+        sourceSheetName: row.sourceSheetName,
+        sourceShift: analysis.sourceShift || row.sourceShift,
         targetArea: analysis.targetArea,
         targetShift: analysis.targetShift,
         trainerNumber: analysis.trainerNumber,
+        derivedTargetTrainerCode: analysis.derivedTargetTrainerCode,
         trainerScope: analysis.trainerScope,
         trainerRosterType: analysis.trainerRosterType,
         trainerShift: analysis.trainerShift,
@@ -1210,6 +1185,10 @@ async function saveCoverageSummaries(ctx, rows, rosterType, sourceFile) {
     }
     if (analysis.isLeave) {
       grouped[row.date].vacation++;
+      return;
+    }
+    if (analysis.isOutOfService) {
+      grouped[row.date].outOfService++;
       return;
     }
     if (analysis.isOff) {
@@ -1230,7 +1209,7 @@ async function saveCoverageSummaries(ctx, rows, rosterType, sourceFile) {
       addCoverageStaff(grouped[row.date], row, analysis, onDutySeenByDate[row.date], "supervisorNight", "Supervisor Night", "supervisor");
       return;
     }
-    if (EDUCATOR_9D_CODE.test(code)) {
+    if (isEducation9DCode(code)) {
       grouped[row.date].educator9D++;
       addCoverageStaff(grouped[row.date], row, analysis, onDutySeenByDate[row.date], "educator9d", "Educator 9D", "education");
       return;
@@ -1248,6 +1227,22 @@ async function saveCoverageSummaries(ctx, rows, rosterType, sourceFile) {
     if (code === "ED") {
       grouped[row.date].educationShift++;
       addCoverageStaff(grouped[row.date], row, analysis, onDutySeenByDate[row.date], "educationShift", "Education", "education");
+      return;
+    }
+    if (analysis.category === "operation_room_rotation") {
+      grouped[row.date].operationRoomRotation++;
+      addCoverageStaff(grouped[row.date], row, analysis, onDutySeenByDate[row.date], "operation_room_rotation", "Operation Room Rotation", "day");
+      return;
+    }
+    if (analysis.category === "cctt_bronch") {
+      if (analysis.shift === "night") grouped[row.date].ccttBronchNight++;
+      else grouped[row.date].ccttBronchDay++;
+      addCoverageStaff(grouped[row.date], row, analysis, onDutySeenByDate[row.date], "cctt_bronch", "CCTT + Bronch", analysis.shift);
+      return;
+    }
+    if (analysis.category === "respiratory_assistance") {
+      grouped[row.date].respiratoryAssistanceDay++;
+      addCoverageStaff(grouped[row.date], row, analysis, onDutySeenByDate[row.date], "respiratory_assistance", "Respiratory Assistance", "day");
       return;
     }
     if (analysis.clinic === "pft") {
@@ -1286,7 +1281,7 @@ async function saveCoverageSummaries(ctx, rows, rosterType, sourceFile) {
       code !== "ED" &&
       !code.startsWith("9") &&
       !code.startsWith("6") &&
-      !SUPERVISOR_SHIFT_CODES.has(code)
+      !isSupervisorShiftCode(code)
     ) {
       grouped[row.date].other++;
       if (!otherSamples[row.date]) otherSamples[row.date] = [];
@@ -1345,13 +1340,13 @@ function buildSwapWorkContext(rows, rosterType) {
   const result = {};
   Object.values(byEmployee).forEach((employeeRows) => {
     const sorted = [...employeeRows].sort((a, b) => a.date.localeCompare(b.date));
-    const hasSupervisorShift = sorted.some((row) => SUPERVISOR_SHIFT_CODES.has(normalizeShiftCode(row.shiftCode)));
+    const hasSupervisorShift = sorted.some((row) => isSupervisorShiftCode(row.shiftCode));
     const workFlags = sorted.map((row) => {
-      const analysis = analyzeCoverageCode(row.shiftCode, rosterType);
+      const analysis = analyzeCoverageCode(row.shiftCode, rosterType, getRowOrienteeSourceContext(row));
       return !!analysis.shift && !analysis.isOff && !analysis.isLeave;
     });
     sorted.forEach((row, index) => {
-      const analysis = analyzeCoverageCode(row.shiftCode, rosterType);
+      const analysis = analyzeCoverageCode(row.shiftCode, rosterType, getRowOrienteeSourceContext(row));
       const isWorking = workFlags[index];
       let runStart = index;
       let runEnd = index;
@@ -1392,7 +1387,7 @@ async function saveSwapAvailabilityIndex(ctx, rows, rosterType, sourceFile) {
   const workContext = buildSwapWorkContext(rows, rosterType);
 
   rows.forEach((row) => {
-    const analysis = analyzeCoverageCode(row.shiftCode, rosterType);
+    const analysis = analyzeCoverageCode(row.shiftCode, rosterType, getRowOrienteeSourceContext(row));
     const context = getSwapWorkContext(workContext, row);
     const contextId = `${row.date}_${rosterType}_context`;
     if (!contextGrouped[contextId]) contextGrouped[contextId] = { id: contextId, date: row.date, rosterType, sourceFile, employees: [] };
@@ -1710,8 +1705,19 @@ module.exports = {
   detectRosterType,
   importScheduleFromBase64,
   __debug: {
+    analyzeCoverageCode,
+    classifyShift,
+    extractPeriodStartDate,
+    findRowIndex,
+    getDateColumns,
+    inferRosterTypeFromWorkbook,
+    makeSummaryHash,
+    normalizeEmployeeId,
+    normalizeShiftCode,
     parseWorkbook,
     parseEmployeeCell,
+    saveCoverageSummaries,
+    sheetToCompactMatrix,
     collectWorkbookEmployeeDiagnostics,
     shouldLogAmbulatoryP5Diagnostics,
   },

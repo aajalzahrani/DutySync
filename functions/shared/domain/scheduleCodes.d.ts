@@ -1,0 +1,96 @@
+export type ScheduleShift = 'day' | 'night' | null;
+
+export type ScheduleCodeClassification = {
+  normalizedCode: string;
+  recognized: boolean;
+  classification: string;
+  shift: ScheduleShift;
+  area: string | null;
+  category: string | null;
+  durationHours: number | null;
+  isWorking: boolean;
+  isOrientee: boolean;
+  isLeave: boolean;
+  isOutOfService: boolean;
+  isNineDuty: boolean;
+  isEducationDuty: boolean;
+  displayLabel: string;
+  orientee?: ParsedCanonicalOrienteeCode;
+};
+
+export type ParsedCanonicalOrienteeCode = {
+  isOrientee: boolean;
+  normalizedCode: string;
+  trainerNumber: string;
+  targetArea: string;
+  targetShift: string;
+  isCrossArea: boolean;
+  isUnassigned: boolean;
+  valid: boolean;
+  canonical: boolean;
+  derivedTargetTrainerCode: string;
+  targetResolutionType: 'numeric_trainer' | 'special_schedule_code' | 'unassigned' | 'unsupported';
+  specialTargetCode: 'AD' | 'DS' | 'PD' | 'BR1' | null;
+  orienteeMetadataNumber: string;
+  targetCategory: string | null;
+  targetDurationHours: number | null;
+  warnings: string[];
+};
+
+export type OrienteeTrainerTargetInput = {
+  orienteeCode?: unknown;
+  code?: unknown;
+  sourceRosterType?: string;
+  sourceRoster?: string;
+  sourceArea?: string;
+  rosterType?: string;
+  sourceSheetName?: string;
+  sheetName?: string;
+  sourceShift?: string;
+};
+
+export type ResolvedOrienteeTrainerTarget = {
+  normalizedOrienteeCode: string;
+  valid: boolean;
+  canonical: boolean;
+  sourceRosterType: string;
+  sourceShift: string;
+  targetArea: string;
+  targetShift: string;
+  trainerNumber: string;
+  derivedTargetTrainerCode: string;
+  targetResolutionType: 'numeric_trainer' | 'special_schedule_code' | 'unassigned' | 'unsupported';
+  specialTargetCode: 'AD' | 'DS' | 'PD' | 'BR1' | null;
+  orienteeMetadataNumber: string;
+  targetCategory: string | null;
+  targetDurationHours: number | null;
+  usedAmbulatoryNightSyntax: boolean;
+  warnings: string[];
+};
+
+export type ScheduleCodeOptions = {
+  rosterType?: string;
+  sourceRosterType?: string;
+  sourceArea?: string;
+  currentShift?: string;
+  selectedShift?: string;
+  sourceShift?: string;
+  sourceSheetName?: string;
+  sheetName?: string;
+};
+
+export function normalizeScheduleCode(code: unknown): string;
+export function classifyScheduleCode(code: unknown, options?: ScheduleCodeOptions): ScheduleCodeClassification;
+export function isEducation9DCode(code: unknown): boolean;
+export function isNineDutyCode(code: unknown): boolean;
+export function isOrienteeCode(code: unknown): boolean;
+export function parseOrienteeCode(code: unknown, context?: ScheduleCodeOptions): ParsedCanonicalOrienteeCode;
+export function resolveOrienteeTrainerTarget(context: OrienteeTrainerTargetInput): ResolvedOrienteeTrainerTarget;
+export function isOutOfServiceCode(code: unknown): boolean;
+export function isCoverageCode(code: unknown, options?: ScheduleCodeOptions): boolean;
+export function getShiftForCode(code: unknown, options?: ScheduleCodeOptions): ScheduleShift;
+export function getAreaForCode(code: unknown, rosterType?: string): string | null;
+export function getDutyDurationHours(code: unknown, options?: ScheduleCodeOptions): number | null;
+export function getDisplayLabelForCode(code: unknown, options?: ScheduleCodeOptions): string;
+export function findFirstOutOfServiceDate(scheduleByDate: Record<string, unknown>): { effectiveDate: string; sourceCode: string } | null;
+export function isDateOnOrAfterCutoff(date: string, cutoff: { effectiveDate?: string } | null): boolean;

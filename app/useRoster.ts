@@ -15,6 +15,11 @@ import { getDemoRosterItems, isDemoUser } from './demoData';
 import { getOperationalShiftSlots, matchesShiftSlotType } from './shiftTiming';
 import { normalizeBookingLeaveImpacts } from './bookingScheduleImpact';
 import {
+  classifyScheduleCode,
+  getDisplayLabelForCode,
+  normalizeScheduleCode,
+} from './scheduleCodeContract';
+import {
   buildRosterDocIdsForEmployee,
   buildRosterUploadScope,
   loadCurrentRosterUploads,
@@ -118,17 +123,6 @@ export function toIsoDate(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-const AMBULATORY_LABELS: Record<string, string> = {
-  P1: 'PFT Clinic',
-  P7: 'PFT Clinic',
-  P11: 'PFT Clinic',
-  P15: 'PFT Clinic',
-  RH1: 'PR Clinic',
-  BR1: 'Bronchoscopy Clinic',
-  C1: 'RACD Coordinator',
-};
-
-const EDUCATOR_9D_CODE = /^9D\d+$/i;
 const ACTIVE_EVENT_IMPACT_STATUSES = [
   'pending_operation_review',
   'approved_schedule_pending_update',
@@ -144,54 +138,22 @@ const ACTIVE_EVENT_IMPACT_STATUSES = [
 const UNAVAILABLE_EVENT_TYPES = new Set(['sick_leave', 'emergency_leave', 'annual_leave', 'death_leave', 'accompany_leave', 'absence', 'booking_leave']);
 const SUPPORT_EVENT_TYPES = new Set(['overtime', 'time_owing']);
 
-const NON_COVERAGE_LABELS: Record<string, string> = {
-  R: 'Request Off',
-  EL: 'Emergency Leave',
-  V: 'Vacation',
-  EF: 'Eid AlFitr',
-  EA: 'Eid AlAdha',
-  HL: 'Hajj Leave',
-  ND: 'National Day',
-  FD: 'Foundation Day',
-  RD: 'Respiratory Day',
-  PB9: 'Pay Back',
-  PB12: 'Pay Back',
-  SL: 'Sick Leave',
-  TO: 'Time Owing',
-  OT: 'Overtime',
-  OR: 'Operating Room',
-  PL: 'Professional Leave',
-  BL: 'Business Leave',
-  STL: 'Study Leave',
-  EXL: 'Examination Leave',
-  UL: 'Unpaid Leave',
-  DL: 'Death Leave',
-  ML: 'Marriage Leave',
-  PTL: 'Paternity Leave',
-  MTL: 'Maternity Leave',
-  MTEL: 'Maternity Extend Leave',
-  ACL: 'Accompany Leave',
-  MX: 'Official Mission',
-  GSO: 'General Staff Orientation',
-  BLS: 'Life Support',
-  NRP: 'Life Support',
-  ACLS: 'Life Support',
-  PALS: 'Life Support',
-};
-
 function normalizedRosterCode(code: string) {
-  return String(code || '').replace(/\s+/g, '').trim().toUpperCase();
+  return normalizeScheduleCode(code);
 }
 
 
 export function getRosterSourceLabel(rosterType?: RosterType, code?: string): string {
-  const value = normalizedRosterCode(code || '');
-  const match = value.match(/^([DN])(\d+)$/);
-  if (match && Number(match[2]) >= 40) return 'ER';
-  if (value.includes('AMBULATORY') || value.includes('AMB')) return 'Ambulatory';
-  if (AMBULATORY_LABELS[value]) return AMBULATORY_LABELS[value];
-  if (value.includes('GC') || /^DG\d+$/.test(value) || /^NG\d+$/.test(value)) return 'General Care';
-  if (value.includes('CC') || /^DC\d+$/.test(value) || /^NC\d+$/.test(value)) return 'Critical Care';
+  const result = classifyScheduleCode(code, { rosterType });
+  if (result.area === 'er') return 'ER';
+  if (result.area === 'cctt_bronch') return 'CCTT + Bronch';
+  if (result.area === 'respiratory_assistance') return 'Respiratory Assistance';
+  if (result.category === 'pft' || result.category === 'pr' || result.category === 'bronchoscopy' || result.category === 'racd') {
+    return result.displayLabel.replace(new RegExp(`^${result.normalizedCode}\\s+`, 'i'), '');
+  }
+  if (result.area === 'ambulatory') return 'Ambulatory';
+  if (result.area === 'gc') return 'General Care';
+  if (result.area === 'cc') return 'Critical Care';
   if (rosterType === 'cc') return 'Critical Care';
   if (rosterType === 'gc') return 'General Care';
   if (rosterType === 'admin') return 'Admin-On Call';
@@ -200,104 +162,28 @@ export function getRosterSourceLabel(rosterType?: RosterType, code?: string): st
 }
 
 export function classifyShift(code: string): ShiftType {
-  const value = normalizedRosterCode(code);
-
-  if (!value || value === 'O' || value === 'OFF') return 'OFF';
-  if (value === 'ED') return 'DAY_SHIFT';
-  if (EDUCATOR_9D_CODE.test(value)) return 'DAY_SHIFT';
-  if (NON_COVERAGE_LABELS[value]) return 'VACATION';
-  if (['DS', 'AD', 'PD'].includes(value)) return 'SUPERVISOR_DAY';
-  if (['NS', 'AN', 'PN'].includes(value)) return 'SUPERVISOR_NIGHT';
-  if (value.includes('AMBULATORY') || value.includes('AMB')) return 'DAY_SHIFT';
-  if (AMBULATORY_LABELS[value] || value === 'CC' || value === 'GC' || value === 'DC' || value === 'DG' || /^D[CG]\d*$/.test(value)) return 'DAY_SHIFT';
-  if (value === 'NC' || value === 'NG' || /^N[CG]\d*$/.test(value)) return 'NIGHT_SHIFT';
-  if (value === 'D' || /^D\d+$/i.test(value)) return 'DAY_SHIFT';
-  if (value === 'N' || /^N\d+$/i.test(value)) return 'NIGHT_SHIFT';
-  if (value === 'ED') return 'DAY_SHIFT';
-  if (value.startsWith('9')) return 'ADMIN_DAY';
-  if (value.startsWith('6')) return 'SHORT_DAY';
-
+  const result = classifyScheduleCode(code);
+  if (!result.normalizedCode || result.classification === 'off' || result.isOrientee || result.isOutOfService) return 'OFF';
+  if (result.isLeave || result.classification === 'overtime') return 'VACATION';
+  if (result.category === 'supervisor_day') return 'SUPERVISOR_DAY';
+  if (result.category === 'supervisor_night') return 'SUPERVISOR_NIGHT';
+  if (result.classification === 'short_day') return 'SHORT_DAY';
+  if (result.classification === 'nine_duty' || result.classification === 'operation_room_rotation') return 'ADMIN_DAY';
+  if (result.shift === 'day') return 'DAY_SHIFT';
+  if (result.shift === 'night') return 'NIGHT_SHIFT';
   return 'OTHER';
 }
 
 export function getShiftTime(code: string): { startTime: string | null; endTime: string | null } {
-  const value = normalizedRosterCode(code);
-
-  if (!value || value === 'O' || value === 'OFF') return { startTime: null, endTime: null };
-  if (['DS', 'AD', 'PD'].includes(value)) return { startTime: '07:00', endTime: '19:00' };
-  if (['NS', 'AN', 'PN'].includes(value)) return { startTime: '19:00', endTime: '07:00' };
-  if (value === 'ED') return { startTime: '07:00', endTime: '16:00' };
-  if (EDUCATOR_9D_CODE.test(value)) return { startTime: '07:00', endTime: '16:00' };
-  if (AMBULATORY_LABELS[value] || value === 'CC' || value === 'GC') return { startTime: '07:00', endTime: '16:00' };
-  if (value === 'DC' || value === 'DG' || /^D[CG]\d*$/.test(value)) return { startTime: '07:00', endTime: '19:00' };
-  if (value === 'NC' || value === 'NG' || /^N[CG]\d*$/.test(value)) return { startTime: '19:00', endTime: '07:00' };
-  if (value === 'D' || /^D\d+$/i.test(value)) return { startTime: '07:00', endTime: '19:00' };
-  if (value === 'N' || /^N\d+$/i.test(value)) return { startTime: '19:00', endTime: '07:00' };
-  if (value.startsWith('9')) return { startTime: '07:00', endTime: '16:00' };
-  if (value.startsWith('6')) return { startTime: '10:00', endTime: '16:00' };
-
-  return { startTime: null, endTime: null };
+  const result = classifyScheduleCode(code);
+  if (!result.isWorking || !result.shift || !result.durationHours) return { startTime: null, endTime: null };
+  if (result.shift === 'night') return { startTime: '19:00', endTime: '07:00' };
+  if (result.durationHours === 6) return { startTime: '10:00', endTime: '16:00' };
+  return { startTime: '07:00', endTime: result.durationHours === 9 ? '16:00' : '19:00' };
 }
 
 export function getShiftLabel(code: string, rosterType: RosterType): string {
-  const value = normalizedRosterCode(code);
-
-  if (!value || value === 'O' || value === 'OFF') return 'Off Duty';
-  if (value === 'ED') return 'ED Education Day Shift';
-  if (EDUCATOR_9D_CODE.test(value)) return `${value} Education Day`;
-  if (value.includes('AMBULATORY') || value.includes('AMB')) return `${value} Ambulatory Shift`;
-  if (AMBULATORY_LABELS[value]) return `${value} ${AMBULATORY_LABELS[value]}`;
-  if (value === 'CC') return 'CC Critical Care Day Shift';
-  if (value === 'GC') return 'GC General Care Day Shift';
-  if (value === 'DC' || /^DC\d+$/.test(value)) return `${value} Critical Care Day Shift`;
-  if (value === 'NC' || /^NC\d+$/.test(value)) return `${value} Critical Care Night Shift`;
-  if (value === 'DG' || /^DG\d+$/.test(value)) return `${value} General Care Day Shift`;
-  if (value === 'NG' || /^NG\d+$/.test(value)) return `${value} General Care Night Shift`;
-
-  const supervisorMap: Record<string, string> = {
-    DS: 'Day Shift Supervisor',
-    AD: 'Adult Day Supervisor',
-    PD: 'Pediatric Day Supervisor',
-    NS: 'Night Shift Supervisor',
-    AN: 'Adult Night Supervisor',
-    PN: 'Pediatric Night Supervisor',
-  };
-  if (supervisorMap[value]) return supervisorMap[value];
-
-  if (NON_COVERAGE_LABELS[value]) return `${value} ${NON_COVERAGE_LABELS[value]}`;
-
-  const match = value.match(/^([DN])(\d+)$/);
-
-  if (match) {
-    const number = Number(match[2]);
-    const shiftName = match[1] === 'D' ? 'Day' : 'Night';
-
-    if (number >= 40) return `${value} ER ${shiftName} Coverage`;
-    if (rosterType === 'cc') return `${value} Critical Care ${shiftName} Shift`;
-    if (rosterType === 'gc') return `${value} General Care ${shiftName} Shift`;
-    if (rosterType === 'ambulatory') return `${value} Ambulatory ${shiftName} Shift`;
-
-    return `${value} ${shiftName} Shift`;
-  }
-
-  if (value === 'D') {
-    if (rosterType === 'cc') return 'D Critical Care Day Shift';
-    if (rosterType === 'gc') return 'D General Care Day Shift';
-    if (rosterType === 'ambulatory') return 'D Ambulatory Day Shift';
-    return 'D Day Shift';
-  }
-
-  if (value === 'N') {
-    if (rosterType === 'cc') return 'N Critical Care Night Shift';
-    if (rosterType === 'gc') return 'N General Care Night Shift';
-    if (rosterType === 'ambulatory') return 'N Ambulatory Night Shift';
-    return 'N Night Shift';
-  }
-
-  if (value.startsWith('9')) return `${value} Admin Day`;
-  if (value.startsWith('6')) return `${value} Admin Day`;
-
-  return value;
+  return getDisplayLabelForCode(code, { rosterType });
 }
 
 export function getPeriodForDate(dateInput: string | Date): { period: number; year: number; label: string } {
@@ -321,7 +207,8 @@ export function getPeriodForDate(dateInput: string | Date): { period: number; ye
 }
 
 function isVacationCode(code: string) {
-  return !!NON_COVERAGE_LABELS[normalizedRosterCode(code)];
+  const result = classifyScheduleCode(code);
+  return result.isLeave || result.classification === 'overtime';
 }
 
 function isRealWorkShift(item: RosterItem) {
