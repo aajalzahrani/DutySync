@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
@@ -15,6 +15,15 @@ import {
   defaultCoverageSettings,
   normalizeCoverageSettings,
 } from './coverageSettings';
+import {
+  buildLoadStatsDocumentId,
+  createLoadStatsRequestTracker,
+  createLoadStatsSelection,
+  isSameLoadStatsSelection,
+} from './loadStats/loadStatsIdentity';
+import { readLoadStats, saveLoadStats } from './loadStats/loadStatsFirestoreService';
+import { canEditLoadStats, projectLoadStatsFormValues } from './loadStats/loadStatsSelectors';
+import type { LoadStatsSelection } from './loadStats/loadStatsTypes';
 
 const ACTIVE_SHIFT_SWITCH_HOUR = 19;
 const ER_LOAD_AREAS = ['ER'];
@@ -29,7 +38,8 @@ type ShiftPeriod = 'this' | 'next';
 export default function LoadStatsScreen({ route, navigation }: any) {
   const user = route?.params?.user || {};
   const currentRole = roleKey(user?.role);
-  const canPickGroup = ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
+  const canEdit = canEditLoadStats(currentRole);
+  const canPickGroup = canEdit;
   const routeInitialGroup = normalizeLoadGroup(route?.params?.group || route?.params?.initialGroup);
   const routeInitialDate = normalizeLoadDate(route?.params?.date);
   const routeInitialShift = normalizeLoadShift(route?.params?.shift);
@@ -50,6 +60,10 @@ export default function LoadStatsScreen({ route, navigation }: any) {
     clinics: Record<string, number>;
   }>({ cc: {}, gc: {}, er: {}, clinics: {} });
   const [lastUpdatedLabel, setLastUpdatedLabel] = useState('');
+  const readTrackerRef = useRef(createLoadStatsRequestTracker());
+  const activeSelectionRef = useRef<LoadStatsSelection | null>(null);
+  const saveSequenceRef = useRef(0);
+  const saveInFlightRef = useRef(false);
 
   const shiftInfo = useMemo(
     () => routeContextActive && routeInitialDate && routeInitialShift
@@ -60,14 +74,24 @@ export default function LoadStatsScreen({ route, navigation }: any) {
     [clockAnchor, group, period, routeContextActive, routeInitialDate, routeInitialShift, shiftOverride],
   );
   const areas = group === 'cc' ? CC_LOAD_AREAS : group === 'gc' ? GC_LOAD_AREAS : group === 'clinics' ? CLINIC_LOAD_AREAS : ER_LOAD_AREAS;
+  const loadStatsSelection = useMemo(
+    () => createLoadStatsSelection({ dateKey: shiftInfo.date, shift: shiftInfo.shift, group }),
+    [group, shiftInfo.date, shiftInfo.shift],
+  );
+  const loadStatsSelectionKey = buildLoadStatsDocumentId(loadStatsSelection);
+  activeSelectionRef.current = loadStatsSelection;
 
   useEffect(() => {
     setHours(Object.fromEntries(areas.map((area) => [area, ''])));
   }, [group]);
 
   useEffect(() => {
-    loadForSelection();
-  }, [group, shiftInfo.date, shiftInfo.shift]);
+    void loadForSelection(loadStatsSelection, areas);
+  }, [loadStatsSelectionKey]);
+
+  useEffect(() => () => {
+    readTrackerRef.current.clear();
+  }, []);
 
   useEffect(() => {
     const unsubscribe = navigation?.addListener?.('focus', () => {
@@ -89,37 +113,33 @@ export default function LoadStatsScreen({ route, navigation }: any) {
     setShiftOverride(nextShift);
   }
 
-  async function loadForSelection() {
+  async function loadForSelection(selection: LoadStatsSelection, selectedAreas: readonly string[]) {
+    const request = readTrackerRef.current.start(selection);
     try {
       setLoading(true);
-      const [coverageSnap, statsSnap] = await Promise.all([
+      const [coverageSnap, statsResult] = await Promise.all([
         getDoc(doc(db, 'settings', 'coverage')),
-        getDoc(doc(db, 'loadStatsShifts', loadStatsDocId(shiftInfo.date, shiftInfo.shift, group))),
+        readLoadStats(selection),
       ]);
+      if (!readTrackerRef.current.isCurrent(request)) return;
+      if (statsResult.status === 'error') throw statsResult.error;
 
       const nextIdeals = normalizeIdealData(coverageSnap.exists() ? coverageSnap.data() : null);
       setIdeals(nextIdeals);
-
-      const nextHours = Object.fromEntries(areas.map((area) => [area, '']));
-      if (statsSnap.exists()) {
-        const data: any = statsSnap.data();
-        const sourceAreas = data?.areas || {};
-        areas.forEach((area) => {
-          const raw = group === 'clinics'
-            ? sourceAreas?.[area]?.patientCount ?? ''
-            : sourceAreas?.[area]?.hours ?? sourceAreas?.[area]?.actualHours ?? '';
-          nextHours[area] = raw === '' || raw === null || raw === undefined ? '' : String(raw);
-        });
-        setLastUpdatedLabel(formatUpdatedLine(data?.updatedAt, data?.updatedByName || data?.updatedBy));
+      setHours(projectLoadStatsFormValues(statsResult.documentData, selection, selectedAreas));
+      if (statsResult.status === 'submitted') {
+        const data = statsResult.documentData;
+        setLastUpdatedLabel(formatUpdatedLine(data.updatedAt, data.updatedByName || data.updatedBy));
       } else {
         setLastUpdatedLabel('No shift stats submitted yet.');
       }
-      setHours(nextHours);
     } catch (error) {
       console.log('Load stats load error:', error);
-      Alert.alert('Error', 'Could not load shift stats.');
+      if (readTrackerRef.current.isCurrent(request)) {
+        Alert.alert('Error', 'Could not load shift stats.');
+      }
     } finally {
-      setLoading(false);
+      if (readTrackerRef.current.isCurrent(request)) setLoading(false);
     }
   }
 
@@ -137,43 +157,50 @@ export default function LoadStatsScreen({ route, navigation }: any) {
   }
 
   async function save() {
-    const rows = areas.map((area) => {
-      const actual = Number(hours[area] || 0);
-      const ideal = Number(ideals[group]?.[area] || 0);
-      return { area, actual, ideal, required: group === 'clinics' ? 0 : ideal > 0 ? actual / ideal : 0 };
-    });
-
-    if (rows.some((row) => !Number.isFinite(row.actual) || row.actual < 0)) {
-      Alert.alert('Invalid value', group === 'clinics' ? 'Staffing needs must be valid numbers.' : 'Working hours must be valid numbers.');
-      return;
-    }
+    if (!canEdit || saveInFlightRef.current) return;
+    const selectionAtSave = loadStatsSelection;
+    const groupAtSave = group;
+    const areasAtSave = [...areas];
+    const valuesAtSave = Object.freeze({ ...hours });
+    const idealsAtSave = Object.freeze({ ...ideals[group] });
+    const saveSequence = ++saveSequenceRef.current;
 
     try {
+      saveInFlightRef.current = true;
       setSaving(true);
-      await setDoc(doc(db, 'loadStatsShifts', loadStatsDocId(shiftInfo.date, shiftInfo.shift, group)), {
-        date: shiftInfo.date,
-        shift: shiftInfo.shift,
-        group,
-        areas: Object.fromEntries(rows.map((row) => [
-          row.area,
-          group === 'clinics'
-            ? { patientCount: row.actual }
-            : { hours: row.actual, requiredStaff: row.required },
-        ])),
-        totalHours: group === 'clinics' ? 0 : rows.reduce((sum, row) => sum + row.actual, 0),
-        totalRequiredStaff: group === 'clinics' ? 0 : rows.reduce((sum, row) => sum + row.required, 0),
-        totalPatients: group === 'clinics' ? rows.reduce((sum, row) => sum + row.actual, 0) : 0,
-        updatedAt: serverTimestamp(),
-        updatedBy: user?.employeeId || user?.email || '',
-        updatedByName: user?.fullName || user?.name || '',
-      }, { merge: true });
-      Alert.alert('Saved', group === 'clinics' ? 'Clinic staffing needs saved.' : 'Shift load stats saved.');
-      await loadForSelection();
+      await saveLoadStats({
+        selection: selectionAtSave,
+        areas: areasAtSave,
+        values: valuesAtSave,
+        ideals: idealsAtSave,
+        actor: {
+          employeeId: user?.employeeId,
+          email: user?.email,
+          fullName: user?.fullName,
+          name: user?.name,
+        },
+      });
+      if (activeSelectionRef.current && isSameLoadStatsSelection(activeSelectionRef.current, selectionAtSave)) {
+        Alert.alert('Saved', groupAtSave === 'clinics' ? 'Clinic staffing needs saved.' : 'Shift load stats saved.');
+        await loadForSelection(selectionAtSave, areasAtSave);
+      } else {
+        const savedContext = `${selectionAtSave.dateKey} ${selectionAtSave.shift} ${selectionAtSave.group.toUpperCase()}`;
+        Alert.alert('Saved', groupAtSave === 'clinics'
+          ? `Clinic staffing needs saved for ${savedContext}.`
+          : `Shift load stats saved for ${savedContext}.`);
+      }
     } catch (error) {
       console.log('Load stats save error:', error);
-      Alert.alert('Error', 'Could not save shift stats.');
+      if (error instanceof Error && error.message === 'INVALID_LOAD_STATS_VALUE') {
+        Alert.alert('Invalid value', groupAtSave === 'clinics' ? 'Staffing needs must be valid numbers.' : 'Working hours must be valid numbers.');
+      } else {
+        Alert.alert('Error', 'Could not save shift stats.');
+      }
     } finally {
-      setSaving(false);
+      if (saveSequenceRef.current === saveSequence) {
+        saveInFlightRef.current = false;
+        setSaving(false);
+      }
     }
   }
 
@@ -234,6 +261,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
                   <TextInput
                     value={hours[area] || ''}
                     onChangeText={(v) => updateHour(area, v)}
+                    editable={canEdit}
                     keyboardType="decimal-pad"
                     placeholder={group === 'clinics' ? 'Needed' : 'Hours'}
                     placeholderTextColor={colors.mutedText}
@@ -250,7 +278,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
           )}
         </PremiumCard>
 
-        <TouchableOpacity style={[s.saveBtn, saving && { opacity: 0.6 }]} onPress={save} disabled={saving || loading} activeOpacity={0.88}>
+        <TouchableOpacity style={[s.saveBtn, (saving || !canEdit) && { opacity: 0.6 }]} onPress={save} disabled={saving || loading || !canEdit} activeOpacity={0.88}>
           {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.saveText}>{group === 'clinics' ? 'Save Clinic Needs' : 'Save Shift Stats'}</Text>}
         </TouchableOpacity>
       </ScrollView>
@@ -321,10 +349,6 @@ function getClinicShiftInfo(period: ShiftPeriod, now = new Date()) {
   const nextClinicDate = nextClinicBusinessDate(addDays(thisClinicDate, 1));
   const target = period === 'next' ? nextClinicDate : thisClinicDate;
   return { date: toIsoDate(target), shift: 'CLINIC' };
-}
-
-function loadStatsDocId(date: string, shift: string, group: string) {
-  return `${date}_${shift}_${group.toUpperCase()}`;
 }
 
 function normalizeIdealData(rawCoverageDoc: any) {

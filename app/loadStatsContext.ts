@@ -1,3 +1,10 @@
+import {
+  buildLoadStatsDocumentId,
+  createLoadStatsSelection,
+  isExactLoadStatsSelection,
+} from './loadStats/loadStatsIdentity';
+import { selectExactLoadStats } from './loadStats/loadStatsSelectors';
+
 export type LoadStatsContext = {
   date: string;
   shift: 'DAY' | 'NIGHT';
@@ -5,19 +12,21 @@ export type LoadStatsContext = {
 };
 
 export function loadStatsContextId(date: string, shift: string, group: string) {
-  return `${String(date || '').trim()}_${String(shift || '').trim().toUpperCase()}_${String(group || '').trim().toUpperCase()}`;
+  return buildLoadStatsDocumentId({ dateKey: date, shift, group });
 }
 
 export function isExactLoadStatsContext(value: any, expected: LoadStatsContext) {
-  return String(value?.date || '').trim() === expected.date
-    && String(value?.shift || '').trim().toUpperCase() === expected.shift
-    && String(value?.group || '').trim().toLowerCase() === expected.group.toLowerCase();
+  return isExactLoadStatsSelection(value, {
+    dateKey: expected.date,
+    shift: expected.shift,
+    group: expected.group,
+  });
 }
 
 export function getExactLoadStats<T = any>(
   valuesByContext: Record<string, T> | null | undefined,
   expected: LoadStatsContext,
 ): T | null {
-  const value = valuesByContext?.[loadStatsContextId(expected.date, expected.shift, expected.group)] || null;
-  return value && isExactLoadStatsContext(value, expected) ? value : null;
+  const selection = createLoadStatsSelection({ dateKey: expected.date, shift: expected.shift, group: expected.group });
+  return selectExactLoadStats(valuesByContext, selection);
 }

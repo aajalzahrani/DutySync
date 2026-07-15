@@ -32,7 +32,14 @@ import {
 import { getOperationalShiftSlots, type OperationalShiftCode } from './shiftTiming';
 import { loadConfirmedBookingLeaveImpactMap } from './bookingScheduleImpact';
 import { isDemoUser } from './demoData';
-import { getExactLoadStats, isExactLoadStatsContext, loadStatsContextId } from './loadStatsContext';
+import {
+  buildLoadStatsDocumentId,
+  createLoadStatsRequestTracker,
+  createLoadStatsSelection,
+} from './loadStats/loadStatsIdentity';
+import { readLoadStats } from './loadStats/loadStatsFirestoreService';
+import { selectExactLoadStats } from './loadStats/loadStatsSelectors';
+import type { LoadStatsGroupSummary, LoadStatsReadStatus } from './loadStats/loadStatsTypes';
 import type { MobileSchedulingDisabledNotice } from './mobileSchedulingOperations';
 import { classifyScheduleCode, isEducation9DCode } from './scheduleCodeContract';
 import {
@@ -226,19 +233,6 @@ type OrienteeDetailRow = {
 type TrainerCandidate = OnDutyStaffMember & {
   __suggestedTrainer?: boolean;
   __currentTrainer?: boolean;
-};
-
-type LoadStatsGroupSummary = {
-  group: 'cc' | 'gc' | 'er' | 'clinics';
-  date: string;
-  shift: string;
-  totalHours: number;
-  totalRequiredStaff: number;
-  totalPatients?: number;
-  updatedAt?: any;
-  updatedBy?: string;
-  updatedByName?: string;
-  areas: Record<string, { hours?: number; requiredStaff?: number; patientCount?: number }>;
 };
 
 type StaffAdjustmentDoc = {
@@ -1449,7 +1443,11 @@ function getCoverageAreaValue(day: CoverageDay, area: 'cc' | 'gc' | 'er', shift:
 
 function getCoverageLoadStats(loadStatsByContext: any, date: string, area: 'cc' | 'gc' | 'er', shift: CoverageShiftKey): LoadStatsGroupSummary | null {
   const shiftKey = shift === 'night' ? 'NIGHT' : 'DAY';
-  return getExactLoadStats<LoadStatsGroupSummary>(loadStatsByContext, { date, shift: shiftKey, group: area });
+  return selectExactLoadStats<LoadStatsGroupSummary>(loadStatsByContext, createLoadStatsSelection({
+    dateKey: date,
+    shift: shiftKey,
+    group: area,
+  }));
 }
 
 function buildCoverageShiftBlock(day: CoverageDay, shift: CoverageShiftKey, coverageSettings: any, loadStatsByContext: any, keyPrefix: string) {
@@ -1512,47 +1510,20 @@ function makeCoverageTileItem(title: string, area: 'cc' | 'gc' | 'er', shift: 'd
 
 async function loadLoadStatsForCoverageBlocks(blocks: Array<{ date: string; shift: string }>) {
   const contexts = Array.from(new Map(blocks.flatMap((block) => ['cc', 'gc', 'er'].map((group) => {
-    const context = {
-      date: String(block.date || '').trim(),
-      shift: String(block.shift || '').toUpperCase() === 'NIGHT' ? 'NIGHT' as const : 'DAY' as const,
+    const selection = createLoadStatsSelection({
+      dateKey: String(block.date || '').trim(),
+      shift: String(block.shift || '').toUpperCase() === 'NIGHT' ? 'NIGHT' : 'DAY',
       group,
-    };
-    return [loadStatsContextId(context.date, context.shift, context.group), context] as const;
+    });
+    return [buildLoadStatsDocumentId(selection), selection] as const;
   }))).values());
-  const snaps = await Promise.all(contexts.map((context) =>
-    getDoc(doc(db, 'loadStatsShifts', loadStatsContextId(context.date, context.shift, context.group)))
-  ));
+  const reads = await Promise.all(contexts.map(readLoadStats));
   const result: Record<string, LoadStatsGroupSummary> = {};
-  snaps.forEach((snap, index) => {
-    if (!snap.exists()) return;
-    const data: any = snap.data();
-    const expected = contexts[index];
-    if (!isExactLoadStatsContext(data, expected)) return;
-    const id = loadStatsContextId(expected.date, expected.shift, expected.group);
-    result[id] = normalizeLoadStatsSummary(data, expected.date, expected.shift, expected.group as 'cc' | 'gc' | 'er');
+  reads.forEach((read) => {
+    if (read.status !== 'submitted') return;
+    result[read.documentId] = read.summary;
   });
   return result;
-}
-
-function normalizeLoadStatsSummary(data: any, date: string, shift: string, group: 'cc' | 'gc' | 'er' | 'clinics'): LoadStatsGroupSummary {
-  const rawAreas = data?.areas || {};
-  const areas = Object.fromEntries(Object.keys(rawAreas).map((area) => [area, {
-    hours: safeNumber(rawAreas?.[area]?.hours ?? rawAreas?.[area]?.actualHours),
-    requiredStaff: safeNumber(rawAreas?.[area]?.requiredStaff),
-    patientCount: safeNumber(rawAreas?.[area]?.patientCount),
-  }]));
-  return {
-    group,
-    date: String(data?.date || date),
-    shift,
-    totalHours: safeNumber(data?.totalHours) || Object.values(areas).reduce((sum: number, item: any) => sum + safeNumber(item?.hours), 0),
-    totalRequiredStaff: safeNumber(data?.totalRequiredStaff) || Object.values(areas).reduce((sum: number, item: any) => sum + safeNumber(item?.requiredStaff), 0),
-    totalPatients: safeNumber(data?.totalPatients) || Object.values(areas).reduce((sum: number, item: any) => sum + safeNumber(item?.patientCount), 0),
-    updatedAt: data?.updatedAt,
-    updatedBy: data?.updatedBy,
-    updatedByName: data?.updatedByName,
-    areas,
-  };
 }
 
 async function loadAdjustmentMapForDate(date: string, rosterUploadId: string) {
@@ -2427,6 +2398,8 @@ function CoverageStaffModal({ selected, user, navigation, rosterUploadId, onChan
   const [actionMember, setActionMember] = useState<OnDutyStaffMember | null>(null);
   const [viewSelected, setViewSelected] = useState<SelectedCoverageTile | null>(selected);
   const [clinicLoadStats, setClinicLoadStats] = useState<LoadStatsGroupSummary | null>(null);
+  const [clinicLoadStatsStatus, setClinicLoadStatsStatus] = useState<LoadStatsReadStatus>('not_submitted');
+  const clinicLoadStatsRequestRef = useRef(createLoadStatsRequestTracker());
   const [manualAssignments, setManualAssignments] = useState<OrienteeManualAssignment[]>([]);
   const [assignOrientee, setAssignOrientee] = useState<OrienteeDetailRow | null>(null);
   const [pendingOrienteeAssignment, setPendingOrienteeAssignment] = useState<{ row: OrienteeDetailRow; trainer: OnDutyStaffMember } | null>(null);
@@ -2655,20 +2628,32 @@ function CoverageStaffModal({ selected, user, navigation, rosterUploadId, onChan
     let mounted = true;
     async function loadClinicStats() {
       if (!currentSelected || !clinicRowKey) {
-        if (mounted) setClinicLoadStats(null);
+        clinicLoadStatsRequestRef.current.clear();
+        if (mounted) {
+          setClinicLoadStats(null);
+          setClinicLoadStatsStatus('not_submitted');
+        }
         return;
       }
+      const selection = createLoadStatsSelection({
+        dateKey: currentSelected.date,
+        shift: 'CLINIC',
+        group: 'clinics',
+      });
+      const request = clinicLoadStatsRequestRef.current.start(selection);
+      setClinicLoadStats(null);
+      setClinicLoadStatsStatus('loading');
       try {
-        const snap = await getDoc(doc(db, 'loadStatsShifts', `${currentSelected.date}_CLINIC_CLINICS`));
-        if (!mounted) return;
-        if (!snap.exists()) {
-          setClinicLoadStats(null);
-          return;
-        }
-        setClinicLoadStats(normalizeLoadStatsSummary(snap.data(), currentSelected.date, 'CLINIC', 'clinics'));
+        const result = await readLoadStats(selection);
+        if (!mounted || !clinicLoadStatsRequestRef.current.isCurrent(request)) return;
+        setClinicLoadStats(result.status === 'submitted' ? result.summary : null);
+        setClinicLoadStatsStatus(result.status);
       } catch (error) {
         console.log('Clinic load stats read error:', error);
-        if (mounted) setClinicLoadStats(null);
+        if (mounted && clinicLoadStatsRequestRef.current.isCurrent(request)) {
+          setClinicLoadStats(null);
+          setClinicLoadStatsStatus('error');
+        }
       }
     }
     void loadClinicStats();
@@ -3190,6 +3175,11 @@ function CoverageStaffModal({ selected, user, navigation, rosterUploadId, onChan
   }
 
   const effectiveLoadStats = currentSelected?.loadStats || clinicLoadStats;
+  const effectiveLoadStatsStatus: LoadStatsReadStatus = currentSelected?.loadStats
+    ? 'submitted'
+    : clinicRowKey
+      ? clinicLoadStatsStatus
+      : 'not_submitted';
   const loadStatsAreas = effectiveLoadStats?.areas || {};
   const loadStatsRows = Object.keys(loadStatsAreas).map((area) => ({ area, ...loadStatsAreas[area] }));
   const loadMinimum = Math.max(0, safeNumber(currentSelected?.minimumCoverage));
@@ -3408,7 +3398,7 @@ function CoverageStaffModal({ selected, user, navigation, rosterUploadId, onChan
           <ScrollView style={s.loadStatsList} contentContainerStyle={s.loadStatsContent} showsVerticalScrollIndicator={false}>
             <View style={s.loadStatsHeaderBox}>
               <Text style={s.loadStatsHeaderTitle}>Load Stats | {String(currentSelected?.area || '').toUpperCase()}</Text>
-              <Text style={s.loadStatsHeaderSub}>{formatLoadUpdated(effectiveLoadStats)}</Text>
+              <Text style={s.loadStatsHeaderSub}>{formatLoadUpdated(effectiveLoadStats, effectiveLoadStatsStatus)}</Text>
             </View>
             {isEducationTile ? (
               <>
@@ -3570,7 +3560,7 @@ function CoverageStaffModal({ selected, user, navigation, rosterUploadId, onChan
             ) : (
               <View style={s.staffEmptyBox}>
                 <Ionicons name="stats-chart-outline" size={26} color={colors.mutedText} />
-                <Text style={s.emptyText}>Load stats not submitted for this shift.</Text>
+                <Text style={s.emptyText}>{loadStatsEmptyMessage(effectiveLoadStatsStatus)}</Text>
               </View>
             ))}
           </ScrollView>
@@ -4316,7 +4306,9 @@ function formatSigned(value: number) {
   return String(n);
 }
 
-function formatLoadUpdated(value: any) {
+function formatLoadUpdated(value: any, status: LoadStatsReadStatus = 'not_submitted') {
+  if (status === 'loading') return 'Loading load stats...';
+  if (status === 'error') return 'Load stats unavailable';
   if (!value) return 'Load stats not submitted';
   const date = toDate(value.updatedAt);
   const time = date ? formatDateTime(date) : '';
@@ -4325,6 +4317,12 @@ function formatLoadUpdated(value: any) {
   if (time) return `Last updated ${time}`;
   if (by) return `Last updated by ${by}`;
   return 'Load stats submitted';
+}
+
+function loadStatsEmptyMessage(status: LoadStatsReadStatus) {
+  if (status === 'loading') return 'Loading load stats...';
+  if (status === 'error') return 'Could not load shift stats.';
+  return 'Load stats not submitted for this shift.';
 }
 
 function formatDateTime(date: Date) {
@@ -4568,7 +4566,10 @@ function buildDemoLoadStatsByContext(blocks: Array<{ date: string; shift: string
     const dateStats = buildDemoLoadStats(block.date, capturedAtIso)?.[shift] || {};
     (['cc', 'gc', 'er'] as const).forEach((group) => {
       const stats = dateStats[group];
-      if (stats) result[loadStatsContextId(block.date, shift, group)] = stats;
+      if (stats) {
+        const selection = createLoadStatsSelection({ dateKey: block.date, shift, group });
+        result[buildLoadStatsDocumentId(selection)] = stats;
+      }
     });
   });
   return result;
