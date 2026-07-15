@@ -34,7 +34,7 @@ import { loadConfirmedBookingLeaveImpactMap } from './bookingScheduleImpact';
 import { isDemoUser } from './demoData';
 import { getExactLoadStats, isExactLoadStatsContext, loadStatsContextId } from './loadStatsContext';
 import type { MobileSchedulingDisabledNotice } from './mobileSchedulingOperations';
-import { classifyScheduleCode } from './scheduleCodeContract';
+import { classifyScheduleCode, isEducation9DCode } from './scheduleCodeContract';
 import {
   buildDashboardContext,
   createDashboardLoadToken,
@@ -43,6 +43,13 @@ import {
 } from './dashboard/dashboardContext';
 import type { DashboardContext, DashboardLoadToken } from './dashboard/dashboardTypes';
 import { createClinicMidnightScheduler, type ClinicMidnightScheduler } from './dashboard/clinicMidnightRollover';
+import {
+  buildEducationCalendarContext,
+  selectEducationCoverageForDate,
+  selectEducationOrienteesForCoverageDay,
+  selectUniqueEducationStaff,
+  type EducationCoverageSelection,
+} from './dashboard/educationCalendarContext';
 
 const TWO_HOURS = 2 * 60 * 60 * 1000;
 const OWNER_REFRESH_TTL = 10 * 60 * 1000;
@@ -666,12 +673,51 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   const nextCoverage = normalizeCoverageDay(data.nextCoverage, nextSlot.date, nextSlot.shift);
   const weeklyCoverage: CoverageDay[] = (Array.isArray(data.weeklyCoverage) ? data.weeklyCoverage : [today])
     .map((day: any) => normalizeCoverageDay(day, day?.date || dashboardContext.riyadhCalendarDateKey));
+  const educationCalendarContext = useMemo(
+    () => buildEducationCalendarContext(dashboardContext.educationCalendarDateKey),
+    [dashboardContext.educationCalendarDateKey],
+  );
+  const todayEducationSelection = useMemo(
+    () => selectEducationCoverageForDate<OnDutyStaffMember, OrienteeStaffMember, CoverageDay>(
+      weeklyCoverage,
+      educationCalendarContext.todayDateKey,
+    ),
+    [weeklyCoverage, educationCalendarContext.todayDateKey],
+  );
+  const tomorrowEducationSelection = useMemo(
+    () => selectEducationCoverageForDate<OnDutyStaffMember, OrienteeStaffMember, CoverageDay>(
+      weeklyCoverage,
+      educationCalendarContext.tomorrowDateKey,
+    ),
+    [weeklyCoverage, educationCalendarContext.tomorrowDateKey],
+  );
+  const todayEducationTile = buildEducationTile(
+    'Today 9D',
+    'school-outline',
+    todayEducationSelection,
+    getEducationIdealCount(c),
+  );
+  const tomorrowEducationTile = buildEducationTile(
+    'Tomorrow 9D',
+    'calendar-number-outline',
+    tomorrowEducationSelection,
+    getEducationIdealCount(c),
+  );
   const clinicCoverageDays = useMemo(() => {
     const daysByDate = new Map(weeklyCoverage.map((item) => [item.date, item]));
     return [dashboardContext.clinicCalendarDateKey, dashboardContext.nextClinicCalendarDateKey].map(
       (date) => daysByDate.get(date) || fallbackCoverageDay(date, 'DAY'),
     );
   }, [weeklyCoverage, dashboardContext.clinicCalendarDateKey, dashboardContext.nextClinicCalendarDateKey]);
+
+  useEffect(() => {
+    const selected = selectedCoverageTileRef.current;
+    if (selected?.title === 'Today 9D' && selected.date !== todayEducationTile.date) {
+      selectCoverageTile(todayEducationTile);
+    } else if (selected?.title === 'Tomorrow 9D' && selected.date !== tomorrowEducationTile.date) {
+      selectCoverageTile(tomorrowEducationTile);
+    }
+  }, [educationCalendarContext.todayDateKey, educationCalendarContext.tomorrowDateKey]);
 
   const weeklySharedMax = useMemo(
     () => weeklyCoverage.reduce((maxValue, item) => Math.max(maxValue, safeNumber(item.dayShift), safeNumber(item.nightShift)), 1),
@@ -806,21 +852,21 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
                   icon="school-outline"
                   title="Today 9D"
                   label="Education"
-                  value={weeklyCoverage[0]?.educator9D || 0}
+                  value={todayEducationTile.value}
                   ideal={getEducationIdealCount(c)}
-                  staffCount={makeDetailTileItem('Today 9D', 'educator9d', 'education', weeklyCoverage[0]?.educator9D || 0, getEducationIdealCount(c), 'school-outline', weeklyCoverage[0] || fallbackCoverageDay(toIsoDate(new Date()))).value}
-                  orienteeCount={countOrienteesForEducationTile(weeklyCoverage[0])}
-                  onPress={() => selectCoverageTile(makeDetailTileItem('Today 9D', 'educator9d', 'education', weeklyCoverage[0]?.educator9D || 0, getEducationIdealCount(c), 'school-outline', weeklyCoverage[0] || fallbackCoverageDay(toIsoDate(new Date()))))}
+                  staffCount={todayEducationTile.value}
+                  orienteeCount={todayEducationTile.orienteeStaff?.length || 0}
+                  onPress={() => selectCoverageTile(todayEducationTile)}
                 />
                 <ClinicTile
                   icon="calendar-number-outline"
                   title="Tomorrow 9D"
                   label="Education"
-                  value={weeklyCoverage[1]?.educator9D || 0}
+                  value={tomorrowEducationTile.value}
                   ideal={getEducationIdealCount(c)}
-                  staffCount={makeDetailTileItem('Tomorrow 9D', 'educator9d', 'education', weeklyCoverage[1]?.educator9D || 0, getEducationIdealCount(c), 'calendar-number-outline', weeklyCoverage[1] || fallbackCoverageDay(toIsoDate(addDays(new Date(), 1)))).value}
-                  orienteeCount={countOrienteesForEducationTile(weeklyCoverage[1])}
-                  onPress={() => selectCoverageTile(makeDetailTileItem('Tomorrow 9D', 'educator9d', 'education', weeklyCoverage[1]?.educator9D || 0, getEducationIdealCount(c), 'calendar-number-outline', weeklyCoverage[1] || fallbackCoverageDay(toIsoDate(addDays(new Date(), 1))))) }
+                  staffCount={tomorrowEducationTile.value}
+                  orienteeCount={tomorrowEducationTile.orienteeStaff?.length || 0}
+                  onPress={() => selectCoverageTile(tomorrowEducationTile)}
                 />
               </View>
             </PremiumCard>
@@ -1709,14 +1755,11 @@ function countCoverageArea(list: OnDutyStaffMember[], category: string) {
 }
 
 function isEducator9DMember(member: any) {
-  const category = String(member?.category || member?.area || '').toLowerCase();
-  const shift = String(member?.shift || '').toLowerCase();
-  const code = String(member?.shiftCode || '').replace(/\s+/g, '').toUpperCase();
-  return category === 'educator9d' || /^9D\d+$/i.test(code) || (category === 'education' && shift === 'education');
+  return isEducation9DCode(member?.shiftCode);
 }
 
 function countEducator9D(list: OnDutyStaffMember[]) {
-  return list.filter((member) => isEducator9DMember(member) && !(member as any).isExcluded).length;
+  return selectUniqueEducationStaff(list).length;
 }
 
 function staffKey(member: any) {
@@ -2010,13 +2053,13 @@ function getRelevantOrienteesForSelectedTile(tile: SelectedCoverageTile | null) 
   const rawArea = String(tile.area || '').toLowerCase();
   const tileArea = normalizeOrienteeAreaKey(rawArea);
   if (rawArea === 'educator9d' || tileArea === 'education') {
-    const coverageDay = tile.coverageDay || null;
-    const fromCoverageDay = getEducationOrienteesForCoverageDay(coverageDay);
-    if (fromCoverageDay.length) return fromCoverageDay;
+    if (!isIsoDate(tile.date)) return [];
+    const coverageDay = tile.coverageDay || fallbackCoverageDay(tile.date, 'DAY');
     return getEducationOrienteesForCoverageDay({
-      ...(coverageDay || fallbackCoverageDay(tile.date || toIsoDate(new Date()))),
-      orienteeStaff: Array.isArray(tile.orienteeStaff) ? tile.orienteeStaff : [],
-    });
+      ...coverageDay,
+      date: tile.date,
+      orienteeStaff: Array.isArray(tile.orienteeStaff) ? tile.orienteeStaff : coverageDay.orienteeStaff,
+    }, tile.date);
   }
   const orienteeStaff = Array.isArray(tile.orienteeStaff) ? tile.orienteeStaff : [];
   return orienteeStaff.filter((entry) => orienteeMatchesSelectedTileContext(entry, tile));
@@ -2212,34 +2255,9 @@ function buildOrienteeDetailsRows(tile: SelectedCoverageTile | null, manualAssig
   });
 }
 
-function countOrienteesForEducationTile(day?: CoverageDay | null) {
-  return getEducationOrienteesForCoverageDay(day).length;
-}
-
-function getEducationOrienteesForCoverageDay(day?: CoverageDay | null) {
-  const serviceDate = String(day?.date || '').trim();
-  const orienteeStaff = Array.isArray(day?.orienteeStaff) ? day!.orienteeStaff : [];
-  const seen = new Set<string>();
-  const unique: OrienteeStaffMember[] = [];
-
-  orienteeStaff.forEach((entry) => {
-    const entryDate = String(entry?.date || '').trim();
-    if (serviceDate && entryDate && entryDate !== serviceDate) return;
-    const code = normalizeOrienteeCode(entry?.orienteeCode || entry?.shiftCode);
-    if (!isOrienteeShiftCode(code)) return;
-
-    const normalizedEmployeeId = String(entry?.employeeIdNormalized || entry?.employeeId || '').trim().toLowerCase();
-    const name = String(entry?.employeeName || '').trim().toLowerCase();
-    const sourceRoster = normalizeOrienteeAreaKey(entry?.sourceRosterType || entry?.rosterType);
-    const identity = normalizedEmployeeId
-      ? `${serviceDate}|${normalizedEmployeeId}|${code}`
-      : `${serviceDate}|${name}|${code}|${sourceRoster || 'unknown'}`;
-    if (seen.has(identity)) return;
-    seen.add(identity);
-    unique.push(entry);
-  });
-
-  return unique.sort((a, b) => String(a.employeeName || '').localeCompare(String(b.employeeName || ''), 'en'));
+function getEducationOrienteesForCoverageDay(day?: CoverageDay | null, dateKey = String(day?.date || '').trim()) {
+  if (!isIsoDate(dateKey)) return [];
+  return [...selectEducationOrienteesForCoverageDay(day, dateKey)];
 }
 
 
@@ -4212,6 +4230,44 @@ function operationalSlotsFromDashboardContext(context: DashboardContext): Return
       date: context.nextSlot.dateKey,
       shift: context.nextSlot.shift === 'night' ? 'NIGHT' : 'DAY',
     },
+  };
+}
+
+function buildEducationTile(
+  title: 'Today 9D' | 'Tomorrow 9D',
+  icon: string,
+  selection: EducationCoverageSelection<CoverageDay, OnDutyStaffMember, OrienteeStaffMember>,
+  ideal: number,
+): SelectedCoverageTile {
+  const day = selection.coverageDay || fallbackCoverageDay(selection.dateKey, 'DAY');
+  const educationStaff = [...selection.educationStaff];
+  const orientees = [...selection.orientees];
+  const coverageDay: CoverageDay = {
+    ...day,
+    date: selection.dateKey,
+    educator9D: educationStaff.length,
+    orienteeStaff: orientees,
+  };
+  const tile = makeDetailTileItem(
+    title,
+    'educator9d',
+    'education',
+    educationStaff.length,
+    ideal,
+    icon,
+    coverageDay,
+  );
+  return {
+    ...tile,
+    value: educationStaff.length,
+    staff: educationStaff,
+    allShiftStaff: [
+      ...(day.onDutyStaffDay || []),
+      ...(day.onDutyStaffNight || []),
+      ...(day.coverageStaff || []),
+    ],
+    coverageDay,
+    orienteeStaff: orientees,
   };
 }
 
