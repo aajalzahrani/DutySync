@@ -21,9 +21,10 @@ import {
   createLoadStatsSelection,
   isSameLoadStatsSelection,
 } from './loadStats/loadStatsIdentity';
+import { readLoadStatsSelectionFromRouteParams } from './loadStats/loadStatsDashboardBinding';
 import { readLoadStats, saveLoadStats } from './loadStats/loadStatsFirestoreService';
 import { canEditLoadStats, projectLoadStatsFormValues } from './loadStats/loadStatsSelectors';
-import type { LoadStatsSelection } from './loadStats/loadStatsTypes';
+import type { LoadStatsReadStatus, LoadStatsSelection, LoadStatsShift } from './loadStats/loadStatsTypes';
 
 const ACTIVE_SHIFT_SWITCH_HOUR = 19;
 const ER_LOAD_AREAS = ['ER'];
@@ -40,9 +41,10 @@ export default function LoadStatsScreen({ route, navigation }: any) {
   const currentRole = roleKey(user?.role);
   const canEdit = canEditLoadStats(currentRole);
   const canPickGroup = canEdit;
-  const routeInitialGroup = normalizeLoadGroup(route?.params?.group || route?.params?.initialGroup);
-  const routeInitialDate = normalizeLoadDate(route?.params?.date);
-  const routeInitialShift = normalizeLoadShift(route?.params?.shift);
+  const routeSelection = readLoadStatsSelectionFromRouteParams(route?.params);
+  const routeInitialGroup = normalizeLoadGroup(routeSelection?.group || route?.params?.group || route?.params?.initialGroup);
+  const routeInitialDate = normalizeLoadDate(routeSelection?.dateKey || route?.params?.date);
+  const routeInitialShift = normalizeLoadShift(routeSelection?.shift || route?.params?.shift);
   const routeDisplayLabel = String(route?.params?.displayLabel || '').trim();
   const allowedGroup = routeInitialGroup || inferUserLoadGroup(user);
   const [group, setGroup] = useState<LoadGroup>(canPickGroup ? (routeInitialGroup || 'cc') : allowedGroup);
@@ -60,6 +62,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
     clinics: Record<string, number>;
   }>({ cc: {}, gc: {}, er: {}, clinics: {} });
   const [lastUpdatedLabel, setLastUpdatedLabel] = useState('');
+  const [readStatus, setReadStatus] = useState<LoadStatsReadStatus>('not_submitted');
   const readTrackerRef = useRef(createLoadStatsRequestTracker());
   const activeSelectionRef = useRef<LoadStatsSelection | null>(null);
   const saveSequenceRef = useRef(0);
@@ -79,7 +82,17 @@ export default function LoadStatsScreen({ route, navigation }: any) {
     [group, shiftInfo.date, shiftInfo.shift],
   );
   const loadStatsSelectionKey = buildLoadStatsDocumentId(loadStatsSelection);
+  const routeSelectionKey = routeSelection ? buildLoadStatsDocumentId(routeSelection) : '';
   activeSelectionRef.current = loadStatsSelection;
+
+  useEffect(() => {
+    if (!routeSelection) return;
+    const nextGroup = normalizeLoadGroup(routeSelection.group);
+    if (canPickGroup && nextGroup) setGroup(nextGroup);
+    setRouteContextActive(true);
+    setPeriod('this');
+    setShiftOverride(null);
+  }, [routeSelectionKey]);
 
   useEffect(() => {
     setHours(Object.fromEntries(areas.map((area) => [area, ''])));
@@ -117,6 +130,8 @@ export default function LoadStatsScreen({ route, navigation }: any) {
     const request = readTrackerRef.current.start(selection);
     try {
       setLoading(true);
+      setReadStatus('loading');
+      setLastUpdatedLabel('');
       const [coverageSnap, statsResult] = await Promise.all([
         getDoc(doc(db, 'settings', 'coverage')),
         readLoadStats(selection),
@@ -127,6 +142,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
       const nextIdeals = normalizeIdealData(coverageSnap.exists() ? coverageSnap.data() : null);
       setIdeals(nextIdeals);
       setHours(projectLoadStatsFormValues(statsResult.documentData, selection, selectedAreas));
+      setReadStatus(statsResult.status);
       if (statsResult.status === 'submitted') {
         const data = statsResult.documentData;
         setLastUpdatedLabel(formatUpdatedLine(data.updatedAt, data.updatedByName || data.updatedBy));
@@ -136,6 +152,9 @@ export default function LoadStatsScreen({ route, navigation }: any) {
     } catch (error) {
       console.log('Load stats load error:', error);
       if (readTrackerRef.current.isCurrent(request)) {
+        setReadStatus('error');
+        setHours(Object.fromEntries(selectedAreas.map((area) => [area, ''])));
+        setLastUpdatedLabel('Load stats unavailable.');
         Alert.alert('Error', 'Could not load shift stats.');
       }
     } finally {
@@ -235,6 +254,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
             </Text>
           </View>
           {!!lastUpdatedLabel && <Text style={s.lastUpdated}>{lastUpdatedLabel}</Text>}
+          {readStatus === 'error' && <Text style={s.loadErrorText}>Could not load this exact selection.</Text>}
         </PremiumCard>
 
         {canPickGroup && (
@@ -305,9 +325,9 @@ function normalizeLoadDate(value: any) {
   return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : '';
 }
 
-function normalizeLoadShift(value: any): ShiftCode | null {
+function normalizeLoadShift(value: any): LoadStatsShift | null {
   const text = String(value || '').trim().toUpperCase();
-  return text === 'DAY' || text === 'NIGHT' ? text : null;
+  return text === 'DAY' || text === 'NIGHT' || text === 'CLINIC' ? text : null;
 }
 
 function inferUserLoadGroup(user: any): LoadGroup {
@@ -422,6 +442,7 @@ const s = StyleSheet.create({
   shiftSummary: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 },
   shiftSummaryText: { color: colors.text, fontSize: 13, fontWeight: '900' },
   lastUpdated: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 8 },
+  loadErrorText: { color: colors.coral, fontSize: 12, fontWeight: '900', marginTop: 6 },
   areaInputGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   inputTile: { width: '48%', borderRadius: 18, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, padding: 10, minHeight: 128 },
   areaName: { color: colors.text, fontSize: 15, fontWeight: '900' },
