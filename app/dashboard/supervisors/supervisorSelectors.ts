@@ -1,0 +1,64 @@
+import type {
+  OnDutySupervisorsProjection,
+  SupervisorCode,
+  SupervisorCoverageStaff,
+  SupervisorGroupProjection,
+  SupervisorSlotShift,
+  SupervisorShift,
+} from './supervisorTypes';
+
+export const SUPERVISOR_EXPECTED_CODES = Object.freeze({
+  cc: Object.freeze({
+    DAY: Object.freeze(['AD', 'PD', 'DS'] as const),
+    NIGHT: Object.freeze(['NS'] as const),
+  }),
+  gc: Object.freeze({
+    DAY: Object.freeze(['DS'] as const),
+    NIGHT: Object.freeze(['NS'] as const),
+  }),
+});
+
+export function selectOnDutySupervisors(input: Readonly<{
+  coverageDay: Readonly<{ coverageStaff?: readonly SupervisorCoverageStaff[] }>;
+  shift: SupervisorShift | SupervisorSlotShift;
+}>): OnDutySupervisorsProjection {
+  const shift = normalizeSupervisorShift(input.shift);
+  const staff = Array.isArray(input.coverageDay?.coverageStaff) ? input.coverageDay.coverageStaff : [];
+  const ccCodes = SUPERVISOR_EXPECTED_CODES.cc[shift];
+  const gcCodes = SUPERVISOR_EXPECTED_CODES.gc[shift];
+
+  return Object.freeze({
+    shift,
+    cc: projectGroup(staff, ccCodes),
+    gc: projectGroup(staff, gcCodes),
+  });
+}
+
+function projectGroup(
+  staff: readonly SupervisorCoverageStaff[],
+  expectedCodes: readonly SupervisorCode[],
+): SupervisorGroupProjection {
+  const rows = expectedCodes.map((code) => Object.freeze({
+    code,
+    employees: Object.freeze(staff
+      .filter((member) => normalizeScheduleCode(member.shiftCode) === code)
+      .map((member) => Object.freeze({
+        employeeId: String(member.employeeIdNormalized || member.employeeId || '').trim(),
+        employeeName: String(member.employeeName || '').trim() || 'Employee',
+        code,
+      }))),
+  }));
+
+  return Object.freeze({
+    expectedCodes,
+    rows: Object.freeze(rows),
+  });
+}
+
+function normalizeScheduleCode(value: unknown) {
+  return String(value || '').trim().toUpperCase();
+}
+
+function normalizeSupervisorShift(value: unknown): SupervisorShift {
+  return String(value || '').trim().toUpperCase() === 'NIGHT' ? 'NIGHT' : 'DAY';
+}

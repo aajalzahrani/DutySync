@@ -63,6 +63,7 @@ import {
 } from './dashboard/dashboardContext';
 import type { DashboardContext, DashboardLoadToken } from './dashboard/dashboardTypes';
 import { createClinicMidnightScheduler, type ClinicMidnightScheduler } from './dashboard/clinicMidnightRollover';
+import OnDutySupervisorsCard from './dashboard/supervisors/OnDutySupervisorsCard';
 import {
   buildEducationCalendarContext,
   selectEducationCoverageForDate,
@@ -829,6 +830,22 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
                 </React.Fragment>
               ))}
             </PremiumCard>
+
+            <SectionHeader icon="people-outline" title="On-Duty Supervisors" subtitle="Current and next operational shifts" />
+            <OnDutySupervisorsCard
+              current={{
+                date: currentSlot.date,
+                dateLabel: formatShortDate(currentSlot.date),
+                shift: currentSlot.shift,
+                coverageDay: today,
+              }}
+              next={{
+                date: nextSlot.date,
+                dateLabel: formatShortDate(nextSlot.date),
+                shift: nextSlot.shift,
+                coverageDay: nextCoverage,
+              }}
+            />
 
             <SectionHeader icon="analytics-outline" title="Weekly View" subtitle="7 days forward" />
             <PremiumCard style={s.sectionCard}>
