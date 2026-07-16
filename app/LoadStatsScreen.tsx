@@ -22,6 +22,7 @@ import {
   isSameLoadStatsSelection,
 } from './loadStats/loadStatsIdentity';
 import { readLoadStatsSelectionFromRouteParams } from './loadStats/loadStatsDashboardBinding';
+import { notifyDashboardLoadStatsSaved } from './loadStats/loadStatsDashboardFreshness';
 import { readLoadStats, saveLoadStats } from './loadStats/loadStatsFirestoreService';
 import { canEditLoadStats, projectLoadStatsFormValues } from './loadStats/loadStatsSelectors';
 import type { LoadStatsReadStatus, LoadStatsSelection, LoadStatsShift } from './loadStats/loadStatsTypes';
@@ -199,6 +200,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
           name: user?.name,
         },
       });
+      notifyDashboardLoadStatsSaved(selectionAtSave);
       if (activeSelectionRef.current && isSameLoadStatsSelection(activeSelectionRef.current, selectionAtSave)) {
         Alert.alert('Saved', groupAtSave === 'clinics' ? 'Clinic staffing needs saved.' : 'Shift load stats saved.');
         await loadForSelection(selectionAtSave, areasAtSave);

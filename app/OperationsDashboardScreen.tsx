@@ -42,12 +42,17 @@ import {
   createDashboardTileLoadStatsSelection,
   createLoadStatsNavigationParams,
   isValidDashboardLoadStatsSnapshot,
+  replaceDashboardLoadStatsResult,
   selectDashboardLoadStatsResult,
   type DashboardLoadStatsSnapshot,
 } from './loadStats/loadStatsDashboardBinding';
+import {
+  consumeDashboardLoadStatsSavedSelections,
+  createDashboardLoadStatsFreshnessTracker,
+  type DashboardLoadStatsFreshnessTracker,
+} from './loadStats/loadStatsDashboardFreshness';
 import { readLoadStats } from './loadStats/loadStatsFirestoreService';
-import { createDefaultLoadStatsSummary } from './loadStats/loadStatsSelectors';
-import type { LoadStatsGroupSummary, LoadStatsReadResult, LoadStatsReadStatus } from './loadStats/loadStatsTypes';
+import type { LoadStatsGroupSummary, LoadStatsReadResult, LoadStatsReadStatus, LoadStatsSelection } from './loadStats/loadStatsTypes';
 import type { MobileSchedulingDisabledNotice } from './mobileSchedulingOperations';
 import { classifyScheduleCode, isEducation9DCode } from './scheduleCodeContract';
 import {
@@ -146,6 +151,12 @@ type TrainerCandidate = OnDutyStaffMember & {
 
 type CoverageAdjustChangeHandler = (nextSelected?: SelectedCoverageTile | null) => void;
 
+type DashboardLoadStatsRefreshOptions = Readonly<{
+  cycleId: number;
+  authoritative: boolean;
+  additionalSelections?: readonly LoadStatsSelection[];
+}>;
+
 export default function OperationsDashboardScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
   const demo = isDemoUser(user);
@@ -164,9 +175,16 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   }));
   const [officialExportVisible, setOfficialExportVisible] = useState(false);
   const inFlightDashboardLoadRef = useRef<{ key: string; promise: Promise<void> } | null>(null);
+  const inFlightDashboardFocusRef = useRef<Promise<void> | null>(null);
+  const dashboardFocusActiveRef = useRef(false);
   const latestDashboardLoadRef = useRef<DashboardLoadToken>({ id: 0, contextKey: '', context: dashboardContext });
   const clinicMidnightSchedulerRef = useRef<ClinicMidnightScheduler | null>(null);
   const lastValidSummaryRef = useRef<{ contextKey: string; summary: any } | null>(null);
+  const loadStatsFreshnessRef = useRef<DashboardLoadStatsFreshnessTracker | null>(null);
+  const [loadStatsRefreshingKeys, setLoadStatsRefreshingKeys] = useState<readonly string[]>([]);
+  if (!loadStatsFreshnessRef.current) {
+    loadStatsFreshnessRef.current = createDashboardLoadStatsFreshnessTracker(readLoadStats);
+  }
   const canExportOfficialSchedule = ['owner', 'operation'].includes(roleKey(user?.role));
 
   const mobileSchedulingDisabledNotice = route?.params?.mobileSchedulingDisabledNotice as MobileSchedulingDisabledNotice | undefined;
@@ -190,9 +208,18 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       const unsubscribe = navigation?.addListener?.('focus', () => loadDemoDashboard());
       return unsubscribe;
     }
-    loadDashboard();
-    const unsubscribe = navigation?.addListener?.('focus', () => loadDashboard());
-    return unsubscribe;
+    void handleDashboardFocus();
+    const unsubscribeFocus = navigation?.addListener?.('focus', () => {
+      void handleDashboardFocus();
+    });
+    const unsubscribeBlur = navigation?.addListener?.('blur', () => {
+      dashboardFocusActiveRef.current = false;
+    });
+    return () => {
+      unsubscribeFocus?.();
+      unsubscribeBlur?.();
+      dashboardFocusActiveRef.current = false;
+    };
   }, [navigation, demo, user?.employeeId, user?.id, user?.email, user?.role]);
 
   useEffect(() => {
@@ -288,6 +315,57 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     });
   }
 
+  async function handleDashboardFocus() {
+    if (dashboardFocusActiveRef.current) {
+      const currentFocus = inFlightDashboardFocusRef.current;
+      if (currentFocus) await currentFocus;
+      return;
+    }
+    dashboardFocusActiveRef.current = true;
+    const capturedNow = new Date();
+    const loadContext = buildLoadContext(capturedNow);
+    const slots = operationalSlotsFromDashboardContext(loadContext);
+    const dashboardSelections = createDashboardLoadStatsSelections([slots.current, slots.next]);
+    const savedSelections = consumeDashboardLoadStatsSavedSelections();
+    const tracker = loadStatsFreshnessRef.current!;
+    const cycleId = tracker.beginCycle();
+    const refreshKeys = uniqueStrings(
+      [...dashboardSelections, ...savedSelections].map((selection) => buildLoadStatsDocumentId(selection)),
+    );
+    setLoadStatsRefreshingKeys(refreshKeys);
+
+    const promise = loadDashboard(false, false, capturedNow, {
+      cycleId,
+      authoritative: true,
+      additionalSelections: savedSelections,
+    });
+    inFlightDashboardFocusRef.current = promise;
+    try {
+      await promise;
+    } finally {
+      if (tracker.isCurrentCycle(cycleId)) setLoadStatsRefreshingKeys([]);
+      if (inFlightDashboardFocusRef.current === promise) inFlightDashboardFocusRef.current = null;
+    }
+  }
+
+  async function loadDashboardLoadStats(
+    blocks: Array<{ date: string; shift: string }>,
+    refreshOptions?: DashboardLoadStatsRefreshOptions,
+  ) {
+    const dashboardSelections = createDashboardLoadStatsSelections(blocks);
+    const additionalSelections = refreshOptions?.additionalSelections || [];
+    const cycleId = refreshOptions?.cycleId ?? loadStatsFreshnessRef.current!.getCurrentCycleId();
+    const outcome = await loadStatsFreshnessRef.current!.refreshSelections(
+      [...dashboardSelections, ...additionalSelections],
+      cycleId,
+    );
+    const resultByKey = new Map(
+      outcome.results.map((result) => [buildLoadStatsDocumentId(result.selection), result]),
+    );
+    const dashboardResults = dashboardSelections.map((selection) => resultByKey.get(buildLoadStatsDocumentId(selection))!);
+    return createDashboardLoadStatsSnapshot(dashboardResults);
+  }
+
   function handleClinicMidnightRollover(capturedNow: Date) {
     const nextContext = buildLoadContext(capturedNow);
     const token = createDashboardLoadToken(latestDashboardLoadRef.current.id, nextContext);
@@ -314,11 +392,16 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     setRefreshing(false);
   }
 
-  async function loadDashboard(force = false, bypassCooldown = false, capturedNow = new Date()) {
+  async function loadDashboard(
+    force = false,
+    bypassCooldown = false,
+    capturedNow = new Date(),
+    loadStatsRefreshOptions?: DashboardLoadStatsRefreshOptions,
+  ) {
     const loadContext = buildLoadContext(capturedNow);
     const slotsForLoad = operationalSlotsFromDashboardContext(loadContext);
     const contextKey = dashboardContextKey(loadContext);
-    const requestKey = `${contextKey}:${force || bypassCooldown ? 'force' : 'normal'}`;
+    const requestKey = `${contextKey}:${force || bypassCooldown ? 'force' : 'normal'}:${loadStatsRefreshOptions?.cycleId ?? 'background'}`;
     const existingLoad = inFlightDashboardLoadRef.current;
     if (existingLoad?.key === requestKey) {
       await existingLoad.promise;
@@ -329,7 +412,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     latestDashboardLoadRef.current = token;
     setDashboardContext(loadContext);
 
-    const promise = runDashboardLoad(force, bypassCooldown, slotsForLoad, token);
+    const promise = runDashboardLoad(force, bypassCooldown, slotsForLoad, token, loadStatsRefreshOptions);
     inFlightDashboardLoadRef.current = { key: requestKey, promise };
     try {
       await promise;
@@ -340,9 +423,18 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     }
   }
 
-  async function runDashboardLoad(force: boolean, bypassCooldown: boolean, slotsForLoad: ReturnType<typeof getOperationalShiftSlots>, token: DashboardLoadToken) {
+  async function runDashboardLoad(
+    force: boolean,
+    bypassCooldown: boolean,
+    slotsForLoad: ReturnType<typeof getOperationalShiftSlots>,
+    token: DashboardLoadToken,
+    loadStatsRefreshOptions?: DashboardLoadStatsRefreshOptions,
+  ) {
     const { context: loadContext, contextKey } = token;
     const isCurrentRequest = () => isCurrentDashboardLoadToken(latestDashboardLoadRef.current, token);
+    const authoritativeLoadStatsPromise = loadStatsRefreshOptions?.authoritative
+      ? loadDashboardLoadStats([slotsForLoad.current, slotsForLoad.next], loadStatsRefreshOptions)
+      : null;
     const commitValidSummary = (nextSummary: any) => {
       if (!isCurrentRequest()) return false;
       lastValidSummaryRef.current = { contextKey, summary: nextSummary };
@@ -381,14 +473,19 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       const canHitServer = bypassCooldown || !hasUsableSummaryCache || shouldHitServer({ isOwnerUser, force, meta, refreshCooldownMs });
 
       if (!canHitServer) {
-        const [scheduleStatus, liveRequestsSnapshot] = await Promise.all([
+        const [scheduleStatus, liveRequestsSnapshot, authoritativeLoadStatsSnapshot] = await Promise.all([
           loadScheduleStatus(),
           loadLiveRequestsSnapshot(usableCachedSummary.requestsSnapshot),
+          authoritativeLoadStatsPromise || Promise.resolve(null),
         ]);
         const nextCachedSummary = {
           ...usableCachedSummary,
           scheduleStatus,
           requestsSnapshot: liveRequestsSnapshot,
+          ...(authoritativeLoadStatsSnapshot ? {
+            loadStatsSnapshot: authoritativeLoadStatsSnapshot,
+            loadStatsByContext: authoritativeLoadStatsSnapshot.valuesBySelection,
+          } : {}),
         };
         commitValidSummary(nextCachedSummary);
         if (isCurrentRequest()) await writeCachedJson(DASHBOARD_SUMMARY_CACHE_KEY, nextCachedSummary);
@@ -416,7 +513,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
           : [baseTodayCoverage];
         const eventDates = uniqueStrings([baseTodayCoverage.date, baseNextCoverage.date, ...cachedWeeklyCoverage.map((day: CoverageDay) => day.date)]);
         const [loadStatsSnapshot, eventImpactsByDate] = await Promise.all([
-          loadLoadStatsForCoverageBlocks([currentSlot, nextSlot]),
+          authoritativeLoadStatsPromise || loadDashboardLoadStats([currentSlot, nextSlot], loadStatsRefreshOptions),
           loadActiveEventImpactMap(eventDates),
         ]);
         const liveRequestsSnapshot = await loadLiveRequestsSnapshot(usableCachedSummary.requestsSnapshot);
@@ -457,7 +554,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       const { current: baseTodayCoverage, next: baseNextCoverage } = await loadOperationalCoveragePair(loadContext);
       const eventDates = uniqueStrings([baseTodayCoverage.date, baseNextCoverage.date, ...weeklyCoverage.map((day) => day.date)]);
       const [loadStatsSnapshot, eventImpactsByDate] = await Promise.all([
-        loadLoadStatsForCoverageBlocks([slotsForLoad.current, slotsForLoad.next]),
+        authoritativeLoadStatsPromise || loadDashboardLoadStats([slotsForLoad.current, slotsForLoad.next], loadStatsRefreshOptions),
         loadActiveEventImpactMap(eventDates),
       ]);
       const liveRequestsSnapshot = await loadLiveRequestsSnapshot(summarySnap.exists() ? (summarySnap.data() as any)?.requestsSnapshot : cachedSummary?.requestsSnapshot);
@@ -500,13 +597,23 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       }
     } catch (error) {
       console.log('Dashboard load error:', error);
+      const authoritativeLoadStatsSnapshot = authoritativeLoadStatsPromise
+        ? await authoritativeLoadStatsPromise
+        : null;
       const [cachedSummary, cachedCoverage, cachedOnCall] = await Promise.all([
         readCachedJson(DASHBOARD_SUMMARY_CACHE_KEY),
         readCachedJson(DASHBOARD_COVERAGE_CACHE_KEY),
         readCachedJson(DASHBOARD_ONCALL_CACHE_KEY),
       ]);
       const usableCachedSummary = summaryMatchesOperationalSlots(cachedSummary, slotsForLoad) ? cachedSummary : null;
-      const fallbackValidSummary = usableCachedSummary || (lastValidSummaryRef.current?.contextKey === contextKey ? lastValidSummaryRef.current.summary : null);
+      const baseFallbackSummary = usableCachedSummary || (lastValidSummaryRef.current?.contextKey === contextKey ? lastValidSummaryRef.current.summary : null);
+      const fallbackValidSummary = baseFallbackSummary && authoritativeLoadStatsSnapshot
+        ? {
+          ...baseFallbackSummary,
+          loadStatsSnapshot: authoritativeLoadStatsSnapshot,
+          loadStatsByContext: authoritativeLoadStatsSnapshot.valuesBySelection,
+        }
+        : baseFallbackSummary;
       if (fallbackValidSummary) {
         commitValidSummary(fallbackValidSummary);
         if (isCurrentRequest()) setLoading(false);
@@ -579,6 +686,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     () => weeklyCoverage.reduce((maxValue, item) => Math.max(maxValue, safeNumber(item.dayShift), safeNumber(item.nightShift)), 1),
     [weeklyCoverage],
   );
+  const loadStatsRefreshingKeySet = useMemo(() => new Set(loadStatsRefreshingKeys), [loadStatsRefreshingKeys]);
 
   const shiftCoverageBlocks = useMemo(() => {
     const blocks = selectOrderedCoverageSections([
@@ -592,10 +700,14 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         const binding = selection
           ? selectDashboardLoadStatsResult(data.loadStatsSnapshot as DashboardLoadStatsSnapshot | undefined, selection)
           : null;
-        return { ...item, loadStatsStatus: binding?.status || 'error' };
+        const selectionKey = selection ? buildLoadStatsDocumentId(selection) : '';
+        const loadStatsStatus = selectionKey && loadStatsRefreshingKeySet.has(selectionKey)
+          ? 'loading'
+          : binding?.status || 'error';
+        return { ...item, loadStatsStatus };
       }),
     }));
-  }, [today, nextCoverage, currentCoverageShift, nextCoverageShift, c, data.loadStatsByContext, data.loadStatsSnapshot]);
+  }, [today, nextCoverage, currentCoverageShift, nextCoverageShift, c, data.loadStatsByContext, data.loadStatsSnapshot, loadStatsRefreshingKeySet]);
 
   const activeShift = currentCoverageShift === 'night' ? 'Night' : 'Day';
   const totalActive = selectCoverageTotalForShift(today, currentCoverageShift);
@@ -614,15 +726,52 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       Alert.alert('Refresh limited', `Dashboard can be refreshed again in ${formatCooldown(remaining)}.`);
       return;
     }
+    let loadStatsCycleId: number | null = null;
     try {
       setRefreshing(true);
-      await loadDashboard(true);
+      const capturedNow = new Date();
+      const loadContext = buildLoadContext(capturedNow);
+      const slots = operationalSlotsFromDashboardContext(loadContext);
+      const selections = createDashboardLoadStatsSelections([slots.current, slots.next]);
+      const tracker = loadStatsFreshnessRef.current!;
+      const cycleId = tracker.beginCycle();
+      loadStatsCycleId = cycleId;
+      setLoadStatsRefreshingKeys(selections.map((selection) => buildLoadStatsDocumentId(selection)));
+      await loadDashboard(true, false, capturedNow, { cycleId, authoritative: true });
     } catch (error) {
       console.log('Dashboard refresh error:', error);
       Alert.alert('Error', 'Could not refresh dashboard.');
     } finally {
+      if (loadStatsCycleId !== null && loadStatsFreshnessRef.current!.isCurrentCycle(loadStatsCycleId)) {
+        setLoadStatsRefreshingKeys([]);
+      }
       setRefreshing(false);
     }
+  }
+
+  function commitModalLoadStatsResult(result: LoadStatsReadResult) {
+    if (result.selection.group === 'clinics') return;
+    const slots = operationalSlotsFromDashboardContext(dashboardContext);
+    const expectedSelections = createDashboardLoadStatsSelections([slots.current, slots.next]);
+    setSummary((currentSummary: any) => {
+      if (!currentSummary) return currentSummary;
+      const nextSnapshot = replaceDashboardLoadStatsResult(
+        currentSummary.loadStatsSnapshot as DashboardLoadStatsSnapshot | undefined,
+        result,
+        expectedSelections,
+      );
+      if (!nextSnapshot) return currentSummary;
+      const nextSummary = {
+        ...currentSummary,
+        loadStatsSnapshot: nextSnapshot,
+        loadStatsByContext: nextSnapshot.valuesBySelection,
+      };
+      lastValidSummaryRef.current = {
+        contextKey: dashboardContextKey(dashboardContext),
+        summary: nextSummary,
+      };
+      return nextSummary;
+    });
   }
 
   return (
@@ -791,6 +940,8 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
           selected={selectedCoverageTile}
           user={user}
           navigation={navigation}
+          loadStatsFreshness={loadStatsFreshnessRef.current!}
+          onLoadStatsResolved={commitModalLoadStatsResult}
           rosterUploadId={data.scheduleStatus?.rosterUploadId || ''}
           settings={c}
           onChanged={(nextSelected) => {
@@ -960,25 +1111,6 @@ function formatSelectedShift(value: string) {
   if (text === 'supervisor') return 'Supervisor';
   if (text === 'short') return 'Short Shift';
   return text ? text.charAt(0).toUpperCase() + text.slice(1) : 'Details';
-}
-
-async function loadLoadStatsForCoverageBlocks(blocks: Array<{ date: string; shift: string }>) {
-  const selections = createDashboardLoadStatsSelections(blocks);
-  const reads = await Promise.all(selections.map(async (selection): Promise<LoadStatsReadResult> => {
-    try {
-      return await readLoadStats(selection);
-    } catch (error) {
-      return {
-        status: 'error',
-        selection,
-        documentId: buildLoadStatsDocumentId(selection),
-        documentData: null,
-        summary: createDefaultLoadStatsSummary(selection),
-        error: error instanceof Error ? error : new Error(String(error || 'Load Stats read failed.')),
-      };
-    }
-  }));
-  return createDashboardLoadStatsSnapshot(reads);
 }
 
 async function loadAdjustmentMapForDate(date: string, rosterUploadId: string) {
@@ -1550,7 +1682,9 @@ function CoverageTile({ title, value, ideal, icon, staff, needByHours, finalNeed
       <Text style={s.tileTitle}>{title}</Text>
       <ProgressLine pct={pct} color={statusColor} />
       <Text style={[s.tileNote, { color: statusColor }]}>{diff < 0 ? `Short ${Math.abs(diff)}` : 'On target'}</Text>
-      {loadStatsStatus === 'error' ? (
+      {loadStatsStatus === 'loading' ? (
+        <Text style={s.tileMutedNote}>Refreshing load stats...</Text>
+      ) : loadStatsStatus === 'error' ? (
         <Text style={s.tileMutedNote}>Load stats unavailable</Text>
       ) : required !== null ? (
         <Text style={[s.tileNote, { color: need > 0 ? colors.coral : colors.sage }]}>{`Hours need ${required.toFixed(2)}${need > 0 ? ` | Gap ${need.toFixed(0)}` : ' | Covered'}`}</Text>
@@ -1566,7 +1700,27 @@ function CoverageTile({ title, value, ideal, icon, staff, needByHours, finalNeed
 }
 
 
-function CoverageStaffModal({ selected, user, navigation, rosterUploadId, onChanged, onClose, settings }: { selected: SelectedCoverageTile | null; user: any; navigation?: any; rosterUploadId: string; onChanged: CoverageAdjustChangeHandler; onClose: () => void; settings: any }) {
+function CoverageStaffModal({
+  selected,
+  user,
+  navigation,
+  loadStatsFreshness,
+  onLoadStatsResolved,
+  rosterUploadId,
+  onChanged,
+  onClose,
+  settings,
+}: {
+  selected: SelectedCoverageTile | null;
+  user: any;
+  navigation?: any;
+  loadStatsFreshness: DashboardLoadStatsFreshnessTracker;
+  onLoadStatsResolved: (result: LoadStatsReadResult) => void;
+  rosterUploadId: string;
+  onChanged: CoverageAdjustChangeHandler;
+  onClose: () => void;
+  settings: any;
+}) {
   const { width: screenWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [search, setSearch] = useState('');
@@ -1580,9 +1734,9 @@ function CoverageStaffModal({ selected, user, navigation, rosterUploadId, onChan
   const [manualLookupCache, setManualLookupCache] = useState<Record<string, string>>({});
   const [actionMember, setActionMember] = useState<OnDutyStaffMember | null>(null);
   const [viewSelected, setViewSelected] = useState<SelectedCoverageTile | null>(selected);
-  const [clinicLoadStats, setClinicLoadStats] = useState<LoadStatsGroupSummary | null>(null);
-  const [clinicLoadStatsStatus, setClinicLoadStatsStatus] = useState<LoadStatsReadStatus>('not_submitted');
-  const clinicLoadStatsRequestRef = useRef(createLoadStatsRequestTracker());
+  const [exactLoadStats, setExactLoadStats] = useState<LoadStatsGroupSummary | null>(null);
+  const [exactLoadStatsStatus, setExactLoadStatsStatus] = useState<LoadStatsReadStatus>('not_submitted');
+  const exactLoadStatsRequestRef = useRef(createLoadStatsRequestTracker());
   const [manualAssignments, setManualAssignments] = useState<OrienteeManualAssignment[]>([]);
   const [assignOrientee, setAssignOrientee] = useState<OrienteeDetailRow | null>(null);
   const [pendingOrienteeAssignment, setPendingOrienteeAssignment] = useState<{ row: OrienteeDetailRow; trainer: OnDutyStaffMember } | null>(null);
@@ -1619,6 +1773,9 @@ function CoverageStaffModal({ selected, user, navigation, rosterUploadId, onChan
     }),
     [currentSelected?.date, currentSelected?.shift, currentSelected?.area],
   );
+  const selectedLoadStatsSelectionKey = selectedLoadStatsSelection
+    ? buildLoadStatsDocumentId(selectedLoadStatsSelection)
+    : '';
   const relevantOrientees = useMemo(
     () => getRelevantOrienteesForSelectedTile(currentSelected),
     [currentSelected],
@@ -1818,37 +1975,41 @@ function CoverageStaffModal({ selected, user, navigation, rosterUploadId, onChan
 
   useEffect(() => {
     let mounted = true;
-    async function loadClinicStats() {
-      if (!currentSelected || !clinicRowKey || selectedLoadStatsSelection?.shift !== 'CLINIC') {
-        clinicLoadStatsRequestRef.current.clear();
+    async function loadExactStats() {
+      if (!currentSelected || !selectedLoadStatsSelection) {
+        exactLoadStatsRequestRef.current.clear();
         if (mounted) {
-          setClinicLoadStats(null);
-          setClinicLoadStatsStatus('not_submitted');
+          setExactLoadStats(null);
+          setExactLoadStatsStatus('not_submitted');
         }
         return;
       }
+
       const selection = selectedLoadStatsSelection;
-      const request = clinicLoadStatsRequestRef.current.start(selection);
-      setClinicLoadStats(null);
-      setClinicLoadStatsStatus('loading');
-      try {
-        const result = await readLoadStats(selection);
-        if (!mounted || !clinicLoadStatsRequestRef.current.isCurrent(request)) return;
-        setClinicLoadStats(result.status === 'submitted' ? result.summary : null);
-        setClinicLoadStatsStatus(result.status);
-      } catch (error) {
-        console.log('Clinic load stats read error:', error);
-        if (mounted && clinicLoadStatsRequestRef.current.isCurrent(request)) {
-          setClinicLoadStats(null);
-          setClinicLoadStatsStatus('error');
-        }
+      const request = exactLoadStatsRequestRef.current.start(selection);
+      const currentResult = loadStatsFreshness.getCurrentResult(selection);
+      if (currentResult) {
+        setExactLoadStats(currentResult.status === 'submitted' ? currentResult.summary : null);
+        setExactLoadStatsStatus(currentResult.status);
+        onLoadStatsResolved(currentResult);
+        return;
       }
+
+      setExactLoadStats(null);
+      setExactLoadStatsStatus('loading');
+      const cycleId = loadStatsFreshness.getCurrentCycleId();
+      const outcome = await loadStatsFreshness.refreshSelections([selection], cycleId);
+      const result = outcome.results[0];
+      if (!mounted || !outcome.isCurrentCycle || !exactLoadStatsRequestRef.current.isCurrent(request)) return;
+      setExactLoadStats(result.status === 'submitted' ? result.summary : null);
+      setExactLoadStatsStatus(result.status);
+      onLoadStatsResolved(result);
     }
-    void loadClinicStats();
+    void loadExactStats();
     return () => {
       mounted = false;
     };
-  }, [currentSelected?.date, clinicRowKey, selectedLoadStatsSelection]);
+  }, [selectedLoadStatsSelectionKey]);
 
   const staff = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -2375,10 +2536,10 @@ function CoverageStaffModal({ selected, user, navigation, rosterUploadId, onChan
     navigation?.navigate?.('LoadStats', { user, ...params });
   }
 
-  const effectiveLoadStats = clinicRowKey ? clinicLoadStats : currentSelected?.loadStats;
+  const effectiveLoadStats = selectedLoadStatsSelection ? exactLoadStats : currentSelected?.loadStats;
   const cachedLoadStatsStatus = (currentSelected as any)?.loadStatsStatus as LoadStatsReadStatus | undefined;
-  const effectiveLoadStatsStatus: LoadStatsReadStatus = clinicRowKey
-    ? clinicLoadStatsStatus
+  const effectiveLoadStatsStatus: LoadStatsReadStatus = selectedLoadStatsSelection
+    ? exactLoadStatsStatus
     : cachedLoadStatsStatus || (currentSelected?.loadStats ? 'submitted' : 'not_submitted');
   const loadStatsAreas = effectiveLoadStats?.areas || {};
   const loadStatsRows = Object.keys(loadStatsAreas).map((area) => ({ area, ...loadStatsAreas[area] }));

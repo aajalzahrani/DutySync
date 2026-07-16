@@ -127,6 +127,40 @@ export function selectDashboardLoadStatsResult(
   });
 }
 
+export function replaceDashboardLoadStatsResult(
+  snapshot: DashboardLoadStatsSnapshot | null | undefined,
+  result: LoadStatsReadResult,
+  expectedSelections: readonly LoadStatsSelection[],
+): DashboardLoadStatsSnapshot | null {
+  if (!snapshot || !isValidSnapshotShapeForSelections(snapshot, expectedSelections)) return null;
+  const selection = createLoadStatsSelection(result.selection);
+  const key = buildLoadStatsDocumentId(selection);
+  const expectedKeys = expectedSelections.map((item) => buildLoadStatsDocumentId(item));
+  if (!expectedKeys.includes(key)) return null;
+
+  const statusBySelection = { ...snapshot.statusBySelection, [key]: result.status };
+  const valuesBySelection = { ...snapshot.valuesBySelection };
+  if (result.status === 'submitted') valuesBySelection[key] = result.summary;
+  else delete valuesBySelection[key];
+
+  return Object.freeze({
+    schemaVersion: DASHBOARD_LOAD_STATS_CACHE_SCHEMA_VERSION,
+    selectionKeys: Object.freeze([...expectedKeys]),
+    statusBySelection: Object.freeze(statusBySelection),
+    valuesBySelection: Object.freeze(valuesBySelection),
+  });
+}
+
+function isValidSnapshotShapeForSelections(
+  snapshot: DashboardLoadStatsSnapshot,
+  expectedSelections: readonly LoadStatsSelection[],
+) {
+  const expectedKeys = expectedSelections.map((selection) => buildLoadStatsDocumentId(selection));
+  return snapshot.schemaVersion === DASHBOARD_LOAD_STATS_CACHE_SCHEMA_VERSION
+    && snapshot.selectionKeys.length === expectedKeys.length
+    && expectedKeys.every((key) => snapshot.selectionKeys.includes(key));
+}
+
 export function createDashboardTileLoadStatsSelection(input: Readonly<{
   date: unknown;
   shift: unknown;
