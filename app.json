@@ -2,7 +2,7 @@
   "expo": {
     "name": "DutySync",
     "slug": "staff-requests",
-    "version": "1.28.81",
+    "version": "1.28.82",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -16,7 +16,7 @@
     ],
     "ios": {
       "bundleIdentifier": "com.aajalzahrani.dutysyncios",
-      "buildNumber": "131",
+      "buildNumber": "132",
       "supportsTablet": true,
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
@@ -32,7 +32,7 @@
         "backgroundColor": "#FFF9F2"
       },
       "package": "com.aajalzahrani.staffreqsnew",
-      "versionCode": 131,
+      "versionCode": 132,
       "googleServicesFile": "./google-services.json",
       "permissions": [
         "RECEIVE_BOOT_COMPLETED",
