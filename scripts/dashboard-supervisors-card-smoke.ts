@@ -28,6 +28,8 @@ async function main() {
     member('AD', 'Adult Day'),
     member('PD', 'Pediatric Day'),
     member('DS', 'Day Supervisor'),
+    member('AN', 'Adult Night'),
+    member('PN', 'Pediatric Night'),
     member('NS', 'Night Supervisor'),
     member('D12', 'Ordinary Staff'),
   ];
@@ -39,10 +41,15 @@ async function main() {
     assert.equal(result.cc.rows.some((row) => row.code === 'NS'), false);
   });
 
-  await test('Night CC expects only NS', () => {
+  await test('Night CC expects AN PN NS in exact order and matches all three codes', () => {
     const result = project('NIGHT', mixedStaff);
-    assert.deepEqual(result.cc.expectedCodes, ['NS']);
-    assert.deepEqual(result.cc.rows[0].employees.map((item) => item.employeeName), ['Night Supervisor']);
+    assert.deepEqual(result.cc.expectedCodes, ['AN', 'PN', 'NS']);
+    assert.deepEqual(result.cc.rows.map((row) => row.code), ['AN', 'PN', 'NS']);
+    assert.deepEqual(result.cc.rows.map((row) => row.employees.map((item) => item.employeeName)), [
+      ['Adult Night'],
+      ['Pediatric Night'],
+      ['Night Supervisor'],
+    ]);
   });
 
   await test('Day GC expects only DS', () => {
@@ -61,7 +68,7 @@ async function main() {
     const context = buildDashboardContext({ now: new Date('2026-07-16T02:30:00.000Z'), userRole: 'operation' });
     assert.deepEqual(context.currentSlot, { dateKey: '2026-07-15', shift: 'night' });
     assert.deepEqual(context.nextSlot, { dateKey: '2026-07-16', shift: 'day' });
-    assert.deepEqual(project(context.currentSlot.shift, mixedStaff).cc.expectedCodes, ['NS']);
+    assert.deepEqual(project(context.currentSlot.shift, mixedStaff).cc.expectedCodes, ['AN', 'PN', 'NS']);
     assert.deepEqual(project(context.nextSlot.shift, mixedStaff).cc.expectedCodes, ['AD', 'PD', 'DS']);
   });
 
@@ -73,25 +80,38 @@ async function main() {
     assert.deepEqual(project(context.nextSlot.shift, mixedStaff).gc.expectedCodes, ['DS']);
   });
 
-  await test('missing expected code remains an explicit empty row for Not assigned UI', () => {
-    const result = project('DAY', []);
-    assert.deepEqual(result.cc.rows.map((row) => [row.code, row.employees.length]), [['AD', 0], ['PD', 0], ['DS', 0]]);
-    assert.deepEqual(result.gc.rows.map((row) => [row.code, row.employees.length]), [['DS', 0]]);
+  await test('missing AN PN or NS remains an explicit empty row for Not assigned UI', () => {
+    const expectedCodes = ['AN', 'PN', 'NS'] as const;
+    for (const missingCode of expectedCodes) {
+      const availableStaff = expectedCodes
+        .filter((code) => code !== missingCode)
+        .map((code) => member(code, `${code} Employee`));
+      const result = project('NIGHT', availableStaff);
+      assert.equal(result.cc.rows.find((row) => row.code === missingCode)?.employees.length, 0);
+    }
+    const cardSource = fs.readFileSync(path.join(process.cwd(), 'app', 'dashboard', 'supervisors', 'OnDutySupervisorsCard.tsx'), 'utf8');
+    assert.match(cardSource, /employee\?\.employeeName \|\| 'Not assigned'/);
   });
 
-  await test('multiple employees with one code preserve source order and duplicates', () => {
-    const staff = [member('DS', 'Second In Source', '0002'), member('DS', 'First By Name', '0001'), member('DS', 'Second In Source', '0002')];
-    const result = project('DAY', staff);
-    assert.deepEqual(result.cc.rows.find((row) => row.code === 'DS')?.employees.map((item) => item.employeeName), [
+  await test('multiple CC Night employees with one code preserve source order and duplicates', () => {
+    const staff = [member('AN', 'Second In Source', '0002'), member('AN', 'First By Name', '0001'), member('AN', 'Second In Source', '0002')];
+    const result = project('NIGHT', staff);
+    assert.deepEqual(result.cc.rows.find((row) => row.code === 'AN')?.employees.map((item) => item.employeeName), [
       'Second In Source', 'First By Name', 'Second In Source',
     ]);
-    assert.equal(result.cc.rows.find((row) => row.code === 'DS')?.employees[0].employeeId, '0002');
+    assert.equal(result.cc.rows.find((row) => row.code === 'AN')?.employees[0].employeeId, '0002');
   });
 
-  await test('unrelated and approximate codes are excluded', () => {
-    const result = project('DAY', [member('D12', 'Ordinary'), member('ADS', 'Approximate'), member('DS ', 'Normalized Exact')]);
-    assert.deepEqual(result.cc.rows.find((row) => row.code === 'AD')?.employees, []);
-    assert.deepEqual(result.cc.rows.find((row) => row.code === 'DS')?.employees.map((item) => item.employeeName), ['Normalized Exact']);
+  await test('normalized exact matching excludes prefix and approximate Night codes', () => {
+    const result = project('NIGHT', [
+      member('an ', 'Normalized AN'),
+      member('AN1', 'AN Prefix'),
+      member('PNS', 'PN Approximate'),
+      member('NSS', 'NS Approximate'),
+    ]);
+    assert.deepEqual(result.cc.rows.find((row) => row.code === 'AN')?.employees.map((item) => item.employeeName), ['Normalized AN']);
+    assert.deepEqual(result.cc.rows.find((row) => row.code === 'PN')?.employees, []);
+    assert.deepEqual(result.cc.rows.find((row) => row.code === 'NS')?.employees, []);
   });
 
   await test('fixed service-line phone constants are exact', () => {

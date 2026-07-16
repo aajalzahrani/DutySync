@@ -2,7 +2,7 @@
 
 ## 1. Current HEAD
 
-`f6412d582004fe976c4aae57af3b5184c87fe1c9` (`Refresh Load Stats authoritatively on dashboard focus`).
+`29e0974e8d5bb4b191e227563ccfe6e06b397fc4` (`Add on-duty supervisors card and call actions`).
 
 ## 2. Files Created
 
@@ -16,6 +16,15 @@
 ## 3. Files Changed
 
 - `app/OperationsDashboardScreen.tsx`
+
+The approved CC Night contract update additionally changes only:
+
+- `app/dashboard/supervisors/supervisorSelectors.ts`
+- `app/dashboard/supervisors/supervisorTypes.ts`
+- `scripts/dashboard-supervisors-card-smoke.ts`
+- `docs/dashboard-supervisors-card-phase4b-report.md`
+
+`OperationsDashboardScreen.tsx` and the card UI are unchanged by the contract update.
 
 No coverage selector, Load Stats, DashboardContext, Clinic, Education, Function, rule, index, or native/config file changed.
 
@@ -46,7 +55,7 @@ Exact normalized schedule codes: `AD`, `PD`, `DS`.
 
 ## 9. CC Night Codes
 
-Exact normalized schedule code: `NS`.
+Exact normalized schedule codes, in display order: `AN`, `PN`, `NS`.
 
 ## 10. GC Day Codes
 
@@ -60,11 +69,11 @@ No approximate, prefixed, inferred, or generic staff code is accepted.
 
 ## 12. Multiple-Name Behavior
 
-All employees with the same exact expected code are displayed. Their order and duplicate representations remain the order supplied by the already loaded `coverageStaff`; the supervisor selector performs no sorting or deduplication.
+All employees with the same exact expected code are displayed. This includes multiple `AN`, `PN`, or `NS` employees. Their order and duplicate representations remain the order supplied by the already loaded `coverageStaff`; the supervisor selector performs no sorting or deduplication.
 
 ## 13. Missing-Name Behavior
 
-Every expected code always has a row. When no employee has that exact code, the code badge remains visible and the row displays `Not assigned`.
+Every expected code always has a row. When no employee has exact code `AN`, `PN`, or `NS`, that code badge remains visible and its row displays `Not assigned`.
 
 ## 14. Adult CC Phone
 
@@ -161,7 +170,7 @@ CURRENT/NEXT MATCH COVERAGE SLOTS: YES
 DAY HOURS 07:00-19:00: YES
 NIGHT HOURS 19:00-07:00: YES
 CC DAY AD/PD/DS DISPLAYED: YES
-CC NIGHT NS DISPLAYED: YES
+CC NIGHT AN/PN/NS DISPLAYED: YES
 GC DAY DS DISPLAYED: YES
 GC NIGHT NS DISPLAYED: YES
 MULTIPLE NAMES PER CODE SUPPORTED: YES

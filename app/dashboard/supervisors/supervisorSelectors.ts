@@ -10,7 +10,7 @@ import type {
 export const SUPERVISOR_EXPECTED_CODES = Object.freeze({
   cc: Object.freeze({
     DAY: Object.freeze(['AD', 'PD', 'DS'] as const),
-    NIGHT: Object.freeze(['NS'] as const),
+    NIGHT: Object.freeze(['AN', 'PN', 'NS'] as const),
   }),
   gc: Object.freeze({
     DAY: Object.freeze(['DS'] as const),
