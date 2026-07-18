@@ -524,7 +524,7 @@ export function getTodayDuty(timeline: RosterItem[], now = new Date()) {
 export function getNextDuty(timeline: RosterItem[], todayShift: RosterItem | null, now = new Date()) {
   const slots = getOperationalShiftSlots(now);
   const directNextShift = chooseShiftSlotRow(timeline.filter((item) => item.date === slots.next.date), slots.next.shift);
-  if (directNextShift && directNextShift.id !== todayShift?.id) return directNextShift;
+  if (directNextShift && isRealWorkShift(directNextShift) && directNextShift.id !== todayShift?.id) return directNextShift;
 
   const today = toIsoDate(now);
   const dates = Array.from(new Set(timeline.map((item) => item.date).filter((date) => date >= today))).sort();

@@ -26,11 +26,13 @@ export function selectOnDutySupervisors(input: Readonly<{
   const staff = Array.isArray(input.coverageDay?.coverageStaff) ? input.coverageDay.coverageStaff : [];
   const ccCodes = SUPERVISOR_EXPECTED_CODES.cc[shift];
   const gcCodes = SUPERVISOR_EXPECTED_CODES.gc[shift];
+  const ccStaff = staff.filter((member) => normalizeRosterType(member.rosterType) === 'cc');
+  const gcStaff = staff.filter((member) => normalizeRosterType(member.rosterType) === 'gc');
 
   return Object.freeze({
     shift,
-    cc: projectGroup(staff, ccCodes),
-    gc: projectGroup(staff, gcCodes),
+    cc: projectGroup(ccStaff, ccCodes),
+    gc: projectGroup(gcStaff, gcCodes),
   });
 }
 
@@ -57,6 +59,11 @@ function projectGroup(
 
 function normalizeScheduleCode(value: unknown) {
   return String(value || '').trim().toUpperCase();
+}
+
+function normalizeRosterType(value: unknown) {
+  const rosterType = String(value || '').trim().toLowerCase();
+  return rosterType === 'cc' || rosterType === 'gc' ? rosterType : '';
 }
 
 function normalizeSupervisorShift(value: unknown): SupervisorShift {

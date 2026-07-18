@@ -34,4 +34,4 @@ export type SupervisorCoverageSlot = Readonly<{
   coverageDay: CoverageDay;
 }>;
 
-export type SupervisorCoverageStaff = Pick<OnDutyStaffMember, 'employeeId' | 'employeeIdNormalized' | 'employeeName' | 'shiftCode'>;
+export type SupervisorCoverageStaff = Pick<OnDutyStaffMember, 'employeeId' | 'employeeIdNormalized' | 'employeeName' | 'rosterType' | 'shiftCode'>;

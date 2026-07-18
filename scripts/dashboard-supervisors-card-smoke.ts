@@ -15,8 +15,8 @@ async function test(name: string, run: () => void | Promise<void>) {
   console.log(`PASS ${name}`);
 }
 
-function member(code: string, name: string, employeeId = name) {
-  return { employeeId, employeeIdNormalized: employeeId, employeeName: name, shiftCode: code };
+function member(code: string, name: string, employeeId = name, rosterType: 'cc' | 'gc' = 'cc') {
+  return { employeeId, employeeIdNormalized: employeeId, employeeName: name, rosterType, shiftCode: code };
 }
 
 function project(shift: SupervisorShift | SupervisorSlotShift, staff: SupervisorCoverageStaff[]) {
@@ -27,10 +27,12 @@ async function main() {
   const mixedStaff = [
     member('AD', 'Adult Day'),
     member('PD', 'Pediatric Day'),
-    member('DS', 'Day Supervisor'),
+    member('DS', 'CC Day Supervisor'),
     member('AN', 'Adult Night'),
     member('PN', 'Pediatric Night'),
-    member('NS', 'Night Supervisor'),
+    member('NS', 'CC Night Supervisor'),
+    member('DS', 'GC Day Supervisor', 'GC-DS', 'gc'),
+    member('NS', 'GC Night Supervisor', 'GC-NS', 'gc'),
     member('D12', 'Ordinary Staff'),
   ];
 
@@ -38,6 +40,9 @@ async function main() {
     const result = project('DAY', mixedStaff);
     assert.deepEqual(result.cc.expectedCodes, ['AD', 'PD', 'DS']);
     assert.deepEqual(result.cc.rows.map((row) => row.code), ['AD', 'PD', 'DS']);
+    assert.deepEqual(result.cc.rows.flatMap((row) => row.employees.map((item) => item.employeeName)), [
+      'Adult Day', 'Pediatric Day', 'CC Day Supervisor',
+    ]);
     assert.equal(result.cc.rows.some((row) => row.code === 'NS'), false);
   });
 
@@ -48,20 +53,38 @@ async function main() {
     assert.deepEqual(result.cc.rows.map((row) => row.employees.map((item) => item.employeeName)), [
       ['Adult Night'],
       ['Pediatric Night'],
-      ['Night Supervisor'],
+      ['CC Night Supervisor'],
     ]);
   });
 
   await test('Day GC expects only DS', () => {
     const result = project('DAY', mixedStaff);
     assert.deepEqual(result.gc.expectedCodes, ['DS']);
-    assert.deepEqual(result.gc.rows[0].employees.map((item) => item.employeeName), ['Day Supervisor']);
+    assert.deepEqual(result.gc.rows[0].employees.map((item) => item.employeeName), ['GC Day Supervisor']);
   });
 
   await test('Night GC expects only NS', () => {
     const result = project('NIGHT', mixedStaff);
     assert.deepEqual(result.gc.expectedCodes, ['NS']);
-    assert.deepEqual(result.gc.rows[0].employees.map((item) => item.employeeName), ['Night Supervisor']);
+    assert.deepEqual(result.gc.rows[0].employees.map((item) => item.employeeName), ['GC Night Supervisor']);
+  });
+
+  await test('same Day code in both tables remains isolated to its own section', () => {
+    const result = project('DAY', [
+      member('DS', 'CC DS', 'CC-DS', 'cc'),
+      member('DS', 'GC DS', 'GC-DS', 'gc'),
+    ]);
+    assert.deepEqual(result.cc.rows.find((row) => row.code === 'DS')?.employees.map((item) => item.employeeName), ['CC DS']);
+    assert.deepEqual(result.gc.rows.find((row) => row.code === 'DS')?.employees.map((item) => item.employeeName), ['GC DS']);
+  });
+
+  await test('same Night code in both tables remains isolated to its own section', () => {
+    const result = project('NIGHT', [
+      member('NS', 'CC NS', 'CC-NS', 'cc'),
+      member('NS', 'GC NS', 'GC-NS', 'gc'),
+    ]);
+    assert.deepEqual(result.cc.rows.find((row) => row.code === 'NS')?.employees.map((item) => item.employeeName), ['CC NS']);
+    assert.deepEqual(result.gc.rows.find((row) => row.code === 'NS')?.employees.map((item) => item.employeeName), ['GC NS']);
   });
 
   await test('before 07:00 uses supplied previous-date Night and current-date Day slots', () => {
@@ -80,21 +103,29 @@ async function main() {
     assert.deepEqual(project(context.nextSlot.shift, mixedStaff).gc.expectedCodes, ['DS']);
   });
 
-  await test('missing AN PN or NS remains an explicit empty row for Not assigned UI', () => {
+  await test('missing correct-table code does not fall back to the other table', () => {
     const expectedCodes = ['AN', 'PN', 'NS'] as const;
     for (const missingCode of expectedCodes) {
       const availableStaff = expectedCodes
         .filter((code) => code !== missingCode)
         .map((code) => member(code, `${code} Employee`));
+      availableStaff.push(member(missingCode, `Wrong-table ${missingCode}`, `GC-${missingCode}`, 'gc'));
       const result = project('NIGHT', availableStaff);
       assert.equal(result.cc.rows.find((row) => row.code === missingCode)?.employees.length, 0);
     }
+    const gcMissing = project('NIGHT', [member('NS', 'CC NS only', 'CC-NS', 'cc')]);
+    assert.equal(gcMissing.gc.rows.find((row) => row.code === 'NS')?.employees.length, 0);
     const cardSource = fs.readFileSync(path.join(process.cwd(), 'app', 'dashboard', 'supervisors', 'OnDutySupervisorsCard.tsx'), 'utf8');
     assert.match(cardSource, /employee\?\.employeeName \|\| 'Not assigned'/);
   });
 
-  await test('multiple CC Night employees with one code preserve source order and duplicates', () => {
-    const staff = [member('AN', 'Second In Source', '0002'), member('AN', 'First By Name', '0001'), member('AN', 'Second In Source', '0002')];
+  await test('multiple correct-table employees preserve source order and exclude other-table matches', () => {
+    const staff = [
+      member('AN', 'Second In Source', '0002', 'cc'),
+      member('AN', 'Wrong-table Between', 'GC-AN', 'gc'),
+      member('AN', 'First By Name', '0001', 'cc'),
+      member('AN', 'Second In Source', '0002', 'cc'),
+    ];
     const result = project('NIGHT', staff);
     assert.deepEqual(result.cc.rows.find((row) => row.code === 'AN')?.employees.map((item) => item.employeeName), [
       'Second In Source', 'First By Name', 'Second In Source',
@@ -135,17 +166,24 @@ async function main() {
 
   await test('selector boundary has no Firebase React clock or mutation APIs', () => {
     const source = fs.readFileSync(path.join(process.cwd(), 'app', 'dashboard', 'supervisors', 'supervisorSelectors.ts'), 'utf8');
-    assert.doesNotMatch(source, /firebase|firestore|react|new Date\(|Date\.now\(|push\(|splice\(|sort\(/i);
+    assert.match(source, /normalizeRosterType\(member\.rosterType\) === 'cc'/);
+    assert.match(source, /normalizeRosterType\(member\.rosterType\) === 'gc'/);
+    assert.doesNotMatch(source, /firebase|firestore|getDoc|getDocs|setDoc|updateDoc|onSnapshot|query\(|cache|new Date\(|Date\.now\(|push\(|splice\(|sort\(/i);
   });
 
   await test('card confirms calls handles dial failure and exposes accessibility labels', () => {
     const source = fs.readFileSync(path.join(process.cwd(), 'app', 'dashboard', 'supervisors', 'OnDutySupervisorsCard.tsx'), 'utf8');
+    assert.match(source, /selectOnDutySupervisors\(\{ coverageDay: slot\.coverageDay, shift: slot\.shift \}\)/);
     assert.match(source, /Alert\.alert\(contact\.confirmationTitle/);
     assert.match(source, /Linking\.canOpenURL\(url\)/);
     assert.match(source, /Linking\.openURL\(url\)/);
     assert.match(source, /Call unavailable/);
     assert.match(source, /accessibilityLabel=\{contact\.accessibilityLabel\}/);
     assert.match(source, /Not assigned/);
+    assert.match(source, /style=\{styles\.groups\}/);
+    assert.match(source, /style=\{styles\.columnDivider\}/);
+    assert.match(source, /\{contact\.phoneNumber\}/);
+    assert.match(source, /backgroundColor: colors\.coral/);
   });
 
   await test('dashboard inserts card after Coverage without changing coverage selectors', () => {

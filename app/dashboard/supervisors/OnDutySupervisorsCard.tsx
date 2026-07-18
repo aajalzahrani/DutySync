@@ -42,17 +42,19 @@ export default function OnDutySupervisorsCard({
         </View>
       </View>
 
-      <SupervisorGroup
-        title="CC"
-        projection={supervisors.cc}
-        contacts={[SUPERVISOR_CONTACTS.adultCc, SUPERVISOR_CONTACTS.pediatricCc]}
-      />
-      <View style={styles.divider} />
-      <SupervisorGroup
-        title="GC"
-        projection={supervisors.gc}
-        contacts={[SUPERVISOR_CONTACTS.generalCare]}
-      />
+      <View style={styles.groups}>
+        <SupervisorGroup
+          title="CC"
+          projection={supervisors.cc}
+          contacts={[SUPERVISOR_CONTACTS.adultCc, SUPERVISOR_CONTACTS.pediatricCc]}
+        />
+        <View style={styles.columnDivider} />
+        <SupervisorGroup
+          title="GC"
+          projection={supervisors.gc}
+          contacts={[SUPERVISOR_CONTACTS.generalCare]}
+        />
+      </View>
     </PremiumCard>
   );
 }
@@ -97,8 +99,17 @@ function SupervisorGroup({
             accessibilityLabel={contact.accessibilityLabel}
             activeOpacity={0.85}
           >
-            <Ionicons name="call-outline" size={17} color={colors.navy} />
-            <Text style={styles.callText}>{contact.actionLabel}</Text>
+            <View style={styles.callIcon}>
+              <Ionicons name="call" size={16} color={colors.navy} />
+            </View>
+            <View style={styles.callCopy}>
+              <Text style={styles.callText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>
+                {contact.actionLabel}
+              </Text>
+              <Text style={styles.callNumber} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>
+                {contact.phoneNumber}
+              </Text>
+            </View>
           </TouchableOpacity>
         ))}
       </View>
@@ -155,16 +166,20 @@ const styles = StyleSheet.create({
   slotText: { flex: 1, minWidth: 0 },
   slotTitle: { color: colors.text, fontSize: 16, fontWeight: '900' },
   slotMeta: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 3 },
-  group: { gap: 10 },
+  groups: { flexDirection: 'row', alignItems: 'stretch', gap: 12 },
+  group: { flex: 1, minWidth: 0, gap: 10 },
   groupTitle: { color: colors.text, fontSize: 15, fontWeight: '900' },
-  rows: { gap: 8 },
-  personRow: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  codeBadge: { width: 46, minHeight: 34, borderRadius: 11, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  rows: { gap: 7 },
+  personRow: { minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  codeBadge: { width: 40, minHeight: 32, borderRadius: 10, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
   codeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
-  personName: { flex: 1, minWidth: 0, color: colors.text, fontSize: 13, fontWeight: '900' },
+  personName: { flex: 1, minWidth: 0, color: colors.text, fontSize: 12, fontWeight: '900' },
   missingName: { color: colors.mutedText, fontWeight: '800' },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  callButton: { minHeight: 46, flexGrow: 1, flexBasis: 150, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 12, backgroundColor: '#FFFFFF', paddingHorizontal: 12 },
-  callText: { color: colors.navy, fontSize: 12, fontWeight: '900' },
-  divider: { height: 1, backgroundColor: colors.lightBorder, marginVertical: 16 },
+  actions: { gap: 8, marginTop: 'auto' },
+  callButton: { minHeight: 62, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 12, backgroundColor: colors.coral, paddingHorizontal: 10, paddingVertical: 9 },
+  callIcon: { width: 28, height: 28, borderRadius: 9, backgroundColor: 'rgba(6,27,53,0.1)', alignItems: 'center', justifyContent: 'center' },
+  callCopy: { flex: 1, minWidth: 0 },
+  callText: { color: colors.navy, fontSize: 11, fontWeight: '900' },
+  callNumber: { color: colors.navy, fontSize: 10, fontWeight: '800', marginTop: 3, opacity: 0.82 },
+  columnDivider: { width: 1, alignSelf: 'stretch', backgroundColor: colors.lightBorder },
 });

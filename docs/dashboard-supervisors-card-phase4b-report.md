@@ -34,7 +34,9 @@ The `On-Duty Supervisors` section is inserted immediately after the complete Cur
 
 ## 5. Data Source
 
-The card receives the already committed `today` and `nextCoverage` `CoverageDay` objects from `OperationsDashboardScreen`. `selectOnDutySupervisors()` reads only each object's existing `coverageStaff` array. It performs no Firestore read, directory lookup, listener, cache operation, or Load Stats derivation.
+The card receives the already committed `today` and `nextCoverage` `CoverageDay` objects from `OperationsDashboardScreen`. `selectOnDutySupervisors()` reads only each object's existing `coverageStaff` array. Before matching codes, it partitions staff using the canonical `coverageStaff[].rosterType` field: only `rosterType === 'cc'` can populate CC rows and only `rosterType === 'gc'` can populate GC rows. Missing or unknown roster types are not inferred from supervisor codes and do not populate either section.
+
+CC and GC records are never combined for supervisor matching, and neither section falls back to the other table. If the expected code is absent from its correct table, its row displays `Not assigned` even when the same code exists in the other table. The selector performs no Firestore read, directory lookup, listener, query, cache operation, or Load Stats derivation.
 
 ## 6. Current/Next Behavior
 
@@ -69,11 +71,11 @@ No approximate, prefixed, inferred, or generic staff code is accepted.
 
 ## 12. Multiple-Name Behavior
 
-All employees with the same exact expected code are displayed. This includes multiple `AN`, `PN`, or `NS` employees. Their order and duplicate representations remain the order supplied by the already loaded `coverageStaff`; the supervisor selector performs no sorting or deduplication.
+All employees from the correct roster table with the same exact expected code are displayed. This includes multiple `AN`, `PN`, or `NS` employees from CC and multiple `DS` or `NS` employees from GC. Their relative order and duplicate representations remain the order supplied by the already loaded `coverageStaff`; the supervisor selector performs no sorting or deduplication.
 
 ## 13. Missing-Name Behavior
 
-Every expected code always has a row. When no employee has exact code `AN`, `PN`, or `NS`, that code badge remains visible and its row displays `Not assigned`.
+Every expected code always has a row. When no employee in the correct roster table has the exact expected code, that code badge remains visible and its row displays `Not assigned`. A match from the other table is intentionally ignored.
 
 ## 14. Adult CC Phone
 
@@ -103,7 +105,11 @@ The call path checks `Linking.canOpenURL()` before `Linking.openURL()`. Unsuppor
 - `Call Pediatric CC Supervisor`
 - `Call General Care Supervisor`
 
-Buttons include visible text, a call icon, `accessibilityRole="button"`, and a minimum height of 46. Current/Next controls expose tab roles, selection state, visible labels, and 44-point minimum height.
+Buttons include visible text, the fixed phone number, a call icon, `accessibilityRole="button"`, and a minimum height of 62. Current/Next controls expose tab roles, selection state, visible labels, and 44-point minimum height.
+
+## 19A. Two-Column Visual Update
+
+CC and GC now render as two equal-width columns inside the existing card, separated by a restrained vertical divider. Supervisor selection, code order, source-table isolation, and missing-name behavior are unchanged. Call actions use a filled coral treatment with high-contrast navy content, the existing action label, and the fixed phone number shown directly in the button. Long labels and numbers use bounded font fitting so they remain inside their columns on narrow phones.
 
 ## 20. Firebase Reads Added
 
@@ -136,7 +142,7 @@ None. `SafeAreaView`, edge selection, insets, modal presentation, and dashboard 
 ## 27. Test Results
 
 - `npm run typecheck`: PASS.
-- `dashboard-supervisors-card-smoke.ts`: 15/15 PASS.
+- `dashboard-supervisors-card-smoke.ts`: 17/17 PASS.
 - `load-stats-dashboard-freshness-smoke.ts`: 16/16 PASS.
 - `load-stats-dashboard-binding-smoke.ts`: 18/18 PASS; 4 deep comparisons; 0 mismatches.
 - `dashboard-coverage-selectors-smoke.ts`: 41/41 PASS; 134 comparisons; 0 mismatches.
