@@ -1,5 +1,5 @@
 import * as Application from 'expo-application';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -31,6 +31,10 @@ import {
 import { isDemoUser } from './demoData';
 import { useAppSession } from './session/AppSessionContext';
 import { useNotificationCenter } from './notifications/NotificationProvider';
+import {
+  isAccountDeletionAuthenticationError,
+  requestPermanentAccountDeletion,
+} from './accountDeletionService';
 
 type GroupKey =
   | 'myProfile'
@@ -93,6 +97,8 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
   const canViewManagement = ownerOrOperation || canViewStaffPersonnelFiles(user?.role);
   const canViewStaffAndOrienteeDirectories = ['owner', 'operation', 'line_manager', 'supervisor', 'admin', 'management'].includes(normalizedRole);
   const [savingNotificationsSetting, setSavingNotificationsSetting] = useState(false);
+  const [accountDeletionState, setAccountDeletionState] = useState<'idle' | 'deleting'>('idle');
+  const accountDeletionInFlightRef = useRef<Promise<void> | null>(null);
   const [rosterModal, setRosterModal] = useState(false);
   const [broadcasting, setBroadcasting] = useState(false);
   const [broadcastTitle, setBroadcastTitle] = useState('');
@@ -197,6 +203,66 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
     }
   }
 
+  function confirmPermanentAccountDeletion() {
+    if (accountDeletionState === 'deleting' || accountDeletionInFlightRef.current) return;
+    Alert.alert(
+      'Permanently Delete Account?',
+      'You will be signed out and will no longer be able to use this account. This action cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete Account', style: 'destructive', onPress: () => { void submitAccountDeletion(); } },
+      ],
+      { cancelable: true },
+    );
+  }
+
+  function beginAccountDeletion() {
+    if (accountDeletionState === 'deleting' || accountDeletionInFlightRef.current) return;
+    if (demo) {
+      Alert.alert('Demo account', 'Account deletion is unavailable in demo mode.');
+      return;
+    }
+    Alert.alert(
+      'Delete Account?',
+      'This permanently deletes your DutySync account and account-related data. This action cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Continue', onPress: confirmPermanentAccountDeletion },
+      ],
+      { cancelable: true },
+    );
+  }
+
+  async function submitAccountDeletion() {
+    if (accountDeletionInFlightRef.current) return accountDeletionInFlightRef.current;
+    const deletionPromise = (async () => {
+      setAccountDeletionState('deleting');
+      let completed = false;
+      try {
+        await requestPermanentAccountDeletion();
+        await session.completeAccountDeletionLocally();
+        completed = true;
+        navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+        Alert.alert('Account Deleted', 'Your DutySync account has been permanently deleted.');
+      } catch (error) {
+        if (isAccountDeletionAuthenticationError(error)) {
+          await session.signOutSafely();
+          completed = true;
+          navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+          Alert.alert('Session expired', 'Please sign in again to manage your account.');
+          return;
+        }
+        console.log('Account deletion error:', String((error as any)?.code || 'request_failed'));
+        Alert.alert('Unable to delete account', 'Unable to delete the account right now. Please try again.');
+      } finally {
+        accountDeletionInFlightRef.current = null;
+        if (!completed) setAccountDeletionState('idle');
+      }
+    })();
+    accountDeletionInFlightRef.current = deletionPromise;
+    return deletionPromise;
+  }
+
   async function savePersonnelFileControls(nextPatch: Partial<typeof personnelFileControls>) {
     const previous = personnelFileControls;
     const next = {
@@ -282,11 +348,38 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
     switch (groupKey) {
       case 'myProfile':
         return (
-          <PremiumCard>
-            <FieldRow label="Employee ID" value={user?.employeeId || 'Not available'} />
-            <FieldRow label="Line Manager" value={user?.lineManagerName || user?.lineManagerEmployeeId || 'Not available'} />
-            <FieldRow label="App Version" value={`${Application.nativeApplicationVersion || 'App'} (${Application.nativeBuildVersion || 'Build'})`} />
-          </PremiumCard>
+          <>
+            <PremiumCard>
+              <FieldRow label="Employee ID" value={user?.employeeId || 'Not available'} />
+              <FieldRow label="Line Manager" value={user?.lineManagerName || user?.lineManagerEmployeeId || 'Not available'} />
+              <FieldRow label="App Version" value={`${Application.nativeApplicationVersion || 'App'} (${Application.nativeBuildVersion || 'Build'})`} />
+            </PremiumCard>
+            <Text style={s.accountSectionTitle}>Account</Text>
+            <PremiumCard>
+              <TouchableOpacity
+                testID="my-profile-delete-account"
+                style={[s.deleteAccountRow, accountDeletionState === 'deleting' && s.disabledRow]}
+                onPress={beginAccountDeletion}
+                disabled={accountDeletionState === 'deleting'}
+                activeOpacity={0.86}
+                accessibilityRole="button"
+                accessibilityLabel="Delete Account"
+                accessibilityHint="Permanently deletes your DutySync account after two confirmation steps"
+                accessibilityState={{ disabled: accountDeletionState === 'deleting', busy: accountDeletionState === 'deleting' }}
+              >
+                <View style={s.deleteAccountIcon}>
+                  {accountDeletionState === 'deleting'
+                    ? <ActivityIndicator color={colors.red} />
+                    : <Ionicons name="trash-outline" size={22} color={colors.red} />}
+                </View>
+                <View style={s.deleteAccountCopy}>
+                  <Text style={s.deleteAccountTitle}>{accountDeletionState === 'deleting' ? 'Deleting Account...' : 'Delete Account'}</Text>
+                  <Text style={s.deleteAccountSubtitle}>Permanently delete your DutySync account and associated account data.</Text>
+                </View>
+                {accountDeletionState !== 'deleting' && <Ionicons name="chevron-forward" size={20} color={colors.red} />}
+              </TouchableOpacity>
+            </PremiumCard>
+          </>
         );
       case 'notifications':
         const permissionDenied = currentDeviceState?.permissionStatus === 'denied';
@@ -716,6 +809,46 @@ const s = StyleSheet.create({
     height: 1,
     backgroundColor: 'rgba(16,33,61,0.07)',
     marginVertical: 4,
+  },
+  accountSectionTitle: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: '900',
+    marginTop: 22,
+    marginBottom: 10,
+  },
+  deleteAccountRow: {
+    minHeight: 76,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  disabledRow: {
+    opacity: 0.65,
+  },
+  deleteAccountIcon: {
+    width: 46,
+    height: 46,
+    borderRadius: 16,
+    backgroundColor: colors.redSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deleteAccountCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  deleteAccountTitle: {
+    color: colors.red,
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  deleteAccountSubtitle: {
+    color: colors.mutedText,
+    fontSize: 12,
+    fontWeight: '700',
+    lineHeight: 17,
+    marginTop: 4,
   },
   blockTitle: {
     color: colors.text,

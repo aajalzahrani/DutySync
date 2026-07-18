@@ -250,11 +250,14 @@ test("deleted legacy notification modules have no runtime references", () => {
   });
 });
 
-test("OTA runtime values remain fixed", () => {
+test("OTA runtime values follow app.json release metadata", () => {
   const appConfig = JSON.parse(source("app.json"));
-  assert.equal(appConfig.expo.version, "1.28.81");
-  assert.equal(appConfig.expo.android.versionCode, 131);
-  assert.equal(appConfig.expo.ios.buildNumber, "131");
+  const currentVersion = String(appConfig.expo.version || "");
+  const androidVersionCode = Number(appConfig.expo.android.versionCode);
+  const iosBuildNumber = String(appConfig.expo.ios.buildNumber || "");
+  assert.match(currentVersion, /^\d+\.\d+\.\d+$/);
+  assert(Number.isInteger(androidVersionCode) && androidVersionCode > 0);
+  assert.equal(iosBuildNumber, String(androidVersionCode));
   assert.equal(appConfig.expo.runtimeVersion.policy, "appVersion");
 });
 

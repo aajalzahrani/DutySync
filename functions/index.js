@@ -48,6 +48,7 @@ const {
   SwapDecisionError,
   finalizeSwapDecisionTransaction,
 } = require('./swapDecision');
+const { createSelfDeleteAccountHandler } = require('./selfDeleteAccount');
 
 admin.initializeApp();
 
@@ -835,6 +836,12 @@ exports.deleteEmployeeAccount = functions.https.onCall(async (data, context) => 
   await employee.ref.delete();
   return { ok: true };
 });
+
+exports.deleteMyAccount = functions.https.onCall(createSelfDeleteAccountHandler({
+  db,
+  auth,
+  functions,
+}));
 
 exports.submitAccessRequest = functions.https.onCall(async (data) => {
   const payload = data && data.data ? data.data : data || {};

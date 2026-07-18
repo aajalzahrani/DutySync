@@ -6,6 +6,7 @@ import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
 
 import { auth, db } from '../firebaseConfig';
+import { clearDeletedAccountLocalData } from '../accountDeletionService';
 import { canonicalEmployeeId, evaluateEffectiveEmployeeAccess } from '../employeeAccess';
 import { isDemoUser } from '../demoData';
 import { getRoleCapabilities, normalizeRole, type CanonicalRole, type RoleCapabilities } from '../roles';
@@ -28,6 +29,7 @@ type AppSessionValue = {
   refreshSession: () => Promise<any | null>;
   setSessionUser: (user: any | null, status?: SessionVerificationStatus) => Promise<void>;
   signOutSafely: () => Promise<void>;
+  completeAccountDeletionLocally: () => Promise<void>;
 };
 
 const AppSessionContext = createContext<AppSessionValue | null>(null);
@@ -128,6 +130,25 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
     await setSessionUser(null, 'signed_out');
   }, [setSessionUser]);
 
+  const completeAccountDeletionLocally = useCallback(async () => {
+    const user = latestUserRef.current;
+    let employeeId = '';
+    try {
+      employeeId = canonicalEmployeeId(user?.employeeIdNormalized || user?.employeeId || user?.id);
+    } catch {
+      employeeId = String(user?.employeeIdNormalized || user?.employeeId || user?.id || '').trim();
+    }
+    await Notifications.setBadgeCountAsync(0).catch(() => false);
+    await clearDeletedAccountLocalData(employeeId).catch(() => null);
+    await signOut(auth).catch(() => null);
+    await setSessionUser(null, 'signed_out').catch(async () => {
+      latestUserRef.current = null;
+      setCurrentUser(null);
+      setVerificationStatus('signed_out');
+      await AsyncStorage.removeItem('currentUser').catch(() => null);
+    });
+  }, [setSessionUser]);
+
   useEffect(() => onAuthStateChanged(auth, (authUser) => {
     if (!authUser) {
       if (!isDemoUser(latestUserRef.current)) {
@@ -167,7 +188,8 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
     refreshSession,
     setSessionUser,
     signOutSafely,
-  }), [canonicalRole, capabilities, currentUser, effectiveAccess, employeeId, refreshSession, setSessionUser, signOutSafely, verificationStatus]);
+    completeAccountDeletionLocally,
+  }), [canonicalRole, capabilities, completeAccountDeletionLocally, currentUser, effectiveAccess, employeeId, refreshSession, setSessionUser, signOutSafely, verificationStatus]);
 
   return <AppSessionContext.Provider value={value}>{children}</AppSessionContext.Provider>;
 }
