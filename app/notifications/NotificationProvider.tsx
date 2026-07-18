@@ -7,6 +7,7 @@ import { httpsCallable } from 'firebase/functions';
 
 import { auth, cloudFunctions, db } from '../firebaseConfig';
 import { getDemoAlerts } from '../demoData';
+import { loadNotificationReadBatch } from '../firestoreReadPolicy';
 import { shouldShowUserAlert } from '../notificationVisibility';
 import { useAppSession } from '../session/AppSessionContext';
 import {
@@ -111,6 +112,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
   const [hasMore, setHasMore] = useState(false);
   const [currentDeviceState, setCurrentDeviceState] = useState<NotificationDeviceState | null>(null);
   const canonicalRowsRef = useRef<NotificationItem[]>([]);
+  const canonicalReadyRef = useRef(false);
   const legacyRowsRef = useRef<NotificationItem[]>([]);
   const promptInFlightRef = useRef(false);
 
@@ -124,18 +126,22 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     AsyncStorage.setItem(cacheKey, JSON.stringify({ rows: merged, cachedAt: Date.now() })).catch(() => null);
   }, [cacheKey, pageLimit]);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (options?: { includeCanonical?: boolean }) => {
     if (!employeeId || isDemo || Platform.OS === 'web') return;
     setError('');
     try {
-      const [canonical, legacyUser, legacyEmployee] = await Promise.all([
-        getDocs(query(collection(db, 'notifications'), where('recipientEmployeeId', '==', employeeId), limit(pageLimit))),
-        getDocs(query(collection(db, 'notifications'), where('userId', '==', employeeId), limit(pageLimit))),
-        getDocs(query(collection(db, 'notifications'), where('employeeId', '==', employeeId), limit(pageLimit))),
-      ]);
-      canonicalRowsRef.current = canonical.docs.map((docSnap) => normalizeNotification(docSnap.id, docSnap.data()));
+      const { canonical, legacyUser, legacyEmployee } = await loadNotificationReadBatch({
+        includeCanonical: options?.includeCanonical,
+        readCanonical: () => getDocs(query(collection(db, 'notifications'), where('recipientEmployeeId', '==', employeeId), limit(pageLimit))),
+        readLegacyUser: () => getDocs(query(collection(db, 'notifications'), where('userId', '==', employeeId), limit(pageLimit))),
+        readLegacyEmployee: () => getDocs(query(collection(db, 'notifications'), where('employeeId', '==', employeeId), limit(pageLimit))),
+      });
+      if (canonical) {
+        canonicalRowsRef.current = canonical.docs.map((docSnap) => normalizeNotification(docSnap.id, docSnap.data()));
+        canonicalReadyRef.current = true;
+      }
       legacyRowsRef.current = [...legacyUser.docs, ...legacyEmployee.docs].map((docSnap) => normalizeNotification(docSnap.id, docSnap.data()));
-      publish();
+      if (canonicalReadyRef.current) publish();
     } catch (refreshError) {
       console.log('Notification refresh error:', refreshError);
       setError('Could not refresh notifications. Pull to retry.');
@@ -158,6 +164,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
 
   useEffect(() => {
     canonicalRowsRef.current = [];
+    canonicalReadyRef.current = false;
     legacyRowsRef.current = [];
     setPageLimit(PAGE_SIZE);
     setError('');
@@ -190,13 +197,14 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     const liveQuery = query(collection(db, 'notifications'), where('recipientEmployeeId', '==', employeeId), limit(pageLimit));
     const unsubscribe = onSnapshot(liveQuery, (snapshot) => {
       canonicalRowsRef.current = snapshot.docs.map((docSnap) => normalizeNotification(docSnap.id, docSnap.data()));
+      canonicalReadyRef.current = true;
       publish();
     }, (listenerError) => {
       console.log('Notification listener error:', listenerError);
       setError('Notifications are temporarily unavailable.');
       setLoading(false);
     });
-    void refresh();
+    void refresh({ includeCanonical: false });
     return unsubscribe;
   }, [employeeId, isDemo, pageLimit, publish, refresh]);
 

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { collection, doc, getDoc, limit, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, query, type DocumentSnapshot, where } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { getDemoRosterItems, isDemoUser } from './demoData';
+import { subscribeInitialSnapshotBatch } from './firestoreReadPolicy';
 import { normalizeBookingLeaveImpacts } from './bookingScheduleImpact';
 import {
   buildRosterDocIdsForEmployee,
@@ -279,6 +280,7 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
   const [loading, setLoading] = useState(true);
   const [fromCache, setFromCache] = useState(false);
   const unsubscribersRef = useRef<Array<() => void>>([]);
+  const loadSequenceRef = useRef(0);
 
   const range = useMemo(() => {
     const start = calendarStart(visibleMonth);
@@ -287,6 +289,7 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
   }, [visibleMonth]);
 
   const loadCalendar = useCallback(async () => {
+    const loadSequence = ++loadSequenceRef.current;
     unsubscribersRef.current.forEach((unsub) => unsub?.());
     unsubscribersRef.current = [];
 
@@ -307,7 +310,9 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
         console.log('Published scheduling calendar load error:', error);
         return { items: [], coveredDates: new Set<string>(), activeVersionIds: [], conflicts: [] };
       });
+      if (loadSequence !== loadSequenceRef.current) return;
       const currentUploads = await loadCurrentRosterUploads(new Date(range.startIso));
+      if (loadSequence !== loadSequenceRef.current) return;
       const uploadScope = buildRosterUploadScope(currentUploads);
       const key = cacheKey(normalizedId, visibleMonth, `${uploadScope}:${publishedSchedule.activeVersionIds.sort().join(',') || 'legacy'}`);
       let mountedItems: RosterItem[] = [];
@@ -318,6 +323,7 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
     try {
       setLoading(true);
       const cached = await AsyncStorage.getItem(key);
+      if (loadSequence !== loadSequenceRef.current) return;
       if (cached) {
         mountedItems = JSON.parse(cached);
         setItems(mountedItems);
@@ -361,19 +367,26 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
         setLoading(false);
       };
 
-      const initialSnaps = await Promise.all(refs.map((ref) => getDoc(ref)));
-      initialSnaps.forEach((snap, index) => {
-        if (snap.exists()) latestDocs.set(refs[index].id, snap.data() as EmployeeRosterDoc);
-      });
-      await recompute();
-
-      unsubscribersRef.current = refs.map((ref) =>
-        onSnapshot(ref, (snap) => {
+      const directBatch = subscribeInitialSnapshotBatch<(typeof refs)[number], DocumentSnapshot>({
+        sources: refs,
+        subscribe: (ref, next, error) => onSnapshot(ref, next, error),
+        applySnapshot: (ref, snap) => {
           if (snap.exists()) latestDocs.set(ref.id, snap.data() as EmployeeRosterDoc);
           else latestDocs.delete(ref.id);
+        },
+        onInitialComplete: () => recompute().catch((error) => console.log('useRosterCalendar initial recompute error:', error)),
+        onChange: () => {
           recompute().catch((error) => console.log('useRosterCalendar recompute error:', error));
-        }),
-      );
+        },
+        onError: (_ref, error) => console.log('useRosterCalendar document listener error:', error),
+      });
+      unsubscribersRef.current = [directBatch.unsubscribe];
+      await directBatch.initial;
+      if (loadSequence !== loadSequenceRef.current) {
+        directBatch.unsubscribe();
+        return;
+      }
+
       unsubscribersRef.current.push(onSnapshot(
         query(
           collection(db, 'shiftEvents'),
@@ -401,9 +414,9 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
       ));
     } catch (error) {
       console.log('useRosterCalendar error:', error);
-      if (!mountedItems.length) setItems([]);
+      if (loadSequence === loadSequenceRef.current && !mountedItems.length) setItems([]);
     } finally {
-      setLoading(false);
+      if (loadSequence === loadSequenceRef.current) setLoading(false);
     }
   }, [normalizedId, range.end, range.endIso, range.start, range.startIso, schedulingEmployeeId, visibleMonth]);
 
@@ -414,6 +427,7 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
     });
     return () => {
       active = false;
+      loadSequenceRef.current += 1;
       unsubscribersRef.current.forEach((unsub) => unsub?.());
       unsubscribersRef.current = [];
     };

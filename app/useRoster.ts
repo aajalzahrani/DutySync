@@ -3,15 +3,16 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   collection,
   doc,
-  getDoc,
   getDocs,
   limit,
   onSnapshot,
   query,
+  type DocumentSnapshot,
   where,
 } from 'firebase/firestore';
 import { db } from './firebaseConfig';
 import { getDemoRosterItems, isDemoUser } from './demoData';
+import { subscribeInitialSnapshotBatch } from './firestoreReadPolicy';
 import { getOperationalShiftSlots, matchesShiftSlotType } from './shiftTiming';
 import { normalizeBookingLeaveImpacts } from './bookingScheduleImpact';
 import {
@@ -590,9 +591,11 @@ export function useRoster(employeeId?: string) {
           }, []);
         const rosterTypes: RosterType[] = ['admin', 'cc', 'gc', 'ambulatory'];
         const currentUploads = await loadCurrentRosterUploads(now);
+        if (!mounted) return;
         const cacheScope = buildRosterUploadScope(currentUploads);
         const cacheKey = `dutysync:roster:v4:${normalizedId}:${cacheScope}`;
         const cached = await AsyncStorage.getItem(cacheKey);
+        if (!mounted) return;
         if (cached && mounted) {
           setItems(JSON.parse(cached));
           setLoading(false);
@@ -631,14 +634,10 @@ export function useRoster(employeeId?: string) {
           setLoading(false);
         };
 
-        const initialReads = await Promise.all(docRefs.map((ref) => getDoc(ref)));
-        initialReads.forEach((snap, index) => {
-          if (snap.exists()) latestDocs.set(docRefs[index].id, snap.data() as EmployeeRosterDoc);
-        });
-
         const directIdSet = new Set(directIds);
         const fallbackQuery = query(collection(db, 'employeeRosters'), where('employeeIdNormalized', '==', normalizedId), limit(60));
         const fallbackSnap = await getDocs(fallbackQuery);
+        if (!mounted) return;
         fallbackSnap.docs.forEach((d) => {
           const data = d.data() as EmployeeRosterDoc;
           const include = directIdSet.has(d.id)
@@ -647,15 +646,23 @@ export function useRoster(employeeId?: string) {
           if (include && !latestDocs.has(d.id)) latestDocs.set(d.id, data);
         });
 
-        await recompute();
-
-        unsubscribers = docRefs.map((ref) =>
-          onSnapshot(ref, (snap) => {
+        const directBatch = subscribeInitialSnapshotBatch<(typeof docRefs)[number], DocumentSnapshot>({
+          sources: docRefs,
+          subscribe: (ref, next, error) => onSnapshot(ref, next, error),
+          applySnapshot: (ref, snap) => {
             if (snap.exists()) latestDocs.set(ref.id, snap.data() as EmployeeRosterDoc);
             else latestDocs.delete(ref.id);
+          },
+          onInitialComplete: () => recompute().catch((error) => console.log('useRoster initial recompute error:', error)),
+          onChange: () => {
             recompute().catch((error) => console.log('useRoster recompute error:', error));
-          }),
-        );
+          },
+          onError: (_ref, error) => console.log('useRoster document listener error:', error),
+        });
+        unsubscribers = [directBatch.unsubscribe];
+        await directBatch.initial;
+        if (!mounted) return;
+
         unsubscribers.push(onSnapshot(
           query(
             collection(db, 'shiftEvents'),
