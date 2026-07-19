@@ -14,6 +14,10 @@ function isAuthUserNotFound(error) {
   return String(error?.code || '') === 'auth/user-not-found';
 }
 
+function safeErrorCode(error) {
+  return cleanText(error?.code || error?.name || 'unknown').slice(0, 80);
+}
+
 async function addQueryResults(records, queryPromise, predicate = () => true) {
   const snapshot = await queryPromise;
   snapshot.docs.forEach((docSnap) => {
@@ -38,21 +42,46 @@ async function collectByFields(records, db, collectionName, fields, values, pred
   }
 }
 
+async function settleBulkWriter(writer, writes, enqueueError) {
+  let closePromise;
+  try {
+    closePromise = writer.close();
+  } catch (error) {
+    closePromise = Promise.reject(error);
+  }
+  const results = await Promise.allSettled([...writes, closePromise]);
+  if (enqueueError) throw enqueueError;
+  const failed = results.find((result) => result.status === 'rejected');
+  if (failed) throw failed.reason;
+}
+
 async function restoreDeletedRecords(db, records) {
   if (!records.size) return;
   const writer = db.bulkWriter();
-  records.forEach(({ ref, data }) => writer.set(ref, data));
-  await writer.close();
+  const writes = [];
+  let enqueueError = null;
+  try {
+    records.forEach(({ ref, data }) => writes.push(writer.set(ref, data)));
+  } catch (error) {
+    enqueueError = error;
+  }
+  await settleBulkWriter(writer, writes, enqueueError);
 }
 
 async function deletePrivateRecords(db, records) {
   if (!records.size) return;
   const writer = db.bulkWriter();
-  records.forEach(({ ref }) => writer.delete(ref));
-  await writer.close();
+  const writes = [];
+  let enqueueError = null;
+  try {
+    records.forEach(({ ref }) => writes.push(writer.delete(ref)));
+  } catch (error) {
+    enqueueError = error;
+  }
+  await settleBulkWriter(writer, writes, enqueueError);
 }
 
-function createSelfDeleteAccountHandler({ db, auth, functions }) {
+function createSelfDeleteAccountHandler({ db, auth, functions, logger = console }) {
   return async function deleteMyAccount(_data, context) {
     const callerUid = cleanText(context?.auth?.uid);
     if (!callerUid) {
@@ -128,29 +157,57 @@ function createSelfDeleteAccountHandler({ db, auth, functions }) {
       });
     }
 
+    const rollbackRecords = new Map(records);
+    if (employeeDoc) {
+      rollbackRecords.set(employeeDoc.ref.path, { ref: employeeDoc.ref, data: employee });
+    }
+
+    let destructiveCleanupStarted = false;
+    let authDeletionSucceeded = false;
+    let failureStage = 'private_cleanup';
+
     try {
+      destructiveCleanupStarted = true;
       await deletePrivateRecords(db, records);
       if (employeeDoc) {
+        failureStage = 'employee_delete';
         const batch = db.batch();
         batch.delete(employeeDoc.ref);
         await batch.commit();
       }
-    } catch {
-      throw safeHttpsError(functions, 'unavailable', 'Unable to delete the account right now. Please try again.');
-    }
 
-    try {
-      await auth.deleteUser(callerUid);
-    } catch (error) {
-      if (!isAuthUserNotFound(error)) {
-        try {
-          if (employeeDoc) records.set(employeeDoc.ref.path, { ref: employeeDoc.ref, data: employee });
-          await restoreDeletedRecords(db, records);
-        } catch {
-          // Keep the public error non-sensitive. Server monitoring captures function failures.
+      failureStage = 'auth_delete';
+      try {
+        await auth.deleteUser(callerUid);
+        authDeletionSucceeded = true;
+      } catch (error) {
+        if (isAuthUserNotFound(error)) {
+          authDeletionSucceeded = true;
+        } else {
+          throw error;
         }
-        throw safeHttpsError(functions, 'unavailable', 'Unable to delete the account right now. Please try again.');
       }
+    } catch (error) {
+      if (destructiveCleanupStarted && !authDeletionSucceeded) {
+        try {
+          await restoreDeletedRecords(db, rollbackRecords);
+          logger.warn('deleteMyAccount rollback completed', {
+            stage: failureStage,
+            recordCount: rollbackRecords.size,
+            authDeletionSucceeded,
+            errorCode: safeErrorCode(error),
+          });
+        } catch (rollbackError) {
+          logger.error('deleteMyAccount rollback failed', {
+            stage: failureStage,
+            recordCount: rollbackRecords.size,
+            authDeletionSucceeded,
+            errorCode: safeErrorCode(error),
+            rollbackErrorCode: safeErrorCode(rollbackError),
+          });
+        }
+      }
+      throw safeHttpsError(functions, 'unavailable', 'Unable to delete the account right now. Please try again.');
     }
 
     return { ok: true, deleted: true };

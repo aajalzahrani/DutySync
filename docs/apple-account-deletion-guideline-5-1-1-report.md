@@ -77,7 +77,29 @@ CC/GC rosters, coverage, roster uploads, on-call data, published schedules, sche
 
 ## 14. Deletion Ordering And Failure Safety
 
-The backend verifies identity and conflict boundaries first. It collects and deletes private records with Admin SDK `BulkWriter`, then deletes the linked employee access document, and deletes Firebase Auth last. If private cleanup fails, Auth and the employee access document remain. If Auth deletion fails, captured private/account records are restored with `BulkWriter` and a safe retryable error is returned. `auth/user-not-found` is treated idempotently as success.
+The backend verifies identity and conflict boundaries first. It captures private records and the linked employee document, deletes private records with Admin SDK `BulkWriter`, deletes the linked employee access document, and deletes Firebase Auth last. Every failure after destructive cleanup starts and before Auth deletion is confirmed now enters one rollback boundary. All captured Firestore records are restored with their original paths and complete document data, Auth remains active, and a safe retryable error is returned. `auth/user-not-found` remains idempotent success.
+
+### 14A. Complete Rollback Hardening
+
+The original implementation had an uncovered failure path. Its first `try/catch` covered private cleanup and employee-document deletion, but that catch returned `unavailable` without invoking `restoreDeletedRecords`. More importantly, the installed Admin SDK documents `BulkWriter.close()` as a promise that never rejects because individual failures are reported by the promises returned from each `delete` or `set`. The old code discarded those promises, so an individual private delete could fail without entering its catch at all. An employee-document batch failure could also occur after private documents had already been deleted. Rollback was entered only by a non-`auth/user-not-found` failure from `auth.deleteUser`.
+
+`functions/selfDeleteAccount.js:createSelfDeleteAccountHandler` now builds a separate rollback map before destructive work begins. It contains every captured account-owned private document plus the trusted linked employee document. Explicit state tracks whether destructive cleanup started, the active failure stage, and whether Auth deletion definitely succeeded.
+
+The destructive order remains:
+
+1. Capture and validate the trusted identity from `context.auth.uid`.
+2. Capture all approved account-owned Firestore documents.
+3. Delete captured private notification/device/receipt/summary documents.
+4. Delete the linked `employees` document.
+5. Delete Firebase Authentication last.
+
+Every BulkWriter `delete` and restoration `set` promise is now retained and awaited together with `close()` through `Promise.allSettled`; any rejected individual write therefore reaches the destructive boundary. If queuing an operation throws synchronously, the already queued operations are still closed and settled before rollback begins. Any private-delete, partial BulkWriter, close/flush, employee-delete, or Auth-delete failure before confirmed Auth success restores the full rollback map. Restoration uses full-document `set` operations, not merge, preserving original document IDs, nested data, and stored timestamp values. The restored collections are account-owned; shared schedules, CC/GC rosters, requests, bookings, swaps, personnel files, and directory records are never captured, deleted, or restored by this flow.
+
+Concurrency review: notification delivery, device registration, or employee source synchronization could update one of the captured account documents during the short deletion window. Exact full-document restoration can replace such an account-owned concurrent update with the pre-delete snapshot, but it cannot overwrite shared organizational collections because those collections are outside the capture map. Full replacement is intentional here because the safety invariant requires the original account state after a failed deletion; merge restoration could retain a partially deleted record. No captured document has a deletion-managed subcollection in this flow, and deleting a Firestore parent would not delete subcollections implicitly.
+
+If rollback succeeds, the Function records only the safe stage, record count, and error code, then returns the existing non-sensitive `unavailable` error. If rollback itself fails, the Function logs a high-severity safe error with the failure stage and error codes, never logs captured payloads or identity values, never claims success, and still returns the same retryable public error. Auth deletion is not attempted after an earlier destructive failure. Rollback is not attempted after `auth.deleteUser` resolves successfully or reports `auth/user-not-found`.
+
+The successful path adds no Firestore reads, deletes, writes, or Auth operations. It retains the same response: `{ ok: true, deleted: true }`. Restoration writes exist only on failure paths. Delivering this backend hardening requires redeploying only the `deleteMyAccount` Function; no client OTA or native build is required for this correction by itself.
 
 ## 15. Local Cleanup Behavior
 
@@ -95,7 +117,7 @@ Ordinary backend/network failure preserves the signed-in session, re-enables Del
 
 `deleteEmployeeAccount` remains separate, still calls `assertOwner`, still accepts its existing administrative employee target, and retains protected-role/primary-owner safeguards. No administrative authorization was weakened.
 
-## 19. Files Changed
+## 19. Account Deletion Feature Files
 
 - `app/ProfileGroupDetailScreen.tsx`
 - `app/accountDeletionService.ts`
@@ -106,15 +128,21 @@ Ordinary backend/network failure preserves the signed-in session, re-enables Del
 - `scripts/notification-reliability-smoke.js`
 - `docs/apple-account-deletion-guideline-5-1-1-report.md`
 
+Files changed by the rollback-hardening task only:
+
+- `functions/selfDeleteAccount.js`
+- `scripts/apple-account-deletion-smoke.ts`
+- `docs/apple-account-deletion-guideline-5-1-1-report.md`
+
 ## 20. Tests Added
 
-`scripts/apple-account-deletion-smoke.ts` executes the actual backend handler against an in-memory Firestore/Auth double and verifies UI/source boundaries. It covers authentication, malicious target payloads, single-user isolation, device/token cleanup, private notification cleanup, Auth deletion, shared schedule preservation, other-user preservation, cleanup failure, Auth failure restoration, admin protection, confirmations, loading/single-flight protection, local cleanup, and Login reset.
+`scripts/apple-account-deletion-smoke.ts` executes the actual backend handler against fault-injectable in-memory Firestore/Auth doubles and verifies UI/source boundaries. Its 23 cases cover authentication, malicious target payloads, single-user isolation, exact successful cleanup, unchanged success-path operation counts, pre-destructive failure, synchronous queue failure, first and partial private deletion, BulkWriter close failure, employee-delete failure, Auth failure, complete full-document restoration, rollback failure, safe logging, `auth/user-not-found`, duplicate invocation, no rollback after confirmed Auth success, shared/other-user preservation, admin protection, confirmations, client interruption checks, local cleanup, and Login reset.
 
 ## 21. Validation Results
 
 - `npm run typecheck`: passed.
 - `npx expo-doctor`: 18/18 checks passed.
-- `npx tsx scripts/apple-account-deletion-smoke.ts`: 30 checks passed.
+- `npx tsx scripts/apple-account-deletion-smoke.ts`: 23/23 rollback-hardening cases passed.
 - `npx tsx scripts/employee-identity-phase1-smoke.ts`: passed all reported cases.
 - `node --check functions/index.js`: passed.
 - `node --check functions/selfDeleteAccount.js`: passed.
@@ -141,15 +169,15 @@ Account deletion is available directly in DutySync at Profile -> My Profile -> D
 
 ## 26. Firebase Functions Deployment Required
 
-Yes. The new callable export `deleteMyAccount` and `functions/selfDeleteAccount.js` must be deployed before the UI is released. No deployment was performed.
+Yes. The existing deployed `deleteMyAccount` Function must be redeployed to deliver the rollback-hardening changes in `functions/selfDeleteAccount.js`. The callable name and client contract are unchanged.
 
-## 27. Is An EAS Update Alone Sufficient?
+## 27. Is An EAS Update Required?
 
-No. The UI is JavaScript-update compatible, but the complete feature also requires the new Firebase Function. No EAS Update was published.
+No. This rollback hardening changes only the existing Firebase Function backend. No client JavaScript change is required.
 
-## 28. New iOS Build Recommendation
+## 28. Is A New iOS Or Android Build Required?
 
-Yes. No native dependency/configuration changed, but the Apple-rejected submitted binary does not contain this reviewed flow. After deploying the Function and physical-device verification, submit a new iOS build for the clearest App Review evidence. No build was started.
+No. This rollback hardening does not change native configuration, dependencies, or client UI. The currently distributed application can use the updated callable after the Function is redeployed.
 
 ## 29. Rollback Steps
 
