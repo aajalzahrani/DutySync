@@ -110,8 +110,8 @@ android {
         applicationId 'com.aajalzahrani.staffreqsnew'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 131
-        versionName "1.28.81"
+        versionCode 133
+        versionName "1.28.83"
     }
     signingConfigs {
         debug {
