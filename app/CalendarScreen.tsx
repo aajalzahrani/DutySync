@@ -32,7 +32,7 @@ export default function CalendarScreen({ navigation, route }: any) {
   const employeeId = staffDisplayId(user);
   const [visibleMonth, setVisibleMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1, 12, 0, 0, 0));
   const [selectedDate, setSelectedDate] = useState(() => toIsoDate(new Date()));
-  const { daily, byDate, loading, fromCache, refresh } = useRosterCalendar(employeeId, visibleMonth);
+  const { daily, byDate, loading, fromCache, refresh, refreshOnFocus } = useRosterCalendar(employeeId, visibleMonth);
 
   const days = useMemo(() => getMonthGridDays(visibleMonth), [visibleMonth]);
   const weeks = useMemo(() => {
@@ -58,9 +58,9 @@ export default function CalendarScreen({ navigation, route }: any) {
   }, [selectedDate, visibleMonth]);
 
   useEffect(() => {
-    const unsubscribe = navigation?.addListener?.('focus', () => refresh());
+    const unsubscribe = navigation?.addListener?.('focus', () => refreshOnFocus());
     return unsubscribe;
-  }, [navigation, refresh]);
+  }, [navigation, refreshOnFocus]);
 
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>

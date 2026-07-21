@@ -545,14 +545,14 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         return;
       }
 
-      const [summarySnap, coverageSnap, weeklyCoverage, nextOnCall] = await Promise.all([
+      const [summarySnap, coverageSnap, rosterCoverage, nextOnCall] = await Promise.all([
         getDoc(doc(db, 'summaries', 'dashboard_current')),
         getDoc(doc(db, 'settings', 'coverage')),
-        loadWeeklyRosterCoverage(loadContext),
+        loadDashboardRosterCoverage(loadContext),
         loadOnCallForwardWeek(loadContext),
       ]);
 
-      const { current: baseTodayCoverage, next: baseNextCoverage } = await loadOperationalCoveragePair(loadContext);
+      const { weeklyCoverage, current: baseTodayCoverage, next: baseNextCoverage } = rosterCoverage;
       const eventDates = uniqueStrings([baseTodayCoverage.date, baseNextCoverage.date, ...weeklyCoverage.map((day) => day.date)]);
       const [loadStatsSnapshot, eventImpactsByDate] = await Promise.all([
         authoritativeLoadStatsPromise || loadDashboardLoadStats([slotsForLoad.current, slotsForLoad.next], loadStatsRefreshOptions),
@@ -982,16 +982,31 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   );
 }
 
-async function loadWeeklyRosterCoverage(context: DashboardContext) {
+async function loadDashboardRosterCoverage(context: DashboardContext) {
   const slots = operationalSlotsFromDashboardContext(context);
   const startDate = parseIsoDateLocal(slots.current.date);
   const dates = Array.from({ length: 7 }, (_, index) => toIsoDate(addDays(startDate, index)));
-  const docsByDate = await loadCoverageDocsByDates(dates);
+  const docsByDate = await loadCoverageDocsByDates(uniqueStrings([...dates, slots.current.date, slots.next.date]));
 
-  return dates.map((date) => {
+  const weeklyCoverage = dates.map((date) => {
     const docs = docsByDate[date] || COVERAGE_TYPES.map((type) => ({ rosterType: type }));
     return selectCoverageDayFromDocuments({ date, docs, currentSlot: slots.current });
   });
+  return {
+    weeklyCoverage,
+    current: selectCoverageDayFromDocuments({
+      date: slots.current.date,
+      docs: docsByDate[slots.current.date] || [],
+      forcedShift: slots.current.shift,
+      currentSlot: slots.current,
+    }),
+    next: selectCoverageDayFromDocuments({
+      date: slots.next.date,
+      docs: docsByDate[slots.next.date] || [],
+      forcedShift: slots.next.shift,
+      currentSlot: slots.current,
+    }),
+  };
 }
 
 async function loadCoverageDocsByDates(dates: string[]) {
@@ -1058,15 +1073,6 @@ function normalizeDashboardEventImpact(id: string, raw: any): DashboardEventImpa
     newShiftCode: String(raw?.newShiftCode || '').trim(),
     code: String(raw?.code || '').trim(),
     hours: Number(raw?.hours) || 0,
-  };
-}
-
-async function loadOperationalCoveragePair(context: DashboardContext) {
-  const slots = operationalSlotsFromDashboardContext(context);
-  const docsByDate = await loadCoverageDocsByDates([slots.current.date, slots.next.date]);
-  return {
-    current: selectCoverageDayFromDocuments({ date: slots.current.date, docs: docsByDate[slots.current.date] || [], forcedShift: slots.current.shift, currentSlot: slots.current }),
-    next: selectCoverageDayFromDocuments({ date: slots.next.date, docs: docsByDate[slots.next.date] || [], forcedShift: slots.next.shift, currentSlot: slots.current }),
   };
 }
 

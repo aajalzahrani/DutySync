@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   ActivityIndicator,
@@ -34,6 +34,27 @@ import { getDemoRecentRequests, isDemoUser } from './demoData';
 import { PersonnelFileRecord, loadPersonnelFileForUser } from './personnelFileService';
 import { orienteeMatchesTrainer } from './orienteeUtils';
 import { getShiftInfoForPeriod } from './shiftTiming';
+import {
+  createBoundedHomeRosterUploadLookup,
+  selectTrustedHomeRosterUploadId,
+} from './homeRosterUploadPolicy';
+
+const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS = 15 * 1000;
+
+const loadBoundedHomeRosterUploadId = createBoundedHomeRosterUploadLookup({
+  readTopLevel: async (rosterType) => {
+    const snap = await getDoc(doc(db, 'rosterUploads', rosterType));
+    if (!snap.exists()) return null;
+    const data: any = snap.data() || {};
+    return {
+      id: snap.id,
+      latestUploadKey: String(data.latestUploadKey || '').trim(),
+      uploadKey: String(data.uploadKey || '').trim(),
+      uploadedAtMs: Number(data.uploadedAt?.toMillis?.() || Date.parse(data.uploadedAt || '') || 0),
+      updatedAtMs: Number(data.updatedAt?.toMillis?.() || Date.parse(data.updatedAt || '') || 0),
+    };
+  },
+});
 
 type RecentRequest = {
   id: string;
@@ -64,26 +85,51 @@ export default function HomeScreen({ navigation, route }: any) {
   const [personnelFile, setPersonnelFile] = useState<PersonnelFileRecord | null>(null);
   const [personnelFileCardEnabled, setPersonnelFileCardEnabled] = useState(false);
   const [loadingPersonnelFile, setLoadingPersonnelFile] = useState(false);
+  const homeRefreshRef = useRef<{ key: string; startedAt: number; promise: Promise<void> | null } | null>(null);
   const showLoadStatsCard = ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
 
   useEffect(() => {
-    if (!isOrientee) loadRecentRequests();
-    const refreshHome = () => {
-      if (!isOrientee) loadRecentRequests(false);
-      if (showLoadStatsCard) loadLoadStatsContext();
-      loadPersonnelFileCard();
+    const refreshKey = [
+      employeeId,
+      isOrientee ? 'orientee' : 'staff',
+      showLoadStatsCard ? 'load-stats' : 'basic',
+      loading ? 'roster-loading' : 'roster-ready',
+      todayShift?.date || '',
+      todayShift?.rosterType || '',
+      todayShift?.shiftCode || '',
+      todayShift?.uploadKey || '',
+      nextShift?.uploadKey || '',
+    ].join('|');
+    const refreshHome = async () => {
+      const now = Date.now();
+      const current = homeRefreshRef.current;
+      if (current?.key === refreshKey && current.promise) return current.promise;
+      if (current?.key === refreshKey && now - current.startedAt < HOME_LIFECYCLE_REFRESH_COOLDOWN_MS) return;
+
+      const promise = Promise.all([
+        isOrientee ? Promise.resolve() : loadRecentRequests(false),
+        showLoadStatsCard && !loading ? loadLoadStatsContext() : Promise.resolve(),
+        loadPersonnelFileCard(),
+      ]).then(() => undefined);
+      homeRefreshRef.current = { key: refreshKey, startedAt: now, promise };
+      try {
+        await promise;
+      } finally {
+        if (homeRefreshRef.current?.promise === promise) {
+          homeRefreshRef.current = { key: refreshKey, startedAt: now, promise: null };
+        }
+      }
     };
-    if (showLoadStatsCard) loadLoadStatsContext();
-    loadPersonnelFileCard();
-    const unsubscribe = navigation?.addListener?.('focus', refreshHome);
+    void refreshHome();
+    const unsubscribe = navigation?.addListener?.('focus', () => { void refreshHome(); });
     const appSub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') refreshHome();
+      if (state === 'active') void refreshHome();
     });
     return () => {
       unsubscribe?.();
       appSub.remove();
     };
-  }, [employeeId, navigation, showLoadStatsCard, isOrientee, todayShift?.date, todayShift?.rosterType, todayShift?.shiftCode]);
+  }, [employeeId, navigation, showLoadStatsCard, isOrientee, loading, todayShift?.date, todayShift?.rosterType, todayShift?.shiftCode, todayShift?.uploadKey, nextShift?.uploadKey]);
 
   useEffect(() => {
     void loadHeroTrainees();
@@ -93,7 +139,8 @@ export default function HomeScreen({ navigation, route }: any) {
     const baseGroup = inferHomeLoadGroup(user, todayShift, nextShift);
     const shiftInfo = getHomeShiftInfo('this');
     try {
-      const rosterUploadId = await loadCurrentRosterUploadIdForHome();
+      const rosterUploadId = selectTrustedHomeRosterUploadId(todayShift, nextShift)
+        || await loadBoundedHomeRosterUploadId();
       const snap = await getDoc(doc(db, 'shiftStaffAdjustments', `${shiftInfo.date}_${shiftInfo.shift}`));
       const data: any = snap.exists() ? snap.data() : null;
       const transferredGroup = resolveTransferredLoadGroupForUser(user, data, rosterUploadId);
@@ -390,25 +437,6 @@ function inferHomeLoadGroup(user: any, todayShift?: RosterItem | null, nextShift
 
 function getHomeShiftInfo(period: 'this' | 'next') {
   return getShiftInfoForPeriod(period);
-}
-
-async function loadCurrentRosterUploadIdForHome() {
-  try {
-    const rosterTypes = ['cc', 'gc', 'ambulatory', 'admin'];
-    const snaps = await Promise.all(rosterTypes.map((rosterType) => getDoc(doc(db, 'rosterUploads', rosterType))));
-    let latest: any = null;
-    snaps.forEach((snap) => {
-      if (!snap.exists()) return;
-      const data: any = { id: snap.id, ...snap.data() };
-      const time = Number(data.uploadedAt?.toMillis?.() || data.updatedAt?.toMillis?.() || Date.parse(data.uploadedAt || data.updatedAt || '') || 0);
-      const currentTime = Number(latest?.time || 0);
-      if (!latest || time > currentTime) latest = { ...data, time };
-    });
-    return String(latest?.latestUploadKey || latest?.uploadKey || latest?.id || '').trim();
-  } catch (error) {
-    console.log('Home roster upload id error:', error);
-    return '';
-  }
 }
 
 function resolveTransferredLoadGroupForUser(user: any, adjustment: any, rosterUploadId: string) {

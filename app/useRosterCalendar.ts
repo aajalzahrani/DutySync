@@ -281,6 +281,7 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
   const [fromCache, setFromCache] = useState(false);
   const unsubscribersRef = useRef<Array<() => void>>([]);
   const loadSequenceRef = useRef(0);
+  const calendarRefreshRef = useRef<{ key: string; startedAt: number; promise: Promise<void> | null } | null>(null);
 
   const range = useMemo(() => {
     const start = calendarStart(visibleMonth);
@@ -420,9 +421,32 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
     }
   }, [normalizedId, range.end, range.endIso, range.start, range.startIso, schedulingEmployeeId, visibleMonth]);
 
+  const calendarContextKey = `${normalizedId}|${schedulingEmployeeId}|${range.startIso}|${range.endIso}`;
+  const requestCalendarLoad = useCallback((force = false) => {
+    const now = Date.now();
+    const current = calendarRefreshRef.current;
+    if (current?.key === calendarContextKey && current.promise) return current.promise;
+    if (!force && current?.key === calendarContextKey && now - current.startedAt < 15 * 1000) {
+      return Promise.resolve();
+    }
+
+    const promise = loadCalendar();
+    calendarRefreshRef.current = { key: calendarContextKey, startedAt: now, promise };
+    const clearPending = () => {
+      if (calendarRefreshRef.current?.promise === promise) {
+        calendarRefreshRef.current = { key: calendarContextKey, startedAt: now, promise: null };
+      }
+    };
+    void promise.then(clearPending, clearPending);
+    return promise;
+  }, [calendarContextKey, loadCalendar]);
+
+  const refresh = useCallback(() => requestCalendarLoad(true), [requestCalendarLoad]);
+  const refreshOnFocus = useCallback(() => requestCalendarLoad(false), [requestCalendarLoad]);
+
   useEffect(() => {
     let active = true;
-    loadCalendar().catch((error) => {
+    requestCalendarLoad(false).catch((error) => {
       if (active) console.log('Calendar load error:', error);
     });
     return () => {
@@ -431,7 +455,7 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
       unsubscribersRef.current.forEach((unsub) => unsub?.());
       unsubscribersRef.current = [];
     };
-  }, [loadCalendar]);
+  }, [requestCalendarLoad]);
 
   const byDate = useMemo(() => {
     const grouped: Record<string, RosterItem[]> = {};
@@ -450,5 +474,5 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
     return result;
   }, [byDate]);
 
-  return { items, byDate, daily, loading, fromCache, refresh: loadCalendar };
+  return { items, byDate, daily, loading, fromCache, refresh, refreshOnFocus };
 }
