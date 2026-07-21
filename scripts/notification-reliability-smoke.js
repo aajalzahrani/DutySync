@@ -1,11 +1,17 @@
 "use strict";
 
 const assert = require("assert");
+const childProcess = require("child_process");
 const fs = require("fs");
 const path = require("path");
+require("tsx/cjs");
+
+const { deleteApp, initializeApp } = require("firebase/app");
+const { collection, getFirestore, limit, orderBy, query, queryEqual, where } = require("firebase/firestore");
 
 const notification = require("../functions/notificationReliability");
 const serverRoles = require("../functions/roles");
+const notificationQuery = require("../app/notifications/notificationQuery.ts");
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -115,6 +121,81 @@ test("canonical notification documents preserve string employee IDs", () => {
   assert.equal(typeof document.recipientEmployeeId, "string");
   assert.equal(document.read, false);
   assert.equal(document.isRead, false);
+  assert.deepEqual(document.createdAt, { serverTimestamp: true });
+});
+
+test("production canonical query filters the recipient, orders newest first, and preserves page size", async () => {
+  const firebaseApp = initializeApp({ projectId: "notification-query-smoke" }, `notification-query-smoke-${Date.now()}`);
+  try {
+    const firestore = getFirestore(firebaseApp);
+    const actual = notificationQuery.buildCanonicalNotificationQuery(firestore, "1306", 50);
+    const expected = query(
+      collection(firestore, "notifications"),
+      where("recipientEmployeeId", "==", "1306"),
+      orderBy("createdAt", "desc"),
+      limit(50),
+    );
+    assert(queryEqual(actual, expected));
+    assert(!queryEqual(actual, notificationQuery.buildCanonicalNotificationQuery(firestore, "2407", 50)));
+    assert(!queryEqual(actual, notificationQuery.buildCanonicalNotificationQuery(firestore, "1306", 51)));
+    assert.equal(notificationQuery.CANONICAL_NOTIFICATION_PAGE_SIZE, 50);
+  } finally {
+    await deleteApp(firebaseApp);
+  }
+});
+
+test("local post-query ordering is newest-first with deterministic equal-time ID ties", () => {
+  const rows = [
+    { id: "older", createdAt: "2026-07-20T08:00:00.000Z" },
+    { id: "same-b", createdAt: { seconds: Date.parse("2026-07-21T08:00:00.000Z") / 1000 } },
+    { id: "legacy-missing-timestamp" },
+    { id: "same-a", createdAt: { seconds: Date.parse("2026-07-21T08:00:00.000Z") / 1000 } },
+  ];
+  assert.deepEqual(
+    [...rows].sort(notificationQuery.compareNotificationsNewestFirst).map((row) => row.id),
+    ["same-a", "same-b", "older", "legacy-missing-timestamp"],
+  );
+});
+
+test("app-created canonical notifications provide createdAt before canonicalization", () => {
+  const directWriterFiles = [
+    "app/BookingsScreen.tsx",
+    "app/OperationsPortalScreen.tsx",
+    "app/RequestsScreen.tsx",
+    "app/SwapInboxScreen.tsx",
+    "app/SwapRequestScreen.tsx",
+  ];
+  const writeMarkers = [
+    "addDoc(collection(db, 'notifications')",
+    "batch.set(doc(collection(db, 'notifications'))",
+    "writeBatch(db).set(doc(collection(db, 'notifications'))",
+    "doc(collection(db, 'notifications'))",
+  ];
+  let writesChecked = 0;
+  directWriterFiles.forEach((relativePath) => {
+    const fileSource = source(relativePath);
+    writeMarkers.forEach((marker) => {
+      let offset = 0;
+      while ((offset = fileSource.indexOf(marker, offset)) >= 0) {
+        const writeBlock = fileSource.slice(offset, offset + 1800);
+        assert(writeBlock.includes("createdAt:"), `${relativePath} notification write is missing createdAt`);
+        writesChecked += 1;
+        offset += marker.length;
+      }
+    });
+  });
+  assert(writesChecked >= 11);
+
+  const functionsSource = source("functions/index.js");
+  [
+    ["async function createNotificationForUser", "async function createNotificationForUserIfNotRecentDuplicate"],
+    ["async function createEventNotification", "async function getEmployeeByEmployeeIdLoose"],
+    ["async function createOrienteeEducationNotification", "exports.dailyOrienteeEducationMatchingReminder"],
+  ].forEach(([startMarker, endMarker]) => {
+    const block = functionsSource.slice(functionsSource.indexOf(startMarker), functionsSource.indexOf(endMarker));
+    assert(block.includes("createdAt: admin.firestore.FieldValue.serverTimestamp()"), `${startMarker} is missing a server timestamp`);
+  });
+  assert(functionsSource.includes("recipientEmployeeId: String(row.recipientEmployeeId || notification.recipientEmployeeId || cleanUserId)"));
 });
 
 test("access requests notify only the primary owner employee", () => {
@@ -145,7 +226,71 @@ test("Trainer Updated in-app creation does not require a push token", () => {
 test("notification provider owns one canonical live listener", () => {
   const provider = source("app/notifications/NotificationProvider.tsx");
   assert.equal((provider.match(/onSnapshot\(/g) || []).length, 1);
-  assert(provider.includes("where('recipientEmployeeId', '==', employeeId)"));
+  assert.equal((provider.match(/buildCanonicalNotificationQuery\(db, employeeId, pageLimit\)/g) || []).length, 2);
+  assert.equal((provider.match(/getDocs\(buildCanonicalNotificationQuery\(db, employeeId, pageLimit\)\)/g) || []).length, 1);
+  assert(provider.includes("const unsubscribe = onSnapshot(liveQuery"));
+  assert(provider.includes("return unsubscribe"));
+  assert(provider.includes("refresh({ includeCanonical: false })"));
+});
+
+test("legacy notification queries and final merge behavior remain unchanged", () => {
+  const provider = source("app/notifications/NotificationProvider.tsx");
+  assert(provider.includes("where('userId', '==', employeeId), limit(pageLimit)"));
+  assert(provider.includes("where('employeeId', '==', employeeId), limit(pageLimit)"));
+  assert(!/readLegacy(?:User|Employee):[^\n]*orderBy/.test(provider));
+  assert(provider.includes("const byId = new Map<string, NotificationItem>()"));
+  assert(provider.includes("byId.set(item.id, item)"));
+  assert(provider.includes("notifications.filter((item) => !item.isRead).length"));
+});
+
+test("notification tap and response navigation contracts remain unchanged", () => {
+  const routing = source("app/notifications/notificationRouting.ts");
+  const alerts = source("app/AlertsScreen.tsx");
+  assert(routing.includes("return { route: 'Bookings'"));
+  assert(routing.includes("operationReview ? 'SwapApprovals' : 'SwapInbox'"));
+  assert(routing.includes("return { route: 'Events'"));
+  assert(routing.includes("route: 'MainTabs'"));
+  assert(alerts.includes("navigation.navigate('AccessRequests'"));
+  assert(alerts.includes("navigation.navigate('Bookings'"));
+  assert(alerts.includes("navigation.navigate('Events'"));
+});
+
+test("canonical newest-first composite index is declared", () => {
+  const indexes = JSON.parse(source("firestore.indexes.json").replace(/^\uFEFF/, ""));
+  const matching = indexes.indexes.filter((index) => index.collectionGroup === "notifications");
+  assert(matching.some((index) => JSON.stringify(index.fields) === JSON.stringify([
+    { fieldPath: "recipientEmployeeId", order: "ASCENDING" },
+    { fieldPath: "createdAt", order: "DESCENDING" },
+  ])));
+});
+
+test("tracked notification query changes stay within the approved file set and the new helper is wired", () => {
+  const changedTrackedFiles = childProcess.execFileSync("git", ["diff", "HEAD", "--name-only"], { cwd: ROOT, encoding: "utf8" })
+    .split(/\r?\n/)
+    .map((row) => row.trim().replace(/\\/g, "/"))
+    .filter(Boolean);
+  const approved = new Set([
+    "app/notifications/NotificationProvider.tsx",
+    "app/notifications/notificationQuery.ts",
+    "firestore.indexes.json",
+    "scripts/notification-reliability-smoke.js",
+    "scripts/firestore-read-amplification-smoke.ts",
+  ]);
+  assert(
+    changedTrackedFiles.every((file) => approved.has(file)),
+    `Unexpected tracked changes: ${changedTrackedFiles.filter((file) => !approved.has(file)).join(", ")}`,
+  );
+
+  const helperPath = path.join(ROOT, "app/notifications/notificationQuery.ts");
+  assert(fs.existsSync(helperPath), "The production notification query helper is missing");
+
+  const provider = source("app/notifications/NotificationProvider.tsx");
+  const helper = source("app/notifications/notificationQuery.ts");
+  assert(/import\s*\{[\s\S]*?buildCanonicalNotificationQuery[\s\S]*?\}\s*from '\.\/notificationQuery';/.test(provider));
+  assert(provider.includes("const liveQuery = buildCanonicalNotificationQuery(db, employeeId, pageLimit)"));
+  assert(provider.includes("readCanonical: () => getDocs(buildCanonicalNotificationQuery(db, employeeId, pageLimit))"));
+  assert(helper.includes("export function buildCanonicalNotificationQuery"));
+  assert(helper.includes("export function compareNotificationsNewestFirst"));
 });
 
 test("Expo token changes force device re-registration", () => {

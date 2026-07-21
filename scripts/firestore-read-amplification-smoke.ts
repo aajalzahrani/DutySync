@@ -168,6 +168,7 @@ async function main() {
   await test('NotificationProvider uses one live canonical source and legacy-only startup refresh', () => {
     const source = read('app/notifications/NotificationProvider.tsx');
     assert.equal((source.match(/onSnapshot\(/g) || []).length, 1);
+    assert.equal((source.match(/buildCanonicalNotificationQuery\(db, employeeId, pageLimit\)/g) || []).length, 2);
     assert.match(source, /loadNotificationReadBatch\(\{/);
     assert.match(source, /refresh\(\{ includeCanonical: false \}\)/);
     assert.match(source, /if \(canonicalReadyRef\.current\) publish\(\)/);

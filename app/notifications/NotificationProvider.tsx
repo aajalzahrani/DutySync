@@ -18,6 +18,11 @@ import {
   setCurrentNotificationDeviceEnabled,
   type NotificationDeviceState,
 } from './deviceRegistration';
+import {
+  buildCanonicalNotificationQuery,
+  CANONICAL_NOTIFICATION_PAGE_SIZE,
+  compareNotificationsNewestFirst,
+} from './notificationQuery';
 
 export type NotificationItem = {
   id: string;
@@ -56,15 +61,8 @@ type NotificationContextValue = {
 };
 
 const NotificationContext = createContext<NotificationContextValue | null>(null);
-const PAGE_SIZE = 50;
+const PAGE_SIZE = CANONICAL_NOTIFICATION_PAGE_SIZE;
 const CACHE_PREFIX = 'dutysync:notifications:provider:v1';
-
-function itemTime(item: NotificationItem) {
-  if (item.createdAt?.toDate) return item.createdAt.toDate().getTime();
-  if (typeof item.createdAt?.seconds === 'number') return item.createdAt.seconds * 1000;
-  const parsed = new Date(item.createdAt || 0).getTime();
-  return Number.isFinite(parsed) ? parsed : 0;
-}
 
 function normalizeNotification(id: string, raw: any): NotificationItem {
   const requestId = String(raw?.requestId || '');
@@ -100,7 +98,7 @@ function mergeNotifications(...groups: NotificationItem[][]) {
   groups.flat().forEach((item) => {
     if (item?.id && shouldShowUserAlert(item)) byId.set(item.id, item);
   });
-  return Array.from(byId.values()).sort((a, b) => itemTime(b) - itemTime(a));
+  return Array.from(byId.values()).sort(compareNotificationsNewestFirst);
 }
 
 export function NotificationProvider({ children }: { children: React.ReactNode }) {
@@ -132,7 +130,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     try {
       const { canonical, legacyUser, legacyEmployee } = await loadNotificationReadBatch({
         includeCanonical: options?.includeCanonical,
-        readCanonical: () => getDocs(query(collection(db, 'notifications'), where('recipientEmployeeId', '==', employeeId), limit(pageLimit))),
+        readCanonical: () => getDocs(buildCanonicalNotificationQuery(db, employeeId, pageLimit)),
         readLegacyUser: () => getDocs(query(collection(db, 'notifications'), where('userId', '==', employeeId), limit(pageLimit))),
         readLegacyEmployee: () => getDocs(query(collection(db, 'notifications'), where('employeeId', '==', employeeId), limit(pageLimit))),
       });
@@ -194,7 +192,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
 
   useEffect(() => {
     if (!employeeId || isDemo || Platform.OS === 'web') return;
-    const liveQuery = query(collection(db, 'notifications'), where('recipientEmployeeId', '==', employeeId), limit(pageLimit));
+    const liveQuery = buildCanonicalNotificationQuery(db, employeeId, pageLimit);
     const unsubscribe = onSnapshot(liveQuery, (snapshot) => {
       canonicalRowsRef.current = snapshot.docs.map((docSnap) => normalizeNotification(docSnap.id, docSnap.data()));
       canonicalReadyRef.current = true;
