@@ -49,6 +49,13 @@ const {
   finalizeSwapDecisionTransaction,
 } = require('./swapDecision');
 const { createSelfDeleteAccountHandler } = require('./selfDeleteAccount');
+const {
+  buildOneDriveContentBaselinePatch,
+  decideOneDriveQueueImport,
+  findActiveOneDriveQueueMatch,
+  hashWorkbookSemanticContent,
+  shouldPersistOneDriveContentBaselineForSkip,
+} = require('./oneDriveContentHash');
 
 admin.initializeApp();
 
@@ -138,6 +145,39 @@ function hashBase64Content(base64) {
   return crypto.createHash('sha1').update(Buffer.from(cleaned, 'base64')).digest('hex');
 }
 
+function hashOneDriveWorkbookContent(base64) {
+  try {
+    return hashWorkbookSemanticContent(base64);
+  } catch (error) {
+    console.log('OneDrive semantic hash warning:', error?.message || error);
+    return '';
+  }
+}
+
+function getOneDriveContentHashByType(settings) {
+  return settings?.lastContentHashByRosterType && typeof settings.lastContentHashByRosterType === 'object'
+    ? settings.lastContentHashByRosterType
+    : {};
+}
+
+function matchesProcessedOneDriveFile(settings, rosterType, fileHash, contentHash, includeGlobalRawHash = false) {
+  const cleanRosterType = normalizeRosterTypeKey(rosterType);
+  const cleanFileHash = String(fileHash || '').trim();
+  const cleanContentHash = String(contentHash || '').trim();
+  const rawHashByType = settings?.lastFileHashByRosterType && typeof settings.lastFileHashByRosterType === 'object'
+    ? settings.lastFileHashByRosterType
+    : {};
+  const contentHashByType = getOneDriveContentHashByType(settings);
+  const previousRawHash = String(rawHashByType[cleanRosterType] || '').trim();
+  const previousContentHash = String(contentHashByType[cleanRosterType] || '').trim();
+
+  if (cleanContentHash && previousContentHash && cleanContentHash === previousContentHash) return true;
+  if (cleanFileHash && previousRawHash && cleanFileHash === previousRawHash) return true;
+  return includeGlobalRawHash
+    && cleanFileHash
+    && cleanFileHash === String(settings?.lastFileHash || '').trim();
+}
+
 function isWithinHours(timestampValue, hours) {
   if (!timestampValue) return false;
   const date = typeof timestampValue?.toDate === 'function'
@@ -176,16 +216,12 @@ function getRosterTypeMapValue(mapValue, rosterType) {
   return mapValue && typeof mapValue === "object" ? mapValue[rosterType] : undefined;
 }
 
-function getOneDrivePersonnelSkip(settings, rosterType, fileHash, isForceForThisRoster) {
-  if (!isPersonnelRosterType(rosterType) || !fileHash) return null;
-  const hashByType = settings.lastFileHashByRosterType && typeof settings.lastFileHashByRosterType === "object"
-    ? settings.lastFileHashByRosterType
-    : {};
+function getOneDrivePersonnelSkip(settings, rosterType, fileHash, contentHash, isForceForThisRoster) {
+  if (!isPersonnelRosterType(rosterType) || (!fileHash && !contentHash)) return null;
   const processedAtByType = settings.lastProcessedAtByRosterType && typeof settings.lastProcessedAtByRosterType === "object"
     ? settings.lastProcessedAtByRosterType
     : {};
-  const lastPersonnelHash = String(getRosterTypeMapValue(hashByType, PERSONNEL_FILE_ROSTER_TYPE) || "").trim();
-  if (lastPersonnelHash && String(fileHash).trim() === lastPersonnelHash) {
+  if (matchesProcessedOneDriveFile(settings, rosterType, fileHash, contentHash)) {
     return {
       reason: isForceForThisRoster ? "force_unchanged" : "unchanged",
       status: isForceForThisRoster ? "force_unchanged_skipped" : "unchanged_skipped",
@@ -204,16 +240,12 @@ function getOneDrivePersonnelSkip(settings, rosterType, fileHash, isForceForThis
   return null;
 }
 
-function getOneDriveDirectoryDataSkip(settings, rosterType, fileHash, isForceForThisRoster) {
-  if (!isDirectoryDataRosterType(rosterType) || !fileHash) return null;
-  const hashByType = settings.lastFileHashByRosterType && typeof settings.lastFileHashByRosterType === "object"
-    ? settings.lastFileHashByRosterType
-    : {};
+function getOneDriveDirectoryDataSkip(settings, rosterType, fileHash, contentHash, isForceForThisRoster) {
+  if (!isDirectoryDataRosterType(rosterType) || (!fileHash && !contentHash)) return null;
   const processedAtByType = settings.lastProcessedAtByRosterType && typeof settings.lastProcessedAtByRosterType === "object"
     ? settings.lastProcessedAtByRosterType
     : {};
-  const lastHash = String(getRosterTypeMapValue(hashByType, rosterType) || "").trim();
-  if (lastHash && String(fileHash).trim() === lastHash) {
+  if (matchesProcessedOneDriveFile(settings, rosterType, fileHash, contentHash)) {
     return {
       reason: isForceForThisRoster ? "force_unchanged" : "unchanged",
       status: isForceForThisRoster ? "force_unchanged_skipped" : "unchanged_skipped",
@@ -2528,7 +2560,7 @@ function makeQueueStoragePath(fileName, rosterType, fileHash) {
   return `oneDriveScheduleQueue/${Date.now()}_${cleanType}_${cleanHash}_${safeName}`;
 }
 
-async function uploadOneDrivePayloadToStorage({ fileName, rosterType, fileHash, fileContentBase64 }) {
+async function uploadOneDrivePayloadToStorage({ fileName, rosterType, fileHash, contentHash, fileContentBase64 }) {
   const base64 = String(fileContentBase64 || "").trim();
   if (!base64) throw new Error("fileContentBase64 is required.");
 
@@ -2543,6 +2575,7 @@ async function uploadOneDrivePayloadToStorage({ fileName, rosterType, fileHash, 
         originalFileName: String(fileName || ""),
         rosterType: normalizeRosterTypeKey(rosterType),
         fileHash: String(fileHash || ""),
+        contentHash: String(contentHash || ""),
       },
     },
   });
@@ -2570,23 +2603,27 @@ async function updateOneDriveEvent(eventId, data) {
   await db.collection("oneDriveScheduleSyncEvents").doc(cleanId).set(data, { merge: true });
 }
 
-async function findExistingQueuedOneDriveJob(fileHash) {
+async function findExistingQueuedOneDriveJob({ fileHash, contentHash, rosterType }) {
   const cleanHash = String(fileHash || "").trim();
-  if (!cleanHash) return null;
+  const cleanContentHash = String(contentHash || "").trim();
+  const cleanRosterType = normalizeRosterTypeKey(rosterType);
+  if ((!cleanHash && !cleanContentHash) || !cleanRosterType) return null;
 
-  const snap = await getOneDriveQueueCollection()
-    .where("fileHash", "==", cleanHash)
-    .limit(6)
-    .get();
-
-  const match = snap.docs.find((docSnap) => {
-    const data = docSnap.data() || {};
-    const status = String(data.status || "").trim().toLowerCase();
-    return status === "queued" || status === "importing";
+  return findActiveOneDriveQueueMatch({
+    fileHash: cleanHash,
+    contentHash: cleanContentHash,
+    rosterType: cleanRosterType,
+    lookupActiveMatch: async ({ hashField, hashValue, rosterType: activeRosterType, status, limit }) => {
+      const snap = await getOneDriveQueueCollection()
+        .where(hashField, "==", hashValue)
+        .where("rosterType", "==", activeRosterType)
+        .where("status", "==", status)
+        .limit(limit)
+        .get();
+      const match = snap.docs[0];
+      return match ? { id: match.id, data: match.data() || {} } : null;
+    },
   });
-
-  if (!match) return null;
-  return { id: match.id, data: match.data() || {} };
 }
 
 async function tryAcquireOneDriveImportLock(settingsRef, { jobId, fileName, rosterType, eventId }) {
@@ -2651,6 +2688,7 @@ async function finalizeOneDriveImportSuccess({
   eventId,
   fileName,
   fileHash,
+  contentHash,
   rosterTypeHint,
   result,
 }) {
@@ -2660,7 +2698,6 @@ async function finalizeOneDriveImportSuccess({
   const processedAtByType = (settingsSnapshot?.lastProcessedAtByRosterType && typeof settingsSnapshot.lastProcessedAtByRosterType === "object")
     ? settingsSnapshot.lastProcessedAtByRosterType
     : {};
-
   const importedRosterType = normalizeRosterTypeKey(result.rosterType || rosterTypeHint || "");
   const nextHashByType = { ...hashByType };
   const nextProcessedAtByType = { ...processedAtByType };
@@ -2684,6 +2721,7 @@ async function finalizeOneDriveImportSuccess({
     lastFileName: String(fileName || ""),
     lastFileHash: String(fileHash || ""),
     lastFileHashByRosterType: nextHashByType,
+    ...buildOneDriveContentBaselinePatch(importedRosterType, contentHash),
     lastSyncAt: admin.firestore.FieldValue.serverTimestamp(),
     lastProcessedAt: admin.firestore.FieldValue.serverTimestamp(),
     lastProcessedAtByRosterType: nextProcessedAtByType,
@@ -2771,6 +2809,7 @@ async function processOneDriveQueueJob(jobRef, jobData) {
   const storagePath = String(jobData.storagePath || "").trim();
   const eventId = String(jobData.eventId || "").trim();
   const attemptsSoFar = Number(jobData.attempts || 0);
+  const forceSync = jobData.forceSync === true;
   const nextAttemptAt = jobData.nextAttemptAt;
   const nextAttemptDate = typeof nextAttemptAt?.toDate === "function" ? nextAttemptAt.toDate() : null;
 
@@ -2809,9 +2848,57 @@ async function processOneDriveQueueJob(jobRef, jobData) {
   }
 
   try {
+    const fileContentBase64 = await downloadOneDrivePayloadAsBase64(storagePath);
+    const contentHash = hashOneDriveWorkbookContent(fileContentBase64);
+    const effectiveSettings = lockedSettings || settings;
+
+    const importDecision = decideOneDriveQueueImport({
+      forceSync,
+      matchesProcessed: matchesProcessedOneDriveFile(effectiveSettings, rosterType, fileHash, contentHash),
+    });
+    if (!importDecision.shouldImport) {
+      const message = "Workbook content matches the last processed version. Skipped before roster reads.";
+
+      await Promise.all([
+        jobRef.set({
+          status: "skipped",
+          skipReason: "unchanged_content",
+          contentHash,
+          forceSync,
+          finishedAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          storagePath: "",
+        }, { merge: true }),
+        updateOneDriveEvent(eventId, {
+          status: "unchanged_skipped",
+          message,
+          contentHash,
+          forceSync,
+          finishedAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }),
+        settingsRef.set({
+          lastStatus: "No changes",
+          lastMessage: message,
+          lastFileName: fileName,
+          lastFileHash: fileHash,
+          ...buildOneDriveContentBaselinePatch(rosterType, contentHash),
+          currentFileName: "",
+          currentRosterType: rosterType,
+          lastProcessedAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true }),
+      ]);
+
+      await deleteOneDrivePayload(storagePath);
+      return { processed: true, status: "skipped", reason: "unchanged_content" };
+    }
+
     await jobRef.set({
       status: "importing",
       attempts: attemptsSoFar + 1,
+      contentHash,
+      forceSync,
       startedAt: admin.firestore.FieldValue.serverTimestamp(),
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     }, { merge: true });
@@ -2822,7 +2909,6 @@ async function processOneDriveQueueJob(jobRef, jobData) {
       startedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
 
-    const fileContentBase64 = await downloadOneDrivePayloadAsBase64(storagePath);
     const result = await importOneDriveSupportedFile({
       fileName,
       fileContentBase64,
@@ -2836,12 +2922,14 @@ async function processOneDriveQueueJob(jobRef, jobData) {
       eventId,
       fileName,
       fileHash,
+      contentHash,
       rosterTypeHint: rosterType,
       result,
     });
 
     await jobRef.set({
       status: "done",
+      contentHash,
       finishedAt: admin.firestore.FieldValue.serverTimestamp(),
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       storagePath: "",
@@ -3233,12 +3321,10 @@ exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512M
     if (Array.isArray(body.files) && body.files.length > 1 && payloadFiles.length > 1) {
       const forceSync = settings.forceSyncPending === true || String(body.forceSync || "").toLowerCase() === "true";
       const forcedRosterTypes = normalizeRosterTypeList(settings.forceSyncRosterTypes);
-      const hashByType = (settings.lastFileHashByRosterType && typeof settings.lastFileHashByRosterType === "object")
-        ? settings.lastFileHashByRosterType
-        : {};
       const seenAttempts = new Set();
       const queuedJobs = [];
       const skippedFiles = [];
+      const learnedContentHashByType = {};
 
       for (const payload of payloadFiles) {
         const rawFileName = String(payload.fileName || "").trim();
@@ -3267,7 +3353,8 @@ exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512M
         }
 
         const fileHash = String(payload.fileHash || hashBase64Content(fileContentBase64)).trim();
-        const attemptKey = `${rosterType}|${fileName}|${fileHash}`;
+        const contentHash = hashOneDriveWorkbookContent(fileContentBase64);
+        const attemptKey = `${rosterType}|${contentHash || fileHash}`;
         if (seenAttempts.has(attemptKey)) {
           skippedFiles.push({ fileName, rosterType, reason: "duplicate_in_payload" });
           continue;
@@ -3276,12 +3363,20 @@ exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512M
 
         const isForceForThisRoster = forceSync && (!forcedRosterTypes.length || forcedRosterTypes.includes(rosterType));
         const isTypedDirectoryOrPersonnel = isPersonnelRosterType(rosterType) || isDirectoryDataRosterType(rosterType);
-        const lastProcessedHash = String(hashByType[rosterType] || (isTypedDirectoryOrPersonnel ? "" : settings.lastFileHash) || "").trim();
-        const isDuplicateFile = Boolean(fileContentBase64 && fileHash && lastProcessedHash && fileHash === lastProcessedHash);
+        const isDuplicateFile = Boolean(fileContentBase64 && matchesProcessedOneDriveFile(
+          settings,
+          rosterType,
+          fileHash,
+          contentHash,
+          !isTypedDirectoryOrPersonnel,
+        ));
 
-        const typedSkip = getOneDrivePersonnelSkip(settings, rosterType, fileHash, isForceForThisRoster)
-          || getOneDriveDirectoryDataSkip(settings, rosterType, fileHash, isForceForThisRoster);
+        const typedSkip = getOneDrivePersonnelSkip(settings, rosterType, fileHash, contentHash, isForceForThisRoster)
+          || getOneDriveDirectoryDataSkip(settings, rosterType, fileHash, contentHash, isForceForThisRoster);
         if (typedSkip) {
+          if (contentHash && shouldPersistOneDriveContentBaselineForSkip(typedSkip.reason)) {
+            learnedContentHashByType[rosterType] = contentHash;
+          }
           skippedFiles.push({
             fileName,
             rosterType,
@@ -3294,12 +3389,15 @@ exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512M
         }
 
         if (isDuplicateFile && !isForceForThisRoster) {
+          if (contentHash) {
+            learnedContentHashByType[rosterType] = contentHash;
+          }
           skippedFiles.push({ fileName, rosterType, reason: "unchanged" });
           continue;
         }
 
-        if (fileContentBase64 && fileHash && !isForceForThisRoster) {
-          const queuedMatch = await findExistingQueuedOneDriveJob(fileHash);
+        if (fileContentBase64 && (contentHash || fileHash) && !isForceForThisRoster) {
+          const queuedMatch = await findExistingQueuedOneDriveJob({ fileHash, contentHash, rosterType });
           if (queuedMatch) {
             skippedFiles.push({ fileName, rosterType, reason: "already_queued", queueJobId: queuedMatch.id });
             continue;
@@ -3311,6 +3409,7 @@ exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512M
           originalFileName: rawFileName || fileName,
           rosterType,
           fileHash,
+          contentHash,
           fileCount: payloadFiles.length,
           source: "power_automate",
           status: fileContentBase64 ? "received" : "received_without_content",
@@ -3329,6 +3428,7 @@ exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512M
           fileName,
           rosterType,
           fileHash,
+          contentHash,
           fileContentBase64,
         });
 
@@ -3338,6 +3438,8 @@ exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512M
           originalFileName: rawFileName || fileName,
           rosterType,
           fileHash,
+          contentHash,
+          forceSync: isForceForThisRoster,
           storagePath,
           status: "queued",
           attempts: 0,
@@ -3369,6 +3471,9 @@ exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512M
         currentFileName: queuedJobs[queuedJobs.length - 1]?.fileName || "",
         currentRosterType: queuedJobs[queuedJobs.length - 1]?.rosterType || "",
         pendingRosterTypes: queuedJobs.map((job) => job.rosterType),
+        ...(Object.keys(learnedContentHashByType).length
+          ? { lastContentHashByRosterType: learnedContentHashByType }
+          : {}),
         forceSyncPending: forceSync ? false : settings.forceSyncPending === true,
         forceSyncRequestedAt: forceSync ? null : (settings.forceSyncRequestedAt || null),
         forceSyncRequestedBy: forceSync ? "" : String(settings.forceSyncRequestedBy || ""),
@@ -3440,33 +3545,37 @@ exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512M
       return;
     }
     const fileHash = String(payloadFile.fileHash || body.fileHash || body.hash || hashBase64Content(fileContentBase64)).trim();
+    const contentHash = hashOneDriveWorkbookContent(fileContentBase64);
     const files = Array.isArray(body.files) ? body.files : [];
     const forceSync = settings.forceSyncPending === true || String(body.forceSync || "").toLowerCase() === "true";
     const forcedRosterTypes = normalizeRosterTypeList(settings.forceSyncRosterTypes);
     const isForceForThisRoster = forceSync && (!forcedRosterTypes.length || (rosterType && forcedRosterTypes.includes(rosterType)));
-    const hashByType = (settings.lastFileHashByRosterType && typeof settings.lastFileHashByRosterType === "object")
-      ? settings.lastFileHashByRosterType
-      : {};
     const processedAtByType = (settings.lastProcessedAtByRosterType && typeof settings.lastProcessedAtByRosterType === "object")
       ? settings.lastProcessedAtByRosterType
       : {};
     const cooldownKey = rosterType || "unknown";
     const isTypedDirectoryOrPersonnel = isPersonnelRosterType(rosterType) || isDirectoryDataRosterType(rosterType);
-    const lastProcessedHash = String(hashByType[cooldownKey] || (isTypedDirectoryOrPersonnel ? "" : settings.lastFileHash) || "").trim();
-    const lastGlobalHash = String(settings.lastFileHash || "").trim();
     const lastProcessedAtForType = processedAtByType[cooldownKey] || settings.lastProcessedAt || null;
-    const isDuplicateFileForType = Boolean(fileContentBase64 && fileHash && lastProcessedHash && fileHash === lastProcessedHash);
-    const isDuplicateFileGlobally = Boolean(fileContentBase64 && fileHash && lastGlobalHash && fileHash === lastGlobalHash);
-    const isDuplicateFile = isTypedDirectoryOrPersonnel ? isDuplicateFileForType : (isDuplicateFileForType || isDuplicateFileGlobally);
+    const isDuplicateFile = Boolean(fileContentBase64 && matchesProcessedOneDriveFile(
+      settings,
+      rosterType,
+      fileHash,
+      contentHash,
+      !isTypedDirectoryOrPersonnel,
+    ));
 
-    const typedSkip = getOneDrivePersonnelSkip(settings, rosterType, fileHash, isForceForThisRoster)
-      || getOneDriveDirectoryDataSkip(settings, rosterType, fileHash, isForceForThisRoster);
+    const typedSkip = getOneDrivePersonnelSkip(settings, rosterType, fileHash, contentHash, isForceForThisRoster)
+      || getOneDriveDirectoryDataSkip(settings, rosterType, fileHash, contentHash, isForceForThisRoster);
     if (fileContentBase64 && typedSkip) {
+      const contentBaselinePatch = shouldPersistOneDriveContentBaselineForSkip(typedSkip.reason)
+        ? buildOneDriveContentBaselinePatch(rosterType, contentHash)
+        : {};
       await ref.set({
         lastStatus: typedSkip.statusLabel,
         lastMessage: typedSkip.message,
         lastFileName: fileName,
         lastFileHash: fileHash,
+        ...contentBaselinePatch,
         lastWebhookAt: admin.firestore.FieldValue.serverTimestamp(),
         lastWebhookEventId: "",
         forceSyncPending: isForceForThisRoster ? false : settings.forceSyncPending === true,
@@ -3485,7 +3594,7 @@ exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512M
       return;
     }
 
-    if (fileContentBase64 && fileHash && isDuplicateFile) {
+    if (fileContentBase64 && fileHash && isDuplicateFile && !isForceForThisRoster) {
       await ref.set({
         lastStatus: "No changes",
         lastMessage: isForceForThisRoster
@@ -3493,6 +3602,7 @@ exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512M
           : "The incoming file matches the last processed version. Skipping duplicate writes.",
         lastFileName: fileName,
         lastFileHash: fileHash,
+        ...buildOneDriveContentBaselinePatch(rosterType, contentHash),
         lastWebhookAt: admin.firestore.FieldValue.serverTimestamp(),
         lastWebhookEventId: "",
         forceSyncPending: isForceForThisRoster ? false : settings.forceSyncPending === true,
@@ -3511,14 +3621,15 @@ exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512M
       return;
     }
 
-    if (fileContentBase64 && fileHash && !isForceForThisRoster) {
-      const queuedMatch = await findExistingQueuedOneDriveJob(fileHash);
+    if (fileContentBase64 && (contentHash || fileHash) && !isForceForThisRoster) {
+      const queuedMatch = await findExistingQueuedOneDriveJob({ fileHash, contentHash, rosterType });
       if (queuedMatch) {
         await ref.set({
           lastStatus: "Queued",
           lastMessage: "This file is already waiting in the DutySync import queue.",
           lastFileName: fileName,
           lastFileHash: fileHash,
+          lastContentHash: contentHash,
           lastWebhookAt: admin.firestore.FieldValue.serverTimestamp(),
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         }, { merge: true });
@@ -3546,6 +3657,7 @@ exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512M
       originalFileName: rawFileName || fileName,
       rosterType,
       fileHash,
+      contentHash,
       fileCount: files.length,
       source: "power_automate",
       status: fileContentBase64 ? "received" : "received_without_content",
@@ -3586,6 +3698,7 @@ exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512M
       fileName,
       rosterType,
       fileHash,
+      contentHash,
       fileContentBase64,
     });
 
@@ -3595,6 +3708,8 @@ exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512M
       originalFileName: rawFileName || fileName,
       rosterType,
       fileHash,
+      contentHash,
+      forceSync: isForceForThisRoster,
       storagePath,
       status: "queued",
       attempts: 0,
@@ -3628,6 +3743,8 @@ exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512M
         originalFileName: rawFileName || fileName,
         rosterType,
         fileHash,
+        contentHash,
+        forceSync: isForceForThisRoster,
         storagePath,
         status: "queued",
         attempts: 0,
@@ -3645,11 +3762,20 @@ exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512M
         return;
       }
 
-      await ref.set({
-        lastStatus: "Queued",
-        lastMessage: "Sync Now file was received, but another import is active. DutySync will process it from the queue.",
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      }, { merge: true });
+      const queuedAfterForceMessage = "Sync Now file was received, but another import is active. DutySync will process it from the queue.";
+      await Promise.all([
+        ref.set({
+          lastStatus: "Queued",
+          lastMessage: queuedAfterForceMessage,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true }),
+        eventRef.set({
+          status: "queued",
+          message: queuedAfterForceMessage,
+          forceSync: true,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true }),
+      ]);
 
       res.json({
         ok: true,
@@ -3798,11 +3924,13 @@ exports.processOneDriveScheduleSyncQueue = functionsV1
         return aMs - bMs;
       });
 
-    let processed = 0;
+    let importsAttempted = 0;
     for (const job of jobs) {
       const result = await processOneDriveQueueJob(job.ref, job.data);
-      if (result.processed) processed += 1;
-      if (processed >= 4) break;
+      if (result.processed && result.reason !== "unchanged_content" && result.reason !== "unsupported_file") {
+        importsAttempted += 1;
+      }
+      if (importsAttempted >= 4) break;
     }
 
     return null;
