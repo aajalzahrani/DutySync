@@ -13,6 +13,7 @@ import {
   selectLatestTopLevelRosterUploadId,
   selectTrustedHomeRosterUploadId,
 } from '../app/homeRosterUploadPolicy';
+import { createNotificationRegistrationCoordinator } from '../app/notifications/notificationRegistrationCoordinator';
 
 const ROOT = path.resolve(__dirname, '..');
 const XLSX = require('xlsx');
@@ -435,6 +436,38 @@ async function main() {
     });
     assert.deepEqual(reads, { canonical: 0, legacyUser: 1, legacyEmployee: 1 });
     assert.equal(result.canonical, undefined);
+  });
+
+  await test('notification registration shares one callable across 100 concurrent lifecycle requests', async () => {
+    let callableCount = 0;
+    let persisted: any = null;
+    const coordinator = createNotificationRegistrationCoordinator({
+      now: () => 1_000,
+      load: async () => persisted,
+      save: async (_context, value) => { persisted = value; },
+      getCurrentAccountId: () => 'account-a',
+      getPermission: async () => 'granted',
+      requestPermission: async () => 'granted',
+      getExpoPushToken: async () => 'ExpoPushToken[fixture]',
+      refreshIdToken: async () => undefined,
+      invoke: async (payload) => {
+        callableCount += 1;
+        return { enabled: payload.enabled, registrationStatus: 'active' };
+      },
+    });
+    const request = {
+      accountId: 'account-a',
+      deviceId: 'device-a',
+      employeeId: '001306',
+      source: 'foreground' as const,
+      desiredEnabled: true,
+      platform: 'android' as const,
+      appVersion: '1.28.83',
+      buildNumber: '133',
+    };
+    await Promise.all(Array.from({ length: 100 }, () => coordinator.request(request)));
+    assert.equal(callableCount, 1);
+    assert.equal(JSON.parse(persisted.success.signature).employeeId, '001306');
   });
 
   await test('explicit notification refresh reads each intended source once', async () => {

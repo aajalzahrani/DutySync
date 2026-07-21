@@ -7,24 +7,25 @@ import { Platform } from 'react-native';
 import { httpsCallable } from 'firebase/functions';
 
 import { auth, cloudFunctions } from '../firebaseConfig';
+import {
+  createNotificationRegistrationCoordinator,
+  fingerprintNotificationTokenChange,
+  type NotificationDeviceState,
+  type NotificationPermissionStatus,
+  type NotificationRegistrationContext,
+  type NotificationRegistrationRequest,
+  type PersistedNotificationRegistration,
+} from './notificationRegistrationCoordinator';
 
 const DEVICE_ID_KEY = 'dutysync:notifications:device-id:v1';
 const DEVICE_SYNC_KEY = 'dutysync:notifications:device-sync:v1';
+const DEVICE_SYNC_PREFIX = 'dutysync:notifications:device-sync:v2';
 const PENDING_DETACH_KEY = 'dutysync:notifications:pending-detach:v1';
 const PERMISSION_EXPLANATION_KEY = 'dutysync:notifications:permission-explanation:v1';
 const DEVICE_ENABLED_PREFIX = 'dutysync:notifications:device-enabled:v1';
-const REGISTER_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+let deviceIdPromise: Promise<string> | null = null;
 
-export type NotificationPermissionStatus = 'granted' | 'denied' | 'undetermined';
-
-export type NotificationDeviceState = {
-  deviceId: string;
-  enabled: boolean;
-  permissionStatus: NotificationPermissionStatus;
-  registrationStatus: 'active' | 'disabled' | 'error' | 'unavailable';
-  expoPushTokenAvailable: boolean;
-  lastError?: string;
-};
+export type { NotificationDeviceState, NotificationPermissionStatus } from './notificationRegistrationCoordinator';
 
 function randomUuid() {
   const bytes = new Uint8Array(16);
@@ -47,11 +48,15 @@ function randomUuid() {
 }
 
 export async function getOrCreateNotificationDeviceId() {
-  const existing = String(await AsyncStorage.getItem(DEVICE_ID_KEY).catch(() => '') || '').trim();
-  if (existing) return existing;
-  const deviceId = randomUuid();
-  await AsyncStorage.setItem(DEVICE_ID_KEY, deviceId);
-  return deviceId;
+  if (deviceIdPromise) return deviceIdPromise;
+  deviceIdPromise = (async () => {
+    const existing = String(await AsyncStorage.getItem(DEVICE_ID_KEY).catch(() => '') || '').trim();
+    if (existing) return existing;
+    const deviceId = randomUuid();
+    await AsyncStorage.setItem(DEVICE_ID_KEY, deviceId);
+    return deviceId;
+  })().finally(() => { deviceIdPromise = null; });
+  return deviceIdPromise;
 }
 
 function normalizePermissionStatus(value: any): NotificationPermissionStatus {
@@ -80,10 +85,6 @@ async function callablePayload(payload: Record<string, any>) {
   return { ...payload, idToken: idToken || '' };
 }
 
-function syncSignature(input: Record<string, any>) {
-  return JSON.stringify(input);
-}
-
 function desiredEnabledKey(user: any) {
   return `${DEVICE_ENABLED_PREFIX}:${String(user?.employeeId || user?.employeeIdNormalized || user?.id || '').trim()}`;
 }
@@ -95,93 +96,145 @@ async function readDesiredEnabled(user: any) {
   return user?.notificationsEnabled !== false;
 }
 
-async function readLastSync() {
+function registrationStorageKey(context: NotificationRegistrationContext) {
+  return `${DEVICE_SYNC_PREFIX}:${encodeURIComponent(context.accountId)}:${encodeURIComponent(context.deviceId)}`;
+}
+
+async function readLastSync(context: NotificationRegistrationContext): Promise<PersistedNotificationRegistration | null> {
   try {
-    const raw = await AsyncStorage.getItem(DEVICE_SYNC_KEY);
-    return raw ? JSON.parse(raw) : null;
+    const currentRaw = await AsyncStorage.getItem(registrationStorageKey(context));
+    if (currentRaw) return JSON.parse(currentRaw);
+
+    const legacyRaw = await AsyncStorage.getItem(DEVICE_SYNC_KEY);
+    if (!legacyRaw) return null;
+    const legacy = JSON.parse(legacyRaw);
+    const signature = JSON.parse(String(legacy?.signature || ''));
+    if (
+      String(signature?.deviceId || '') !== context.deviceId
+      || String(signature?.employeeId || '') !== context.employeeId
+      || !legacy?.state
+      || !Number.isFinite(Number(legacy?.syncedAt))
+    ) return null;
+    const permissionStatus = normalizePermissionStatus(signature.permissionStatus);
+    return {
+      version: 2,
+      accountId: context.accountId,
+      deviceId: context.deviceId,
+      success: {
+        signature: String(legacy.signature),
+        expoPushToken: String(signature.expoPushToken || ''),
+        tokenChangeKey: '',
+        desiredEnabled: signature.enabled === true,
+        permissionStatus,
+        permissionCheckedAt: Number(legacy.syncedAt),
+        state: legacy.state,
+        syncedAt: Number(legacy.syncedAt),
+      },
+    };
   } catch {
     return null;
   }
 }
 
-async function saveLastSync(signature: string, state: NotificationDeviceState) {
-  await AsyncStorage.setItem(DEVICE_SYNC_KEY, JSON.stringify({ signature, state, syncedAt: Date.now() }));
+async function saveLastSync(context: NotificationRegistrationContext, value: PersistedNotificationRegistration) {
+  await AsyncStorage.setItem(registrationStorageKey(context), JSON.stringify(value));
+  if (value.success) {
+    await AsyncStorage.setItem(DEVICE_SYNC_KEY, JSON.stringify({
+      signature: value.success.signature,
+      state: value.success.state,
+      syncedAt: value.success.syncedAt,
+    }));
+  }
 }
+
+async function flushPendingDetach() {
+  const pendingDetach = await AsyncStorage.getItem(PENDING_DETACH_KEY).catch(() => null);
+  if (!pendingDetach) return;
+  try {
+    const pending = JSON.parse(pendingDetach);
+    const detach = httpsCallable(cloudFunctions, 'disableCurrentNotificationDevice');
+    await detach(await callablePayload({ deviceId: pending.deviceId, reason: 'PendingLogout' }));
+    await AsyncStorage.removeItem(PENDING_DETACH_KEY);
+  } catch {
+    // Registration safely replaces previous ownership for this installation.
+  }
+}
+
+const registrationCoordinator = createNotificationRegistrationCoordinator({
+  now: () => Date.now(),
+  load: readLastSync,
+  save: saveLastSync,
+  getCurrentAccountId: () => String(auth.currentUser?.uid || '').trim(),
+  getPermission: getCurrentNotificationPermission,
+  requestPermission: async () => {
+    const requested = await Notifications.requestPermissionsAsync();
+    return normalizePermissionStatus(requested.status);
+  },
+  getExpoPushToken: getExpoToken,
+  refreshIdToken: async () => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
+      const error: any = new Error('notification_auth_session_missing');
+      error.code = 'functions/unauthenticated';
+      throw error;
+    }
+    await currentUser.getIdToken(true);
+  },
+  invoke: async (payload) => {
+    await flushPendingDetach();
+    const register = httpsCallable(cloudFunctions, 'registerNotificationDevice');
+    const response: any = await register(await callablePayload(payload));
+    return response?.data || {};
+  },
+});
+
+type RegisterNotificationDeviceOptions = {
+  requestPermission?: boolean;
+  force?: boolean;
+  enabled?: boolean;
+  source?: NotificationRegistrationRequest['source'];
+  suppliedExpoPushToken?: string;
+  tokenChangeKey?: string;
+  deferUndetermined?: boolean;
+};
 
 export async function registerCurrentNotificationDevice(
   user: any,
-  options: { requestPermission?: boolean; force?: boolean; enabled?: boolean } = {},
+  options: RegisterNotificationDeviceOptions = {},
 ): Promise<NotificationDeviceState> {
   const deviceId = await getOrCreateNotificationDeviceId();
-  if (Platform.OS === 'web' || !Device.isDevice || !auth.currentUser || !user?.employeeId) {
+  const accountId = String(auth.currentUser?.uid || '').trim();
+  const employeeId = String(user?.employeeId || user?.employeeIdNormalized || '').trim();
+  if (Platform.OS === 'web' || !Device.isDevice || !accountId || !employeeId) {
     return { deviceId, enabled: false, permissionStatus: 'denied', registrationStatus: 'unavailable', expoPushTokenAvailable: false };
   }
 
-  let permissionStatus = await getCurrentNotificationPermission();
-  if (permissionStatus !== 'granted' && options.requestPermission === true) {
-    const requested = await Notifications.requestPermissionsAsync();
-    permissionStatus = normalizePermissionStatus(requested.status);
-  }
-  const expoPushToken = permissionStatus === 'granted' ? await getExpoToken().catch(() => '') : '';
   const wantsNotifications = options.enabled === undefined ? await readDesiredEnabled(user) : options.enabled !== false;
-  const enabled = wantsNotifications && permissionStatus === 'granted' && !!expoPushToken;
-  const payload = {
+  return registrationCoordinator.request({
+    accountId,
     deviceId,
-    expoPushToken: expoPushToken || null,
+    employeeId,
+    source: options.source || (options.requestPermission ? 'permission' : 'foreground'),
+    desiredEnabled: wantsNotifications,
+    requestPermission: options.requestPermission === true,
+    force: options.force === true,
+    suppliedExpoPushToken: options.suppliedExpoPushToken,
+    tokenChangeKey: options.tokenChangeKey,
+    deferUndetermined: options.deferUndetermined === true,
     platform: Platform.OS === 'ios' ? 'ios' : 'android',
-    permissionStatus,
-    enabled,
     appVersion: String(Application.nativeApplicationVersion || Constants.expoConfig?.version || ''),
     buildNumber: String(Application.nativeBuildVersion || ''),
-  };
-  const signature = syncSignature({ ...payload, employeeId: String(user.employeeId || '') });
-  const previous = await readLastSync();
-  if (!options.force && previous?.signature === signature && Date.now() - Number(previous.syncedAt || 0) < REGISTER_COOLDOWN_MS) {
-    return previous.state;
-  }
-
-  const pendingDetach = await AsyncStorage.getItem(PENDING_DETACH_KEY).catch(() => null);
-  if (pendingDetach) {
-    try {
-      const pending = JSON.parse(pendingDetach);
-      const detach = httpsCallable(cloudFunctions, 'disableCurrentNotificationDevice');
-      await detach(await callablePayload({ deviceId: pending.deviceId, reason: 'PendingLogout' }));
-      await AsyncStorage.removeItem(PENDING_DETACH_KEY);
-    } catch {
-      // Registration below safely replaces previous ownership for this installation.
-    }
-  }
-
-  const register = httpsCallable(cloudFunctions, 'registerNotificationDevice');
-  try {
-    const response: any = await register(await callablePayload(payload));
-    const data = response?.data || {};
-    const state: NotificationDeviceState = {
-      deviceId,
-      enabled: data.enabled === true,
-      permissionStatus,
-      registrationStatus: data.registrationStatus || (enabled ? 'active' : 'disabled'),
-      expoPushTokenAvailable: !!expoPushToken,
-    };
-    await saveLastSync(signature, state);
-    await AsyncStorage.removeItem(PENDING_DETACH_KEY).catch(() => null);
-    return state;
-  } catch (error: any) {
-    return {
-      deviceId,
-      enabled: false,
-      permissionStatus,
-      registrationStatus: 'error',
-      expoPushTokenAvailable: !!expoPushToken,
-      lastError: String(error?.code || error?.message || 'registration_failed'),
-    };
-  }
+  });
 }
 
 export async function setCurrentNotificationDeviceEnabled(user: any, enabled: boolean) {
   await AsyncStorage.setItem(desiredEnabledKey(user), enabled ? 'enabled' : 'disabled');
-  if (enabled) return registerCurrentNotificationDevice(user, { requestPermission: true, force: true, enabled: true });
+  if (enabled) return registerCurrentNotificationDevice(user, { requestPermission: true, force: true, enabled: true, source: 'preference' });
   const deviceId = await getOrCreateNotificationDeviceId();
+  const accountId = String(auth.currentUser?.uid || '').trim();
+  const employeeId = String(user?.employeeId || user?.employeeIdNormalized || '').trim();
+  const context = { accountId, deviceId, employeeId };
+  await registrationCoordinator.waitForIdle(context);
   const callable = httpsCallable(cloudFunctions, 'setNotificationDeviceEnabled');
   const response: any = await callable(await callablePayload({ deviceId, enabled: false }));
   const permissionStatus = await getCurrentNotificationPermission();
@@ -192,11 +245,13 @@ export async function setCurrentNotificationDeviceEnabled(user: any, enabled: bo
     registrationStatus: response?.data?.registrationStatus || 'disabled',
     expoPushTokenAvailable: permissionStatus === 'granted',
   };
-  await AsyncStorage.removeItem(DEVICE_SYNC_KEY).catch(() => null);
+  if (accountId && employeeId) await registrationCoordinator.rememberDisabled(context, state, permissionStatus);
   return state;
 }
 
 export async function disableCurrentNotificationDeviceForLogout(user: any, timeoutMs = 2500) {
+  const accountId = String(auth.currentUser?.uid || user?.authUid || '').trim();
+  if (accountId) registrationCoordinator.invalidateAccount(accountId);
   const deviceId = await getOrCreateNotificationDeviceId();
   const marker = { deviceId, employeeId: String(user?.employeeId || ''), createdAt: Date.now() };
   const callable = httpsCallable(cloudFunctions, 'disableCurrentNotificationDevice');
@@ -224,8 +279,13 @@ export async function markNotificationPermissionExplanationSeen() {
 }
 
 export async function clearNotificationAccountState() {
+  registrationCoordinator.invalidateAll();
   const keys = await AsyncStorage.getAllKeys();
   const retainedKeys = new Set([DEVICE_ID_KEY, PENDING_DETACH_KEY, PERMISSION_EXPLANATION_KEY]);
   const notificationKeys = keys.filter((key) => key.startsWith('dutysync:notifications:') && !retainedKeys.has(key) && !key.startsWith(`${DEVICE_ENABLED_PREFIX}:`));
   if (notificationKeys.length) await AsyncStorage.multiRemove(notificationKeys);
+}
+
+export function notificationTokenChangeKey(token: unknown) {
+  return fingerprintNotificationTokenChange(token);
 }

@@ -264,15 +264,19 @@ test("canonical newest-first composite index is declared", () => {
   ])));
 });
 
-test("tracked notification query changes stay within the approved file set and the new helper is wired", () => {
+test("tracked notification corrections stay within the approved file set and production helpers are wired", () => {
   const changedTrackedFiles = childProcess.execFileSync("git", ["diff", "HEAD", "--name-only"], { cwd: ROOT, encoding: "utf8" })
     .split(/\r?\n/)
     .map((row) => row.trim().replace(/\\/g, "/"))
     .filter(Boolean);
   const approved = new Set([
     "app/notifications/NotificationProvider.tsx",
+    "app/notifications/deviceRegistration.ts",
     "app/notifications/notificationQuery.ts",
+    "app/notifications/notificationRegistrationCoordinator.ts",
+    "docs/notification-device-registration-amplification-report.md",
     "firestore.indexes.json",
+    "scripts/notification-device-registration-smoke.ts",
     "scripts/notification-reliability-smoke.js",
     "scripts/firestore-read-amplification-smoke.ts",
   ]);
@@ -282,7 +286,9 @@ test("tracked notification query changes stay within the approved file set and t
   );
 
   const helperPath = path.join(ROOT, "app/notifications/notificationQuery.ts");
+  const registrationCoordinatorPath = path.join(ROOT, "app/notifications/notificationRegistrationCoordinator.ts");
   assert(fs.existsSync(helperPath), "The production notification query helper is missing");
+  assert(fs.existsSync(registrationCoordinatorPath), "The production registration coordinator is missing");
 
   const provider = source("app/notifications/NotificationProvider.tsx");
   const helper = source("app/notifications/notificationQuery.ts");
@@ -291,12 +297,20 @@ test("tracked notification query changes stay within the approved file set and t
   assert(provider.includes("readCanonical: () => getDocs(buildCanonicalNotificationQuery(db, employeeId, pageLimit))"));
   assert(helper.includes("export function buildCanonicalNotificationQuery"));
   assert(helper.includes("export function compareNotificationsNewestFirst"));
+
+  const registration = source("app/notifications/deviceRegistration.ts");
+  const registrationCoordinator = source("app/notifications/notificationRegistrationCoordinator.ts");
+  assert(registration.includes("createNotificationRegistrationCoordinator"));
+  assert(registration.includes("registrationCoordinator.request"));
+  assert(registrationCoordinator.includes("const inFlight = new Map<string, InFlightEntry>()"));
+  assert(registrationCoordinator.includes(".finally(() =>"));
 });
 
-test("Expo token changes force device re-registration", () => {
+test("Expo token changes are coalesced through the shared registration coordinator", () => {
   const provider = source("app/notifications/NotificationProvider.tsx");
   assert(provider.includes("Notifications.addPushTokenListener"));
-  assert(provider.includes("refreshCurrentDevice(true)"));
+  assert(provider.includes("notificationTokenChangeKey(token?.data)"));
+  assert(provider.includes("refreshCurrentDevice(false, notificationTokenChangeKey(token?.data))"));
 });
 
 test("logout detaches the current device and persists offline retry", () => {

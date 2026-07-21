@@ -11,9 +11,9 @@ import { loadNotificationReadBatch } from '../firestoreReadPolicy';
 import { shouldShowUserAlert } from '../notificationVisibility';
 import { useAppSession } from '../session/AppSessionContext';
 import {
-  getCurrentNotificationPermission,
   hasSeenNotificationPermissionExplanation,
   markNotificationPermissionExplanationSeen,
+  notificationTokenChangeKey,
   registerCurrentNotificationDevice,
   setCurrentNotificationDeviceEnabled,
   type NotificationDeviceState,
@@ -146,10 +146,15 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     }
   }, [employeeId, isDemo, pageLimit, publish]);
 
-  const refreshCurrentDevice = useCallback(async (requestPermission = false) => {
+  const refreshCurrentDevice = useCallback(async (requestPermission = false, tokenChangeKey = '') => {
     if (!currentUser || isDemo || verificationStatus !== 'verified') return null;
-    const state = await registerCurrentNotificationDevice(currentUser, { requestPermission });
-    setCurrentDeviceState(state);
+    const accountId = String(auth.currentUser?.uid || '').trim();
+    const state = await registerCurrentNotificationDevice(currentUser, {
+      requestPermission,
+      source: tokenChangeKey ? 'token' : requestPermission ? 'permission' : 'foreground',
+      tokenChangeKey,
+    });
+    if (accountId && String(auth.currentUser?.uid || '').trim() === accountId) setCurrentDeviceState(state);
     return state;
   }, [currentUser, isDemo, verificationStatus]);
 
@@ -210,10 +215,14 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     if (!currentUser || isDemo || verificationStatus !== 'verified' || Platform.OS === 'web') return;
     let active = true;
     async function prepareDevice() {
-      const permission = await getCurrentNotificationPermission();
-      if (!active) return;
       const explained = await hasSeenNotificationPermissionExplanation();
-      if (permission === 'undetermined' && !explained && !promptInFlightRef.current) {
+      const state = await registerCurrentNotificationDevice(currentUser, {
+        requestPermission: false,
+        source: 'startup',
+        deferUndetermined: !explained,
+      });
+      if (!active) return;
+      if (state.permissionStatus === 'undetermined' && !explained && !promptInFlightRef.current) {
         promptInFlightRef.current = true;
         Alert.alert(
           'Enable notifications?',
@@ -226,15 +235,14 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         );
         return;
       }
-      const state = await registerCurrentNotificationDevice(currentUser, { requestPermission: false });
-      if (active) setCurrentDeviceState(state);
+      setCurrentDeviceState(state);
     }
     void prepareDevice();
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') void refreshCurrentDevice(false);
     });
-    const tokenSubscription = Notifications.addPushTokenListener(() => {
-      void refreshCurrentDevice(true);
+    const tokenSubscription = Notifications.addPushTokenListener((token) => {
+      void refreshCurrentDevice(false, notificationTokenChangeKey(token?.data));
     });
     return () => { active = false; subscription.remove(); tokenSubscription.remove(); };
   }, [currentUser, isDemo, refreshCurrentDevice, verificationStatus]);
