@@ -263,7 +263,10 @@ if (!builderSource.includes("publishText !== 'ISSUE SCHEDULE'") || !builderServi
   throw new Error("Owner-only publish confirmation changed.");
 }
 
-if (!loginSource.includes("where('email', '==', workEmail.trim().toLowerCase())") || !loginSource.includes("AsyncStorage.setItem('currentUser', JSON.stringify(user))")) {
+if (
+  !loginSource.includes("where('email', '==', workEmail.trim().toLowerCase())") ||
+  !loginSource.includes("await setSessionUser(user, 'verified')")
+) {
   throw new Error("Existing login-to-employee resolution changed.");
 }
 
@@ -295,7 +298,10 @@ if (!rosterSyncSource.includes('`${row.rosterType}_${row.employeeIdNormalized}_$
   throw new Error("Legacy rosters and Scheduling Engine projections are not using their established employee keys.");
 }
 
-if (!rosterCalendarSource.includes("cacheKey(normalizedId") || !rosterCalendarSource.includes("refresh: loadCalendar")) {
+if (
+  !rosterCalendarSource.includes("cacheKey(normalizedId") ||
+  !rosterCalendarSource.includes("return { items, byDate, daily, loading, fromCache, refresh, refreshOnFocus }")
+) {
   throw new Error("Calendar cache and refresh must remain keyed by the resolved employee identity.");
 }
 
