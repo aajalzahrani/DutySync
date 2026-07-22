@@ -1,0 +1,555 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+
+import {
+  DEFAULT_RELOAD_GUARD_MS,
+  OTA_MANAGER_STORAGE_KEY,
+  createStartupUpdateSingleFlight,
+  runStartupUpdateManager,
+  type UpdateManagerDependencies,
+  type UpdateManagerStorage,
+} from '../app/updates/updateManagerCore';
+
+const root = process.cwd();
+const tests: Array<{ name: string; run: () => void | Promise<void> }> = [];
+
+function test(name: string, run: () => void | Promise<void>) {
+  tests.push({ name, run });
+}
+
+function source(relativePath: string): string {
+  return readFileSync(path.join(root, relativePath), 'utf8');
+}
+
+function sha256(relativePath: string): string {
+  return createHash('sha256').update(readFileSync(path.join(root, relativePath))).digest('hex').toUpperCase();
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function memoryStorage(initial?: unknown): UpdateManagerStorage & { value: string | null; writes: string[] } {
+  const storage = {
+    value: initial === undefined ? null : typeof initial === 'string' ? initial : JSON.stringify(initial),
+    writes: [] as string[],
+    async getItem() {
+      return storage.value;
+    },
+    async setItem(_key: string, value: string) {
+      storage.value = value;
+      storage.writes.push(value);
+    },
+  };
+  return storage;
+}
+
+function makeDependencies(overrides: Partial<UpdateManagerDependencies> = {}) {
+  const counts = { checks: 0, fetches: 0, reloads: 0 };
+  const overlays: boolean[] = [];
+  const storage = memoryStorage();
+  const dependencies: UpdateManagerDependencies = {
+    platform: 'android',
+    development: false,
+    updatesEnabled: true,
+    emergencyLaunch: false,
+    currentUpdateId: 'current-update',
+    storage,
+    async checkForUpdate() {
+      counts.checks += 1;
+      return { isAvailable: false };
+    },
+    async fetchUpdate() {
+      counts.fetches += 1;
+      return { isNew: true, manifest: { id: 'target-update' } };
+    },
+    async reload() {
+      counts.reloads += 1;
+    },
+    onOverlayChange(visible) {
+      overlays.push(visible);
+    },
+    ...overrides,
+  };
+  return { dependencies, counts, overlays, storage };
+}
+
+function availableCheck(id = 'target-update') {
+  return { isAvailable: true, manifest: { id } };
+}
+
+test('web performs zero update operations', async () => {
+  const fixture = makeDependencies({ platform: 'web' });
+  const result = await runStartupUpdateManager(fixture.dependencies);
+  assert.equal(result.category, 'web');
+  assert.deepEqual(fixture.counts, { checks: 0, fetches: 0, reloads: 0 });
+});
+
+test('development performs zero update operations', async () => {
+  const fixture = makeDependencies({ development: true });
+  const result = await runStartupUpdateManager(fixture.dependencies);
+  assert.equal(result.category, 'development');
+  assert.deepEqual(fixture.counts, { checks: 0, fetches: 0, reloads: 0 });
+});
+
+test('disabled updates perform zero update operations', async () => {
+  const fixture = makeDependencies({ updatesEnabled: false });
+  const result = await runStartupUpdateManager(fixture.dependencies);
+  assert.equal(result.category, 'disabled');
+  assert.deepEqual(fixture.counts, { checks: 0, fetches: 0, reloads: 0 });
+});
+
+test('emergency launch performs zero checks and reloads', async () => {
+  const fixture = makeDependencies({ emergencyLaunch: true });
+  const result = await runStartupUpdateManager(fixture.dependencies);
+  assert.equal(result.category, 'emergency-launch');
+  assert.deepEqual(fixture.counts, { checks: 0, fetches: 0, reloads: 0 });
+});
+
+test('no update performs one check and no fetch or reload', async () => {
+  const fixture = makeDependencies();
+  const result = await runStartupUpdateManager(fixture.dependencies);
+  assert.equal(result.category, 'no-update');
+  assert.deepEqual(fixture.counts, { checks: 1, fetches: 0, reloads: 0 });
+  assert.deepEqual(fixture.overlays, []);
+});
+
+test('available update performs one check fetch and reload', async () => {
+  const fixture = makeDependencies();
+  fixture.dependencies.checkForUpdate = async () => {
+    fixture.counts.checks += 1;
+    return availableCheck();
+  };
+  const result = await runStartupUpdateManager(fixture.dependencies);
+  assert.equal(result.category, 'reload-requested');
+  assert.deepEqual(fixture.counts, { checks: 1, fetches: 1, reloads: 1 });
+  assert.deepEqual(fixture.overlays, [true]);
+});
+
+test('100 concurrent startup calls share one complete operation', async () => {
+  const fixture = makeDependencies();
+  const gate = deferred<ReturnType<typeof availableCheck>>();
+  fixture.dependencies.checkForUpdate = async () => {
+    fixture.counts.checks += 1;
+    return gate.promise;
+  };
+  const coordinator = createStartupUpdateSingleFlight();
+  const operations = Array.from({ length: 100 }, () => coordinator.run(fixture.dependencies));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(fixture.counts.checks, 1);
+  gate.resolve(availableCheck());
+  const results = await Promise.all(operations);
+  assert.ok(results.every((result) => result.category === 'reload-requested'));
+  assert.deepEqual(fixture.counts, { checks: 1, fetches: 1, reloads: 1 });
+});
+
+test('check failure resolves the gate without fetch or reload', async () => {
+  const fixture = makeDependencies();
+  fixture.dependencies.checkForUpdate = async () => {
+    fixture.counts.checks += 1;
+    throw new Error('offline');
+  };
+  const result = await runStartupUpdateManager(fixture.dependencies);
+  assert.equal(result.category, 'check-failed');
+  assert.deepEqual(fixture.counts, { checks: 1, fetches: 0, reloads: 0 });
+});
+
+test('check timeout ignores a late available result', async () => {
+  const fixture = makeDependencies({ checkTimeoutMs: 2 });
+  const late = deferred<ReturnType<typeof availableCheck>>();
+  fixture.dependencies.checkForUpdate = async () => {
+    fixture.counts.checks += 1;
+    return late.promise;
+  };
+  const result = await runStartupUpdateManager(fixture.dependencies);
+  assert.equal(result.category, 'check-timeout');
+  late.resolve(availableCheck());
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual(fixture.counts, { checks: 1, fetches: 0, reloads: 0 });
+  assert.deepEqual(fixture.overlays, []);
+});
+
+test('fetch failure removes overlay and does not reload', async () => {
+  const fixture = makeDependencies();
+  fixture.dependencies.checkForUpdate = async () => {
+    fixture.counts.checks += 1;
+    return availableCheck();
+  };
+  fixture.dependencies.fetchUpdate = async () => {
+    fixture.counts.fetches += 1;
+    throw new Error('offline');
+  };
+  const result = await runStartupUpdateManager(fixture.dependencies);
+  assert.equal(result.category, 'fetch-failed');
+  assert.deepEqual(fixture.counts, { checks: 1, fetches: 1, reloads: 0 });
+  assert.deepEqual(fixture.overlays, [true, false]);
+});
+
+test('fetch timeout ignores late completion and removes overlay', async () => {
+  const fixture = makeDependencies({ fetchTimeoutMs: 2 });
+  const late = deferred<{ isNew: true; manifest: { id: string } }>();
+  fixture.dependencies.checkForUpdate = async () => {
+    fixture.counts.checks += 1;
+    return availableCheck();
+  };
+  fixture.dependencies.fetchUpdate = async () => {
+    fixture.counts.fetches += 1;
+    return late.promise;
+  };
+  const result = await runStartupUpdateManager(fixture.dependencies);
+  assert.equal(result.category, 'fetch-timeout');
+  late.resolve({ isNew: true, manifest: { id: 'target-update' } });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual(fixture.counts, { checks: 1, fetches: 1, reloads: 0 });
+  assert.deepEqual(fixture.overlays, [true, false]);
+});
+
+test('reload marker is persisted before reload is requested', async () => {
+  const fixture = makeDependencies();
+  fixture.dependencies.checkForUpdate = async () => {
+    fixture.counts.checks += 1;
+    return availableCheck();
+  };
+  fixture.dependencies.reload = async () => {
+    fixture.counts.reloads += 1;
+    const persisted = JSON.parse(fixture.storage.value || '{}');
+    assert.equal(persisted.pendingTargetUpdateId, 'target-update');
+    assert.equal(persisted.lastFailureCategory, 'reload-requested');
+  };
+  await runStartupUpdateManager(fixture.dependencies);
+  assert.equal(fixture.counts.reloads, 1);
+});
+
+test('successful target launch clears its pending marker', async () => {
+  const fixture = makeDependencies({
+    currentUpdateId: 'target-update',
+    storage: memoryStorage({
+      version: 1,
+      pendingTargetUpdateId: 'target-update',
+      attemptedAt: 1_000,
+      runningUpdateId: 'old-update',
+    }),
+  });
+  await runStartupUpdateManager(fixture.dependencies);
+  const persisted = JSON.parse((fixture.dependencies.storage as ReturnType<typeof memoryStorage>).value || '{}');
+  assert.equal(persisted.pendingTargetUpdateId, undefined);
+  assert.equal(persisted.attemptedAt, undefined);
+  assert.equal(persisted.runningUpdateId, 'target-update');
+});
+
+test('recent same-target pending marker prevents another fetch and reload', async () => {
+  const now = 2_000_000;
+  const fixture = makeDependencies({
+    currentUpdateId: 'old-update',
+    now: () => now,
+    storage: memoryStorage({
+      version: 1,
+      pendingTargetUpdateId: 'target-update',
+      attemptedAt: now - 1_000,
+      runningUpdateId: 'old-update',
+    }),
+  });
+  fixture.dependencies.checkForUpdate = async () => {
+    fixture.counts.checks += 1;
+    return availableCheck();
+  };
+  const result = await runStartupUpdateManager(fixture.dependencies);
+  assert.equal(result.category, 'loop-guarded');
+  assert.deepEqual(fixture.counts, { checks: 1, fetches: 0, reloads: 0 });
+});
+
+test('same target can retry after the loop guard window', async () => {
+  const now = 4_000_000;
+  const fixture = makeDependencies({
+    now: () => now,
+    storage: memoryStorage({
+      version: 1,
+      pendingTargetUpdateId: 'target-update',
+      attemptedAt: now - DEFAULT_RELOAD_GUARD_MS,
+    }),
+  });
+  fixture.dependencies.checkForUpdate = async () => {
+    fixture.counts.checks += 1;
+    return availableCheck();
+  };
+  const result = await runStartupUpdateManager(fixture.dependencies);
+  assert.equal(result.category, 'reload-requested');
+  assert.deepEqual(fixture.counts, { checks: 1, fetches: 1, reloads: 1 });
+});
+
+test('different target proceeds despite a recent pending marker', async () => {
+  const now = 5_000_000;
+  const fixture = makeDependencies({
+    now: () => now,
+    storage: memoryStorage({
+      version: 1,
+      pendingTargetUpdateId: 'old-target',
+      attemptedAt: now - 1_000,
+    }),
+  });
+  fixture.dependencies.checkForUpdate = async () => {
+    fixture.counts.checks += 1;
+    return availableCheck('new-target');
+  };
+  fixture.dependencies.fetchUpdate = async () => {
+    fixture.counts.fetches += 1;
+    return { isNew: true, manifest: { id: 'new-target' } };
+  };
+  const result = await runStartupUpdateManager(fixture.dependencies);
+  assert.equal(result.category, 'reload-requested');
+  assert.equal(result.targetUpdateId, 'new-target');
+});
+
+test('null current update ID is handled without a reload loop', async () => {
+  const now = 6_000_000;
+  const fixture = makeDependencies({
+    currentUpdateId: null,
+    now: () => now,
+    storage: memoryStorage({
+      version: 1,
+      pendingTargetUpdateId: 'target-update',
+      attemptedAt: now - 1_000,
+    }),
+  });
+  fixture.dependencies.checkForUpdate = async () => {
+    fixture.counts.checks += 1;
+    return availableCheck();
+  };
+  const result = await runStartupUpdateManager(fixture.dependencies);
+  assert.equal(result.category, 'loop-guarded');
+  assert.equal(fixture.counts.reloads, 0);
+});
+
+test('corrupt persisted state is ignored safely', async () => {
+  const fixture = makeDependencies({ storage: memoryStorage('{ definitely-not-json') });
+  const result = await runStartupUpdateManager(fixture.dependencies);
+  assert.equal(result.category, 'no-update');
+  assert.equal(fixture.counts.checks, 1);
+});
+
+test('Strict Mode style effect rerun reuses completed process result', async () => {
+  const fixture = makeDependencies();
+  const coordinator = createStartupUpdateSingleFlight();
+  const first = await coordinator.run(fixture.dependencies);
+  const second = await coordinator.run(fixture.dependencies);
+  assert.deepEqual(second, first);
+  assert.deepEqual(fixture.counts, { checks: 1, fetches: 0, reloads: 0 });
+});
+
+test('App mounts one stable DutySync tree below the update provider', () => {
+  const app = source('App.tsx');
+  assert.match(app, /<UpdateManagerProvider>\s*<DutySyncApp \/>\s*<\/UpdateManagerProvider>/s);
+  assert.equal((app.match(/<NavigationContainer/g) || []).length, 1);
+  assert.equal((app.match(/<AppSessionProvider/g) || []).length, 1);
+  assert.equal((app.match(/<NotificationProvider/g) || []).length, 1);
+});
+
+test('manager adds no AppState subscription', () => {
+  const manager = source('app/updates/UpdateManagerProvider.tsx') + source('app/updates/updateManagerCore.ts');
+  assert.doesNotMatch(manager, /AppState|addEventListener\s*\(\s*['"]change/);
+});
+
+test('manager adds no interval or polling loop', () => {
+  const manager = source('app/updates/UpdateManagerProvider.tsx') + source('app/updates/updateManagerCore.ts');
+  assert.doesNotMatch(manager, /setInterval|clearInterval|poll(?:ing)?/i);
+});
+
+test('manager imports no Firestore or Firebase query API', () => {
+  const manager = source('app/updates/UpdateManagerProvider.tsx') + source('app/updates/updateManagerCore.ts');
+  assert.doesNotMatch(manager, /firebase\/firestore|onSnapshot|getDoc|getDocs|collection\s*\(|query\s*\(/);
+});
+
+test('native and package configuration files have no tracked diff', () => {
+  const changed = execFileSync(
+    'git',
+    ['diff', 'HEAD', '--name-only', '--', 'app.json', 'eas.json', 'package.json', 'package-lock.json', 'android', 'ios'],
+    { cwd: root, encoding: 'utf8' },
+  ).trim();
+  assert.equal(changed, '');
+});
+
+test('notification registration files match the pre-task baseline', () => {
+  const expected: Record<string, string> = {
+    'app/notifications/NotificationProvider.tsx': 'A1B746CCC1F806C890CE5E5E120271764F8C2411A652198E19EFCF8C94CDA672',
+    'app/notifications/deviceRegistration.ts': '60C59F08DDB49E9B8BFE65070BE636EDA4D4B07D3F3C12D15D9D44D18158EBC7',
+    'app/notifications/notificationRegistrationCoordinator.ts': 'ECECB61E8969CC00C4BE55ABFB4CE79ECAD7C9E639BE0E7D8CDEE7B29881CC9C',
+  };
+  for (const [file, hash] of Object.entries(expected)) assert.equal(sha256(file), hash, file);
+});
+
+test('account deletion files match the pre-task baseline', () => {
+  const expected: Record<string, string> = {
+    'app/accountDeletionService.ts': '2EC539ABC7BFAEB268BF9B8BFB476A77E2BC1AF22AE2493CDD2E8E21554F56C8',
+    'app/ProfileGroupDetailScreen.tsx': 'F1CEB431A090CDBDA8CB74995BB48038525D58DBD198584A24C1946D3B26DEB6',
+    'functions/selfDeleteAccount.js': '9DB2CF3E9FCD0753834DEE58DA501D19F08D379B31A3F011CFEF3FCD454B9CF5',
+  };
+  for (const [file, hash] of Object.entries(expected)) assert.equal(sha256(file), hash, file);
+});
+
+test('production channel runtime URL and launch policy remain unchanged', () => {
+  const appJson = JSON.parse(source('app.json')).expo;
+  const eas = JSON.parse(source('eas.json'));
+  const manifest = source('android/app/src/main/AndroidManifest.xml');
+  const strings = source('android/app/src/main/res/values/strings.xml');
+  assert.equal(appJson.version, '1.28.83');
+  assert.deepEqual(appJson.runtimeVersion, { policy: 'appVersion' });
+  assert.equal(appJson.updates.url, 'https://u.expo.dev/7fec363c-a8f6-43da-981b-4e9499e5cb4e');
+  assert.equal(eas.build.production.channel, 'production');
+  assert.match(manifest, /EXPO_UPDATES_CHECK_ON_LAUNCH" android:value="ALWAYS"/);
+  assert.match(manifest, /EXPO_UPDATES_LAUNCH_WAIT_MS" android:value="0"/);
+  assert.match(strings, /<string name="expo_runtime_version">1\.28\.83<\/string>/);
+});
+
+test('overlay is absent while checking and appears only after availability', async () => {
+  const fixture = makeDependencies();
+  const check = deferred<ReturnType<typeof availableCheck>>();
+  fixture.dependencies.checkForUpdate = async () => {
+    fixture.counts.checks += 1;
+    return check.promise;
+  };
+  const operation = runStartupUpdateManager(fixture.dependencies);
+  await Promise.resolve();
+  assert.deepEqual(fixture.overlays, []);
+  check.resolve(availableCheck());
+  await operation;
+  assert.deepEqual(fixture.overlays, [true]);
+});
+
+test('negative availability never shows the overlay', async () => {
+  const fixture = makeDependencies();
+  await runStartupUpdateManager(fixture.dependencies);
+  assert.deepEqual(fixture.overlays, []);
+});
+
+test('unsuccessful fetch result removes overlay and cannot reload', async () => {
+  const fixture = makeDependencies();
+  fixture.dependencies.checkForUpdate = async () => {
+    fixture.counts.checks += 1;
+    return availableCheck();
+  };
+  fixture.dependencies.fetchUpdate = async () => {
+    fixture.counts.fetches += 1;
+    return { isNew: false };
+  };
+  await runStartupUpdateManager(fixture.dependencies);
+  assert.deepEqual(fixture.overlays, [true, false]);
+  assert.equal(fixture.counts.reloads, 0);
+});
+
+test('missing target ID cannot request reload', async () => {
+  const fixture = makeDependencies();
+  fixture.dependencies.checkForUpdate = async () => {
+    fixture.counts.checks += 1;
+    return { isAvailable: true };
+  };
+  fixture.dependencies.fetchUpdate = async () => {
+    fixture.counts.fetches += 1;
+    return { isNew: true };
+  };
+  const result = await runStartupUpdateManager(fixture.dependencies);
+  assert.equal(result.category, 'fetch-failed');
+  assert.equal(fixture.counts.reloads, 0);
+});
+
+test('fetch manifest ID is used when check manifest lacks an ID', async () => {
+  const fixture = makeDependencies();
+  fixture.dependencies.checkForUpdate = async () => {
+    fixture.counts.checks += 1;
+    return { isAvailable: true };
+  };
+  const result = await runStartupUpdateManager(fixture.dependencies);
+  assert.equal(result.targetUpdateId, 'target-update');
+  assert.equal(fixture.counts.reloads, 1);
+});
+
+test('safe storage key and fields contain no URL manifest or credentials', async () => {
+  const fixture = makeDependencies();
+  fixture.dependencies.checkForUpdate = async () => {
+    fixture.counts.checks += 1;
+    return availableCheck();
+  };
+  await runStartupUpdateManager(fixture.dependencies);
+  assert.equal(OTA_MANAGER_STORAGE_KEY, 'dutysync:ota-manager:v1');
+  const persisted = JSON.parse(fixture.storage.value || '{}');
+  assert.deepEqual(Object.keys(persisted).sort(), [
+    'attemptedAt',
+    'lastFailureCategory',
+    'lastSuccessfulManagerBootAt',
+    'pendingTargetUpdateId',
+    'runningUpdateId',
+    'version',
+  ]);
+});
+
+test('production adapter directly delegates reload to Expo Updates', () => {
+  const provider = source('app/updates/UpdateManagerProvider.tsx');
+  assert.match(provider, /reload:\s*Updates\.reloadAsync/);
+  assert.doesNotMatch(provider, /reload:\s*async[\s\S]*Updates\.reloadAsync/);
+});
+
+test('reload rejection exits safely without repeating the request', async () => {
+  const fixture = makeDependencies();
+  fixture.dependencies.checkForUpdate = async () => {
+    fixture.counts.checks += 1;
+    return availableCheck();
+  };
+  fixture.dependencies.reload = async () => {
+    fixture.counts.reloads += 1;
+    throw new Error('reload rejected');
+  };
+  const coordinator = createStartupUpdateSingleFlight();
+  const first = await coordinator.run(fixture.dependencies);
+  const second = await coordinator.run(fixture.dependencies);
+  assert.equal(first.category, 'fetch-failed');
+  assert.deepEqual(second, first);
+  assert.deepEqual(fixture.counts, { checks: 1, fetches: 1, reloads: 1 });
+  assert.deepEqual(fixture.overlays, [true, false]);
+});
+
+test('overlay is non-dismissible and includes required accessible copy', () => {
+  const overlay = source('app/updates/UpdateOverlay.tsx');
+  assert.match(overlay, /Updating DutySync/);
+  assert.match(overlay, /Installing the latest improvements\.\.\./);
+  assert.match(overlay, /accessibilityRole="progressbar"/);
+  assert.doesNotMatch(overlay, /Cancel/);
+});
+
+test('all expected OTA manager source files exist', () => {
+  for (const file of [
+    'app/updates/updateManagerCore.ts',
+    'app/updates/UpdateManagerProvider.tsx',
+    'app/updates/UpdateOverlay.tsx',
+  ]) {
+    assert.equal(existsSync(path.join(root, file)), true, file);
+  }
+});
+
+async function main() {
+  let passed = 0;
+  for (const entry of tests) {
+    try {
+      await entry.run();
+      passed += 1;
+      console.log(`PASS ${passed}: ${entry.name}`);
+    } catch (error) {
+      console.error(`FAIL: ${entry.name}`);
+      throw error;
+    }
+  }
+
+  console.log(`OTA UPDATE MANAGER SMOKE: ${passed}/${tests.length} passed`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

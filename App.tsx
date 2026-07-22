@@ -26,6 +26,7 @@ import { AppSessionProvider, useAppSession, type SessionVerificationStatus } fro
 import { NotificationProvider, useNotificationCenter } from './app/notifications/NotificationProvider';
 import { NotificationResponseCoordinator } from './app/notifications/NotificationResponseCoordinator';
 import { setForegroundNotificationContext } from './app/notifications/foregroundNotificationPolicy';
+import { UpdateManagerProvider } from './app/updates/UpdateManagerProvider';
 
 import LoginScreen              from './app/LoginScreen';
 import ActivateAccountScreen    from './app/ActivateAccountScreen';
@@ -468,7 +469,7 @@ function ForceUpdateScreen({ state, onRetry }: { state: ForceUpdateState; onRetr
   );
 }
 
-export default function App() {
+function DutySyncApp() {
   const [initialUser, setInitialUser] = useState<any>(null);
   const [initialSessionStatus, setInitialSessionStatus] = useState<SessionVerificationStatus>('signed_out');
   const [hasSeenOnboarding, setHasSeenOnboarding] = useState(false);
@@ -682,6 +683,14 @@ export default function App() {
     </AppSessionProvider>
     </SafeAreaProvider>
     </GestureHandlerRootView>
+  );
+}
+
+export default function App() {
+  return (
+    <UpdateManagerProvider>
+      <DutySyncApp />
+    </UpdateManagerProvider>
   );
 }
 
