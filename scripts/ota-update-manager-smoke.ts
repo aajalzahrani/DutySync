@@ -400,13 +400,15 @@ test('production channel runtime URL and launch policy remain unchanged', () => 
   const eas = JSON.parse(source('eas.json'));
   const manifest = source('android/app/src/main/AndroidManifest.xml');
   const strings = source('android/app/src/main/res/values/strings.xml');
-  assert.equal(appJson.version, '1.28.83');
+  assert.equal(typeof appJson.version, 'string');
+  assert.notEqual(appJson.version.trim(), '');
   assert.deepEqual(appJson.runtimeVersion, { policy: 'appVersion' });
   assert.equal(appJson.updates.url, 'https://u.expo.dev/7fec363c-a8f6-43da-981b-4e9499e5cb4e');
   assert.equal(eas.build.production.channel, 'production');
   assert.match(manifest, /EXPO_UPDATES_CHECK_ON_LAUNCH" android:value="ALWAYS"/);
   assert.match(manifest, /EXPO_UPDATES_LAUNCH_WAIT_MS" android:value="0"/);
-  assert.match(strings, /<string name="expo_runtime_version">1\.28\.83<\/string>/);
+  const nativeRuntime = strings.match(/<string name="expo_runtime_version">([^<]+)<\/string>/)?.[1];
+  assert.equal(nativeRuntime, appJson.version);
 });
 
 test('overlay is absent while checking and appears only after availability', async () => {

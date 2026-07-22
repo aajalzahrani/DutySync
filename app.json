@@ -2,7 +2,7 @@
   "expo": {
     "name": "DutySync",
     "slug": "staff-requests",
-    "version": "1.28.83",
+    "version": "1.28.84",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -16,7 +16,7 @@
     ],
     "ios": {
       "bundleIdentifier": "com.aajalzahrani.dutysyncios",
-      "buildNumber": "133",
+      "buildNumber": "134",
       "supportsTablet": true,
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
@@ -32,7 +32,8 @@
         "backgroundColor": "#FFF9F2"
       },
       "package": "com.aajalzahrani.staffreqsnew",
-      "versionCode": 133,
+      "versionCode": 134,
+      "edgeToEdgeEnabled": true,
       "googleServicesFile": "./google-services.json",
       "permissions": [
         "RECEIVE_BOOT_COMPLETED",
@@ -56,11 +57,11 @@
         "expo-build-properties",
         {
           "android": {
-            "compileSdkVersion": 35,
-            "targetSdkVersion": 35,
+            "compileSdkVersion": 36,
+            "targetSdkVersion": 36,
             "minSdkVersion": 24,
-            "buildToolsVersion": "35.0.0",
-            "kotlinVersion": "2.0.21"
+            "buildToolsVersion": "36.0.0",
+            "kotlinVersion": "2.1.20"
           },
           "ios": {
             "deploymentTarget": "15.5"

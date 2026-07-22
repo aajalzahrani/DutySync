@@ -5,12 +5,24 @@
 android/
 ios/
 .expo/
+.firebase/
+dist/
 eas-build-log.json
 serviceAccountKey.json
+credentials.json
+credentials/
 release.keystore.jks
 *.jks
 *.keystore
+*.p8
+*.p12
+*.mobileprovision
+*.cer
 local.properties
+android/local.properties
+android/signing.properties
+google-services.json
+GoogleService-Info.plist
 .env
 .env.*
 
@@ -19,4 +31,26 @@ backup-before-*/
 *.mp4
 *.mov
 DutySync-*.zip
+
+# Local release audits and downloaded artifact inspection files.
+/audit-input-period5/
+/audit-output/
+/docs/android-expo-updates-remote-request-failure-report.md
+/docs/audits/
+/docs/dashboard-code-census-report-20260715T062750Z.md
+/docs/dashboard-code-census-report-20260715T072641Z.md
+/docs/dashboard-code-census-report-20260715T093515Z.md
+/docs/dutysync-dashboard-business-rules-master-inventory.md
+/docs/operations-dashboard-current-state-audit.md
+/eas-update-response-body.bin
+/eas-update-response-headers.txt
+/installed-dutySync-base.apk
+/installed-dutySync-manifest-dump.txt
+/installed-dutySync-resources-dump.txt
+/ource `
+/scripts/audit-dashboard-excel-firestore-20260714.js
+/scripts/audit-roster-import-regression.js
+/scripts/dashboard-live-audit.cjs
+/scripts/diagnose-android-expo-updates.ps1
+/scripts/extract-jul14-roster-audit.js
 

@@ -2,6 +2,6 @@
   <string name="app_name">DutySync</string>
   <string name="expo_splash_screen_resize_mode" translatable="false">cover</string>
   <string name="expo_splash_screen_status_bar_translucent" translatable="false">false</string>
-  <string name="expo_runtime_version">1.28.83</string>
+  <string name="expo_runtime_version">1.28.84</string>
 </resources>
 
