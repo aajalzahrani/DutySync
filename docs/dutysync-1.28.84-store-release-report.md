@@ -1,7 +1,7 @@
-# DutySync 1.28.84 Store Release Preparation
+# DutySync 1.28.84 Store Build And Apple Submission
 
 Prepared on 2026-07-22 from branch `release/1.28.84` at base commit `759d2bc6153d2385e57d4d4b95aab4b9444f9ec7`.
-The test-only contract-alignment commit is `78ba991` (`Align scheduling smoke checks with current contracts`). The final release source commit and post-submission report commit are recorded after they are created.
+The test-only contract-alignment commit is `78ba991` (`Align scheduling smoke checks with current contracts`). The exact source used by both final store artifacts is release commit `f664b54e08333782ad46da3e64280f93a700aa46` (`Prepare DutySync 1.28.84 for Expo 54 and API 36`). This document is committed separately after build and submission so the binary source commit remains unchanged.
 
 ## Scope And Safety
 
@@ -114,7 +114,8 @@ The two scheduling files contain import-only compatibility changes; generation, 
 - There is no checked-in native iOS project to edit or locally build on Windows.
 - `app.json` resolves version `1.28.84`, build `134`, bundle ID `com.aajalzahrani.dutysyncios`, deployment target `15.5`, remote-notification background mode, and existing privacy strings.
 - Production EAS remains on `macos-sequoia-15.6-xcode-26.2`, which supplies Xcode 26.2.
-- The latest queried iOS production store build (`1.28.83`, build 133) finished successfully and had artifacts. Credentials were not viewed or modified. Build 134 must revalidate signing/provisioning during the future EAS build.
+- EAS build `5e8da214-92d3-47e8-a318-0bf57cac1f80` completed successfully as a non-simulator Store build using Xcode 26.2 (`17C52`) and iPhoneOS 26.2 SDK.
+- EAS used the existing Apple team `9DQAAPWGD8`, distribution certificate fingerprint `21B3FFEA421F4B96180F8D448E6EFBAB04E1BF4E`, and active provisioning profile ID `8XLH478W4F`. No signing credential was created or modified.
 
 ## Release Content Verification
 
@@ -143,9 +144,9 @@ The second inspection at `C:\projects\DutySync-eas-archive-inspect-20260722-2246
 | `npx expo install --check` | PASS, dependencies up to date |
 | `npm ls --depth=0` | PASS |
 | Expo public config | PASS; SDK 54, version/build 1.28.84/134, runtime appVersion, API 36 |
-| OTA update manager smoke | Functional cases pass; expected pre-commit worktree guard rejects intentional version/native diffs. Full clean result is recorded after the release commit. |
+| OTA update manager smoke | PASS, 37/37 from the clean release commit |
 | Notification device registration smoke | PASS, 41/41 |
-| Notification reliability smoke | Functional cases pass; expected pre-commit global tracked-file guard rejects the intentional release diff. The unchanged suite must pass after commit. |
+| Notification reliability smoke | PASS, 32/32 from the clean release commit; test file unchanged |
 | Notification/swap reliability smoke | PASS, 30/30 |
 | Firestore read amplification smoke | PASS, 50/50 |
 | Home next duty smoke | PASS, 23/23 |
@@ -190,32 +191,56 @@ Preparation result: PASS (`BUILD SUCCESSFUL`). This artifact was produced from t
 
 `LOCAL_AAB_REBUILD_REQUIRED = YES`: the prior AAB cannot be tied to the final release commit, and `.easignore`, test cleanup, and the release report were finalized afterward. The AAB must be rebuilt once from the committed source even though the production app/native bytes are expected to be equivalent. Its final path, size, hash, and verification are recorded after that rebuild.
 
-## Build And Submit Commands
+## Final Android Local Bundle
 
-Run only after this preparation is reviewed, committed, and validated cleanly:
+The final AAB was rebuilt from release commit `f664b54e08333782ad46da3e64280f93a700aa46`. The first clean attempt encountered a Windows lock in the React Native Screens lint cache; stopping the existing Gradle daemons released the lock, after which clean and `bundleRelease` completed without a source change.
 
-```powershell
-npx eas-cli build --platform ios --profile production --clear-cache
-```
+- Build result: PASS (`lintVital`, `validateSigningRelease`, `signReleaseBundle`)
+- Repository artifact: `android/app/build/outputs/bundle/release/app-release.aab`
+- External artifact: `C:\projects\DutySync-release-artifacts-1.28.84\DutySync-1.28.84-build134.aab`
+- Size: 96,138,315 bytes
+- SHA-256: `C309568C5A82C8AE7E6B65C1CA44AF37945399606412A267604A1248243FD17E`
+- Signature: `jarsigner -verify` returned 0 and `jar verified`
+- Manifest: package `com.aajalzahrani.staffreqsnew`, versionCode `134`, versionName `1.28.84`, min SDK 24, target/compile SDK 36, runtime `1.28.84`, production channel and updates URL, and Google Mobile Ads metadata
+- `debuggable` and `testOnly` are absent
+- Verification record: `C:\projects\DutySync-release-artifacts-1.28.84\android-aab-verification.txt`
 
-Submit only that successful iOS build:
+The AAB was not submitted to Google Play.
 
-```powershell
-npx eas-cli submit --platform ios --profile production --latest
-```
+## Final iOS Build And App Store Connect Submission
 
-No Android EAS build or Google Play submission is part of this release task.
+The production EAS build ran with cache clearing and completed successfully:
+
+- EAS build ID: `5e8da214-92d3-47e8-a318-0bf57cac1f80`
+- Build page: `https://expo.dev/accounts/aajalzahrani7/projects/staff-requests/builds/5e8da214-92d3-47e8-a318-0bf57cac1f80`
+- Artifact URL: `https://expo.dev/artifacts/eas/wtDSLtHYWtdoPcPp6YQZ41oFNimWGBMsj3xDEK2ElxU.ipa`
+- IPA size: 45,891,628 bytes
+- App/build/runtime: `1.28.84` / `134` / `1.28.84`
+- Git commit: `f664b54e08333782ad46da3e64280f93a700aa46`
+- Distribution: Store, physical device (`simulator: false`), production channel
+- Builder: macOS Sequoia 15.6.1, Xcode 26.2 (`17C52`), iPhoneOS 26.2 SDK
+- Result: FINISHED on 2026-07-22 at 20:35:47 UTC
+
+Build logs contained non-fatal CocoaPods privacy-target deployment warnings for several Google/Firebase pods; archive and export still succeeded. No secret value was printed or committed.
+
+`eas.json` has no `submit.production` profile. The interactive submit path therefore requested Apple login only to discover the App Store listing. The public App Store bundle lookup confirmed that `com.aajalzahrani.dutysyncios` is the existing DutySync app with ASC app ID `6775776723`. An external temporary submit configuration under `C:\projects\DutySync-release-artifacts-1.28.84\ios-submit-project` supplied that exact app ID without changing the repository. EAS then used existing server-side App Store Connect API key ID `83CXHK6VS4`.
+
+- EAS submission ID: `84c0af0f-1f65-458e-96e8-f716fc209209`
+- Submission page: `https://expo.dev/accounts/aajalzahrani7/projects/staff-requests/submissions/84c0af0f-1f65-458e-96e8-f716fc209209`
+- Submitted build ID: `5e8da214-92d3-47e8-a318-0bf57cac1f80`
+- Destination: existing DutySync App Store Connect app `6775776723`
+- Submission result: PASS; EAS reported `Submitted your app to Apple App Store Connect` and confirmed the binary upload
+- TestFlight state at report time: PROCESSING by Apple; availability has not been claimed
+- Public App Review: not submitted
 
 ## Rollout And Minimum Version
 
-1. Review and commit the release preparation on `release/1.28.84`.
-2. Push or retain the release branch.
-3. Start Android and iOS production EAS builds.
-4. Test Android through Google Play Internal Testing and iOS through TestFlight.
-5. Validate login/session, notifications, Home, Calendar, Alerts, Dashboard, account deletion, file import/export, camera/OCR, ads, deep links, OTA overlay, keyboard/insets, and foreground/background transitions on real devices.
-6. Submit Android, then iOS.
-7. Wait until both stores show 1.28.84 as available.
-8. Only then raise minimum versions.
+1. Wait for Apple processing to complete and confirm build 134 is available in TestFlight.
+2. Test Android through Google Play Internal Testing and iOS through TestFlight.
+3. Validate login/session, notifications, Home, Calendar, Alerts, Dashboard, account deletion, file import/export, camera/OCR, ads, deep links, OTA overlay, keyboard/insets, and foreground/background transitions on real devices.
+4. Submit Android and select the iOS build for public App Review only after those checks pass.
+5. Wait until both stores show 1.28.84 as available.
+6. Only then raise minimum versions.
 
 Minimum-version enforcement is platform-specific (`minimumAndroidVersionCode` and `minimumIosBuildNumber`). Neither value was changed. Platform-specific activation is technically possible, but the approved conservative plan remains to wait until both stores are live.
 
@@ -229,7 +254,7 @@ Minimum-version enforcement is platform-specific (`minimumAndroidVersionCode` an
 ## Remaining Risks And Acceptance Blockers
 
 - A successful local Android AAB does not replace installation from Play Internal Testing and Android 16 real-device checks.
-- iOS must still complete an EAS Xcode 26 production build, TestFlight installation, and iPhone/iPad critical-flow checks.
+- iOS production build and App Store Connect upload passed, but Apple processing, TestFlight installation, and iPhone/iPad critical-flow checks remain.
 - Ads 15.5.0 compiles and preserves source API usage, but ad initialization/display and consent behavior need Android and iOS device validation.
 - Mandatory edge-to-edge needs visual review on Android 16 across the listed screens and overlays.
 - The npm audit findings need a separate, scoped dependency-security review; they were not automatically changed here.
