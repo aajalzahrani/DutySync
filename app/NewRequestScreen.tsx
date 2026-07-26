@@ -215,7 +215,7 @@ export default function NewRequestScreen({ navigation, route }: any) {
         type: requestType === 'days_off' ? 'Days OFF Request' : 'Vacation Request',
         employeeId: user?.employeeId || '',
         employeeName: user?.fullName || user?.name || '',
-        lineManagerId: user?.lineManagerId || '',
+        lineManagerId: String(user?.lineManagerId || ''),
         startDate: isoDate(startDate),
         endDate: isoDate(endDate),
         requestedStartDate: requestedStartDate ? isoDate(requestedStartDate) : isoDate(startDate),

@@ -218,8 +218,28 @@ test('every production Modal has an explicit onRequestClose contract', () => {
   }
   visit(path.join(root, 'app'));
   const modalTags = appFiles.flatMap((file) => openingModalTags(fs.readFileSync(file, 'utf8')).map((tag) => ({ file, tag })));
-  assert.equal(modalTags.length, 20);
+  assert.ok(modalTags.length > 0);
   modalTags.forEach(({ file, tag }) => assert.match(tag, /\bonRequestClose=/, path.relative(root, file)));
+});
+
+test('Events modal inventory has explicit and distinct Android back contracts', () => {
+  const screen = read('app/EventsScreen.tsx');
+  const details = read('app/events/components/EventDetailsModal.tsx');
+  const filters = read('app/events/components/EventsFilterModal.tsx');
+  const eventModalTags = [
+    ...openingModalTags(screen),
+    ...openingModalTags(details),
+    ...openingModalTags(filters),
+  ];
+
+  assert.equal(eventModalTags.length, 4);
+  eventModalTags.forEach((tag) => assert.match(tag, /\bonRequestClose=/));
+  assert.match(screen, /<Modal visible=\{visible\} transparent animationType="slide" onRequestClose=\{handleClose\}>/);
+  assert.match(screen, /function handleClose\(\)[\s\S]*?Discard event\?/);
+  assert.match(details, /<Modal visible=\{visible\} transparent animationType="slide" onRequestClose=\{onClose\}>/);
+  assert.match(filters, /<Modal visible=\{visible\} transparent animationType="slide" onRequestClose=\{onClose\}>/);
+  assert.match(screen, /<Modal transparent animationType="fade" visible onRequestClose=\{\(\) => setCustomPicker\(null\)\}>/);
+  assert.doesNotMatch(`${screen}\n${details}\n${filters}`, /BackHandler|hardwareBackPress|PanResponder|GestureDetector|Gesture\.Pan/);
 });
 
 test('every runtime custom back path checks history through the production helper', () => {

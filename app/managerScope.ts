@@ -1,53 +1,36 @@
-import { collection, getDocs, limit, query, where } from 'firebase/firestore';
-import { db } from './firebaseConfig';
+import { collection, getDocs, query, where } from 'firebase/firestore';
 
-type EmployeeScopeRow = {
-  id: string;
-  employeeId: string;
-  lineManagerId: string;
-  lineManagerEmployeeId: string;
+import { db } from './firebaseConfig';
+import {
+  createManagedEmployeeScopeCoordinator,
+  type ManagerScopeQueryBoundary,
+} from './managerScopeCore';
+
+export {
+  MANAGER_REFERENCE_FIELDS,
+  MANAGER_SCOPE_CACHE_MAX_ENTRIES,
+  MANAGER_SCOPE_QUERY_CONCURRENCY_LIMIT,
+  chunkIds,
+} from './managerScopeCore';
+
+const firestoreManagerScopeQuery: ManagerScopeQueryBoundary = async (field, operator, value) => {
+  const snapshot = await getDocs(query(collection(db, 'employees'), where(field, operator, value)));
+  return snapshot.docs.map((document) => ({
+    id: document.id,
+    data: document.data() as Record<string, any>,
+  }));
 };
 
-function managerKey(user: any) {
-  return String(user?.employeeId || user?.id || '').trim();
+const sharedManagerScopeCoordinator = createManagedEmployeeScopeCoordinator(firestoreManagerScopeQuery);
+
+export function loadManagedEmployeeIds(user: any, includeSelf = true) {
+  return sharedManagerScopeCoordinator.load(user, includeSelf);
 }
 
-function normalizeEmployee(id: string, raw: any): EmployeeScopeRow {
-  return {
-    id,
-    employeeId: String(raw?.employeeId || id || '').trim(),
-    lineManagerId: String(raw?.lineManagerId || '').trim(),
-    lineManagerEmployeeId: String(raw?.lineManagerEmployeeId || raw?.lineManager || '').trim(),
-  };
+export function refreshManagedEmployeeIds(user: any, includeSelf = true) {
+  return sharedManagerScopeCoordinator.refresh(user, includeSelf);
 }
 
-function reportsTo(employee: EmployeeScopeRow, managerId: string) {
-  return Boolean(managerId) && (employee.lineManagerId === managerId || employee.lineManagerEmployeeId === managerId);
-}
-
-export async function loadManagedEmployeeIds(user: any, includeSelf = true) {
-  const id = managerKey(user);
-  if (!id) return [];
-
-  const snap = await getDocs(query(collection(db, 'employees'), where('isActive', '==', true), limit(700)));
-  const employees = snap.docs.map((d) => normalizeEmployee(d.id, d.data()));
-  const direct = employees.filter((employee) => reportsTo(employee, id));
-  const directIds = new Set(direct.map((employee) => employee.employeeId || employee.id).filter(Boolean));
-  const secondLevel = employees.filter((employee) => {
-    const managerId = employee.lineManagerEmployeeId || employee.lineManagerId;
-    return directIds.has(managerId);
-  });
-
-  const allowed = new Set<string>();
-  if (includeSelf) allowed.add(id);
-  direct.forEach((employee) => allowed.add(employee.employeeId || employee.id));
-  secondLevel.forEach((employee) => allowed.add(employee.employeeId || employee.id));
-  return Array.from(allowed).filter(Boolean);
-}
-
-export function chunkIds(ids: string[], size = 30) {
-  const clean = Array.from(new Set(ids.filter(Boolean)));
-  const chunks: string[][] = [];
-  for (let i = 0; i < clean.length; i += size) chunks.push(clean.slice(i, i + size));
-  return chunks;
+export function clearManagedEmployeeScopeCache(user?: any, includeSelf?: boolean) {
+  sharedManagerScopeCoordinator.clear(user, includeSelf);
 }

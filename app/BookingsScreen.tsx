@@ -278,7 +278,7 @@ export default function BookingsScreen({ navigation, route }: any) {
         employeeId: employee.employeeId,
         employeeName: employee.fullName,
         employeeEmail: employee.email || '',
-        lineManagerId: employee.lineManagerId || '',
+        lineManagerId: String(employee.lineManagerId || ''),
         segments,
         totalDays,
         totalBookingPeriod,

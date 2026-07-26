@@ -9,6 +9,7 @@ import { db } from './firebaseConfig';
 import { UserRole } from './theme';
 import { getCurrentRosterUploadKeys, loadCurrentRosterUploads } from './currentRosterUploads';
 import { getPeriodForDate } from './usePeriodCalculation';
+import { normalizeManagerReferenceFieldsForStorage } from './managerScopeCore';
 
 export interface Employee {
   id: string;
@@ -23,6 +24,7 @@ export interface Employee {
   isActive: boolean;
   lineManagerEmployeeId?: string;
   lineManagerId?: string;
+  lineManager?: string;
   lineManagerName?: string;
 }
 
@@ -172,21 +174,25 @@ export function useEmployees(activeOnly = true) {
 }
 
 export async function addEmployee(data: Omit<Employee, 'id'> & { password?: string }) {
+  const managerReferences = normalizeManagerReferenceFieldsForStorage(data);
   await addDoc(collection(db, 'employees'), {
     ...data,
+    ...managerReferences,
     fullNameKey: String(data.fullName || data.employeeName || '').trim().toLowerCase(),
     employeeName: data.employeeName || data.fullName,
-    lineManagerId: data.lineManagerId || data.lineManagerEmployeeId || '',
+    lineManagerId: String(data.lineManagerId || data.lineManagerEmployeeId || ''),
     createdAt: Timestamp.now(),
   });
 }
 
 export async function updateEmployee(id: string, data: Partial<Employee>) {
   const fullName = data.fullName || data.employeeName;
+  const managerReferences = normalizeManagerReferenceFieldsForStorage(data);
   await updateDoc(doc(db, 'employees', id), {
     ...data,
+    ...managerReferences,
     ...(fullName ? { fullNameKey: String(fullName).trim().toLowerCase(), employeeName: fullName } : {}),
-    ...(data.lineManagerEmployeeId ? { lineManagerId: data.lineManagerEmployeeId } : {}),
+    ...(data.lineManagerEmployeeId ? { lineManagerId: String(data.lineManagerEmployeeId) } : {}),
     updatedAt: Timestamp.now(),
   });
 }

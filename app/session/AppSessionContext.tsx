@@ -9,6 +9,7 @@ import { auth, db } from '../firebaseConfig';
 import { clearDeletedAccountLocalData } from '../accountDeletionService';
 import { canonicalEmployeeId, evaluateEffectiveEmployeeAccess } from '../employeeAccess';
 import { isDemoUser } from '../demoData';
+import { clearManagedEmployeeScopeCache } from '../managerScope';
 import { getRoleCapabilities, normalizeRole, type CanonicalRole, type RoleCapabilities } from '../roles';
 import {
   clearNotificationAccountState,
@@ -126,6 +127,7 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
     }
     await Notifications.setBadgeCountAsync(0).catch(() => false);
     await clearNotificationAccountState().catch(() => null);
+    clearManagedEmployeeScopeCache();
     await signOut(auth).catch((error) => console.log('Sign out warning:', error));
     await setSessionUser(null, 'signed_out');
   }, [setSessionUser]);
@@ -140,6 +142,7 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
     }
     await Notifications.setBadgeCountAsync(0).catch(() => false);
     await clearDeletedAccountLocalData(employeeId).catch(() => null);
+    clearManagedEmployeeScopeCache();
     await signOut(auth).catch(() => null);
     await setSessionUser(null, 'signed_out').catch(async () => {
       latestUserRef.current = null;

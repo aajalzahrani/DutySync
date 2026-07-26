@@ -56,6 +56,10 @@ const {
   hashWorkbookSemanticContent,
   shouldPersistOneDriveContentBaselineForSkip,
 } = require('./oneDriveContentHash');
+const {
+  classifyEventNotificationRecipient,
+  pushContentForNotification,
+} = require('./eventNotificationContract');
 
 admin.initializeApp();
 
@@ -1479,21 +1483,6 @@ function pushTokenHash(token) {
   return crypto.createHash('sha256').update(String(token || '')).digest('hex');
 }
 
-function pushContentForNotification(notification, title, body) {
-  const type = String(notification.type || '').trim().toLowerCase();
-  if (notification.pushTitle || notification.pushBody) {
-    return { title: String(notification.pushTitle || title || 'DutySync'), body: String(notification.pushBody || 'A DutySync update is available.') };
-  }
-  if (type === 'request' || type === 'approval' || type === 'rejection' || type === 'access_request') {
-    return { title: type === 'access_request' ? 'New Access Request' : 'Request Updated', body: type === 'access_request' ? 'A new access request is waiting for review.' : 'A request was updated.' };
-  }
-  if (type === 'booking') return { title: 'Booking Updated', body: 'A booking was updated.' };
-  if (type === 'swap') return { title: 'Swap Updated', body: 'A swap request was updated.' };
-  if (type === 'event') return { title: 'Shift Event Updated', body: 'A shift event was updated.' };
-  if (type === 'trainer_updated') return { title: 'Trainer Updated', body };
-  return { title: String(title || 'DutySync'), body: String(body || 'A DutySync update is available.') };
-}
-
 async function disableInvalidDeliveryTarget(target, employee, reason) {
   if (target.deviceId && target.deviceId !== 'legacy') {
     await db.collection('notificationDevices').doc(target.deviceId).set({
@@ -1709,6 +1698,7 @@ async function createEventNotification({ eventId, event, recipientId, title, mes
     tx.set(notificationRef, {
       userId: cleanRecipientId,
       employeeId: cleanRecipientId,
+      recipientEmployeeId: cleanRecipientId,
       type: "event",
       subtype: normalizeEventType(event.eventType),
       category: "event",
@@ -1888,7 +1878,6 @@ function eventNeedsLineManager(event) {
 }
 
 async function resolveEventRecipients(event, reason) {
-  const eventType = normalizeEventType(event.eventType);
   const recipients = new Map();
   const employeeId = eventRecipientId(event.employeeId || event.employeeIdNormalized);
 
@@ -1898,11 +1887,10 @@ async function resolveEventRecipients(event, reason) {
   };
 
   if (reason !== "created") return [];
-  if (EVENT_SILENT_TYPES.has(eventType)) return [];
-
-  if (eventType === "absence") {
+  const recipientKind = classifyEventNotificationRecipient(event.eventType);
+  if (recipientKind === "line_manager") {
     addRecipient(await getLineManagerIdForEvent(event));
-  } else if (EVENT_LEAVE_TYPES.has(eventType) || EVENT_SUPPORT_TYPES.has(eventType)) {
+  } else if (recipientKind === "employee") {
     addRecipient(employeeId);
   } else {
     return [];
@@ -1969,18 +1957,14 @@ exports.syncEventNotificationsOnWrite = functionsV1.firestore.document("shiftEve
 
     const before = change.before.exists ? (change.before.data() || {}) : null;
     const after = change.after.data() || {};
+    if (before) return null;
+
     const eventType = normalizeEventType(after.eventType);
     if (!eventType) return null;
 
-    await syncEventFollowUpFields(change.after.ref, after);
-
-    if (!before) {
-      if (EVENT_LEAVE_TYPES.has(eventType) || eventType === "absence" || EVENT_SUPPORT_TYPES.has(eventType)) {
-        await sendEventNotifications(eventId, after, "created");
-      }
-      return null;
+    if (EVENT_LEAVE_TYPES.has(eventType) || eventType === "absence" || EVENT_SUPPORT_TYPES.has(eventType)) {
+      await sendEventNotifications(eventId, after, "created");
     }
-
     return null;
   });
 
