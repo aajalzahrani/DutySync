@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 
 import { colors, shadow } from './theme';
 import { AppHeader, EmptyBox, formatHumanDate, ui } from './DutySyncUI';
+import { APP_HOME_FALLBACK } from './navigation/navigationBackPolicy';
 import {
   PersonnelFileItem,
   PersonnelFileRecord,
@@ -54,7 +55,7 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
   return (
     <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
       <ScrollView contentContainerStyle={[ui.scroll, s.scrollContent]} showsVerticalScrollIndicator={false}>
-        <AppHeader title="Personnel File" subtitle="Certificates and expiry status" user={user} />
+        <AppHeader title="Personnel File" subtitle="Certificates and expiry status" user={user} navigation={navigation} backFallback={APP_HOME_FALLBACK} showBack />
 
         {loading ? (
           <View style={s.loader}><ActivityIndicator color={colors.coral} /></View>

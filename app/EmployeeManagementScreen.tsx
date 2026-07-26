@@ -40,6 +40,7 @@ import {
 import { auth, cloudFunctions, db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { FieldRow, PremiumCard, roleKey, ui } from './DutySyncUI';
+import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import {
   canonicalEmployeeId,
   employeeNameKey,
@@ -669,7 +670,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 150 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={s.header}>
-            <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()} activeOpacity={0.85}>
+            <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Go back">
               <Ionicons name="arrow-back" size={22} color={colors.text} />
             </TouchableOpacity>
             <View style={{ flex: 1 }}>

@@ -22,6 +22,7 @@ import { colors, shadow } from './theme';
 import { PremiumCard, ui } from './DutySyncUI';
 import { canonicalEmployeeId, INVALID_EMPLOYEE_ID_MESSAGE } from './employeeAccess';
 import { useAppSession } from './session/AppSessionContext';
+import { LOGIN_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 
 export default function ActivateAccountScreen({ navigation }: any) {
   const { setSessionUser } = useAppSession();
@@ -90,7 +91,7 @@ export default function ActivateAccountScreen({ navigation }: any) {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 80 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={s.header}>
-            <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()} activeOpacity={0.85}>
+            <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, LOGIN_FALLBACK)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Go back">
               <Ionicons name="arrow-back" size={22} color={colors.text} />
             </TouchableOpacity>
             <View style={{ flex: 1 }}>

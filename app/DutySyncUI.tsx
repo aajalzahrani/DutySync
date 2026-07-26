@@ -12,6 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { colors, radius, shadow } from './theme';
 import { canUseDashboard as roleCanUseDashboard, isManagementRole as roleIsManagementRole, roleKey as sharedRoleKey } from './roles';
+import { goBackOrFallback, type NavigationFallback } from './navigation/navigationBackPolicy';
 
 const TAP_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 } as const;
 
@@ -55,9 +56,39 @@ export function canUseDashboard(role?: string) {
   return roleCanUseDashboard(role);
 }
 
-export function AppHeader({ title, subtitle, user, onBell, unreadCount = 0 }: any) {
+export function AppHeader({
+  title,
+  subtitle,
+  user,
+  onBell,
+  unreadCount = 0,
+  navigation,
+  backFallback,
+  showBack = false,
+}: {
+  title: string;
+  subtitle?: string;
+  user?: any;
+  onBell?: () => void;
+  unreadCount?: number;
+  navigation?: any;
+  backFallback?: NavigationFallback;
+  showBack?: boolean;
+}) {
   return (
     <View style={ui.header}>
+      {showBack && (
+        <TouchableOpacity
+          style={ui.headerBack}
+          onPress={() => goBackOrFallback(navigation, backFallback)}
+          activeOpacity={0.85}
+          hitSlop={TAP_HIT_SLOP}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
+          <Ionicons name="arrow-back" size={22} color={colors.text} />
+        </TouchableOpacity>
+      )}
       <View style={ui.brandRow}>
         <LinearGradient colors={[colors.navy, colors.navySoft]} style={ui.logo}>
           <Text style={ui.logoText}>{title === 'DutySync' ? 'DS' : getInitials(user?.fullName || title)}</Text>
@@ -149,6 +180,7 @@ export const ui = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream, paddingTop: Platform.OS === 'ios' ? 12 : 0 },
   scroll: { paddingHorizontal: 18, paddingTop: Platform.OS === 'ios' ? 14 : 16, paddingBottom: 120 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, gap: 12 },
+  headerBack: { width: 44, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.white, ...shadow.soft },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 },
   logo: { width: 52, height: 52, borderRadius: 20, alignItems: 'center', justifyContent: 'center', ...shadow.soft },
   logoText: { color: '#fff', fontWeight: '900', fontSize: 18 },

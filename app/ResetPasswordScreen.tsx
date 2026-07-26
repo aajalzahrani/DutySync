@@ -17,6 +17,7 @@ import { sendPasswordResetEmail } from 'firebase/auth';
 import { colors, shadow } from './theme';
 import { PremiumCard, ui } from './DutySyncUI';
 import { auth } from './firebaseConfig';
+import { LOGIN_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 
 const DEFAULT_EMAIL_DOMAIN = 'kfmc.med.sa';
 
@@ -58,7 +59,7 @@ export default function ResetPasswordScreen({ navigation, route }: any) {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={ui.scroll} keyboardShouldPersistTaps="handled">
           <View style={s.header}>
-            <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()} activeOpacity={0.85}>
+            <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, LOGIN_FALLBACK)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Go back">
               <Ionicons name="arrow-back" size={22} color={colors.text} />
             </TouchableOpacity>
             <View>

@@ -678,7 +678,7 @@ export default function RosterImport({ visible, onClose, user }: Props) {
   }
 
   return (
-    <Modal visible={visible} animationType="slide" transparent>
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={[s.overlay, { paddingTop: Math.max(16, insets.top + 12), paddingBottom: Math.max(16, insets.bottom + 12) }]}>
         <KeyboardAvoidingView style={s.modalKeyboardWrap} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <View style={[s.modal, { maxHeight: Platform.OS === 'ios' ? '86%' : '90%' }]}>

@@ -22,6 +22,7 @@ import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { EmptyBox, PremiumCard, roleKey, ui } from './DutySyncUI';
 import { ResourceTableConfig, getDefaultResource } from './resourceDefaults';
+import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 
 type DirectoryContact = {
   id: string;
@@ -179,7 +180,7 @@ export default function ResourceTableScreen({ navigation, route }: any) {
         keyboardShouldPersistTaps="handled"
       >
         <View style={s.header}>
-          <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()} activeOpacity={0.85} delayPressIn={0} hitSlop={TAP_HIT_SLOP}>
+          <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.85} delayPressIn={0} hitSlop={TAP_HIT_SLOP} accessibilityRole="button" accessibilityLabel="Go back">
             <Ionicons name="arrow-back" size={22} color={colors.text} />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>

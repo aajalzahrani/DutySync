@@ -18,6 +18,7 @@ import { httpsCallable } from 'firebase/functions';
 import { auth, cloudFunctions } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { PremiumCard, roleKey, ui } from './DutySyncUI';
+import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 
 export default function OwnerPasswordResetScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
@@ -85,7 +86,7 @@ export default function OwnerPasswordResetScreen({ navigation, route }: any) {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 150 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={s.header}>
-            <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()} activeOpacity={0.85}>
+            <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Go back">
               <Ionicons name="arrow-back" size={22} color={colors.text} />
             </TouchableOpacity>
             <View style={{ flex: 1 }}>

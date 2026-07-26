@@ -9,6 +9,7 @@ import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { AppHeader, FieldRow, PremiumCard, roleKey, ui } from './DutySyncUI';
 import DutySyncAdBanner from './DutySyncAdBanner';
+import { APP_HOME_FALLBACK } from './navigation/navigationBackPolicy';
 import OfficialScheduleExportModal from './OfficialScheduleExportModal';
 import {
   defaultCoverageSettings,
@@ -778,7 +779,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   return (
     <SafeAreaView style={ui.screen} edges={['top']}>
       <ScrollView contentContainerStyle={ui.scroll} showsVerticalScrollIndicator={false}>
-        <AppHeader title="Dashboard" subtitle="Operations Overview" user={user} />
+        <AppHeader title="Dashboard" subtitle="Operations Overview" user={user} navigation={navigation} backFallback={APP_HOME_FALLBACK} showBack={route?.name === 'Dashboard'} />
         {loading ? (
           <ActivityIndicator color={colors.coral} style={{ marginTop: 60 }} />
         ) : (

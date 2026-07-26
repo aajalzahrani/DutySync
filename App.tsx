@@ -1,6 +1,6 @@
 // App.tsx
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, I18nManager, Image, Linking, Platform, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Image, Linking, Platform, Text, TouchableOpacity, View } from 'react-native';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -66,6 +66,7 @@ import OrienteeDirectoryScreen from './app/OrienteeDirectoryScreen';
 import RespiratoryEquipmentScreen from './app/RespiratoryEquipmentScreen';
 import RespiratoryEquipmentAdminScreen from './app/RespiratoryEquipmentAdminScreen';
 import MobileSchedulingUnavailableScreen from './app/MobileSchedulingUnavailableScreen';
+import { APP_HOME_FALLBACK, buildRootStackGestureOptions, goBackOrFallback } from './app/navigation/navigationBackPolicy';
 
 const Stack = createStackNavigator();
 const Tab   = createBottomTabNavigator();
@@ -81,6 +82,16 @@ function PolicyScreenWrapper({ navigation, route }: any) {
     }
     navigation.replace('MainTabs', { user: nextUser, screen: 'HomeTab' });
   }} />;
+}
+
+function ProfileGroupDetailWrapper({ navigation, ...props }: any) {
+  const safeNavigation = React.useMemo(
+    () => Object.assign(Object.create(navigation), {
+      goBack: () => goBackOrFallback(navigation, APP_HOME_FALLBACK),
+    }),
+    [navigation],
+  );
+  return <ProfileGroupDetailScreen {...props} navigation={safeNavigation} />;
 }
 
 function MainTabs({ route, navigation }: any) {
@@ -210,6 +221,7 @@ function OnboardingScreen({ navigation, route }: any) {
     { icon: 'cloud-offline-outline', title: 'Fast and light', text: 'The app shows cached data first, then refreshes only the limited records it needs.' },
   ];
   const current = slides[page];
+  const canReturn = !!user && navigation.canGoBack?.() === true;
 
   async function finish() {
     await markOnboardingComplete();
@@ -235,7 +247,20 @@ function OnboardingScreen({ navigation, route }: any) {
   return (
     <View style={onboarding.screen}>
       <View style={onboarding.topBar}>
-        <Image source={require('./assets/icon.png')} style={onboarding.logoSmall} />
+        <View style={onboarding.topBarStart}>
+          {canReturn && (
+            <TouchableOpacity
+              onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+              style={onboarding.backBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Go back"
+              hitSlop={10}
+            >
+              <Ionicons name="arrow-back" size={22} color={colors.text} />
+            </TouchableOpacity>
+          )}
+          <Image source={require('./assets/icon.png')} style={onboarding.logoSmall} />
+        </View>
         <TouchableOpacity onPress={finish} style={onboarding.skipBtn}>
           <Text style={onboarding.skipText}>Skip</Text>
         </TouchableOpacity>
@@ -626,13 +651,11 @@ function DutySyncApp() {
       <NotificationResponseCoordinator navigationRef={navigationRef} />
       <Stack.Navigator
         initialRouteName={initialRouteName}
-        screenOptions={{
+        screenOptions={({ route }) => ({
           headerShown: false,
           cardStyle: { backgroundColor: colors.cream },
-          gestureEnabled: true,
-          gestureDirection: I18nManager.isRTL ? 'horizontal-inverted' : 'horizontal',
-          gestureResponseDistance: 90,
-        }}
+          ...buildRootStackGestureOptions(route.name, route.params as Record<string, unknown> | undefined),
+        })}
       >
         <Stack.Screen name="Login" component={LoginScreen} />
         <Stack.Screen name="ActivateAccount" component={ActivateAccountScreen} />
@@ -657,7 +680,7 @@ function DutySyncApp() {
         <Stack.Screen name="Calendar" component={CalendarScreen} />
         <Stack.Screen name="ResourceTable" component={ResourceTableScreen} />
         <Stack.Screen name="HelpfulTools" component={HelpfulToolsScreen} />
-        <Stack.Screen name="ProfileGroupDetail" component={ProfileGroupDetailScreen} />
+        <Stack.Screen name="ProfileGroupDetail" component={ProfileGroupDetailWrapper} />
         <Stack.Screen name="Bookings" component={BookingsScreen} />
         <Stack.Screen name="Events" component={EventsScreen} />
         <Stack.Screen name="Dashboard" component={OperationsDashboardScreen} />
@@ -786,6 +809,8 @@ const onboarding = {
     paddingBottom: 34,
   },
   topBar: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const },
+  topBarStart: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 10 },
+  backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center' as const, justifyContent: 'center' as const, borderWidth: 1, borderColor: colors.lightBorder },
   logoSmall: { width: 54, height: 54, borderRadius: 16 },
   skipBtn: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 999, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder },
   skipText: { color: colors.mutedText, fontSize: 12, fontWeight: '900' as const },

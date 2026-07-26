@@ -33,6 +33,7 @@ import { auth, cloudFunctions, db } from './firebaseConfig';
 import { useAppSession } from './session/AppSessionContext';
 import { colors, shadow } from './theme';
 import { formatDateTime, formatHumanDate, PremiumCard, roleKey } from './DutySyncUI';
+import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { getPeriodForDate } from './usePeriodCalculation';
 import { RequestTimelineEvent, makeTimelineEvent } from './requestTimeline';
 import { finalizeSwapDecision } from './swapDecisionService';
@@ -617,7 +618,7 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
           <PremiumCard style={p.lockedCard}>
             <Text style={p.lockedTitle}>Operations Portal</Text>
             <Text style={p.lockedSub}>This desktop portal is available for Owner and Operation only.</Text>
-            <TouchableOpacity style={p.backBtnWide} onPress={() => navigation.goBack()} activeOpacity={0.88}>
+            <TouchableOpacity style={p.backBtnWide} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.88} accessibilityRole="button" accessibilityLabel="Go back">
               <Text style={p.backBtnWideText}>Go Back</Text>
             </TouchableOpacity>
           </PremiumCard>
@@ -644,7 +645,7 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
               <Ionicons name="refresh" size={18} color={colors.text} />
               <Text style={p.ghostBtnText}>{refreshing ? 'Refreshing' : 'Refresh'}</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={p.ghostBtn} onPress={() => navigation.goBack()} activeOpacity={0.88}>
+            <TouchableOpacity style={p.ghostBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.88} accessibilityRole="button" accessibilityLabel="Go back">
               <Ionicons name="arrow-back" size={18} color={colors.text} />
               <Text style={p.ghostBtnText}>Back</Text>
             </TouchableOpacity>

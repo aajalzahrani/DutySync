@@ -8,6 +8,7 @@ import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
 import { getOperationalShiftSlots } from './shiftTiming';
+import { APP_HOME_FALLBACK } from './navigation/navigationBackPolicy';
 import {
   CC_AREA_ORDER,
   DEFAULT_IDEAL_HOURS,
@@ -232,6 +233,9 @@ export default function LoadStatsScreen({ route, navigation }: any) {
           title={`Load Stats · ${group.toUpperCase()}`}
           subtitle={routeContextActive && routeDisplayLabel ? routeDisplayLabel : group === 'clinics' ? 'Enter clinic staffing needs' : 'Enter shift working hours'}
           user={user}
+          navigation={navigation}
+          backFallback={APP_HOME_FALLBACK}
+          showBack
         />
 
         <PremiumCard style={s.card}>

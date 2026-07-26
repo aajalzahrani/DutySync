@@ -24,6 +24,7 @@ import { makeTimelineEvent } from './requestTimeline';
 import { isDemoUser } from './demoData';
 import { checkPersonnelFileRequestAllowed } from './personnelFileService';
 import DutySyncAdBanner from './DutySyncAdBanner';
+import { APP_HOME_FALLBACK, goBackOrFallback, useUnsavedChangesGuard } from './navigation/navigationBackPolicy';
 
 function daysBetween(start: Date, end: Date) {
   return Math.max(0, Math.floor((end.getTime() - start.getTime()) / 86400000) + 1);
@@ -89,6 +90,8 @@ export default function NewRequestScreen({ navigation, route }: any) {
   const [saving, setSaving] = useState(false);
   const [policy, setPolicy] = useState<any>(null);
   const [loadingPolicy, setLoadingPolicy] = useState(true);
+  const requestIsDirty = !!startDate || !!endDate || !!requestedStartDate || !!requestedEndDate || !!notes.trim();
+  const { allowNextExit } = useUnsavedChangesGuard(navigation, requestIsDirty);
 
   useEffect(() => { loadPolicy(); }, []);
 
@@ -235,7 +238,10 @@ export default function NewRequestScreen({ navigation, route }: any) {
       // Operation will see it in the Requests list.
 
       Alert.alert('Request submitted', requestType === 'days_off' ? 'Days OFF request was submitted to Operation.' : 'Vacation request was sent to Operation.', [
-        { text: 'OK', onPress: () => navigation.goBack() },
+        { text: 'OK', onPress: () => {
+          allowNextExit();
+          goBackOrFallback(navigation, APP_HOME_FALLBACK);
+        } },
       ]);
     } catch (error) {
       console.log('Submit request error:', error);
@@ -250,7 +256,12 @@ export default function NewRequestScreen({ navigation, route }: any) {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={ui.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={s.topRow}>
-            <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()}><Ionicons name="arrow-back" size={22} color={colors.text} /></TouchableOpacity>
+            <TouchableOpacity
+              style={s.backBtn}
+              onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+              accessibilityRole="button"
+              accessibilityLabel="Go back"
+            ><Ionicons name="arrow-back" size={22} color={colors.text} /></TouchableOpacity>
             <View style={{ flex: 1 }}><AppHeader title={requestLabel(requestType)} subtitle="" user={user} /></View>
           </View>
 

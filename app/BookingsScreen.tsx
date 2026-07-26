@@ -23,6 +23,7 @@ import { AppHeader, EmptyBox, FieldRow, PremiumCard, StatusBadge, formatHumanDat
 import { getPeriodForDate } from './usePeriodCalculation';
 import { chunkIds, loadManagedEmployeeIds } from './managerScope';
 import { getDemoBookings, getDemoEmployees, isDemoUser } from './demoData';
+import { APP_HOME_FALLBACK } from './navigation/navigationBackPolicy';
 import { BOOKING_LEAVE_TYPES, normalizeLeaveTypeName } from './leaveTypes';
 
 type BookingStatus = 'Confirmation Sent' | 'Confirmed' | 'Cancelled';
@@ -50,7 +51,7 @@ type RequestPeriodWindow = { label: string; start: string; end: string; period: 
 
 const FILTERS = ['All', 'Confirmation Sent', 'Confirmed', 'Cancelled'];
 const VACATION_TYPES = BOOKING_LEAVE_TYPES;
-export default function BookingsScreen({ route }: any) {
+export default function BookingsScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
   const currentRole = roleKey(user?.role);
   const focusBookingId = String(route?.params?.bookingId || '').trim();
@@ -334,7 +335,7 @@ export default function BookingsScreen({ route }: any) {
     <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 160 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <AppHeader title="Bookings" subtitle={personalBookingsOnly ? "Your vacation confirmations" : "Vacation confirmations"} user={user} />
+          <AppHeader title="Bookings" subtitle={personalBookingsOnly ? "Your vacation confirmations" : "Vacation confirmations"} user={user} navigation={navigation} backFallback={APP_HOME_FALLBACK} showBack={route?.name === 'Bookings'} />
 
           {canManageBookings && (
             <TouchableOpacity style={s.newBtn} onPress={() => setModalVisible(true)} activeOpacity={0.85}>
@@ -399,6 +400,7 @@ function NewConfirmationModal({ visible, employees, onClose, onSubmit }: any) {
   const [officialSystemEntryDeadline, setOfficialSystemEntryDeadline] = useState<Date | null>(null);
   const [showDeadline, setShowDeadline] = useState(false);
   const [saving, setSaving] = useState(false);
+  const closeConfirmationOpen = React.useRef(false);
 
   useEffect(() => {
     if (!visible) return;
@@ -463,8 +465,35 @@ function NewConfirmationModal({ visible, employees, onClose, onSubmit }: any) {
     setSaving(false);
   }
 
+  const isDirty = !!queryText.trim()
+    || !!selectedEmployee
+    || !!officialSystemEntryDeadline
+    || segments.length > 1
+    || segments.some((segment) => !!segment.fromDate || !!segment.toDate || segment.vacationType !== 'Annual Leave');
+
+  function closeWithoutSaving() {
+    closeConfirmationOpen.current = false;
+    onClose();
+  }
+
+  function requestClose() {
+    if (saving || closeConfirmationOpen.current) return;
+    if (!isDirty) {
+      closeWithoutSaving();
+      return;
+    }
+    closeConfirmationOpen.current = true;
+    Alert.alert('Discard confirmation?', 'The booking details you entered will be lost.', [
+      { text: 'Keep editing', style: 'cancel', onPress: () => { closeConfirmationOpen.current = false; } },
+      { text: 'Discard', style: 'destructive', onPress: closeWithoutSaving },
+    ], {
+      cancelable: true,
+      onDismiss: () => { closeConfirmationOpen.current = false; },
+    });
+  }
+
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={requestClose}>
       <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 44 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
@@ -473,7 +502,7 @@ function NewConfirmationModal({ visible, employees, onClose, onSubmit }: any) {
                 <Text style={s.modalTitle}>New Confirmation</Text>
                 <Text style={s.modalSub}>Send vacation confirmation to an employee</Text>
               </View>
-              <TouchableOpacity style={s.closeBtn} onPress={onClose}><Ionicons name="close" size={22} color={colors.text} /></TouchableOpacity>
+              <TouchableOpacity style={s.closeBtn} onPress={requestClose} accessibilityRole="button" accessibilityLabel="Close booking form"><Ionicons name="close" size={22} color={colors.text} /></TouchableOpacity>
             </View>
 
             <PremiumCard>

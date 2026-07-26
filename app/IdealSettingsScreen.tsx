@@ -18,6 +18,7 @@ import {
 } from './coverageSettings';
 import DutySyncAdBanner from './DutySyncAdBanner';
 import { colors, shadow } from './theme';
+import { APP_HOME_FALLBACK, useUnsavedChangesGuard } from './navigation/navigationBackPolicy';
 
 type CoverageTab = 'cc' | 'gc' | 'er' | 'clinics' | 'education';
 
@@ -36,7 +37,7 @@ const CLINIC_FIELD_MAP = {
   ambulatory: 'Ambulatory',
 } as const;
 
-export default function IdealSettingsScreen({ route }: any) {
+export default function IdealSettingsScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
   const currentRole = roleKey(user?.role);
   const canEdit = ['owner', 'operation'].includes(currentRole);
@@ -46,6 +47,8 @@ export default function IdealSettingsScreen({ route }: any) {
   const [settings, setSettings] = useState<CoverageSettingsDoc>(defaultCoverageSettings());
   const [savedSettings, setSavedSettings] = useState<CoverageSettingsDoc | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const hasUnsavedChanges = !!savedSettings && stableCoverageString(settings) !== stableCoverageString(savedSettings);
+  useUnsavedChangesGuard(navigation, hasUnsavedChanges);
 
   useEffect(() => {
     let mounted = true;
@@ -232,7 +235,7 @@ export default function IdealSettingsScreen({ route }: any) {
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
       <ScrollView contentContainerStyle={ui.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        <AppHeader title="Coverage Settings" subtitle="Coverage, clinics, education, and load stats" user={user} />
+        <AppHeader title="Coverage Settings" subtitle="Coverage, clinics, education, and load stats" user={user} navigation={navigation} backFallback={APP_HOME_FALLBACK} showBack />
 
         {loading ? (
           <ActivityIndicator color={colors.coral} style={{ marginTop: 60 }} />

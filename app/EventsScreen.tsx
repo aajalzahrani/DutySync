@@ -35,6 +35,7 @@ import { AppHeader, EmptyBox, FieldRow, PremiumCard, StatusBadge, formatDateTime
 import { chunkIds, loadManagedEmployeeIds } from './managerScope';
 import { classifyScheduleCode, isOrienteeCode as isCanonicalOrienteeCode } from './scheduleCodeContract';
 import { isDemoUser } from './demoData';
+import { APP_HOME_FALLBACK } from './navigation/navigationBackPolicy';
 
 type ShiftKey = 'day' | 'night';
 type AreaKey = 'all' | 'cc' | 'gc' | 'er' | 'ambulatory' | 'admin' | 'education' | 'other';
@@ -424,6 +425,9 @@ export default function EventsScreen({ navigation, route }: any) {
           title="Shift Events"
           subtitle={canOpenEvents ? landingSubtitle(currentRole, viewMode) : 'Not available for this role'}
           user={user}
+          navigation={navigation}
+          backFallback={APP_HOME_FALLBACK}
+          showBack={route?.name === 'Events'}
         />
 
         {!canOpenEvents ? (
@@ -563,6 +567,8 @@ function NewEventModal({ visible, user, demo, prefill, sessionKey, onClose, onSa
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const appliedPrefillKey = useRef('');
+  const initialStartIsoRef = useRef(toIsoDate(new Date()));
+  const closeConfirmationOpen = useRef(false);
 
   const selectedType = EVENT_TYPES.find((item) => item.key === eventType) || EVENT_TYPES[0];
   const startIso = toIsoDate(startDate);
@@ -756,9 +762,11 @@ function NewEventModal({ visible, user, demo, prefill, sessionKey, onClose, onSa
   }
 
   function resetForm() {
+    const initialStart = new Date();
+    initialStartIsoRef.current = toIsoDate(initialStart);
     setStep(0);
     setEventType('sick_leave');
-    setStartDate(new Date());
+    setStartDate(initialStart);
     setDurationDays('1');
     setShift('day');
     setArea('all');
@@ -775,13 +783,43 @@ function NewEventModal({ visible, user, demo, prefill, sessionKey, onClose, onSa
     setNotes('');
   }
 
-  function handleClose() {
+  function closeWithoutSaving() {
+    closeConfirmationOpen.current = false;
     resetForm();
     appliedPrefillKey.current = '';
     onClose?.();
   }
 
   const steps = ['Type', 'Date', 'Employee', 'Details', 'Review'];
+  const isDirty = step > 0
+    || eventType !== 'sick_leave'
+    || startIso !== initialStartIsoRef.current
+    || durationDays !== '1'
+    || shift !== 'day'
+    || area !== 'all'
+    || !!selectedEmployee
+    || !!employeeLookup.trim()
+    || !!newShiftCode.trim()
+    || !!code.trim()
+    || !!hours.trim()
+    || !!reason.trim()
+    || !!notes.trim();
+
+  function handleClose() {
+    if (saving || closeConfirmationOpen.current) return;
+    if (!isDirty) {
+      closeWithoutSaving();
+      return;
+    }
+    closeConfirmationOpen.current = true;
+    Alert.alert('Discard event?', 'The event details you entered will be lost.', [
+      { text: 'Keep editing', style: 'cancel', onPress: () => { closeConfirmationOpen.current = false; } },
+      { text: 'Discard', style: 'destructive', onPress: closeWithoutSaving },
+    ], {
+      cancelable: true,
+      onDismiss: () => { closeConfirmationOpen.current = false; },
+    });
+  }
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={handleClose}>
@@ -792,7 +830,7 @@ function NewEventModal({ visible, user, demo, prefill, sessionKey, onClose, onSa
               <Text style={s.sheetTitle}>New Shift Event</Text>
               <Text style={s.sheetSub}>Create a shift event</Text>
             </View>
-            <TouchableOpacity style={s.closeButton} onPress={handleClose} activeOpacity={0.86} hitSlop={HIT_SLOP_10}>
+            <TouchableOpacity style={s.closeButton} onPress={handleClose} activeOpacity={0.86} hitSlop={HIT_SLOP_10} accessibilityRole="button" accessibilityLabel="Close event form">
               <Ionicons name="close" size={24} color={colors.text} />
             </TouchableOpacity>
           </View>

@@ -28,6 +28,7 @@ import { makeTimelineEvent } from './requestTimeline';
 import { normalizeEmployeeId } from './useRoster';
 import { isDemoUser } from './demoData';
 import { checkPersonnelFileRequestAllowed } from './personnelFileService';
+import { APP_HOME_FALLBACK, goBackOrFallback, useUnsavedChangesGuard } from './navigation/navigationBackPolicy';
 
 type ShiftType = 'Day' | 'Night';
 type SwapMode = 'manual' | 'smart';
@@ -54,9 +55,21 @@ export default function SwapRequestScreen({ navigation, route }: any) {
   const [showColPicker, setShowColPicker] = useState(false);
   const [note, setNote] = useState('');
   const [loading, setLoading] = useState(false);
+  const [initialDates] = useState(() => {
+    const today = formatDate(new Date());
+    return { your: today, colleague: today };
+  });
 
   const yourDateTxt = useMemo(() => formatDate(yourShiftDate), [yourShiftDate]);
   const colDateTxt = useMemo(() => formatDate(colleagueShiftDate), [colleagueShiftDate]);
+  const swapIsDirty = !!colleague
+    || mode !== 'smart'
+    || yourDateTxt !== initialDates.your
+    || colDateTxt !== initialDates.colleague
+    || yourShiftType !== 'Day'
+    || colleagueShiftType !== 'Day'
+    || !!note.trim();
+  const { allowNextExit } = useUnsavedChangesGuard(navigation, swapIsDirty);
   const { candidates, loading: loadingSuggestions, fromCache: suggestionsFromCache } = useSwapSuggestions(colDateTxt, colleagueShiftType, user?.employeeId || '', yourDateTxt);
 
   function openSmartMode() {
@@ -215,7 +228,10 @@ export default function SwapRequestScreen({ navigation, route }: any) {
       );
 
       Alert.alert('Request sent', 'The employee will be notified first. You can track this request from Shift Swap Inbox.', [
-        { text: 'Open Inbox', onPress: () => navigation?.replace?.('SwapInbox', { user, swapId: docRef.id }) },
+        { text: 'Open Inbox', onPress: () => {
+          allowNextExit();
+          navigation?.replace?.('SwapInbox', { user, swapId: docRef.id });
+        } },
       ]);
     } catch (error) {
       console.log('Submit swap error:', error);
@@ -230,7 +246,13 @@ export default function SwapRequestScreen({ navigation, route }: any) {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 54 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={s.topRow}>
-            <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()} activeOpacity={0.85}>
+            <TouchableOpacity
+              style={s.backBtn}
+              onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="Go back"
+            >
               <Ionicons name="arrow-back" size={22} color={colors.text} />
             </TouchableOpacity>
             <View style={{ flex: 1 }}>
@@ -458,4 +480,3 @@ const s = StyleSheet.create({
   submitBtn: { minHeight: 56, borderRadius: 20, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center', ...shadow.soft },
   submitText: { color: '#fff', fontSize: 15, fontWeight: '900' },
 });
-

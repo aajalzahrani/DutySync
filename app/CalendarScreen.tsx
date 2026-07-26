@@ -16,6 +16,7 @@ import { AppHeader, EmptyBox, PremiumCard, StatusBadge, formatHumanDate, ui } fr
 import { RosterItem, toIsoDate } from './useRoster';
 import { getMonthGridDays, useRosterCalendar } from './useRosterCalendar';
 import { staffDisplayId } from './staffDirectoryService';
+import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -70,7 +71,7 @@ export default function CalendarScreen({ navigation, route }: any) {
         showsVerticalScrollIndicator={false}
       >
         <View style={s.topRow}>
-          <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()} activeOpacity={0.85}>
+          <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Go back">
             <Ionicons name="arrow-back" size={22} color={colors.text} />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>

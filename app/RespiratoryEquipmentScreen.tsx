@@ -21,6 +21,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { EmptyBox, FieldRow, PremiumCard, formatDateTime, ui } from './DutySyncUI';
 import { colors, shadow } from './theme';
+import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import EquipmentPlateScannerModal from './components/EquipmentPlateScannerModal';
 import { findEquipmentByUniversalIdentifier, normalizeEquipmentIdentifier } from './equipmentIdentifierUtils';
 import {
@@ -274,7 +275,7 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
   }, [canView]);
 
   useEffect(() => {
-    navigation?.setOptions?.({ gestureEnabled: mode === 'menu' });
+    navigation?.setOptions?.({ gestureEnabled: Platform.OS === 'ios' && mode === 'menu' });
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (mode !== 'menu') {
         setMode('menu');
@@ -951,10 +952,10 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
 }
 
 function Header({ navigation, title, subtitle, mode, setMode }: any) {
-  const goBack = () => (mode === 'menu' ? navigation.goBack() : setMode('menu'));
+  const goBack = () => (mode === 'menu' ? goBackOrFallback(navigation, APP_HOME_FALLBACK) : setMode('menu'));
   return (
     <View style={s.headerRow}>
-      <TouchableOpacity style={s.backBtn} onPress={goBack} activeOpacity={0.86} hitSlop={TAP_HIT_SLOP}>
+      <TouchableOpacity style={s.backBtn} onPress={goBack} activeOpacity={0.86} hitSlop={TAP_HIT_SLOP} accessibilityRole="button" accessibilityLabel="Go back">
         <Ionicons name="arrow-back" size={24} color={colors.text} />
       </TouchableOpacity>
       <View style={{ flex: 1 }}>

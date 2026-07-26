@@ -18,6 +18,7 @@ import { httpsCallable } from 'firebase/functions';
 import { cloudFunctions } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { PremiumCard, ui } from './DutySyncUI';
+import { LOGIN_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 
 type RequestedRole = 'employee' | 'supervisor' | 'line_manager' | 'operation';
 
@@ -59,7 +60,7 @@ export default function RequestAccessScreen({ navigation }: any) {
       Alert.alert(
         'Request sent',
         'Your access request was submitted. The Owner will review it and decide whether to approve or reject it.',
-        [{ text: 'OK', onPress: () => navigation.goBack() }]
+        [{ text: 'OK', onPress: () => goBackOrFallback(navigation, LOGIN_FALLBACK) }]
       );
     } catch (error: any) {
       console.log('Submit access request error:', error);
@@ -74,7 +75,7 @@ export default function RequestAccessScreen({ navigation }: any) {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 40 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={s.header}>
-            <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()} activeOpacity={0.85}>
+            <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, LOGIN_FALLBACK)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Go back">
               <Ionicons name="arrow-back" size={22} color={colors.text} />
             </TouchableOpacity>
             <View style={{ flex: 1 }}>

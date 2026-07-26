@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors, shadow } from './theme';
 import { EmptyBox, PremiumCard, formatDateTime, ui } from './DutySyncUI';
+import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import {
   PersonnelFileRecord,
   canViewStaffPersonnelFiles,
@@ -66,9 +67,11 @@ export default function StaffPersonnelFileLookupScreen({ navigation, route }: an
         <View style={s.headerRow}>
           <TouchableOpacity
             style={s.backBtn}
-            onPress={() => navigation.goBack()}
+            onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
             activeOpacity={0.86}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
           >
             <Ionicons name="arrow-back" size={28} color={colors.text} />
           </TouchableOpacity>

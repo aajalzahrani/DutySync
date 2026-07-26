@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppHeader, PremiumCard, ui } from './DutySyncUI';
 import DutySyncAdBanner from './DutySyncAdBanner';
 import { colors } from './theme';
+import { APP_HOME_FALLBACK } from './navigation/navigationBackPolicy';
 
 type HelpfulSection = 'ibw' | 'rr' | 'tidal' | 'rox' | 'oxygen' | 'medication' | 'date' | 'currency';
 
@@ -158,7 +159,7 @@ export default function HelpfulToolsScreen({ navigation, route }: any) {
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 40 }]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-          <AppHeader title="Helpful Tools" user={route?.params?.user} />
+          <AppHeader title="Helpful Tools" user={route?.params?.user} navigation={navigation} backFallback={APP_HOME_FALLBACK} showBack />
 
           <PremiumCard>
             <Text style={s.heroTitle}>Quick tools for every shift</Text>

@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { EmptyBox, PremiumCard, formatDateTime, ui } from './DutySyncUI';
 import { colors, shadow } from './theme';
+import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { canUseMobileSchedulingOperations } from './mobileSchedulingOperations';
 import {
   StaffDirectoryRecord,
@@ -61,7 +62,7 @@ export default function StaffDirectoryScreen({ navigation, route }: any) {
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
       <ScrollView contentContainerStyle={ui.scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false}>
         <View style={s.headerRow}>
-          <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()} activeOpacity={0.85} hitSlop={HIT_SLOP}>
+          <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.85} hitSlop={HIT_SLOP} accessibilityRole="button" accessibilityLabel="Go back">
             <Ionicons name="arrow-back" size={25} color={colors.text} />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>

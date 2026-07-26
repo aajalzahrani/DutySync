@@ -9,6 +9,7 @@ import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { AppHeader, FieldRow, PremiumCard, ui } from './DutySyncUI';
 import { fmtPeriodDate, getCurrentPeriod, getPeriodsForYear } from './usePeriodCalculation';
+import { APP_HOME_FALLBACK, goBackOrFallback, useUnsavedChangesGuard } from './navigation/navigationBackPolicy';
 
 type PeriodPolicy = {
   vacationRequestsEnabled?: boolean;
@@ -229,6 +230,30 @@ export default function RequestSettingsScreen({ navigation, route }: any) {
   const vacationOpen = requestIsOpen(vacationManualClosed, vacationCloseDate);
   const daysOffOpen = requestIsOpen(daysOffManualClosed, daysOffCloseDate);
   const pickerDate = parseIsoDate(datePickerTarget === 'daysOff' ? daysOffCloseDate : vacationCloseDate) || new Date();
+  const persistedPeriod = readPolicyForPeriod(policy, selectedPeriod, yearNumber);
+  const persistedVacationLegacy = persistedPeriod.vacationRequestsEnabled
+    ?? persistedPeriod.vacationEnabled
+    ?? policy?.defaultVacationRequestsEnabled
+    ?? true;
+  const persistedDaysOffLegacy = persistedPeriod.daysOffRequestsEnabled
+    ?? persistedPeriod.daysOffEnabled
+    ?? policy?.defaultDaysOffRequestsEnabled
+    ?? true;
+  const persistedValues = JSON.stringify([
+    Number(persistedPeriod.daysOffDurationLimit ?? persistedPeriod.daysOffLimit ?? policy?.daysOffDurationLimit ?? 2),
+    cleanDateText(persistedPeriod.vacationCloseDate || ''),
+    Boolean(persistedPeriod.vacationManualClosed ?? (persistedVacationLegacy === false && !persistedPeriod.vacationCloseDate)),
+    cleanDateText(persistedPeriod.daysOffCloseDate || ''),
+    Boolean(persistedPeriod.daysOffManualClosed ?? (persistedDaysOffLegacy === false && !persistedPeriod.daysOffCloseDate)),
+  ]);
+  const draftValues = JSON.stringify([
+    Math.max(0, Number(daysLimit) || 0),
+    cleanDateText(vacationCloseDate),
+    vacationManualClosed,
+    cleanDateText(daysOffCloseDate),
+    daysOffManualClosed,
+  ]);
+  useUnsavedChangesGuard(navigation, !loading && canManage && persistedValues !== draftValues);
 
   function handlePickedDate(_: any, selected?: Date) {
     const target = datePickerTarget;
@@ -243,7 +268,12 @@ export default function RequestSettingsScreen({ navigation, route }: any) {
     <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
       <ScrollView contentContainerStyle={ui.scroll} showsVerticalScrollIndicator={false}>
         <View style={s.header}>
-          <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()}>
+          <TouchableOpacity
+            style={s.backBtn}
+            onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+          >
             <Ionicons name="arrow-back" size={22} color={colors.text} />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>

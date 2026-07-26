@@ -21,6 +21,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { EmptyBox, FieldRow, PremiumCard, ui } from './DutySyncUI';
 import { colors, shadow } from './theme';
+import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import EquipmentPlateScannerModal from './components/EquipmentPlateScannerModal';
 import { EquipmentIdentifierMatch, findEquipmentByUniversalIdentifier, normalizeEquipmentIdentifier } from './equipmentIdentifierUtils';
 import { EquipmentLookupRow, EquipmentLookupState, clearEquipmentLookupState, createEquipmentLookupState, updateEquipmentLookupInput } from './equipmentLookupState';
@@ -637,7 +638,7 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
 function Header({ navigation }: any) {
   return (
     <View style={s.headerRow}>
-      <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()} activeOpacity={0.86} hitSlop={TAP_HIT_SLOP}>
+      <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.86} hitSlop={TAP_HIT_SLOP} accessibilityRole="button" accessibilityLabel="Go back">
         <Ionicons name="arrow-back" size={24} color={colors.text} />
       </TouchableOpacity>
       <View style={{ flex: 1 }}>

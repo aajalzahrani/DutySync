@@ -26,6 +26,7 @@ import { useAppSession } from './session/AppSessionContext';
 import { finalizeSwapDecision } from './swapDecisionService';
 import { colors, shadow } from './theme';
 import { EmptyBox, PremiumCard, StatusBadge, formatDateTime, formatHumanDate, ui } from './DutySyncUI';
+import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 
 type SwapRow = {
   id: string;
@@ -144,7 +145,7 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
         showsVerticalScrollIndicator={false}
       >
         <View style={s.header}>
-          <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()}>
+          <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} accessibilityRole="button" accessibilityLabel="Go back">
             <Ionicons name="arrow-back" size={22} color={colors.text} />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>

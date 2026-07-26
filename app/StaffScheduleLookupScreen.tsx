@@ -15,6 +15,7 @@ import { Employee, loadScheduleLookupEmployeesOnce, useEmployeeSearch } from './
 import { RosterItem, normalizeEmployeeId, useRoster } from './useRoster';
 import { EmptyBox, SectionTitle, formatHumanDate, roleKey, ui } from './DutySyncUI';
 import { colors, shadow } from './theme';
+import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 
 type Props = {
   navigation: any;
@@ -93,7 +94,7 @@ export default function StaffScheduleLookupScreen({ navigation, route }: Props) 
           </View>
           <Text style={s.blockedTitle}>Access restricted</Text>
           <Text style={s.blockedText}>You do not have permission to view staff schedules.</Text>
-          <TouchableOpacity activeOpacity={0.85} onPress={() => navigation.goBack?.()} style={s.backButton}>
+          <TouchableOpacity activeOpacity={0.85} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} style={s.backButton} accessibilityRole="button" accessibilityLabel="Go back">
             <Text style={s.backButtonText}>Go Back</Text>
           </TouchableOpacity>
         </View>
@@ -105,6 +106,15 @@ export default function StaffScheduleLookupScreen({ navigation, route }: Props) 
     <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
       <ScrollView contentContainerStyle={ui.scroll} showsVerticalScrollIndicator={false}>
         <View style={s.headerCard}>
+          <TouchableOpacity
+            style={s.headerBackButton}
+            onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+            hitSlop={10}
+          >
+            <Ionicons name="arrow-back" size={22} color={colors.text} />
+          </TouchableOpacity>
           <View style={s.headerIcon}>
             <Ionicons name="search-outline" size={22} color={colors.coral} />
           </View>
@@ -276,6 +286,14 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.coralSoft,
+  },
+  headerBackButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#fff',
   },
   title: { fontSize: 20, fontWeight: '900', color: colors.text },
   subtitle: { marginTop: 4, color: colors.mutedText, lineHeight: 19 },

@@ -10,6 +10,7 @@ import { PremiumCard, ui } from './DutySyncUI';
 import { POLICY_VERSION, PRIVACY_POLICY_TEXT, USER_POLICY_TEXT } from './policy';
 import { hasCompletedOnboarding } from './onboarding';
 import { useAppSession } from './session/AppSessionContext';
+import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 
 export default function PrivacyPolicyScreen({ navigation, route, user: propUser, requireAccept = false, onAccept }: any) {
   const { currentUser, setSessionUser } = useAppSession();
@@ -66,7 +67,7 @@ export default function PrivacyPolicyScreen({ navigation, route, user: propUser,
       <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 110 }]} showsVerticalScrollIndicator={false}>
         <View style={s.header}>
           {!mustAccept && (
-            <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()} activeOpacity={0.85}>
+            <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Go back">
               <Ionicons name="arrow-back" size={22} color={colors.text} />
             </TouchableOpacity>
           )}
@@ -99,7 +100,7 @@ export default function PrivacyPolicyScreen({ navigation, route, user: propUser,
             {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.acceptText}>I Accept and Continue</Text>}
           </TouchableOpacity>
         ) : (
-          <TouchableOpacity style={s.closeBtn} onPress={() => navigation.goBack()} activeOpacity={0.88}>
+          <TouchableOpacity style={s.closeBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.88} accessibilityRole="button" accessibilityLabel="Close policy">
             <Text style={s.closeText}>Close</Text>
           </TouchableOpacity>
         )}

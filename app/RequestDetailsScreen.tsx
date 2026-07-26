@@ -6,6 +6,7 @@ import { colors, shadow } from './theme';
 import { FieldRow, PremiumCard, StatusBadge, formatDateTime, formatHumanDate, ui } from './DutySyncUI';
 import { getPeriodForDate } from './usePeriodCalculation';
 import { RequestTimelineEvent, buildRequestTimeline } from './requestTimeline';
+import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 
 export default function RequestDetailsScreen({ navigation, route }: any) {
   const request = route?.params?.request || {};
@@ -17,7 +18,7 @@ export default function RequestDetailsScreen({ navigation, route }: any) {
     <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
       <ScrollView contentContainerStyle={ui.scroll}>
         <View style={s.header}>
-          <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()}><Ionicons name="arrow-back" size={22} color={colors.text} /></TouchableOpacity>
+          <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} accessibilityRole="button" accessibilityLabel="Go back"><Ionicons name="arrow-back" size={22} color={colors.text} /></TouchableOpacity>
           <View style={{ flex: 1 }}><Text style={s.title}>Request Details</Text><Text style={s.sub}>Complete request information</Text></View>
           <StatusBadge status={request.status || 'Pending'} />
         </View>
