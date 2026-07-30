@@ -1,16 +1,53 @@
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+  useWindowDimensions,
+  type LayoutChangeEvent,
+  type LayoutRectangle,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FieldRow, PremiumCard, StatusBadge, formatDateTime, formatHumanDate } from '../../DutySyncUI';
 import { colors } from '../../theme';
 import { resolveEventDurationDays, resolveEventEndDate } from '../eventDateRange';
+import type {
+  EventDiagnosticAction,
+  EventDiagnosticRecorder,
+  EventDiagnosticTraceEntry,
+} from '../eventDiagnostics';
 import { presentationStatusLabel } from '../eventStatus';
 import type { ShiftEvent } from '../eventTypes';
+import { EventDetailsDiagnosticsPanel } from './EventDetailsDiagnosticsPanel';
 
 const HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 8 };
 type PendingAction = 'approve' | 'reject' | 'cancel' | null;
+
+function DiagnosticLayoutContainer({
+  enabled,
+  children,
+  style,
+  onTouchStart,
+  onLayout,
+}: {
+  enabled: boolean;
+  children: React.ReactNode;
+  style?: StyleProp<ViewStyle>;
+  onTouchStart?: () => void;
+  onLayout: (event: LayoutChangeEvent) => void;
+}) {
+  if (!enabled) return <>{children}</>;
+  return <View style={style} onTouchStart={onTouchStart} onLayout={onLayout}>{children}</View>;
+}
 
 function capitalize(value: any) {
   const text = String(value || '').trim();
@@ -38,11 +75,18 @@ export function EventDetailsModal({
   canCancel,
   actionInProgress,
   actionMessage,
+  diagnosticsEnabled,
+  diagnosticTrace,
+  currentAction,
+  actionGuardActive,
+  screenMounted,
   openedFromNotification,
   onClose,
   onApprove,
   onReject,
   onCancel,
+  onDiagnosticsEnabledChange,
+  onDiagnosticTrace,
   reviewMode,
 }: {
   visible: boolean;
@@ -51,19 +95,35 @@ export function EventDetailsModal({
   canCancel: boolean;
   actionInProgress: boolean;
   actionMessage: string;
+  diagnosticsEnabled: boolean;
+  diagnosticTrace: EventDiagnosticTraceEntry[];
+  currentAction: EventDiagnosticAction;
+  actionGuardActive: boolean;
+  screenMounted: boolean;
   openedFromNotification: boolean;
   onClose: () => void;
   onApprove: (item: ShiftEvent) => void;
   onReject: (item: ShiftEvent) => void;
   onCancel: (item: ShiftEvent) => void;
+  onDiagnosticsEnabledChange: (enabled: boolean) => void;
+  onDiagnosticTrace: EventDiagnosticRecorder;
   reviewMode: 'line_manager' | 'operation';
 }) {
   const insets = useSafeAreaInsets();
+  const screen = useWindowDimensions();
   const [pendingAction, setPendingAction] = useState<PendingAction>(null);
+  const [probeCount, setProbeCount] = useState(0);
+  const [diagnosticLayouts, setDiagnosticLayouts] = useState<Record<string, LayoutRectangle>>({});
+  const diagnosticLayoutRef = useRef<Record<string, LayoutRectangle>>({});
 
   useEffect(() => {
     setPendingAction(null);
+    setProbeCount(0);
   }, [visible, item?.id]);
+
+  useEffect(() => {
+    if (diagnosticsEnabled) setDiagnosticLayouts({ ...diagnosticLayoutRef.current });
+  }, [diagnosticsEnabled]);
 
   if (!item) return null;
   const approveLabel = reviewMode === 'line_manager' ? 'LM Approve' : 'Approve';
@@ -74,8 +134,39 @@ export function EventDetailsModal({
       ? rejectLabel
       : 'Cancel Event';
 
+  function recordLayout(key: string, event: LayoutChangeEvent) {
+    const next = event.nativeEvent.layout;
+    diagnosticLayoutRef.current[key] = next;
+    if (!diagnosticsEnabled) return;
+    setDiagnosticLayouts((current) => {
+      const previous = current[key];
+      if (
+        previous &&
+        previous.x === next.x &&
+        previous.y === next.y &&
+        previous.width === next.width &&
+        previous.height === next.height
+      ) return current;
+      return { ...current, [key]: next };
+    });
+  }
+
+  function openPendingAction(action: Exclude<PendingAction, null>, allowed: boolean) {
+    onDiagnosticTrace(`${action} onPress`, '', action);
+    onDiagnosticTrace(
+      'precondition evaluation',
+      `allowed=${allowed} disabled=${actionInProgress} visible=${visible}`,
+      action,
+    );
+    if (!allowed || actionInProgress) return;
+    setPendingAction(action);
+    onDiagnosticTrace('confirmation opened', '', action);
+  }
+
   function confirmPendingAction() {
     const action = pendingAction;
+    onDiagnosticTrace('confirmation button onPress', '', action || '');
+    onDiagnosticTrace('confirmation accepted', '', action || '');
     setPendingAction(null);
     if (action === 'approve') onApprove(item);
     if (action === 'reject') onReject(item);
@@ -84,140 +175,224 @@ export function EventDetailsModal({
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.overlay}>
-        <View style={[styles.sheet, { paddingTop: Math.max(18, insets.top + 8), paddingBottom: Math.max(18, insets.bottom + 12) }]}>
+      <View
+        style={styles.overlay}
+        onTouchStart={() => onDiagnosticTrace('Event Details root touchStart')}
+        onLayout={(event) => recordLayout('modalContainer', event)}
+      >
+        <View
+          style={[styles.sheet, { paddingTop: Math.max(18, insets.top + 8), paddingBottom: Math.max(18, insets.bottom + 12) }]}
+          onTouchStart={() => onDiagnosticTrace('Modal sheet touchStart')}
+          onLayout={(event) => recordLayout('sheet', event)}
+        >
           <View style={styles.header}>
-            <View style={{ flex: 1, minWidth: 0 }}>
+            <Pressable
+              style={{ flex: 1, minWidth: 0 }}
+              delayLongPress={3000}
+              onLongPress={() => {
+                onDiagnosticsEnabledChange(true);
+                onDiagnosticTrace('diagnostics activated');
+              }}
+              testID="event-diagnostics-activation"
+            >
               <Text style={styles.title}>{item.eventTypeLabel || 'Shift Event'}</Text>
               <Text style={styles.subtitle}>{item.employeeName}</Text>
               {openedFromNotification && <Text style={styles.deepLinkBadge}>Opened from notification</Text>}
-            </View>
+            </Pressable>
             <TouchableOpacity style={styles.closeButton} onPress={onClose} activeOpacity={0.86} hitSlop={HIT_SLOP} accessibilityRole="button" accessibilityLabel="Close Event details">
               <Ionicons name="close" size={24} color={colors.text} />
             </TouchableOpacity>
           </View>
+
+          {diagnosticsEnabled && (
+            <Pressable
+              style={styles.touchProbe}
+              onPress={() => {
+                setProbeCount((current) => current + 1);
+                onDiagnosticTrace('Touch Probe onPress');
+              }}
+              testID="event-diagnostics-touch-probe"
+            >
+              <Text style={styles.touchProbeText}>Touch Probe {probeCount}</Text>
+            </Pressable>
+          )}
 
           <ScrollView
             style={styles.scroll}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{ paddingBottom: 12 }}
+            onTouchStart={() => onDiagnosticTrace('ScrollView touchStart')}
+            onLayout={(event) => recordLayout('scrollView', event)}
           >
-            <PremiumCard>
-              <View style={{ marginBottom: 8 }}>
-                <StatusBadge status={presentationStatusLabel(item.status)} />
-              </View>
-              <FieldRow label="Employee" value={`${item.employeeName} (${item.employeeId})`} />
-              <FieldRow label="Period" value={`${formatHumanDate(item.startDate)} - ${formatHumanDate(resolveEventEndDate(item))}`} />
-              <FieldRow label="Duration" value={`${resolveEventDurationDays(item)} day(s)`} />
-              <FieldRow label="Shift" value={item.shift ? capitalize(item.shift) : 'Not required'} />
-              <FieldRow label="Area" value={formatArea(item.area)} />
-              <FieldRow label="Schedule impact" value={item.affectsCoverage === false ? 'No coverage adjustment' : 'Active from creation'} />
-              <FieldRow label="Current shift" value={item.originalShiftCode || 'Not available'} />
-              <FieldRow label="New code" value={item.newShiftCode || 'Not available'} />
-              <FieldRow label="Hours" value={item.hours ? String(item.hours) : 'Not required'} />
-              <FieldRow label="Reason" value={item.reason || 'Not available'} />
-              <FieldRow label="Notes" value={item.notes || 'Not available'} />
-            </PremiumCard>
+            <DiagnosticLayoutContainer
+              enabled={diagnosticsEnabled}
+              onLayout={(event) => recordLayout('scrollContent', event)}
+            >
+              <EventDetailsDiagnosticsPanel
+                enabled={diagnosticsEnabled}
+                visible={visible}
+                selectedEventId={item.id}
+                eventStatus={String(item.status || '')}
+                canReview={canReview}
+                canCancel={canCancel}
+                actionInProgress={actionInProgress}
+                currentAction={currentAction}
+                actionGuardActive={actionGuardActive}
+                pendingAction={pendingAction || ''}
+                screenMounted={screenMounted}
+                probeCount={probeCount}
+                screen={screen}
+                insets={insets}
+                layouts={diagnosticLayouts}
+                trace={diagnosticTrace}
+                onTrace={onDiagnosticTrace}
+                onDisable={() => onDiagnosticsEnabledChange(false)}
+              />
 
-            <PremiumCard>
-              <Text style={styles.cardTitle}>Timeline</Text>
-              <FieldRow label="Created" value={`${formatDateTime(item.createdAt)}${item.createdByName ? ` by ${item.createdByName}` : ''}`} />
-              {!!item.updatedAt && <FieldRow label="Last updated" value={`${formatDateTime(item.updatedAt)}${item.updatedByName ? ` by ${item.updatedByName}` : ''}`} />}
-              {!!item.approvedAt && <FieldRow label="Approved" value={`${formatDateTime(item.approvedAt)}${item.approvedByName ? ` by ${item.approvedByName}` : ''}`} />}
-              {!!item.lineManagerApprovedAt && <FieldRow label="Line Manager approved" value={`${formatDateTime(item.lineManagerApprovedAt)}${item.lineManagerApprovedByName ? ` by ${item.lineManagerApprovedByName}` : ''}`} />}
-              {!!item.rejectedAt && <FieldRow label="Rejected" value={`${formatDateTime(item.rejectedAt)}${item.rejectedByName ? ` by ${item.rejectedByName}` : ''}`} />}
-              {!!item.cancelledAt && <FieldRow label="Cancelled" value={`${formatDateTime(item.cancelledAt)}${item.cancelledByName ? ` by ${item.cancelledByName}` : ''}`} />}
-            </PremiumCard>
+              <PremiumCard>
+                <View style={{ marginBottom: 8 }}>
+                  <StatusBadge status={presentationStatusLabel(item.status)} />
+                </View>
+                <FieldRow label="Employee" value={`${item.employeeName} (${item.employeeId})`} />
+                <FieldRow label="Period" value={`${formatHumanDate(item.startDate)} - ${formatHumanDate(resolveEventEndDate(item))}`} />
+                <FieldRow label="Duration" value={`${resolveEventDurationDays(item)} day(s)`} />
+                <FieldRow label="Shift" value={item.shift ? capitalize(item.shift) : 'Not required'} />
+                <FieldRow label="Area" value={formatArea(item.area)} />
+                <FieldRow label="Schedule impact" value={item.affectsCoverage === false ? 'No coverage adjustment' : 'Active from creation'} />
+                <FieldRow label="Current shift" value={item.originalShiftCode || 'Not available'} />
+                <FieldRow label="New code" value={item.newShiftCode || 'Not available'} />
+                <FieldRow label="Hours" value={item.hours ? String(item.hours) : 'Not required'} />
+                <FieldRow label="Reason" value={item.reason || 'Not available'} />
+                <FieldRow label="Notes" value={item.notes || 'Not available'} />
+              </PremiumCard>
+
+              <PremiumCard>
+                <Text style={styles.cardTitle}>Timeline</Text>
+                <FieldRow label="Created" value={`${formatDateTime(item.createdAt)}${item.createdByName ? ` by ${item.createdByName}` : ''}`} />
+                {!!item.updatedAt && <FieldRow label="Last updated" value={`${formatDateTime(item.updatedAt)}${item.updatedByName ? ` by ${item.updatedByName}` : ''}`} />}
+                {!!item.approvedAt && <FieldRow label="Approved" value={`${formatDateTime(item.approvedAt)}${item.approvedByName ? ` by ${item.approvedByName}` : ''}`} />}
+                {!!item.lineManagerApprovedAt && <FieldRow label="Line Manager approved" value={`${formatDateTime(item.lineManagerApprovedAt)}${item.lineManagerApprovedByName ? ` by ${item.lineManagerApprovedByName}` : ''}`} />}
+                {!!item.rejectedAt && <FieldRow label="Rejected" value={`${formatDateTime(item.rejectedAt)}${item.rejectedByName ? ` by ${item.rejectedByName}` : ''}`} />}
+                {!!item.cancelledAt && <FieldRow label="Cancelled" value={`${formatDateTime(item.cancelledAt)}${item.cancelledByName ? ` by ${item.cancelledByName}` : ''}`} />}
+              </PremiumCard>
+            </DiagnosticLayoutContainer>
           </ScrollView>
 
-          {!!actionMessage && (
-            <View style={styles.actionMessage} accessibilityLiveRegion="polite">
-              <Text style={styles.actionMessageText}>{actionMessage}</Text>
-            </View>
-          )}
-
-          {!!pendingAction ? (
-            <View style={styles.confirmation} testID="event-action-confirmation">
-              <Text style={styles.confirmationTitle}>{pendingLabel}?</Text>
-              <Text style={styles.confirmationText}>Confirm this action for {item.employeeName}.</Text>
-              <View style={styles.actions}>
-                <TouchableOpacity
-                  style={styles.secondaryButton}
-                  onPress={() => setPendingAction(null)}
-                  disabled={actionInProgress}
-                  activeOpacity={0.88}
-                  hitSlop={HIT_SLOP}
-                  accessibilityRole="button"
-                  accessibilityLabel="Back from Event confirmation"
-                  testID="event-action-back"
-                >
-                  <Text style={styles.secondaryText}>Back</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.primaryButton, pendingAction !== 'approve' && styles.rejectButton]}
-                  onPress={confirmPendingAction}
-                  disabled={actionInProgress}
-                  activeOpacity={0.88}
-                  hitSlop={HIT_SLOP}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Confirm ${pendingLabel}`}
-                  testID={`event-action-confirm-${pendingAction}`}
-                >
-                  {actionInProgress
-                    ? <ActivityIndicator color={pendingAction === 'approve' ? '#fff' : colors.red} />
-                    : <Text style={pendingAction === 'approve' ? styles.primaryText : styles.rejectText}>Confirm</Text>}
-                </TouchableOpacity>
+          <DiagnosticLayoutContainer
+            enabled={diagnosticsEnabled}
+            style={styles.footer}
+            onTouchStart={() => onDiagnosticTrace('Footer touchStart')}
+            onLayout={(event) => recordLayout('footer', event)}
+          >
+            {!!actionMessage && (
+              <View style={styles.actionMessage} accessibilityLiveRegion="polite">
+                <Text style={styles.actionMessageText}>{actionMessage}</Text>
               </View>
-            </View>
-          ) : (
-            <>
-              {canReview && (
+            )}
+
+            {!!pendingAction ? (
+              <View
+                style={styles.confirmation}
+                testID="event-action-confirmation"
+                onLayout={(event) => recordLayout('confirmationOverlay', event)}
+              >
+                <Text style={styles.confirmationTitle}>{pendingLabel}?</Text>
+                <Text style={styles.confirmationText}>Confirm this action for {item.employeeName}.</Text>
                 <View style={styles.actions}>
                   <TouchableOpacity
-                    style={[styles.secondaryButton, styles.rejectButton]}
-                    onPress={() => setPendingAction('reject')}
+                    style={styles.secondaryButton}
+                    onPress={() => {
+                      onDiagnosticTrace('cancel confirmation button onPress', '', pendingAction);
+                      setPendingAction(null);
+                    }}
                     disabled={actionInProgress}
                     activeOpacity={0.88}
                     hitSlop={HIT_SLOP}
                     accessibilityRole="button"
-                    accessibilityLabel={rejectLabel}
-                    testID="event-action-reject"
+                    accessibilityLabel="Back from Event confirmation"
+                    testID="event-action-back"
+                    onLayout={(event) => recordLayout('confirmationCancelButton', event)}
                   >
-                    {actionInProgress ? <ActivityIndicator color={colors.red} /> : <Text style={styles.rejectText}>{rejectLabel}</Text>}
+                    <Text style={styles.secondaryText}>Back</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
-                    style={styles.primaryButton}
-                    onPress={() => setPendingAction('approve')}
+                    style={[styles.primaryButton, pendingAction !== 'approve' && styles.rejectButton]}
+                    onPressIn={() => onDiagnosticTrace('confirmation button onPressIn', '', pendingAction)}
+                    onPress={confirmPendingAction}
+                    onPressOut={() => onDiagnosticTrace('confirmation button onPressOut', '', pendingAction)}
                     disabled={actionInProgress}
                     activeOpacity={0.88}
                     hitSlop={HIT_SLOP}
                     accessibilityRole="button"
-                    accessibilityLabel={approveLabel}
-                    testID="event-action-approve"
+                    accessibilityLabel={`Confirm ${pendingLabel}`}
+                    testID={`event-action-confirm-${pendingAction}`}
+                    onLayout={(event) => recordLayout('confirmationButton', event)}
                   >
-                    {actionInProgress ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>{approveLabel}</Text>}
+                    {actionInProgress
+                      ? <ActivityIndicator color={pendingAction === 'approve' ? '#fff' : colors.red} />
+                      : <Text style={pendingAction === 'approve' ? styles.primaryText : styles.rejectText}>Confirm</Text>}
                   </TouchableOpacity>
                 </View>
-              )}
-              {canCancel && (
-                <View style={styles.actions}>
-                  <TouchableOpacity
-                    style={[styles.secondaryButton, styles.rejectButton]}
-                    onPress={() => setPendingAction('cancel')}
-                    disabled={actionInProgress}
-                    activeOpacity={0.88}
-                    hitSlop={HIT_SLOP}
-                    accessibilityRole="button"
-                    accessibilityLabel="Cancel Event"
-                    testID="event-action-cancel"
-                  >
-                    {actionInProgress ? <ActivityIndicator color={colors.red} /> : <Text style={styles.rejectText}>Cancel Event</Text>}
-                  </TouchableOpacity>
-                </View>
-              )}
-            </>
-          )}
+              </View>
+            ) : (
+              <>
+                {canReview && (
+                  <View style={styles.actions}>
+                    <TouchableOpacity
+                      style={[styles.secondaryButton, styles.rejectButton]}
+                      onPressIn={() => onDiagnosticTrace('reject onPressIn', '', 'reject')}
+                      onPress={() => openPendingAction('reject', canReview)}
+                      onPressOut={() => onDiagnosticTrace('reject onPressOut', '', 'reject')}
+                      disabled={actionInProgress}
+                      activeOpacity={0.88}
+                      hitSlop={HIT_SLOP}
+                      accessibilityRole="button"
+                      accessibilityLabel={rejectLabel}
+                      testID="event-action-reject"
+                      onLayout={(event) => recordLayout('rejectButton', event)}
+                    >
+                      {actionInProgress ? <ActivityIndicator color={colors.red} /> : <Text style={styles.rejectText}>{rejectLabel}</Text>}
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.primaryButton}
+                      onPressIn={() => onDiagnosticTrace('approve onPressIn', '', 'approve')}
+                      onPress={() => openPendingAction('approve', canReview)}
+                      onPressOut={() => onDiagnosticTrace('approve onPressOut', '', 'approve')}
+                      disabled={actionInProgress}
+                      activeOpacity={0.88}
+                      hitSlop={HIT_SLOP}
+                      accessibilityRole="button"
+                      accessibilityLabel={approveLabel}
+                      testID="event-action-approve"
+                      onLayout={(event) => recordLayout('approveButton', event)}
+                    >
+                      {actionInProgress ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>{approveLabel}</Text>}
+                    </TouchableOpacity>
+                  </View>
+                )}
+                {canCancel && (
+                  <View style={styles.actions}>
+                    <TouchableOpacity
+                      style={[styles.secondaryButton, styles.rejectButton]}
+                      onPressIn={() => onDiagnosticTrace('cancel onPressIn', '', 'cancel')}
+                      onPress={() => openPendingAction('cancel', canCancel)}
+                      onPressOut={() => onDiagnosticTrace('cancel onPressOut', '', 'cancel')}
+                      disabled={actionInProgress}
+                      activeOpacity={0.88}
+                      hitSlop={HIT_SLOP}
+                      accessibilityRole="button"
+                      accessibilityLabel="Cancel Event"
+                      testID="event-action-cancel"
+                      onLayout={(event) => recordLayout('cancelButton', event)}
+                    >
+                      {actionInProgress ? <ActivityIndicator color={colors.red} /> : <Text style={styles.rejectText}>Cancel Event</Text>}
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </>
+            )}
+          </DiagnosticLayoutContainer>
         </View>
       </View>
     </Modal>
@@ -239,6 +414,7 @@ const styles = StyleSheet.create({
   confirmationText: { color: colors.mutedText, fontSize: 13, lineHeight: 18, fontWeight: '800', marginTop: 3 },
   actionMessage: { flexShrink: 0, borderRadius: 8, backgroundColor: colors.redSoft, paddingHorizontal: 12, paddingVertical: 10, marginTop: 10 },
   actionMessageText: { color: colors.red, fontSize: 13, lineHeight: 18, fontWeight: '800' },
+  footer: { flexShrink: 0 },
   actions: { flexShrink: 0, flexDirection: 'row', gap: 10, paddingTop: 12 },
   primaryButton: { flex: 1, minHeight: 54, borderRadius: 20, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center' },
   primaryText: { color: '#fff', fontSize: 15, fontWeight: '900' },
@@ -246,4 +422,6 @@ const styles = StyleSheet.create({
   secondaryText: { color: colors.text, fontSize: 15, fontWeight: '900' },
   rejectButton: { backgroundColor: colors.redSoft, borderColor: colors.redSoft },
   rejectText: { color: colors.red, fontSize: 15, fontWeight: '900' },
+  touchProbe: { minHeight: 40, borderRadius: 8, backgroundColor: colors.sageSoft, borderWidth: 1, borderColor: colors.sage, alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
+  touchProbeText: { color: colors.text, fontSize: 12, fontWeight: '900' },
 });

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -94,6 +94,12 @@ import {
   resolveDeepLinkedEvent,
   selectActionableEvents,
 } from './events/eventWorkflow';
+import {
+  appendEventDiagnosticTrace,
+  type EventDiagnosticAction,
+  type EventDiagnosticRecorder,
+  type EventDiagnosticTraceEntry,
+} from './events/eventDiagnostics';
 import { validateEventDraft } from './events/eventValidation';
 import { EventCard } from './events/components/EventCard';
 import { EventDetailsModal } from './events/components/EventDetailsModal';
@@ -142,6 +148,9 @@ export default function EventsScreen({ navigation, route }: any) {
   const sessionIdentityRef = useRef('');
   const actionGuardRef = useRef(createEventActionGuard());
   const screenMountedRef = useRef(true);
+  const eventDiagnosticsEnabledRef = useRef(false);
+  const eventDiagnosticSequenceRef = useRef(0);
+  const activeEventActionRef = useRef<EventDiagnosticAction>('');
 
   const [rangeEvents, setRangeEvents] = useState<ShiftEvent[]>([]);
   const [todayCache, setTodayCache] = useState<TodayEventCache>({ events: [], authoritative: false });
@@ -174,6 +183,37 @@ export default function EventsScreen({ navigation, route }: any) {
   const [newVisible, setNewVisible] = useState(false);
   const [newEventSessionKey, setNewEventSessionKey] = useState(0);
   const [selectedEvent, setSelectedEvent] = useState<ShiftEvent | null>(null);
+  const [eventDiagnosticsEnabled, setEventDiagnosticsEnabled] = useState(false);
+  const [eventDiagnosticTrace, setEventDiagnosticTrace] = useState<EventDiagnosticTraceEntry[]>([]);
+
+  const recordEventDiagnostic = useCallback<EventDiagnosticRecorder>((event, detail = '', action = '') => {
+    if (!eventDiagnosticsEnabledRef.current || !screenMountedRef.current) return;
+    const entry: EventDiagnosticTraceEntry = {
+      sequence: ++eventDiagnosticSequenceRef.current,
+      at: new Date().toISOString(),
+      event,
+      action,
+      detail: String(detail || '').slice(0, 240),
+    };
+    setEventDiagnosticTrace((current) => appendEventDiagnosticTrace(current, entry));
+  }, []);
+
+  const changeEventDiagnosticsEnabled = useCallback((enabled: boolean) => {
+    eventDiagnosticsEnabledRef.current = enabled;
+    setEventDiagnosticsEnabled(enabled);
+    if (!enabled) {
+      setEventDiagnosticTrace([]);
+      return;
+    }
+    const entry: EventDiagnosticTraceEntry = {
+      sequence: ++eventDiagnosticSequenceRef.current,
+      at: new Date().toISOString(),
+      event: 'diagnostics enabled',
+      action: '',
+      detail: '',
+    };
+    setEventDiagnosticTrace((current) => appendEventDiagnosticTrace(current, entry));
+  }, []);
 
   useEffect(() => {
     screenMountedRef.current = true;
@@ -192,6 +232,9 @@ export default function EventsScreen({ navigation, route }: any) {
     if (sessionIdentityRef.current !== sessionIdentity) {
       sessionCacheRef.current.clear();
       sessionIdentityRef.current = sessionIdentity;
+      eventDiagnosticsEnabledRef.current = false;
+      setEventDiagnosticsEnabled(false);
+      setEventDiagnosticTrace([]);
     }
     rangeLoadSequenceRef.current += 1;
     pendingLoadSequenceRef.current += 1;
@@ -539,9 +582,15 @@ export default function EventsScreen({ navigation, route }: any) {
 
   async function performDecision(item: ShiftEvent, decision: EventDecision) {
     const actionGuard = actionGuardRef.current;
-    if (!actionGuard.acquire(item.id)) return;
+    if (!actionGuard.acquire(item.id)) {
+      recordEventDiagnostic('guard blocked duplicate action', '', decision);
+      return;
+    }
+    activeEventActionRef.current = decision;
+    recordEventDiagnostic('guard acquired', '', decision);
     setActionInProgress(item.id);
     setActionMessage('');
+    recordEventDiagnostic('operation started', '', decision);
     try {
       if (demo) {
         const status = decision === 'approve'
@@ -553,8 +602,10 @@ export default function EventsScreen({ navigation, route }: any) {
         setTodayCache((current) => ({ ...current, events: patchLocal(current.events) }));
         setPendingEvents((rows) => patchLocal(rows).filter((event) => isActionableEvent(event as any, currentRole)));
         setSelectedEvent((current) => current?.id === item.id ? { ...current, status } as ShiftEvent : current);
+        recordEventDiagnostic('UI state committed', 'demo local action', decision);
         return;
       }
+      recordEventDiagnostic('Firebase call started', '', decision);
       const result = await applyEventDecisionTransaction({
         eventId: item.id,
         expectedStatus: item.status,
@@ -566,7 +617,11 @@ export default function EventsScreen({ navigation, route }: any) {
         },
         managedEmployeeIds,
       });
-      if (!screenMountedRef.current) return;
+      recordEventDiagnostic('Firebase call resolved', '', decision);
+      if (!screenMountedRef.current) {
+        recordEventDiagnostic('UI state skipped because unmounted', '', decision);
+        return;
+      }
       const patchLocal = (rows: ShiftEvent[]) => rows.map((row) => row.id === item.id ? { ...row, ...result.patch } as ShiftEvent : row);
       sessionCacheRef.current.patchEvent(item.id, result.patch as Partial<ShiftEvent>);
       const updatedEvent = { ...item, ...result.patch } as ShiftEvent;
@@ -577,8 +632,13 @@ export default function EventsScreen({ navigation, route }: any) {
       setTodayCache((current) => ({ ...current, events: patchLocal(current.events) }));
       setPendingEvents((rows) => patchLocal(rows).filter((event) => isActionableEvent(event as any, currentRole)));
       setSelectedEvent((current) => current?.id === item.id ? { ...current, ...result.patch } as ShiftEvent : current);
+      recordEventDiagnostic('UI state committed', 'decision result', decision);
     } catch (err: any) {
-      if (!screenMountedRef.current) return;
+      recordEventDiagnostic('Firebase call rejected', err instanceof EventDecisionError ? err.code : 'unclassified', decision);
+      if (!screenMountedRef.current) {
+        recordEventDiagnostic('UI state skipped because unmounted', 'error result', decision);
+        return;
+      }
       if (err instanceof EventDecisionError && err.code === 'conflict') {
         setActionMessage('This Event was already updated.');
       } else if (err instanceof EventDecisionError && err.code === 'not_allowed') {
@@ -587,9 +647,17 @@ export default function EventsScreen({ navigation, route }: any) {
         console.log('Event decision failed', { eventId: item.id, decision });
         setActionMessage('Could not update this Event. Please try again.');
       }
+      recordEventDiagnostic('UI state committed', 'inline error', decision);
     } finally {
       actionGuard.release(item.id);
-      if (screenMountedRef.current) setActionInProgress('');
+      recordEventDiagnostic('guard released', '', decision);
+      activeEventActionRef.current = '';
+      if (screenMountedRef.current) {
+        setActionInProgress('');
+        recordEventDiagnostic('loading reset', '', decision);
+      } else {
+        recordEventDiagnostic('loading reset skipped because unmounted', '', decision);
+      }
     }
   }
 
@@ -825,6 +893,11 @@ export default function EventsScreen({ navigation, route }: any) {
         canCancel={!demo && !!selectedEvent && canCancelProductionEvent(selectedEvent as any, currentRole)}
         actionInProgress={selectedEvent?.id === actionInProgress}
         actionMessage={selectedEvent ? actionMessage : ''}
+        diagnosticsEnabled={eventDiagnosticsEnabled}
+        diagnosticTrace={eventDiagnosticTrace}
+        currentAction={activeEventActionRef.current}
+        actionGuardActive={selectedEvent ? actionGuardRef.current.has(selectedEvent.id) : false}
+        screenMounted={screenMountedRef.current}
         openedFromNotification={openedFromNotification}
         onClose={() => {
           setSelectedEvent(null);
@@ -834,6 +907,8 @@ export default function EventsScreen({ navigation, route }: any) {
         onApprove={(item) => void performDecision(item, 'approve')}
         onReject={(item) => void performDecision(item, 'reject')}
         onCancel={(item) => void performDecision(item, 'cancel')}
+        onDiagnosticsEnabledChange={changeEventDiagnosticsEnabled}
+        onDiagnosticTrace={recordEventDiagnostic}
         reviewMode={currentRole === 'line_manager' ? 'line_manager' : 'operation'}
       />
 
