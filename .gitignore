@@ -70,3 +70,8 @@ scripts/backfill-respiratory-search-tokens.js
 scripts/cleanup-launch-keep-demo.js
 bump-version.js
 functions/scripts/
+
+# Generated audits and backups
+audit-input-*/
+audit-output/
+*.backup-*
