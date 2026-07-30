@@ -2,6 +2,7 @@
 
 const crypto = require("crypto");
 const { canonicalEmployeeId, evaluateEmployeeAccess, todayIsoRiyadh } = require("./employeeIdentity");
+const { buildCanonicalNotificationFields } = require("./notificationContract");
 
 const DEVICE_SEEN_WRITE_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 const VALID_PERMISSION_STATUSES = new Set(["granted", "denied", "undetermined"]);
@@ -63,28 +64,31 @@ function buildNotificationDocument({ admin, notificationId, eventKey, recipientE
   const recipientId = canonicalRecipientId({ employeeId: recipientEmployeeId }, recipientEmployeeId);
   const cleanEventKey = String(eventKey || "").trim();
   if (!recipientId || !cleanEventKey) return null;
+  const contractFields = buildCanonicalNotificationFields({
+    type,
+    recipientEmployeeId,
+    entityType,
+    entityId,
+    targetRoute,
+    data,
+  });
   return sanitizeFirestoreValue({
     notificationId: String(notificationId || notificationDocumentId(cleanEventKey)),
     recipientEmployeeId: recipientId,
     userId: recipientId,
     employeeId: recipientId,
-    type: String(type || "alert"),
     title: String(title || "DutySync"),
     message: String(body || ""),
     body: String(body || ""),
     pushTitle: String(pushTitle || title || "DutySync"),
     pushBody: String(pushBody || "A DutySync update is available."),
-    entityType: String(entityType || type || "alert"),
-    entityId: String(entityId || ""),
-    targetType: String(entityType || type || "alert"),
-    targetId: String(entityId || ""),
-    targetRoute: String(targetRoute || "Alerts"),
     eventKey: cleanEventKey,
+    ...data,
+    ...contractFields,
     read: false,
     isRead: false,
     deliveryStatus: "pending",
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
-    ...data,
   });
 }
 

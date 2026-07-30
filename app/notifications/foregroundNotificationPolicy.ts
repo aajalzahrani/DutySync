@@ -1,21 +1,13 @@
 import * as Notifications from 'expo-notifications';
 
-import { notificationMatchesCurrentEntity } from './notificationRouting';
+import { notificationMatchesCurrentEntity, routeContextEntityId } from './notificationRouting';
 
 let currentRoute = '';
 let currentEntityId = '';
 
 export function setForegroundNotificationContext(routeName: string, params?: Record<string, any>) {
   currentRoute = String(routeName || '');
-  currentEntityId = String(
-    params?.notificationId ||
-    params?.requestId ||
-    params?.bookingId ||
-    params?.swapId ||
-    params?.eventId ||
-    params?.targetId ||
-    '',
-  );
+  currentEntityId = routeContextEntityId(params);
 }
 
 Notifications.setNotificationHandler({

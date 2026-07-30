@@ -66,7 +66,15 @@ import OrienteeDirectoryScreen from './app/OrienteeDirectoryScreen';
 import RespiratoryEquipmentScreen from './app/RespiratoryEquipmentScreen';
 import RespiratoryEquipmentAdminScreen from './app/RespiratoryEquipmentAdminScreen';
 import MobileSchedulingUnavailableScreen from './app/MobileSchedulingUnavailableScreen';
+import EducationalActivitiesScreen from './app/EducationalActivitiesScreen';
+import EducationalActivityDetailsScreen from './app/EducationalActivityDetailsScreen';
+import EducationalActivityManagementScreen from './app/EducationalActivityManagementScreen';
+import EducationalActivityEditorScreen from './app/EducationalActivityEditorScreen';
+import EducationalActivityManagementDetailsScreen from './app/EducationalActivityManagementDetailsScreen';
+import EducationalActivityQrScannerScreen from './app/EducationalActivityQrScannerScreen';
+import EducationalActivityQrDisplayScreen from './app/EducationalActivityQrDisplayScreen';
 import { APP_HOME_FALLBACK, buildRootStackGestureOptions, goBackOrFallback } from './app/navigation/navigationBackPolicy';
+import { DemoModeProvider } from './app/demo/DemoModeContext';
 
 const Stack = createStackNavigator();
 const Tab   = createBottomTabNavigator();
@@ -103,10 +111,9 @@ function MainTabs({ route, navigation }: any) {
   const roleCfg = getRoleConfig(role);
   const orientee = normalizedRole === 'orientee';
   const sessionVerified = demo || session.verificationStatus === 'verified';
-  const management = sessionVerified && !orientee && (demo || isManagementRole(role));
-  const dashboardAccess = sessionVerified && !orientee && (demo || canUseDashboard(role));
-  const bookingsAccess = !orientee && (demo || ['owner', 'operation', 'line_manager', 'supervisor', 'employee'].includes(normalizedRole));
-  const eventsAccess = !orientee && (demo || ['owner', 'operation', 'line_manager', 'supervisor'].includes(normalizedRole));
+  const dashboardAccess = sessionVerified && !orientee && canUseDashboard(role);
+  const bookingsAccess = !orientee && ['owner', 'operation', 'line_manager', 'supervisor', 'employee'].includes(normalizedRole);
+  const eventsAccess = !orientee && ['owner', 'operation', 'line_manager', 'supervisor'].includes(normalizedRole);
   const { unreadCount } = useNotificationCenter();
 
   useEffect(() => {
@@ -212,6 +219,7 @@ function getPostLoginRoute(user: any) {
 }
 
 function OnboardingScreen({ navigation, route }: any) {
+  const session = useAppSession();
   const user = route?.params?.user;
   const [page, setPage] = useState(0);
   const slides = [
@@ -234,7 +242,7 @@ function OnboardingScreen({ navigation, route }: any) {
   }
 
   async function exploreDemo() {
-    await AsyncStorage.setItem('currentUser', JSON.stringify(DEMO_USER));
+    await session.setSessionUser(DEMO_USER, 'verified');
     await markOnboardingComplete();
     navigation.replace('MainTabs', { user: DEMO_USER, screen: 'HomeTab' });
   }
@@ -526,8 +534,10 @@ function DutySyncApp() {
 
         if (parsedUser) {
           if (isDemoUser(parsedUser)) {
-            setInitialUser(parsedUser);
-            setInitialSessionStatus('verified');
+            await AsyncStorage.removeItem('currentUser').catch(() => null);
+            parsedUser = null;
+            setInitialUser(null);
+            setInitialSessionStatus('signed_out');
           } else {
             try {
               const { user: refreshedUser, revoked } = await revalidateCachedUser(parsedUser);
@@ -635,6 +645,7 @@ function DutySyncApp() {
     <SafeAreaProvider>
     <StatusBar style="dark" translucent={false} backgroundColor={colors.cream} />
     <AppSessionProvider initialUser={initialUser} initialStatus={initialSessionStatus}>
+    <DemoModeProvider>
     <NotificationProvider>
     <AppAlertProvider>
     <NavigationContainer
@@ -691,6 +702,13 @@ function DutySyncApp() {
         <Stack.Screen name="OrienteeDirectory" component={OrienteeDirectoryScreen} />
         <Stack.Screen name="RespiratoryEquipment" component={RespiratoryEquipmentScreen} />
         <Stack.Screen name="RespiratoryEquipmentAdmin" component={RespiratoryEquipmentAdminScreen} />
+        <Stack.Screen name="EducationalActivities" component={EducationalActivitiesScreen} />
+        <Stack.Screen name="EducationalActivityDetails" component={EducationalActivityDetailsScreen} />
+        <Stack.Screen name="EducationalActivityManagement" component={EducationalActivityManagementScreen} />
+        <Stack.Screen name="EducationalActivityEditor" component={EducationalActivityEditorScreen} />
+        <Stack.Screen name="EducationalActivityManagementDetails" component={EducationalActivityManagementDetailsScreen} />
+        <Stack.Screen name="EducationalActivityQrScanner" component={EducationalActivityQrScannerScreen} />
+        <Stack.Screen name="EducationalActivityQrDisplay" component={EducationalActivityQrDisplayScreen} />
         <Stack.Screen name="ScheduleBuilder" component={MobileSchedulingUnavailableScreen} />
         <Stack.Screen name="SchedulingMasterData" component={MobileSchedulingUnavailableScreen} />
         <Stack.Screen name="SchedulingEmployeeProfilesReadiness" component={MobileSchedulingUnavailableScreen} />
@@ -703,6 +721,7 @@ function DutySyncApp() {
     </NavigationContainer>
     </AppAlertProvider>
     </NotificationProvider>
+    </DemoModeProvider>
     </AppSessionProvider>
     </SafeAreaProvider>
     </GestureHandlerRootView>

@@ -1,86 +1,401 @@
+export const CANONICAL_NOTIFICATION_TYPES = [
+  'access_request',
+  'request',
+  'approval',
+  'rejection',
+  'day_off_request',
+  'leave_request',
+  'annual_leave',
+  'booking',
+  'swap',
+  'event',
+  'educational_activity',
+  'educational_session_reminder',
+  'attendance',
+  'trainer_updated',
+  'orientee_matching',
+  'orientee_matching_review',
+  'management',
+  'broadcast',
+  'schedule_sync',
+] as const;
+
+export type CanonicalNotificationType = typeof CANONICAL_NOTIFICATION_TYPES[number];
+
+export const NOTIFICATION_ROUTE_ALLOWLIST = [
+  'Alerts',
+  'AccessRequests',
+  'Bookings',
+  'SwapInbox',
+  'SwapApprovals',
+  'Events',
+  'EducationalActivityDetails',
+  'EmployeeManagement',
+  'MainTabs',
+] as const;
+
+const TYPE_ALIASES: Record<string, CanonicalNotificationType> = {
+  access_request: 'access_request',
+  request: 'request',
+  request_approved: 'approval',
+  approved: 'approval',
+  approval: 'approval',
+  request_rejected: 'rejection',
+  rejected: 'rejection',
+  rejection: 'rejection',
+  day_off_request: 'day_off_request',
+  leave_request: 'leave_request',
+  annual_leave: 'annual_leave',
+  booking: 'booking',
+  swap: 'swap',
+  event: 'event',
+  educational_activity: 'educational_activity',
+  educational_activity_updated: 'educational_activity',
+  educational_activity_cancelled: 'educational_activity',
+  educational_session_cancelled: 'educational_activity',
+  educational_session_reminder: 'educational_session_reminder',
+  educational_attendance_request: 'attendance',
+  attendance: 'attendance',
+  trainer_updated: 'trainer_updated',
+  orientee_matching: 'orientee_matching',
+  orientee_matching_review: 'orientee_matching_review',
+  management: 'management',
+  broadcast: 'broadcast',
+  schedule_sync: 'schedule_sync',
+  schedule_sync_log: 'schedule_sync',
+  roster_sync: 'schedule_sync',
+  roster_upload: 'schedule_sync',
+};
+
 export type NotificationRouteTarget = {
-  route: string;
+  route: typeof NOTIFICATION_ROUTE_ALLOWLIST[number];
   params: Record<string, any>;
   entityCollection?: string;
   entityId?: string;
   sensitive: boolean;
+  authorized: boolean;
+  canonicalType: CanonicalNotificationType;
+  safeMessage?: string;
 };
 
 export type PendingNotificationResponse = {
   responseId: string;
   notificationId: string;
   recipientEmployeeId: string;
+  recipientAuthUid: string;
+  recipientEmployeeDocumentId: string;
+  recipientEmployeeIdExact: string;
+  recipientIdentitySchemaVersion: number;
+  userId: string;
+  employeeId: string;
   type: string;
+  eventType: string;
+  entityType: string;
+  entityId: string;
+  targetType: string;
+  targetId: string;
+  targetRoute: string;
+  relatedId: string;
   requestId: string;
   bookingId: string;
   swapId: string;
   eventId: string;
-  targetId: string;
+  activityId: string;
+  sessionId: string;
   status: string;
+  hidden: boolean;
   createdAt: number;
   expiresAt: number;
 };
 
 function text(value: any) {
-  return String(value || '').trim();
+  return String(value ?? '').trim();
+}
+
+function roleText(value: any) {
+  return text(value).toLowerCase().replace(/[\s-]+/g, '_');
+}
+
+export function normalizeNotificationType(value: any): CanonicalNotificationType {
+  const normalized = text(value).toLowerCase().replace(/[\s-]+/g, '_');
+  return TYPE_ALIASES[normalized] || 'broadcast';
+}
+
+export function isScheduleSyncNotification(data: any) {
+  return normalizeNotificationType(data?.type || data?.eventType) === 'schedule_sync';
 }
 
 export function responseIdentity(response: any) {
   const request = response?.notification?.request;
-  return text(response?.actionIdentifier || '') + ':' + text(request?.identifier || request?.content?.data?.notificationId || response?.notification?.date || '');
+  return text(response?.actionIdentifier) + ':' + text(
+    request?.identifier
+      || request?.content?.data?.notificationId
+      || response?.notification?.date,
+  );
+}
+
+export function normalizePendingNotification(
+  data: any,
+  metadata: Partial<Pick<PendingNotificationResponse, 'responseId' | 'createdAt' | 'expiresAt'>> = {},
+): PendingNotificationResponse {
+  const createdAt = Number(metadata.createdAt || Date.now());
+  const rawType = text(data?.type || data?.eventType).toLowerCase();
+  return {
+    responseId: text(metadata.responseId || data?.responseId),
+    notificationId: text(data?.notificationId || data?.id),
+    recipientEmployeeId: text(data?.recipientEmployeeId),
+    recipientAuthUid: text(data?.recipientAuthUid),
+    recipientEmployeeDocumentId: text(data?.recipientEmployeeDocumentId),
+    recipientEmployeeIdExact: text(data?.recipientEmployeeIdExact),
+    recipientIdentitySchemaVersion: Number(data?.recipientIdentitySchemaVersion || 1),
+    userId: text(data?.userId),
+    employeeId: text(data?.employeeId),
+    type: rawType,
+    eventType: text(data?.eventType).toLowerCase(),
+    entityType: text(data?.entityType),
+    entityId: text(data?.entityId),
+    targetType: text(data?.targetType),
+    targetId: text(data?.targetId),
+    targetRoute: text(data?.targetRoute),
+    relatedId: text(data?.relatedId),
+    requestId: text(data?.requestId),
+    bookingId: text(data?.bookingId),
+    swapId: text(data?.swapId),
+    eventId: text(data?.eventId),
+    activityId: text(data?.activityId),
+    sessionId: text(data?.sessionId),
+    status: text(data?.status).toLowerCase(),
+    hidden: data?.hidden === true,
+    createdAt,
+    expiresAt: Number(metadata.expiresAt || data?.expiresAt || (createdAt + 24 * 60 * 60 * 1000)),
+  };
 }
 
 export function minimalPendingResponse(response: any): PendingNotificationResponse {
   const request = response?.notification?.request;
-  const data = request?.content?.data || {};
-  const createdAt = Date.now();
-  return {
+  const rawDate = response?.notification?.date;
+  const parsedDate = typeof rawDate === 'number'
+    ? rawDate
+    : new Date(rawDate || 0).getTime();
+  const createdAt = Number.isFinite(parsedDate) && parsedDate > 0
+    ? parsedDate
+    : Date.now();
+  return normalizePendingNotification(request?.content?.data || {}, {
     responseId: responseIdentity(response),
-    notificationId: text(data.notificationId || request?.identifier),
-    recipientEmployeeId: text(data.recipientEmployeeId),
-    type: text(data.type || data.eventType).toLowerCase(),
-    requestId: text(data.requestId),
-    bookingId: text(data.bookingId),
-    swapId: text(data.swapId),
-    eventId: text(data.eventId),
-    targetId: text(data.targetId),
-    status: text(data.status).toLowerCase(),
     createdAt,
     expiresAt: createdAt + 24 * 60 * 60 * 1000,
+  });
+}
+
+function alertFallback(
+  data: PendingNotificationResponse,
+  canonicalType: CanonicalNotificationType,
+  safeMessage = '',
+  authorized = true,
+): NotificationRouteTarget {
+  return {
+    route: 'Alerts',
+    params: {
+      notificationId: data.notificationId,
+      ...(safeMessage ? { safeMessage } : {}),
+    },
+    sensitive: false,
+    authorized,
+    canonicalType,
+    safeMessage,
   };
 }
 
-export function resolveNotificationRoute(data: PendingNotificationResponse, role: string, employeeId: string): NotificationRouteTarget {
-  const type = text(data.type).toLowerCase();
-  if (type === 'trainer_updated' || type === 'broadcast' || type === 'orientee_matching' || type === 'orientee_matching_review') {
-    return { route: 'Alerts', params: { notificationId: data.notificationId }, entityCollection: 'notifications', entityId: data.notificationId, sensitive: false };
+function firstId(...values: any[]) {
+  return values.map(text).find(Boolean) || '';
+}
+
+export function resolveNotificationRoute(raw: Partial<PendingNotificationResponse> | any, role: string, _employeeId = ''): NotificationRouteTarget {
+  const data = normalizePendingNotification(raw, {
+    responseId: raw?.responseId,
+    createdAt: Number(raw?.createdAt || 0),
+    expiresAt: Number(raw?.expiresAt || 0),
+  });
+  const canonicalType = normalizeNotificationType(data.type || data.eventType);
+  const canonicalRole = roleText(role);
+  const manager = ['owner', 'operation', 'line_manager', 'supervisor'].includes(canonicalRole);
+  const ownerOperation = ['owner', 'operation'].includes(canonicalRole);
+
+  if (canonicalType === 'schedule_sync' || data.hidden) {
+    return alertFallback(data, canonicalType, 'This notification is not available.', false);
   }
-  if (type === 'access_request') {
-    return { route: 'AccessRequests', params: { requestId: data.requestId || data.targetId }, entityCollection: 'accessRequests', entityId: data.requestId || data.targetId, sensitive: true };
+
+  if (['trainer_updated', 'broadcast', 'orientee_matching', 'orientee_matching_review'].includes(canonicalType)) {
+    if (canonicalType === 'orientee_matching_review' && !ownerOperation) {
+      return alertFallback(data, canonicalType, 'This notification is not available for your account.', false);
+    }
+    return alertFallback(data, canonicalType);
   }
-  if (type === 'booking') {
-    return { route: 'Bookings', params: { bookingId: data.bookingId || data.targetId }, entityCollection: 'bookings', entityId: data.bookingId || data.targetId, sensitive: true };
+
+  if (canonicalType === 'access_request') {
+    if (!ownerOperation) {
+      return alertFallback(data, canonicalType, 'This notification is not available for your account.', false);
+    }
+    const requestId = firstId(data.requestId, data.entityId, data.targetId, data.relatedId);
+    if (!requestId) return alertFallback(data, canonicalType, 'This item is no longer available.');
+    return {
+      route: 'AccessRequests',
+      params: { requestId },
+      entityCollection: 'accessRequests',
+      entityId: requestId,
+      sensitive: true,
+      authorized: true,
+      canonicalType,
+    };
   }
-  if (type === 'swap') {
-    const operationReview = ['owner', 'operation'].includes(role) && (data.status.includes('pending_supervisor') || data.status.includes('operation'));
-    return { route: operationReview ? 'SwapApprovals' : 'SwapInbox', params: { swapId: data.swapId || data.targetId }, entityCollection: 'swaps', entityId: data.swapId || data.targetId, sensitive: true };
+
+  if (canonicalType === 'booking') {
+    const bookingId = firstId(data.bookingId, data.entityId, data.targetId, data.relatedId);
+    if (!bookingId) return alertFallback(data, canonicalType, 'This item is no longer available.');
+    return {
+      route: 'Bookings',
+      params: { bookingId },
+      entityCollection: 'bookings',
+      entityId: bookingId,
+      sensitive: true,
+      authorized: true,
+      canonicalType,
+    };
   }
-  if (type === 'event') {
-    return { route: 'Events', params: { eventId: data.eventId || data.targetId }, entityCollection: 'shiftEvents', entityId: data.eventId || data.targetId, sensitive: true };
+
+  if (canonicalType === 'swap') {
+    const swapId = firstId(data.swapId, data.entityId, data.targetId, data.relatedId);
+    if (!swapId) return alertFallback(data, canonicalType, 'This item is no longer available.');
+    const operationReview = ownerOperation
+      && (data.status.includes('pending_supervisor') || data.status.includes('operation'));
+    return {
+      route: operationReview ? 'SwapApprovals' : 'SwapInbox',
+      params: { swapId },
+      entityCollection: 'swaps',
+      entityId: swapId,
+      sensitive: true,
+      authorized: true,
+      canonicalType,
+    };
   }
-  if (['request', 'approval', 'rejection', 'day_off_request', 'leave_request', 'annual_leave'].includes(type)) {
-    const requestId = data.requestId || data.targetId;
-    return { route: 'MainTabs', params: { screen: 'RequestsTab', params: { requestId } }, entityCollection: 'requests', entityId: requestId, sensitive: true };
+
+  if (canonicalType === 'event') {
+    const eventId = firstId(data.eventId, data.entityId, data.targetId, data.relatedId);
+    if (!eventId) return alertFallback(data, canonicalType, 'This item is no longer available.');
+    return {
+      route: 'Events',
+      params: { eventId },
+      entityCollection: 'shiftEvents',
+      entityId: eventId,
+      sensitive: true,
+      authorized: true,
+      canonicalType,
+    };
   }
-  return { route: 'Alerts', params: { notificationId: data.notificationId }, sensitive: false };
+
+  if (['educational_activity', 'educational_session_reminder', 'attendance'].includes(canonicalType)) {
+    const activityId = firstId(
+      data.activityId,
+      data.entityType === 'educational_activity' ? data.entityId : '',
+      data.targetType === 'educational_activity' ? data.targetId : '',
+      data.relatedId,
+      data.entityId,
+      data.targetId,
+    );
+    if (!activityId) return alertFallback(data, canonicalType, 'This item is no longer available.');
+    return {
+      route: 'EducationalActivityDetails',
+      params: {
+        activityId,
+        ...(data.sessionId ? { sessionId: data.sessionId } : {}),
+      },
+      sensitive: true,
+      authorized: true,
+      canonicalType,
+    };
+  }
+
+  if (canonicalType === 'management') {
+    if (!ownerOperation) {
+      return alertFallback(data, canonicalType, 'This notification is not available for your account.', false);
+    }
+    const targetEmployeeId = firstId(data.entityId, data.targetId, data.relatedId);
+    return {
+      route: 'EmployeeManagement',
+      params: targetEmployeeId ? { employeeId: targetEmployeeId } : {},
+      sensitive: true,
+      authorized: true,
+      canonicalType,
+    };
+  }
+
+  if (['request', 'approval', 'rejection', 'day_off_request', 'leave_request', 'annual_leave'].includes(canonicalType)) {
+    const requestId = firstId(data.requestId, data.entityId, data.targetId, data.relatedId);
+    if (!requestId) return alertFallback(data, canonicalType, 'This item is no longer available.');
+    return {
+      route: 'MainTabs',
+      params: { screen: 'RequestsTab', params: { requestId } },
+      entityCollection: 'requests',
+      entityId: requestId,
+      sensitive: true,
+      authorized: true,
+      canonicalType,
+    };
+  }
+
+  if (!manager && data.targetRoute === 'EmployeeManagement') {
+    return alertFallback(data, canonicalType, 'This notification is not available for your account.', false);
+  }
+  return alertFallback(data, canonicalType);
+}
+
+export function notificationEntityId(data: any) {
+  const normalized = normalizePendingNotification(data, { createdAt: 0, expiresAt: 0 });
+  const target = resolveNotificationRoute(normalized, data?.role || 'owner', data?.employeeId || '');
+  return firstId(
+    target.entityId,
+    target.params?.requestId,
+    target.params?.bookingId,
+    target.params?.swapId,
+    target.params?.eventId,
+    target.params?.activityId,
+    target.params?.sessionId,
+    target.params?.notificationId,
+  );
+}
+
+export function routeContextEntityId(params?: Record<string, any>) {
+  return firstId(
+    params?.requestId,
+    params?.bookingId,
+    params?.swapId,
+    params?.eventId,
+    params?.activityId,
+    params?.sessionId,
+    params?.notificationId,
+    params?.targetId,
+    params?.entityId,
+    params?.params?.requestId,
+    params?.params?.bookingId,
+    params?.params?.swapId,
+    params?.params?.eventId,
+    params?.params?.activityId,
+    params?.params?.sessionId,
+  );
 }
 
 export function notificationMatchesCurrentEntity(data: any, currentRoute: string, currentEntityId: string) {
-  const pending: PendingNotificationResponse = {
-    responseId: '', notificationId: text(data?.notificationId), recipientEmployeeId: text(data?.recipientEmployeeId), type: text(data?.type).toLowerCase(),
-    requestId: text(data?.requestId), bookingId: text(data?.bookingId), swapId: text(data?.swapId), eventId: text(data?.eventId), targetId: text(data?.targetId), status: text(data?.status), createdAt: 0, expiresAt: 0,
-  };
-  const route = resolveNotificationRoute(pending, '', '');
-  const entityId = text(route.entityId || pending.notificationId);
-  return !!entityId && route.route === currentRoute && entityId === text(currentEntityId);
+  const inferredRole = ['AccessRequests', 'EmployeeManagement', 'SwapApprovals'].includes(text(currentRoute))
+    ? 'owner'
+    : (data?.role || 'employee');
+  const target = resolveNotificationRoute(data, inferredRole, data?.employeeId || '');
+  const targetId = notificationEntityId(data);
+  const leafRoute = target.route === 'MainTabs'
+    ? text(target.params?.screen)
+    : target.route;
+  return Boolean(
+    targetId
+      && leafRoute === text(currentRoute)
+      && targetId === text(currentEntityId),
+  );
 }

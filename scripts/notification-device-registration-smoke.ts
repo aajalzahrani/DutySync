@@ -501,13 +501,13 @@ async function main() {
   await test('provider retains exactly one canonical notification listener', () => {
     const source = read('app/notifications/NotificationProvider.tsx');
     assert.equal((source.match(/onSnapshot\(/g) || []).length, 1);
-    assert.equal((source.match(/buildCanonicalNotificationQuery\(db, employeeId, pageLimit\)/g) || []).length, 2);
+    assert.equal((source.match(/buildCanonicalNotificationQuery\(db, notificationIdentity, pageLimit\)/g) || []).length, 2);
   });
 
   await test('startup notification refresh still avoids canonical getDocs', () => {
     const source = read('app/notifications/NotificationProvider.tsx');
     assert.match(source, /refresh\(\{ includeCanonical: false \}\)/);
-    assert.equal((source.match(/getDocs\(buildCanonicalNotificationQuery/g) || []).length, 1);
+    assert.equal((source.match(/const readCanonical = \(\) => getDocs\(/g) || []).length, 1);
   });
 
   await test('coordinator adds no Firebase or listener operation', () => {

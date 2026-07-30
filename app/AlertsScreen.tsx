@@ -14,6 +14,8 @@ import { colors, shadow } from './theme';
 import { EmptyBox, FieldRow, PremiumCard, formatDateTime, roleKey, ui } from './DutySyncUI';
 import { useAppSession } from './session/AppSessionContext';
 import { useNotificationCenter, type NotificationItem } from './notifications/NotificationProvider';
+import { resolveNotificationRoute } from './notifications/notificationRouting';
+import { validateNotificationTarget } from './notifications/notificationTargetValidation';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 
 type AlertItem = NotificationItem;
@@ -43,6 +45,7 @@ export default function AlertsScreen({ navigation, route }: any) {
   const [refreshing, setRefreshing] = useState(false);
   const [tab, setTab] = useState<'unread' | 'all'>('unread');
   const [expandedId, setExpandedId] = useState<string>(focusAlertId);
+  const [openMessage, setOpenMessage] = useState('');
 
   useEffect(() => {
     if (focusAlertId && alerts.some((item) => item.id === focusAlertId)) {
@@ -57,49 +60,45 @@ export default function AlertsScreen({ navigation, route }: any) {
   }
 
   async function markAlertRead(item: AlertItem) {
-    if (!item.isRead) await markRead(item.id);
+    if (item.isRead) return true;
+    return markRead(item.id);
   }
 
   async function openAlert(item: AlertItem) {
-    await markAlertRead(item);
-    const hasTarget = Boolean(item.type === 'access_request' || item.type === 'swap' || item.type === 'booking' || item.type === 'event' || item.requestId || item.bookingId || item.swapId || item.eventId || item.entityId || item.relatedId);
-    if (hasTarget) {
-      await openRelated(item, true);
-      return;
-    }
-    setExpandedId((prev) => prev === item.id ? '' : item.id);
+    await openRelated(item);
   }
 
-  async function openRelated(item: AlertItem, skipMarkRead = false) {
-    if (!skipMarkRead) await markAlertRead(item);
-    const related = item.relatedId || item.requestId || item.bookingId || item.swapId || item.eventId || item.entityId;
-    if (item.type === 'access_request') {
-      navigation.navigate('AccessRequests', { requestId: item.requestId || related });
+  async function openRelated(item: AlertItem) {
+    const target = resolveNotificationRoute(item, roleKey(user?.role), String(user?.employeeIdNormalized || user?.employeeId || ''));
+    setOpenMessage(target.safeMessage || '');
+    if (target.route === 'Alerts') {
+      const marked = await markAlertRead(item);
+      if (!marked) return;
+      setExpandedId((prev) => prev === item.id ? '' : item.id);
       return;
     }
-    if (item.type === 'swap') {
-      const reviewer = ['owner', 'operation'].includes(roleKey(user?.role));
-      if ((reviewer || item.status.includes('pending_supervisor')) && (item.status.includes('pending_supervisor') || item.status.includes('operation'))) {
-        navigation.navigate('SwapApprovals', { swapId: related });
-      } else {
-        navigation.navigate('SwapInbox', { swapId: related });
-      }
+    let targetAvailable = false;
+    try {
+      targetAvailable = await validateNotificationTarget(
+        target,
+        String(user?.employeeIdNormalized || user?.employeeId || ''),
+        roleKey(user?.role),
+      );
+    } catch {
+      setOpenMessage('Could not open this item. Please try again.');
       return;
     }
-
-    if (item.type === 'booking') {
-      navigation.navigate('Bookings', { bookingId: related });
+    const marked = await markAlertRead(item);
+    if (!marked) return;
+    if (!targetAvailable) {
+      setOpenMessage('This item is no longer available.');
+      setExpandedId(item.id);
       return;
     }
-
-    if (item.type === 'event') {
-      navigation.navigate('Events', { eventId: related });
-      return;
-    }
-
-    if (item.requestId || related) {
-      navigation.navigate('MainTabs', { screen: 'RequestsTab', params: { requestId: related } });
-    }
+    const params = ['EducationalActivityDetails', 'EmployeeManagement'].includes(target.route)
+      ? { ...target.params, user }
+      : target.params;
+    navigation.navigate(target.route, params);
   }
 
   const unreadCount = useMemo(() => alerts.filter((item) => !item.isRead).length, [alerts]);
@@ -144,7 +143,7 @@ export default function AlertsScreen({ navigation, route }: any) {
           </TouchableOpacity>
         </View>
 
-        {!!safeMessage && <Text style={s.recoverableMessage}>{safeMessage}</Text>}
+        {!!(openMessage || safeMessage) && <Text style={s.recoverableMessage}>{openMessage || safeMessage}</Text>}
         {!!error && <Text style={s.recoverableMessage}>{error}</Text>}
 
         {tab === 'unread' && unreadCount > 1 && (
