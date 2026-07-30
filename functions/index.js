@@ -58,6 +58,10 @@ const {
   shouldPersistOneDriveContentBaselineForSkip,
 } = require('./oneDriveContentHash');
 const {
+  acquireOneDriveImportLease,
+  releaseOneDriveImportLease,
+} = require('./rosterImportLease');
+const {
   classifyEventNotificationRecipient,
   pushContentForNotification,
 } = require('./eventNotificationContract');
@@ -2580,7 +2584,16 @@ async function runImportWithRetry(params, attempts = 2) {
   throw lastError || new Error("Import failed");
 }
 
-async function importOneDriveSupportedFile({ fileName, fileContentBase64, rosterType, source, uploadedByName, uploadedByEmployeeId }) {
+async function importOneDriveSupportedFile({
+  fileName,
+  fileContentBase64,
+  rosterType,
+  source,
+  uploadedByName,
+  uploadedByEmployeeId,
+  importId,
+  onProgress,
+}) {
   const classification = classifyOneDriveFile({ fileName, rosterTypeHint: rosterType });
   logOneDriveClassification(`import:${source || "unknown"}`, classification);
 
@@ -2598,6 +2611,8 @@ async function importOneDriveSupportedFile({ fileName, fileContentBase64, roster
     source,
     uploadedByName,
     uploadedByEmployeeId,
+    importId,
+    onProgress,
   };
 
   if (classification.rosterType === PERSONNEL_FILE_ROSTER_TYPE) {
@@ -2702,62 +2717,6 @@ async function findExistingQueuedOneDriveJob({ fileHash, contentHash, rosterType
   });
 }
 
-async function tryAcquireOneDriveImportLock(settingsRef, { jobId, fileName, rosterType, eventId }) {
-  const cleanJobId = String(jobId || "").trim();
-  if (!cleanJobId) return { acquired: false, settings: null };
-
-  let acquired = false;
-  let latestSettings = null;
-
-  await db.runTransaction(async (tx) => {
-    const snap = await tx.get(settingsRef);
-    const settings = snap.exists ? snap.data() || {} : {};
-    latestSettings = settings;
-
-    const activeLock = isImportLockActive(settings);
-    const lockOwner = String(settings.importLockJobId || "").trim();
-
-    if (activeLock && lockOwner && lockOwner !== cleanJobId) {
-      acquired = false;
-      return;
-    }
-
-    tx.set(settingsRef, {
-      lastStatus: "Importing",
-      lastMessage: "Parsing workbook and writing schedule data.",
-      lastSyncAt: admin.firestore.FieldValue.serverTimestamp(),
-      lastWebhookEventId: String(eventId || ""),
-      currentFileName: String(fileName || ""),
-      currentRosterType: normalizeRosterTypeKey(rosterType) || "",
-      importLockJobId: cleanJobId,
-      importLockUntil: admin.firestore.Timestamp.fromMillis(Date.now() + 12 * 60 * 1000),
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true });
-
-    acquired = true;
-  });
-
-  return { acquired, settings: latestSettings };
-}
-
-async function releaseOneDriveImportLock(settingsRef, jobId) {
-  const cleanJobId = String(jobId || "").trim();
-  if (!cleanJobId) return;
-
-  await db.runTransaction(async (tx) => {
-    const snap = await tx.get(settingsRef);
-    const settings = snap.exists ? snap.data() || {} : {};
-    const lockOwner = String(settings.importLockJobId || "").trim();
-    if (lockOwner && lockOwner !== cleanJobId) return;
-
-    tx.set(settingsRef, {
-      importLockJobId: "",
-      importLockUntil: null,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true });
-  });
-}
-
 async function finalizeOneDriveImportSuccess({
   settingsRef,
   settingsSnapshot,
@@ -2826,13 +2785,23 @@ async function finalizeOneDriveImportFailure({
   rosterType,
   error,
   retryScheduled = false,
+  progress = null,
 }) {
   const message = normalizeSyncFailureMessage(error);
   const status = retryScheduled ? "Retry queued" : "Import failed";
+  const currentPhase = String(progress?.currentPhase || error?.importPhase || "unknown");
+  const processedWrites = Number(progress?.processedWrites || error?.processedWrites || 0);
+  const failedWrites = Number(progress?.failedWrites || error?.failedWrites || 1);
+  const errorCode = String(error?.code || error?.details || "import_failed").slice(0, 120);
 
   await updateOneDriveEvent(eventId, {
     status: retryScheduled ? "retry_queued" : "failed",
     message,
+    currentPhase,
+    processedWrites,
+    failedWrites,
+    errorCode,
+    safeErrorMessage: message,
     failedAt: admin.firestore.FieldValue.serverTimestamp(),
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   });
@@ -2849,6 +2818,11 @@ async function finalizeOneDriveImportFailure({
     lastWebhookEventId: String(eventId || ""),
     currentFileName: "",
     currentRosterType: normalizeRosterTypeKey(rosterType) || "",
+    currentPhase,
+    processedWrites,
+    failedWrites,
+    errorCode,
+    safeErrorMessage: message,
     forceSyncPending: false,
     forceSyncRequestedAt: null,
     forceSyncRequestedBy: "",
@@ -2870,6 +2844,57 @@ async function finalizeOneDriveImportFailure({
       }
     );
   }
+}
+
+function importPhaseMessage(rosterType, progress) {
+  const label = String(normalizeRosterTypeKey(rosterType) || "schedule").toUpperCase();
+  const phase = String(progress?.currentPhase || "processing");
+  const processedWrites = Number(progress?.processedWrites || 0);
+  const phaseLabels = {
+    parsing: "Parsing workbook",
+    validating: "Validating schedule",
+    writingSchedules: "Writing employee schedules",
+    buildingCoverage: "Building coverage",
+    buildingIndexes: "Building schedule indexes",
+    buildingSwapIndexes: "Building swap indexes",
+    buildingOnCall: "Building on-call schedule",
+    cleaningStaleSchedules: "Cleaning stale schedule records",
+    activating: "Activating schedule",
+    completed: "Import completed",
+  };
+  const base = phaseLabels[phase] || "Processing schedule";
+  return `${label}: ${base}${processedWrites > 0 ? ` (${processedWrites} writes completed)` : ""}.`;
+}
+
+function normalizeImportProgress(progress) {
+  const normalized = {
+    currentPhase: String(progress?.currentPhase || "processing"),
+  };
+  const numericFields = [
+    "totalSourceRows",
+    "normalizedEmployees",
+    "unchangedDocuments",
+    "createdDocuments",
+    "updatedDocuments",
+    "deletedDocuments",
+    "staleDocuments",
+    "processedWrites",
+    "failedWrites",
+    "phaseBatchesCommitted",
+    "phaseEstimatedBytesCommitted",
+    "elapsedMs",
+  ];
+  numericFields.forEach((field) => {
+    const value = Number(progress?.[field]);
+    if (Number.isFinite(value) && value >= 0) normalized[field] = value;
+  });
+  return normalized;
+}
+
+function makeRosterImportId(rosterType, contentHash) {
+  const cleanType = normalizeRosterTypeKey(rosterType) || "schedule";
+  const cleanHash = String(contentHash || "").replace(/[^a-fA-F0-9]/g, "").toLowerCase();
+  return `${cleanType}_${cleanHash.slice(0, 24) || crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
 }
 
 async function processOneDriveQueueJob(jobRef, jobData) {
@@ -2912,7 +2937,10 @@ async function processOneDriveQueueJob(jobRef, jobData) {
 
   const { ref: settingsRef, data: settings } = await getOneDriveSyncSettings();
   const syncOwnerId = String(settings.updatedBy || settings.lastRequestedBy || "").trim();
-  const { acquired, settings: lockedSettings } = await tryAcquireOneDriveImportLock(settingsRef, {
+  const { acquired, settings: lockedSettings } = await acquireOneDriveImportLease({
+    db,
+    admin,
+    settingsRef,
     jobId,
     fileName,
     rosterType,
@@ -2923,7 +2951,37 @@ async function processOneDriveQueueJob(jobRef, jobData) {
     return { processed: false, reason: "lock_active" };
   }
 
+  let lastImportProgress = { currentPhase: "downloading", processedWrites: 0, failedWrites: 0 };
+  let scheduleActivated = false;
+  const reportImportProgress = async (progress) => {
+    lastImportProgress = {
+      ...lastImportProgress,
+      ...normalizeImportProgress(progress),
+    };
+    const message = importPhaseMessage(rosterType, lastImportProgress);
+    const progressPatch = {
+      ...lastImportProgress,
+      status: lastImportProgress.currentPhase === "completed" ? "done" : "importing",
+      message,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    await Promise.all([
+      jobRef.set(progressPatch, { merge: true }),
+      updateOneDriveEvent(eventId, progressPatch),
+      settingsRef.set({
+        lastStatus: lastImportProgress.currentPhase === "completed" ? "Imported" : "Importing",
+        lastMessage: message,
+        currentPhase: lastImportProgress.currentPhase,
+        processedWrites: Number(lastImportProgress.processedWrites || 0),
+        failedWrites: Number(lastImportProgress.failedWrites || 0),
+        importLockUntil: admin.firestore.Timestamp.fromMillis(Date.now() + 12 * 60 * 1000),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true }),
+    ]);
+  };
+
   try {
+    await reportImportProgress({ currentPhase: "downloading" });
     const fileContentBase64 = await downloadOneDrivePayloadAsBase64(storagePath);
     const contentHash = hashOneDriveWorkbookContent(fileContentBase64);
     const effectiveSettings = lockedSettings || settings;
@@ -2990,7 +3048,10 @@ async function processOneDriveQueueJob(jobRef, jobData) {
       fileContentBase64,
       rosterType,
       source: "onedrive",
+      importId: makeRosterImportId(rosterType, contentHash),
+      onProgress: reportImportProgress,
     });
+    scheduleActivated = true;
 
     await finalizeOneDriveImportSuccess({
       settingsRef,
@@ -3020,7 +3081,27 @@ async function processOneDriveQueueJob(jobRef, jobData) {
 
     await deleteOneDrivePayload(storagePath);
     return { processed: true, status: "done" };
-  } catch (error) {
+  } catch (caught) {
+    const error = caught instanceof Error ? caught : new Error(String(caught || "Schedule import failed."));
+    error.importPhase = lastImportProgress.currentPhase;
+    error.processedWrites = Number(lastImportProgress.processedWrites || 0);
+    error.failedWrites = Math.max(1, Number(lastImportProgress.failedWrites || 0));
+    if (!error.publicMessage) {
+      const safeDetail = error.safeMessage ? ` ${String(error.safeMessage).trim()}` : "";
+      error.publicMessage = scheduleActivated
+        ? `${String(rosterType || "Schedule").toUpperCase()} schedule data was activated, but final import status could not be completed.${safeDetail} Retry will reconcile the status without duplicate schedule documents.`
+        : `${String(rosterType || "Schedule").toUpperCase()} import failed during ${lastImportProgress.currentPhase} after ${error.processedWrites} writes.${safeDetail} The active schedule pointer was not changed; retry will resume safely.`;
+    }
+    console.error("[roster-import-failed]", {
+      jobId,
+      rosterType,
+      phase: lastImportProgress.currentPhase,
+      scheduleActivated,
+      processedWrites: error.processedWrites,
+      code: error?.code || "",
+      message: error?.message || String(error),
+      stack: error?.stack || "",
+    });
     const shouldRetry = isDeadlineExceededError(error) && attemptsSoFar + 1 < 3;
 
     if (shouldRetry) {
@@ -3041,6 +3122,7 @@ async function processOneDriveQueueJob(jobRef, jobData) {
         rosterType,
         error,
         retryScheduled: true,
+        progress: lastImportProgress,
       });
       return { processed: true, status: "retry_queued" };
     }
@@ -3062,12 +3144,13 @@ async function processOneDriveQueueJob(jobRef, jobData) {
       rosterType,
       error,
       retryScheduled: false,
+      progress: lastImportProgress,
     });
 
     await deleteOneDrivePayload(storagePath);
     return { processed: true, status: "failed" };
   } finally {
-    await releaseOneDriveImportLock(settingsRef, jobId);
+    await releaseOneDriveImportLease({ db, admin, settingsRef, jobId });
   }
 }
 
@@ -3150,6 +3233,9 @@ exports.importScheduleManually = functionsV1
     ).trim();
     const uploadedByEmployeeId = String(uploader.data.employeeId || uploader.id || '').trim();
     const eventRef = db.collection('oneDriveScheduleSyncEvents').doc();
+    const manualJobId = `manual_${eventRef.id}`;
+    let manualSettingsRef = null;
+    let manualLeaseAcquired = false;
 
     try {
       await eventRef.set({
@@ -3163,6 +3249,25 @@ exports.importScheduleManually = functionsV1
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true });
+
+      const manualSettings = await getOneDriveSyncSettings();
+      manualSettingsRef = manualSettings.ref;
+      const lease = await acquireOneDriveImportLease({
+        db,
+        admin,
+        settingsRef: manualSettingsRef,
+        jobId: manualJobId,
+        fileName,
+        rosterType: manualRosterType,
+        eventId: eventRef.id,
+      });
+      if (!lease.acquired) {
+        throw new functions.https.HttpsError(
+          "aborted",
+          "Another schedule import is active. Try again after it finishes."
+        );
+      }
+      manualLeaseAcquired = true;
 
       await eventRef.set({
         status: 'importing',
@@ -3178,6 +3283,19 @@ exports.importScheduleManually = functionsV1
         source: 'manual_upload',
         uploadedByName,
         uploadedByEmployeeId,
+        importId: makeRosterImportId(
+          manualRosterType,
+          hashOneDriveWorkbookContent(fileContentBase64)
+        ),
+        onProgress: async (progress) => {
+          const normalizedProgress = normalizeImportProgress(progress);
+          await eventRef.set({
+            ...normalizedProgress,
+            status: normalizedProgress.currentPhase === "completed" ? "done" : "importing",
+            message: importPhaseMessage(manualRosterType, normalizedProgress),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          }, { merge: true });
+        },
       });
 
       await eventRef.set({
@@ -3202,10 +3320,20 @@ exports.importScheduleManually = functionsV1
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true });
       console.log('importScheduleManually error:', error?.message || error);
+      if (error instanceof functions.https.HttpsError) throw error;
       throw new functions.https.HttpsError(
         'internal',
         normalizeSyncFailureMessage(error)
       );
+    } finally {
+      if (manualLeaseAcquired && manualSettingsRef) {
+        await releaseOneDriveImportLease({
+          db,
+          admin,
+          settingsRef: manualSettingsRef,
+          jobId: manualJobId,
+        });
+      }
     }
   });
 
@@ -3300,6 +3428,7 @@ function isOneDriveHealthCheckPayload(body, fileName, fileContentBase64) {
 
 function normalizeSyncFailureMessage(error) {
   if (error?.publicMessage) return String(error.publicMessage).slice(0, 300);
+  if (error?.safeMessage) return String(error.safeMessage).slice(0, 300);
   const raw = String(error?.message || "Could not process OneDrive webhook");
   const lower = raw.toLowerCase();
   if (
@@ -3328,17 +3457,6 @@ function fallbackWebhookFileName(fileName, rosterType) {
   if (normalizeRosterTypeKey(rosterType) === ORIENTEE_DATA_ROSTER_TYPE) return "Orientee Data.xlsx";
   const type = String(rosterType || "unknown").toUpperCase();
   return `${type}-schedule.xlsx`;
-}
-
-function isImportLockActive(settings) {
-  const lock = settings?.importLockUntil;
-  const lockDate = typeof lock?.toDate === "function"
-    ? lock.toDate()
-    : lock instanceof Date
-      ? lock
-      : null;
-  if (!lockDate || Number.isNaN(lockDate.getTime())) return false;
-  return lockDate.getTime() > Date.now();
 }
 
 exports.syncDashboardRequestsSummaryOnRequestWrite = functionsV1.firestore

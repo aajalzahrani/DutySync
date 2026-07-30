@@ -1,5 +1,7 @@
 ﻿const XLSX = require("xlsx");
 
+const { createBoundedBatchWriter } = require("./rosterImportBatchWriter");
+
 const {
   classifyScheduleCode,
   findFirstOutOfServiceDate,
@@ -943,12 +945,13 @@ async function loadExistingDocsByIds({ admin, db }, collectionName, ids) {
   return result;
 }
 
-async function commitWhenFull(batchState) {
-  if (batchState.pending >= 400) {
-    await batchState.batch.commit();
-    batchState.batch = batchState.db.batch();
-    batchState.pending = 0;
-  }
+function createRosterImportWriter(ctx, phase) {
+  return createBoundedBatchWriter({
+    db: ctx.db,
+    onCommit: typeof ctx.onWriteProgress === "function"
+      ? (metrics) => ctx.onWriteProgress({ phase, ...metrics })
+      : null,
+  });
 }
 
 function hasScheduleOverrides(docData) {
@@ -964,7 +967,7 @@ function hasScheduleOverrides(docData) {
   });
 }
 
-async function saveEmployeeRosters(ctx, rows, uploadKey) {
+async function saveEmployeeRosters(ctx, rows, uploadKey, importId = "") {
   const { admin, db } = ctx;
   const grouped = {};
   rows.forEach((row) => {
@@ -1023,45 +1026,71 @@ async function saveEmployeeRosters(ctx, rows, uploadKey) {
   });
 
   const entries = Object.entries(grouped).map(([docId, data]) => [docId, { ...data, rosterHash: makeRosterHash(data) }]);
-  const existingDocs = await loadExistingDocsByIds(ctx, "employeeRosters", entries.map(([docId]) => docId));
-  const batchState = { db, batch: db.batch(), pending: 0 };
+  const first = rows[0];
+  const existingSnap = first
+    ? await db.collection("employeeRosters")
+      .where("rosterType", "==", first.rosterType)
+      .where("period", "==", first.period)
+      .where("year", "==", first.year)
+      .get()
+    : { docs: [] };
+  const existingDocs = new Map(existingSnap.docs.map((docSnap) => [docSnap.id, docSnap]));
+  const writer = createRosterImportWriter(ctx, "writingSchedules");
   let written = 0;
+  let created = 0;
+  let updated = 0;
   let skipped = 0;
   for (const [docId, data] of entries) {
-    const existingDoc = existingDocs.get(docId) || null;
+    const existingSnapForId = existingDocs.get(docId) || null;
+    const existingDoc = existingSnapForId ? existingSnapForId.data() : null;
     const oldHash = existingDoc ? String(existingDoc.rosterHash || "") : "";
     const mustOverrideManualSchedule = hasScheduleOverrides(existingDoc);
     if (oldHash === data.rosterHash && !mustOverrideManualSchedule) {
       skipped++;
       continue;
     }
-    batchState.batch.set(db.collection("employeeRosters").doc(docId), { ...data, uploadKey, uploadedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: false });
+    await writer.set(
+      db.collection("employeeRosters").doc(docId),
+      {
+        ...data,
+        uploadKey,
+        ...(importId ? { importId } : {}),
+        uploadedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: false }
+    );
     written++;
-    batchState.pending++;
-    await commitWhenFull(batchState);
+    if (existingSnapForId) updated++;
+    else created++;
   }
-  if (batchState.pending > 0) await batchState.batch.commit();
+  await writer.flush();
 
-  let deleted = 0;
   const expectedDocIds = new Set(entries.map(([docId]) => docId));
-  const first = rows[0];
-  if (first) {
-    const existingSnap = await db.collection("employeeRosters")
-      .where("rosterType", "==", first.rosterType)
-      .where("period", "==", first.period)
-      .where("year", "==", first.year)
-      .get();
-    const deleteState = { db, batch: db.batch(), pending: 0 };
-    for (const existingDoc of existingSnap.docs) {
-      if (expectedDocIds.has(existingDoc.id)) continue;
-      deleteState.batch.delete(existingDoc.ref);
-      deleted++;
-      deleteState.pending++;
-      await commitWhenFull(deleteState);
-    }
-    if (deleteState.pending > 0) await deleteState.batch.commit();
+  const staleDocs = existingSnap.docs
+    .filter((docSnap) => !expectedDocIds.has(docSnap.id))
+    .map((docSnap) => ({ ref: docSnap.ref, data: docSnap.data() }));
+  return {
+    total: entries.length,
+    written,
+    created,
+    updated,
+    skipped,
+    deleted: 0,
+    staleDocs,
+    writeMetrics: writer.getStats(),
+  };
+}
+
+async function deleteStaleEmployeeRosters(ctx, staleDocs) {
+  const writer = createRosterImportWriter(ctx, "cleaningStaleSchedules");
+  for (const staleDoc of staleDocs || []) {
+    await writer.delete(staleDoc.ref, staleDoc.data);
   }
-  return { total: entries.length, written, skipped, deleted };
+  await writer.flush();
+  return {
+    deleted: Array.isArray(staleDocs) ? staleDocs.length : 0,
+    writeMetrics: writer.getStats(),
+  };
 }
 
 function makeOnDutyStaffMember(row, analysis) {
@@ -1205,7 +1234,7 @@ function addOrienteeStaff(summary, row, analysis, seenByDateShiftArea) {
   });
 }
 
-async function saveCoverageSummaries(ctx, rows, rosterType, sourceFile) {
+async function saveCoverageSummaries(ctx, rows, rosterType, sourceFile, uploadKey = "", importId = "") {
   const { admin, db } = ctx;
   const grouped = {};
   const otherSamples = {};
@@ -1368,8 +1397,10 @@ async function saveCoverageSummaries(ctx, rows, rosterType, sourceFile) {
 
   const entries = Object.values(grouped).map((summary) => ({ ...summary, summaryHash: makeSummaryHash(summary) }));
   const existingDocs = await loadExistingDocsByIds(ctx, "rosterDailyCoverage", entries.map((summary) => `${summary.date}_${rosterType}`));
-  const batchState = { db, batch: db.batch(), pending: 0 };
+  const writer = createRosterImportWriter(ctx, "buildingCoverage");
   let written = 0;
+  let created = 0;
+  let updated = 0;
   let skipped = 0;
   for (const summary of entries) {
     const id = `${summary.date}_${rosterType}`;
@@ -1378,12 +1409,21 @@ async function saveCoverageSummaries(ctx, rows, rosterType, sourceFile) {
       skipped++;
       continue;
     }
-    batchState.batch.set(db.collection("rosterDailyCoverage").doc(id), { ...summary, uploadedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: false });
+    await writer.set(
+      db.collection("rosterDailyCoverage").doc(id),
+      {
+        ...summary,
+        ...(uploadKey ? { uploadKey } : {}),
+        ...(importId ? { importId } : {}),
+        uploadedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: false }
+    );
     written++;
-    batchState.pending++;
-    await commitWhenFull(batchState);
+    if (existingDocs.has(id)) updated++;
+    else created++;
   }
-  if (batchState.pending > 0) await batchState.batch.commit();
+  await writer.flush();
   const reconciliationWarnings = Object.values(grouped)
     .filter((summary) => Number(summary.other || 0) > 0)
     .map((summary) => {
@@ -1398,7 +1438,15 @@ async function saveCoverageSummaries(ctx, rows, rosterType, sourceFile) {
       };
     });
 
-  return { total: entries.length, written, skipped, reconciliationWarnings };
+  return {
+    total: entries.length,
+    written,
+    created,
+    updated,
+    skipped,
+    reconciliationWarnings,
+    writeMetrics: writer.getStats(),
+  };
 }
 
 function buildSwapWorkContext(rows, rosterType) {
@@ -1449,7 +1497,7 @@ function getSwapWorkContext(workContext, row) {
   };
 }
 
-async function saveSwapAvailabilityIndex(ctx, rows, rosterType, sourceFile) {
+async function saveSwapAvailabilityIndex(ctx, rows, rosterType, sourceFile, uploadKey = "", importId = "") {
   const { admin, db } = ctx;
   const grouped = {};
   const contextGrouped = {};
@@ -1513,8 +1561,10 @@ async function saveSwapAvailabilityIndex(ctx, rows, rosterType, sourceFile) {
     return { ...summary, hash: makeSwapDailyContextHash(summary) };
   });
   const existingDocs = await loadExistingDocsByIds(ctx, "swapAvailabilityIndex", [...entries.map((summary) => summary.id), ...contextEntries.map((summary) => summary.id)]);
-  const batchState = { db, batch: db.batch(), pending: 0 };
+  const writer = createRosterImportWriter(ctx, "buildingSwapIndexes");
   let written = 0;
+  let created = 0;
+  let updated = 0;
   let skipped = 0;
   for (const summary of [...entries, ...contextEntries]) {
     const oldHash = existingDocs.get(summary.id) ? String(existingDocs.get(summary.id).hash || "") : "";
@@ -1522,13 +1572,29 @@ async function saveSwapAvailabilityIndex(ctx, rows, rosterType, sourceFile) {
       skipped++;
       continue;
     }
-    batchState.batch.set(db.collection("swapAvailabilityIndex").doc(summary.id), { ...summary, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: false });
+    await writer.set(
+      db.collection("swapAvailabilityIndex").doc(summary.id),
+      {
+        ...summary,
+        ...(uploadKey ? { uploadKey } : {}),
+        ...(importId ? { importId } : {}),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: false }
+    );
     written++;
-    batchState.pending++;
-    await commitWhenFull(batchState);
+    if (existingDocs.has(summary.id)) updated++;
+    else created++;
   }
-  if (batchState.pending > 0) await batchState.batch.commit();
-  return { total: entries.length + contextEntries.length, written, skipped };
+  await writer.flush();
+  return {
+    total: entries.length + contextEntries.length,
+    written,
+    created,
+    updated,
+    skipped,
+    writeMetrics: writer.getStats(),
+  };
 }
 
 function parseOnCallDaily(workbook, sourceFile) {
@@ -1561,11 +1627,13 @@ function parseOnCallDaily(workbook, sourceFile) {
   return rows;
 }
 
-async function saveOnCallDaily(ctx, rows) {
+async function saveOnCallDaily(ctx, rows, uploadKey = "", importId = "") {
   const { admin, db } = ctx;
   const existingDocs = await loadExistingDocsByIds(ctx, "onCallDaily", rows.map((row) => row.date));
-  const batchState = { db, batch: db.batch(), pending: 0 };
+  const writer = createRosterImportWriter(ctx, "buildingOnCall");
   let written = 0;
+  let created = 0;
+  let updated = 0;
   let skipped = 0;
   for (const row of rows) {
     const oldHash = existingDocs.get(row.date) ? String(existingDocs.get(row.date).hash || "") : "";
@@ -1573,13 +1641,29 @@ async function saveOnCallDaily(ctx, rows) {
       skipped++;
       continue;
     }
-    batchState.batch.set(db.collection("onCallDaily").doc(row.date), { ...row, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: false });
+    await writer.set(
+      db.collection("onCallDaily").doc(row.date),
+      {
+        ...row,
+        ...(uploadKey ? { uploadKey } : {}),
+        ...(importId ? { importId } : {}),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: false }
+    );
     written++;
-    batchState.pending++;
-    await commitWhenFull(batchState);
+    if (existingDocs.has(row.date)) updated++;
+    else created++;
   }
-  if (batchState.pending > 0) await batchState.batch.commit();
-  return { total: rows.length, written, skipped };
+  await writer.flush();
+  return {
+    total: rows.length,
+    written,
+    created,
+    updated,
+    skipped,
+    writeMetrics: writer.getStats(),
+  };
 }
 
 function normalizeBase64(value) {
@@ -1598,12 +1682,31 @@ async function importScheduleFromBase64(ctx, {
   rosterTypeHint = "",
   uploadedByName = "",
   uploadedByEmployeeId = "",
+  importId = "",
+  onProgress = null,
 } = {}) {
   const { admin, db } = ctx;
   const cleanFileName = String(fileName || "").trim();
   const base64 = normalizeBase64(fileContentBase64);
   if (!base64) throw new Error(`${cleanFileName}: fileContentBase64 is required.`);
 
+  const startedAtMs = Date.now();
+  const emitProgress = async (progress) => {
+    if (typeof onProgress !== "function") return;
+    try {
+      await onProgress({
+        ...progress,
+        elapsedMs: Date.now() - startedAtMs,
+      });
+    } catch (error) {
+      console.warn("[roster-import-progress-warning]", {
+        phase: String(progress?.currentPhase || "unknown"),
+        message: error?.message || String(error),
+      });
+    }
+  };
+
+  await emitProgress({ currentPhase: "parsing", processedWrites: 0, failedWrites: 0 });
   const workbook = XLSX.read(Buffer.from(base64, "base64"), { type: "buffer" });
   const hintRosterType = normalizeRosterTypeHint(rosterTypeHint) || detectRosterType(cleanFileName, "");
   const workbookRosterType = inferRosterTypeFromWorkbook(workbook);
@@ -1617,6 +1720,12 @@ async function importScheduleFromBase64(ctx, {
   const period = parsedRows[0].period;
   const year = parsedRows[0].year;
   const uploadKey = `${rosterType}_${year}_p${period}`;
+  const effectiveImportId = String(importId || uploadKey).trim();
+  await emitProgress({
+    currentPhase: "validating",
+    totalSourceRows: parsedRows.length,
+    normalizedEmployees: new Set(parsedRows.map((row) => row.employeeIdNormalized)).size,
+  });
   const shouldLogAmbulatoryDiagnostics = shouldLogAmbulatoryP5Diagnostics({
     rosterType,
     uploadKey,
@@ -1666,12 +1775,58 @@ async function importScheduleFromBase64(ctx, {
   errorIssues.length = 0;
   warningIssues.length = 0;
 
-  const employeeResult = await saveEmployeeRosters(ctx, parsedRows, uploadKey);
+  const committedWritesByPhase = new Map();
+  const importCtx = {
+    ...ctx,
+    onWriteProgress: (writeProgress) => {
+      committedWritesByPhase.set(writeProgress.phase, writeProgress.operationsCommitted);
+      const processedWrites = Array.from(committedWritesByPhase.values())
+        .reduce((total, value) => total + Number(value || 0), 0);
+      return emitProgress({
+        currentPhase: writeProgress.phase,
+        processedWrites,
+        phaseBatchesCommitted: writeProgress.batchesCommitted,
+        phaseEstimatedBytesCommitted: writeProgress.estimatedBytesCommitted,
+      });
+    },
+  };
+
+  await emitProgress({ currentPhase: "writingSchedules" });
+  const employeeResult = await saveEmployeeRosters(importCtx, parsedRows, uploadKey, effectiveImportId);
+  const staleEmployeeDocs = employeeResult.staleDocs || [];
+  delete employeeResult.staleDocs;
   const employeeIdTypeSummary = summarizeEmployeeIdTypes(parsedRows);
-  const coverageResult = await saveCoverageSummaries(ctx, parsedRows, rosterType, cleanFileName);
-  const swapIndexResult = await saveSwapAvailabilityIndex(ctx, parsedRows, rosterType, cleanFileName);
+  await emitProgress({
+    currentPhase: "buildingCoverage",
+    createdDocuments: employeeResult.created,
+    updatedDocuments: employeeResult.updated,
+    unchangedDocuments: employeeResult.skipped,
+  });
+  const coverageResult = await saveCoverageSummaries(
+    importCtx,
+    parsedRows,
+    rosterType,
+    cleanFileName,
+    uploadKey,
+    effectiveImportId
+  );
+  await emitProgress({ currentPhase: "buildingIndexes" });
+  const swapIndexResult = await saveSwapAvailabilityIndex(
+    importCtx,
+    parsedRows,
+    rosterType,
+    cleanFileName,
+    uploadKey,
+    effectiveImportId
+  );
   const onCallRows = rosterType === "admin" ? parseOnCallDaily(workbook, cleanFileName) : [];
-  const onCallResult = rosterType === "admin" ? await saveOnCallDaily(ctx, onCallRows) : { total: 0, written: 0, skipped: 0 };
+  const onCallResult = rosterType === "admin"
+    ? await saveOnCallDaily(importCtx, onCallRows, uploadKey, effectiveImportId)
+    : { total: 0, written: 0, created: 0, updated: 0, skipped: 0, writeMetrics: null };
+  await emitProgress({ currentPhase: "cleaningStaleSchedules", staleDocuments: staleEmployeeDocs.length });
+  const staleResult = await deleteStaleEmployeeRosters(importCtx, staleEmployeeDocs);
+  employeeResult.deleted = staleResult.deleted;
+  employeeResult.deleteMetrics = staleResult.writeMetrics;
   if (shouldLogAmbulatoryDiagnostics) {
     console.log("[ambulatory-p5:save-results]", JSON.stringify({
       rosterType,
@@ -1703,6 +1858,7 @@ async function importScheduleFromBase64(ctx, {
   }
 
   const uploadData = {
+    importId: effectiveImportId,
     uploadKey,
     rosterType,
     period,
@@ -1720,11 +1876,17 @@ async function importScheduleFromBase64(ctx, {
     orienteeEmployeesCount: employeeIdTypeSummary.orienteeEmployeesCount,
     totalEmployeesWithOrientees: employeeIdTypeSummary.totalEmployeesWithOrientees || employeeResult.total,
     employeeDocsWritten: employeeResult.written,
+    employeeDocsCreated: employeeResult.created,
+    employeeDocsUpdated: employeeResult.updated,
     employeeDocsSkipped: employeeResult.skipped,
     employeeDocsDeleted: employeeResult.deleted || 0,
     coverageDocsWritten: coverageResult.written,
+    coverageDocsCreated: coverageResult.created,
+    coverageDocsUpdated: coverageResult.updated,
     coverageDocsSkipped: coverageResult.skipped,
     swapIndexDocsWritten: swapIndexResult.written,
+    swapIndexDocsCreated: swapIndexResult.created,
+    swapIndexDocsUpdated: swapIndexResult.updated,
     swapIndexDocsSkipped: swapIndexResult.skipped,
     rosterIssueWarnings: warningIssues.slice(0, 40),
     rosterIssueErrors: errorIssues.slice(0, 40),
@@ -1732,17 +1894,52 @@ async function importScheduleFromBase64(ctx, {
     rosterIssuesAcceptedBy: errorIssues.length > 0 ? "OneDrive Sync" : "",
     rosterIssuesAcceptedByEmployeeId: errorIssues.length > 0 ? source : "",
     onCallDocsWritten: onCallResult.written,
+    onCallDocsCreated: onCallResult.created,
+    onCallDocsUpdated: onCallResult.updated,
     onCallDocsSkipped: onCallResult.skipped,
     source,
+    currentPhase: "completed",
+    importStartedAtMs: startedAtMs,
+    importDurationMs: Date.now() - startedAtMs,
     uploadedAt: admin.firestore.FieldValue.serverTimestamp(),
   };
 
-  await db.collection("rosterUploads").doc(uploadKey).set(uploadData, { merge: true });
-  await db.collection("rosterUploads").doc(rosterType).set({ ...uploadData, latestUploadKey: uploadKey }, { merge: true });
+  await emitProgress({ currentPhase: "activating" });
+  const uploadRef = db.collection("rosterUploads").doc(uploadKey);
+  const activeRef = db.collection("rosterUploads").doc(rosterType);
+  await db.runTransaction(async (transaction) => {
+    transaction.set(uploadRef, uploadData, { merge: true });
+    transaction.set(activeRef, { ...uploadData, latestUploadKey: uploadKey }, { merge: true });
+  });
+  await emitProgress({
+    currentPhase: "completed",
+    completedAtMs: Date.now(),
+    createdDocuments:
+      employeeResult.created +
+      coverageResult.created +
+      swapIndexResult.created +
+      onCallResult.created,
+    updatedDocuments:
+      employeeResult.updated +
+      coverageResult.updated +
+      swapIndexResult.updated +
+      onCallResult.updated,
+    deletedDocuments: employeeResult.deleted,
+    processedWrites:
+      employeeResult.written +
+      employeeResult.deleted +
+      coverageResult.written +
+      swapIndexResult.written +
+      onCallResult.written +
+      2,
+    failedWrites: 0,
+  });
 
   const sourceLabel = source === "manual_upload" ? "Manual upload" : "OneDrive";
 
   return {
+    importId: effectiveImportId,
+    uploadKey,
     rosterType,
     period,
     year,
@@ -1763,6 +1960,13 @@ async function importScheduleFromBase64(ctx, {
     coverageResult,
     swapIndexResult,
     onCallResult,
+    writeMetrics: {
+      schedules: employeeResult.writeMetrics,
+      staleSchedules: employeeResult.deleteMetrics,
+      coverage: coverageResult.writeMetrics,
+      swapIndexes: swapIndexResult.writeMetrics,
+      onCall: onCallResult.writeMetrics,
+    },
     workbookRosterType,
     hintRosterType,
     typeMismatchWarning: !!typeMismatchWarning,
