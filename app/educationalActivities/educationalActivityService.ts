@@ -1,0 +1,593 @@
+import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
+import { httpsCallable } from 'firebase/functions';
+
+import { auth, cloudFunctions } from '../firebaseConfig';
+import {
+  educationalActivityFallbackMessage,
+  invokeAuthenticatedEducationalCallable,
+  normalizeEducationalActivityError,
+} from './educationalActivityAuth';
+import {
+  buildEducationalAudienceKeys,
+  normalizeEducationalEmployeeId,
+} from './educationalActivityDomain';
+import {
+  EducationalActivity,
+  EducationalActivityBundle,
+  EducationalActivityDraft,
+  EducationalActivityReport,
+  EducationalAvailableCursor,
+  EducationalAvailablePage,
+  EducationalAttendanceRequest,
+  EducationalAttendanceStatus,
+  EducationalBookingsCursor,
+  EducationalBooking,
+  EducationalCheckInResult,
+  EducationalQrBundle,
+  EducationalRequestsCursor,
+  EducationalSession,
+  EducationalSessionOperationsPage,
+} from './educationalActivityTypes';
+import { PublishedEducationalActivityChanges } from './educationalActivityPublishedEdit';
+export {
+  educationalDateMillis as toMillis,
+  formatEducationalDate,
+  formatEducationalDateTime,
+  formatEducationalTime,
+  formatEducationalTimeRange,
+} from './educationalActivityDateTime';
+import { buildEducationalQrMatrix } from './educationalQrEncoder';
+import {
+  bookDemoEducationalSession,
+  cancelDemoEducationalBooking,
+  cancelDemoEducationalSession,
+  checkInDemoEducationalSession,
+  getDemoEducationalSessionQr,
+  isEducationalDemoUser,
+  loadDemoAvailableEducationalSessions,
+  loadDemoEducationalActivityBundle,
+  loadDemoEducationalActivityReport,
+  loadDemoEducationalBookings,
+  loadDemoEducationalSessionOperations,
+  loadDemoManagedEducationalActivities,
+  loadDemoSpeakerEducationalActivities,
+  recordDemoEducationalAction,
+  regenerateDemoEducationalSessionQr,
+  saveDemoEducationalActivityDraft,
+  startDemoEducationalSession,
+  endDemoEducationalSession,
+  setDemoEducationalAttendanceOpen,
+  setDemoEducationalManualAttendance,
+  updateDemoEducationalActivityStatus,
+  updateDemoPublishedEducationalActivity,
+} from './educationalActivityDemoRepository';
+
+const AVAILABLE_LIMIT = 30;
+const LIST_LIMIT = 100;
+const SPEAKER_LIMIT = 40;
+const CACHE_TTL_MS = 60 * 1000;
+
+type CachedValue<T> = { expiresAt: number; value: T };
+const memoryCache = new Map<string, CachedValue<any>>();
+const inFlight = new Map<string, Promise<any>>();
+let cacheEpoch = 0;
+
+function malformedEducationalResponse(callableName: string): never {
+  const error: any = new Error(`Malformed response from ${callableName}.`);
+  error.code = 'educational/malformed-response';
+  throw error;
+}
+
+export function requireEducationalResponseObject(
+  callableName: string,
+  value: unknown,
+): Record<string, any> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return malformedEducationalResponse(callableName);
+  }
+  return value as Record<string, any>;
+}
+
+export function requireEducationalResponseArray<T>(
+  callableName: string,
+  response: Record<string, any>,
+  field: string,
+): T[] {
+  if (!Array.isArray(response[field])) return malformedEducationalResponse(callableName);
+  return response[field] as T[];
+}
+
+function educationalRequestContext(payload: Record<string, any>) {
+  return {
+    activityId: String(payload.activityId || '').trim() || undefined,
+    sessionId: String(payload.sessionId || '').trim() || undefined,
+    bookingId: String(payload.bookingId || '').trim() || undefined,
+    requestId: String(payload.requestId || '').trim() || undefined,
+    pageSize: Number(payload.pageSize || 0) || undefined,
+    scope: String(payload.scope || '').trim() || undefined,
+    status: String(payload.status || '').trim() || undefined,
+    payloadKeys: Object.keys(payload).filter((key) => !['draft', 'changes', 'reason', 'idToken', 'authToken'].includes(key)),
+  };
+}
+
+function educationalUserCacheKey(user: any): string {
+  const authUid = String(user?.authUid || auth.currentUser?.uid || '').trim();
+  if (authUid) return `auth:${authUid}`;
+  const documentId = String(user?.employeeDocumentId || user?.documentId || '').trim();
+  if (documentId) return `doc:${documentId}`;
+  const exactId = normalizeEducationalEmployeeId(
+    user?.employeeIdExact
+      || user?.employeeIdRaw
+      || user?.employeeId
+      || user?.employeeIdNormalized
+      || user?.id,
+  );
+  return exactId ? `exact:${exactId}` : '';
+}
+
+function readCache<T>(key: string): T | null {
+  const cached = memoryCache.get(key);
+  if (!cached || cached.expiresAt <= Date.now()) {
+    memoryCache.delete(key);
+    return null;
+  }
+  return cached.value as T;
+}
+
+async function singleFlight<T>(
+  key: string,
+  loader: () => Promise<T>,
+  force = false,
+  cacheResult = true,
+): Promise<T> {
+  if (!force) {
+    if (cacheResult) {
+      const cached = readCache<T>(key);
+      if (cached) return cached;
+    }
+    const active = inFlight.get(key);
+    if (active) return active;
+  }
+  const requestEpoch = cacheEpoch;
+  const promise = loader().then((value) => {
+    if (cacheResult && requestEpoch === cacheEpoch) {
+      memoryCache.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+    }
+    return value;
+  }).finally(() => {
+    if (inFlight.get(key) === promise) inFlight.delete(key);
+  });
+  inFlight.set(key, promise);
+  return promise;
+}
+
+export function clearEducationalActivitiesCache() {
+  cacheEpoch += 1;
+  memoryCache.clear();
+  inFlight.clear();
+}
+
+export async function loadAvailableEducationalSessions(
+  user: any,
+  options: {
+    home?: boolean;
+    force?: boolean;
+    cursor?: EducationalAvailableCursor | null;
+    excludedActivityIds?: string[];
+  } = {},
+): Promise<EducationalAvailablePage> {
+  if (isEducationalDemoUser(user)) return loadDemoAvailableEducationalSessions();
+  const identityKey = educationalUserCacheKey(user);
+  const audienceKeys = buildEducationalAudienceKeys(user);
+  const max = options.home ? 10 : AVAILABLE_LIMIT;
+  const cursorKey = options.cursor
+    ? `${options.cursor.cursorStartsAtMillis}:${options.cursor.cursorId}`
+    : 'first';
+  const excludedKey = (options.excludedActivityIds || []).join(',');
+  const key = `available:${identityKey}:${audienceKeys.sort().join(',')}:${options.home ? 'home' : 'list'}:${cursorKey}:${excludedKey}`;
+  return singleFlight(key, async () => {
+    const callableName = 'loadAvailableEducationalSessions';
+    const result = requireEducationalResponseObject(callableName, await callEducational(callableName, {
+      pageSize: max,
+      home: options.home === true,
+      ...(options.cursor || {}),
+      excludedActivityIds: options.excludedActivityIds || [],
+    }));
+    return {
+      sessions: requireEducationalResponseArray<EducationalSession>(callableName, result, 'sessions'),
+      nextCursor: result.nextCursor && typeof result.nextCursor === 'object'
+        ? result.nextCursor as EducationalAvailableCursor
+        : null,
+    };
+  }, options.force);
+}
+
+export async function loadMyEducationalBookings(
+  user: any,
+  force = false,
+): Promise<EducationalBooking[]> {
+  if (isEducationalDemoUser(user)) return loadDemoEducationalBookings(user);
+  const identityKey = educationalUserCacheKey(user);
+  if (!identityKey) {
+    const error: any = new Error('Session expired. Please sign in again.');
+    error.code = 'educational/auth-required';
+    throw normalizeEducationalActivityError(error);
+  }
+  return singleFlight(`bookings:${identityKey}`, async () => {
+    const callableName = 'loadMyEducationalBookings';
+    const result = requireEducationalResponseObject(callableName, await callEducational(
+      callableName,
+      { pageSize: LIST_LIMIT },
+    ));
+    return requireEducationalResponseArray<EducationalBooking>(callableName, result, 'bookings');
+  }, force);
+}
+
+export async function loadSpeakerEducationalActivities(
+  user: any,
+  force = false,
+): Promise<EducationalActivity[]> {
+  if (isEducationalDemoUser(user)) return loadDemoSpeakerEducationalActivities(user);
+  const identityKey = educationalUserCacheKey(user);
+  if (!identityKey) {
+    const error: any = new Error('Session expired. Please sign in again.');
+    error.code = 'educational/auth-required';
+    throw normalizeEducationalActivityError(error);
+  }
+  return singleFlight(`speaker:${identityKey}`, async () => {
+    const callableName = 'loadSpeakerEducationalActivities';
+    const result = requireEducationalResponseObject(callableName, await callEducational(callableName, {
+      pageSize: SPEAKER_LIMIT,
+    }));
+    return requireEducationalResponseArray<EducationalActivity>(callableName, result, 'activities');
+  }, force);
+}
+
+export async function loadManagedEducationalActivities(
+  user: any,
+  force = false,
+  cursor?: { cursorUpdatedAtMillis: number; cursorId: string } | null,
+): Promise<{ activities: EducationalActivity[]; nextCursor: { cursorUpdatedAtMillis: number; cursorId: string } | null }> {
+  if (isEducationalDemoUser(user)) return loadDemoManagedEducationalActivities(user);
+  const role = String(user?.role || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  const identityKey = educationalUserCacheKey(user);
+  const cursorKey = cursor ? `${cursor.cursorUpdatedAtMillis}:${cursor.cursorId}` : 'first';
+  return singleFlight(`managed:${role}:${identityKey}:${cursorKey}`, async () => {
+    const callableName = 'loadManagedEducationalActivities';
+    const result = requireEducationalResponseObject(
+      callableName,
+      await callEducational(callableName, cursor || {}),
+    );
+    return {
+      activities: requireEducationalResponseArray<EducationalActivity>(callableName, result, 'activities'),
+      nextCursor: result.nextCursor && typeof result.nextCursor === 'object'
+        ? result.nextCursor
+        : null,
+    };
+  }, force);
+}
+
+export async function loadEducationalActivityBundle(activityId: string, user?: any) {
+  const cleanId = String(activityId || '').trim();
+  if (!cleanId) throw new Error('Activity unavailable.');
+  if (isEducationalDemoUser(user)) return loadDemoEducationalActivityBundle(cleanId, user);
+  const authUid = String(auth.currentUser?.uid || '').trim();
+  return singleFlight(`activity:${authUid}:${cleanId}`, async () => {
+    const callableName = 'loadEducationalActivityBundle';
+    const result = requireEducationalResponseObject(callableName, await callEducational(
+      'loadEducationalActivityBundle',
+      { activityId: cleanId },
+    ));
+    if (!result.activity || typeof result.activity !== 'object' || Array.isArray(result.activity)) {
+      return malformedEducationalResponse(callableName);
+    }
+    requireEducationalResponseArray<EducationalSession>(callableName, result, 'sessions');
+    return result as EducationalActivityBundle;
+  }, false, false);
+}
+
+export async function loadEducationalSessionOperations(
+  sessionId: string,
+  options: {
+    scope?: 'both' | 'bookings' | 'requests';
+    bookingsCursor?: EducationalBookingsCursor | null;
+    requestsCursor?: EducationalRequestsCursor | null;
+  } = {},
+  user?: any,
+) {
+  const cleanId = String(sessionId || '').trim();
+  if (isEducationalDemoUser(user)) return loadDemoEducationalSessionOperations(cleanId);
+  return callEducational<EducationalSessionOperationsPage>(
+    'loadEducationalSessionOperations',
+    {
+      sessionId: cleanId,
+      scope: options.scope || 'both',
+      ...(options.bookingsCursor || {}),
+      ...(options.requestsCursor || {}),
+    },
+  );
+}
+
+async function callEducational<T = any>(name: string, payload: Record<string, any>): Promise<T> {
+  const callable = httpsCallable(cloudFunctions, name);
+  try {
+    return await invokeAuthenticatedEducationalCallable({
+      auth,
+      invoke: async () => {
+        const response: any = await callable(payload);
+        return response?.data as T;
+      },
+    });
+  } catch (error) {
+    if (typeof __DEV__ !== 'undefined' && __DEV__) {
+      console.warn('educational_callable_failed', {
+        callableName: name,
+        code: String((error as any)?.code || ''),
+        message: String((error as any)?.message || ''),
+        requestContext: educationalRequestContext(payload),
+      });
+    }
+    throw normalizeEducationalActivityError(
+      error,
+      educationalActivityFallbackMessage(name),
+    );
+  }
+}
+
+export async function saveEducationalActivityDraft(
+  draft: EducationalActivityDraft,
+  activityId?: string,
+  user?: any,
+) {
+  if (isEducationalDemoUser(user)) return saveDemoEducationalActivityDraft(draft, activityId);
+  const result = await callEducational<{ activityId: string }>('saveEducationalActivityDraft', {
+    activityId: String(activityId || '').trim(),
+    draft,
+  });
+  clearEducationalActivitiesCache();
+  return result;
+}
+
+export async function publishEducationalActivity(activityId: string, user?: any) {
+  if (isEducationalDemoUser(user)) {
+    const result = await updateDemoEducationalActivityStatus(activityId, 'published');
+    return result;
+  }
+  const result = await callEducational('publishEducationalActivity', { activityId });
+  clearEducationalActivitiesCache();
+  return result;
+}
+
+export async function updatePublishedEducationalActivity(
+  activityId: string,
+  changes: PublishedEducationalActivityChanges,
+  user?: any,
+) {
+  if (isEducationalDemoUser(user)) return updateDemoPublishedEducationalActivity(activityId, changes);
+  const result = await callEducational<{ activityId: string; updated: boolean }>(
+    'updatePublishedEducationalActivity',
+    { activityId, changes },
+  );
+  clearEducationalActivitiesCache();
+  return result;
+}
+
+export async function bookEducationalSession(activityId: string, sessionId: string, user?: any) {
+  if (isEducationalDemoUser(user)) return bookDemoEducationalSession(activityId, sessionId, user);
+  const result = await callEducational('bookEducationalSession', { activityId, sessionId });
+  clearEducationalActivitiesCache();
+  return result;
+}
+
+export async function cancelEducationalBooking(bookingId: string, user?: any) {
+  if (isEducationalDemoUser(user)) return cancelDemoEducationalBooking(bookingId);
+  const result = await callEducational('cancelEducationalBooking', { bookingId });
+  clearEducationalActivitiesCache();
+  return result;
+}
+
+export async function submitEducationalAttendanceRequest(
+  activityId: string,
+  requestedSessionId: string,
+  reason = '',
+  user?: any,
+) {
+  if (isEducationalDemoUser(user)) return recordDemoEducationalAction(`Demo attendance request sent: ${activityId}:${requestedSessionId}`);
+  const result = await callEducational('submitEducationalAttendanceRequest', {
+    activityId,
+    requestedSessionId,
+    reason,
+  });
+  clearEducationalActivitiesCache();
+  return result;
+}
+
+export async function withdrawEducationalAttendanceRequest(requestId: string, user?: any) {
+  if (isEducationalDemoUser(user)) return recordDemoEducationalAction(`Demo attendance request withdrawn: ${requestId}`);
+  const result = await callEducational('withdrawEducationalAttendanceRequest', { requestId });
+  clearEducationalActivitiesCache();
+  return result;
+}
+
+export async function decideEducationalAttendanceRequest(
+  requestId: string,
+  decision: 'approved' | 'rejected',
+  sessionId?: string,
+  user?: any,
+) {
+  if (isEducationalDemoUser(user)) return recordDemoEducationalAction(`Demo attendance request ${decision}: ${requestId}`);
+  const result = await callEducational('decideEducationalAttendanceRequest', { requestId, decision, sessionId });
+  clearEducationalActivitiesCache();
+  return result;
+}
+
+export async function setEducationalAttendanceOpen(sessionId: string, open: boolean, user?: any) {
+  if (isEducationalDemoUser(user)) return setDemoEducationalAttendanceOpen(sessionId, open);
+  const result = await callEducational('setEducationalAttendanceOpen', { sessionId, open });
+  clearEducationalActivitiesCache();
+  return result;
+}
+
+export async function startEducationalSession(sessionId: string, user?: any) {
+  if (isEducationalDemoUser(user)) return startDemoEducationalSession(sessionId);
+  const result = await callEducational('startEducationalSession', { sessionId });
+  clearEducationalActivitiesCache();
+  return result;
+}
+
+export async function endEducationalSession(
+  sessionId: string,
+  bulkAttendanceStatus?: EducationalAttendanceStatus,
+  user?: any,
+) {
+  if (isEducationalDemoUser(user)) {
+    return endDemoEducationalSession(sessionId, bulkAttendanceStatus);
+  }
+  const result = await callEducational('endEducationalSession', {
+    sessionId,
+    bulkAttendanceStatus: bulkAttendanceStatus || '',
+  });
+  clearEducationalActivitiesCache();
+  return result;
+}
+
+export async function getEducationalSessionQr(sessionId: string, user?: any) {
+  if (isEducationalDemoUser(user)) return getDemoEducationalSessionQr(sessionId);
+  return callEducational<EducationalQrBundle>('getEducationalSessionQr', { sessionId });
+}
+
+export async function regenerateEducationalSessionQr(sessionId: string, user?: any) {
+  if (isEducationalDemoUser(user)) {
+    return regenerateDemoEducationalSessionQr(sessionId);
+  }
+  return callEducational<EducationalQrBundle>('regenerateEducationalSessionQr', { sessionId });
+}
+
+type EducationalQrShareMetadata = {
+  activityTitle: string;
+  sessionLabel: string;
+};
+
+function escapeSvgText(value: unknown): string {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+export function buildEducationalQrSvg(
+  qrPayload: string,
+  metadata?: EducationalQrShareMetadata,
+): string {
+  const matrix = buildEducationalQrMatrix(qrPayload);
+  const quietZone = 4;
+  const size = matrix.length + quietZone * 2;
+  const cells = matrix.flatMap((row, rowIndex) =>
+    row.flatMap((dark, columnIndex) => dark
+      ? [`<rect x="${columnIndex + quietZone}" y="${rowIndex + quietZone}" width="1" height="1"/>`]
+      : []),
+  ).join('');
+  if (metadata) {
+    const title = escapeSvgText(String(metadata.activityTitle || '').trim().slice(0, 70));
+    const sessionLabel = escapeSvgText(String(metadata.sessionLabel || '').trim().slice(0, 100));
+    const scale = 448 / size;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 650"><rect width="512" height="650" fill="#fff"/><g transform="translate(32 28) scale(${scale})" fill="#061B35">${cells}</g><text x="256" y="520" fill="#10213D" font-family="Arial,sans-serif" font-size="24" font-weight="700" text-anchor="middle">${title}</text><text x="256" y="555" fill="#667085" font-family="Arial,sans-serif" font-size="18" text-anchor="middle">${sessionLabel}</text><text x="256" y="600" fill="#10213D" font-family="Arial,sans-serif" font-size="17" font-weight="700" text-anchor="middle">Open DutySync and scan from your booked session.</text></svg>`;
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="#fff"/><g fill="#061B35">${cells}</g></svg>`;
+}
+
+export async function shareEducationalSessionQr(
+  qrPayload: string,
+  metadata: EducationalQrShareMetadata,
+): Promise<boolean> {
+  if (!qrPayload || !FileSystem.cacheDirectory || !(await Sharing.isAvailableAsync())) return false;
+  const fileUri = `${FileSystem.cacheDirectory}educational-session-qr-${Date.now()}.svg`;
+  try {
+    await FileSystem.writeAsStringAsync(fileUri, buildEducationalQrSvg(qrPayload, metadata), {
+      encoding: FileSystem.EncodingType.UTF8,
+    });
+    await Sharing.shareAsync(fileUri, {
+      mimeType: 'image/svg+xml',
+      dialogTitle: 'Share Session QR',
+      UTI: 'public.svg-image',
+    });
+    return true;
+  } finally {
+    await FileSystem.deleteAsync(fileUri, { idempotent: true }).catch(() => null);
+  }
+}
+
+export async function checkInEducationalSession({
+  qrPayload,
+  activityId,
+  sessionId,
+  bookingId,
+  user,
+}: {
+  qrPayload: string;
+  activityId: string;
+  sessionId: string;
+  bookingId?: string;
+  user?: any;
+}) {
+  if (isEducationalDemoUser(user)) {
+    return checkInDemoEducationalSession({ qrPayload, activityId, sessionId, bookingId, user });
+  }
+  const result = await callEducational<EducationalCheckInResult>('checkInEducationalSession', {
+    qrPayload,
+    activityId,
+    sessionId,
+    bookingId: String(bookingId || '').trim(),
+  });
+  clearEducationalActivitiesCache();
+  return result;
+}
+
+export async function updateEducationalManualAttendance(
+  bookingId: string,
+  attendanceStatus: EducationalAttendanceStatus,
+  user?: any,
+) {
+  if (isEducationalDemoUser(user)) return setDemoEducationalManualAttendance(bookingId, attendanceStatus);
+  const result = await callEducational('updateEducationalManualAttendance', { bookingId, attendanceStatus });
+  clearEducationalActivitiesCache();
+  return result;
+}
+
+export async function sendEducationalMandatoryAnnouncement(activityId: string, user?: any) {
+  if (isEducationalDemoUser(user)) return recordDemoEducationalAction(`Demo mandatory announcement sent: ${activityId}`);
+  return callEducational('sendEducationalMandatoryAnnouncement', { activityId });
+}
+
+export async function updateEducationalActivityStatus(
+  activityId: string,
+  status: 'completed' | 'cancelled',
+  user?: any,
+) {
+  if (isEducationalDemoUser(user)) return updateDemoEducationalActivityStatus(activityId, status);
+  const result = await callEducational('updateEducationalActivityStatus', { activityId, status });
+  clearEducationalActivitiesCache();
+  return result;
+}
+
+export async function cancelEducationalSession(sessionId: string, user?: any) {
+  if (isEducationalDemoUser(user)) return cancelDemoEducationalSession(sessionId);
+  const result = await callEducational('cancelEducationalSession', { sessionId });
+  clearEducationalActivitiesCache();
+  return result;
+}
+
+export async function loadEducationalActivityReport(
+  activityId: string,
+  user?: any,
+): Promise<EducationalActivityReport> {
+  if (isEducationalDemoUser(user)) return loadDemoEducationalActivityReport(activityId);
+  const result = await callEducational<{ report: EducationalActivityReport }>(
+    'loadEducationalActivityReport',
+    { activityId },
+  );
+  return result.report;
+}

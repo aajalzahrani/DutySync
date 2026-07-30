@@ -1,0 +1,1087 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Alert,
+  Platform,
+  ScrollView,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import DateTimePicker from '@react-native-community/datetimepicker';
+import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { AppHeader, FieldRow } from './DutySyncUI';
+import { colors } from './theme';
+import { useAppSession } from './session/AppSessionContext';
+import { useUnsavedChangesGuard } from './navigation/navigationBackPolicy';
+import {
+  EDUCATIONAL_AUDIENCE_OPTIONS,
+  EDUCATIONAL_ACTIVITY_MAX_CAPACITY,
+  EDUCATIONAL_INSTRUCTION_OPTIONS,
+  PRESET_EDUCATIONAL_TIME_SLOTS,
+  generateEducationalSessions,
+  normalizeEducationalCapacity,
+  normalizeAudienceKeys,
+  sanitizeEducationalCapacityInput,
+  validateCustomEducationalTimeSlot,
+  validateEducationalActivityDraft,
+} from './educationalActivities/educationalActivityDomain';
+import {
+  canCreateEducationalDraft,
+  canSeeEducationalManagementEntry,
+} from './educationalActivities/educationalActivityGovernance';
+import {
+  formatEducationalDateTime,
+  loadEducationalActivityBundle,
+  publishEducationalActivity,
+  saveEducationalActivityDraft,
+  updatePublishedEducationalActivity,
+} from './educationalActivities/educationalActivityService';
+import {
+  EMPTY_EDUCATIONAL_ACTIVITY_DRAFT,
+  EducationalActivity,
+  EducationalActivityDraft,
+  EducationalExternalSpeaker,
+  EducationalPerson,
+  EducationalTimeSlot,
+} from './educationalActivities/educationalActivityTypes';
+import {
+  EducationalActivityEditorMode,
+  educationalActivityEditorMode,
+  publishedEducationalActivityChanges,
+  publishedEducationalActivityDraft,
+  publishedEducationalActivityHasChanges,
+} from './educationalActivities/educationalActivityPublishedEdit';
+import EducationalPeoplePicker from './educationalActivities/EducationalPeoplePicker';
+import {
+  EducationalButton,
+  EducationalAlertModal,
+  EducationalErrorState,
+  EducationalLoading,
+  educationalStyles,
+} from './educationalActivities/EducationalActivitiesUI';
+
+const WEEKDAYS = [
+  { value: 0, label: 'Sun' },
+  { value: 1, label: 'Mon' },
+  { value: 2, label: 'Tue' },
+  { value: 3, label: 'Wed' },
+  { value: 4, label: 'Thu' },
+  { value: 5, label: 'Fri' },
+  { value: 6, label: 'Sat' },
+];
+
+function asDate(dateKey: string) {
+  const parsed = Date.parse(`${dateKey || new Date().toISOString().slice(0, 10)}T00:00:00`);
+  return new Date(Number.isFinite(parsed) ? parsed : Date.now());
+}
+
+function dateKey(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function bookingDeadlineParts(value: string, fallbackDateKey: string) {
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) {
+    return { dateKey: fallbackDateKey || dateKey(new Date()), timeKey: '23:59' };
+  }
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Riyadh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(parsed));
+  const part = (type: string) => parts.find((item) => item.type === type)?.value || '';
+  return {
+    dateKey: `${part('year')}-${part('month')}-${part('day')}`,
+    timeKey: `${part('hour')}:${part('minute')}`,
+  };
+}
+
+function bookingDeadlinePickerValue(value: string, fallbackDateKey: string) {
+  const parts = bookingDeadlineParts(value, fallbackDateKey);
+  return new Date(`${parts.dateKey}T${parts.timeKey}:00`);
+}
+
+function bookingDeadlineIso(deadlineDateKey: string, deadlineTimeKey: string) {
+  return `${deadlineDateKey}T${deadlineTimeKey}:00+03:00`;
+}
+
+function timePickerValue(value: string) {
+  const [hours, minutes] = value.split(':').map(Number);
+  const selected = new Date();
+  selected.setHours(
+    Number.isInteger(hours) ? hours : 9,
+    Number.isInteger(minutes) ? minutes : 0,
+    0,
+    0,
+  );
+  return selected;
+}
+
+function timeKey(date: Date) {
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+export default function EducationalActivityEditorScreen({ navigation, route }: any) {
+  const appSession = useAppSession();
+  const user = appSession.currentUser || route?.params?.user || {};
+  const activityId = String(route?.params?.activityId || '');
+  const canCreate = canCreateEducationalDraft(user?.role);
+  const allowed = appSession.verificationStatus === 'verified'
+    && (activityId ? canSeeEducationalManagementEntry(user?.role) : canCreate);
+  const [draft, setDraft] = useState<EducationalActivityDraft>({ ...EMPTY_EDUCATIONAL_ACTIVITY_DRAFT });
+  const [loading, setLoading] = useState(!!activityId);
+  const [loadError, setLoadError] = useState('');
+  const [sourceActivity, setSourceActivity] = useState<EducationalActivity | null>(null);
+  const [editorMode, setEditorMode] = useState<EducationalActivityEditorMode>(
+    activityId ? 'edit_draft' : 'create',
+  );
+  const [publishedEditing, setPublishedEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState(false);
+  const [errors, setErrors] = useState<string[]>([]);
+  const [picker, setPicker] = useState<'speakers' | 'organizer' | 'audience' | ''>('');
+  const [externalSpeakerName, setExternalSpeakerName] = useState('');
+  const [externalSpeakerTitle, setExternalSpeakerTitle] = useState('');
+  const [externalSpeakerOrganization, setExternalSpeakerOrganization] = useState('');
+  const [datePicker, setDatePicker] = useState<'start' | 'end' | 'specific' | 'deadline_date' | 'deadline_time' | 'custom_start' | 'custom_end' | ''>('');
+  const [customStart, setCustomStart] = useState('');
+  const [customEnd, setCustomEnd] = useState('');
+  const [capacityInput, setCapacityInput] = useState(String(EMPTY_EDUCATIONAL_ACTIVITY_DRAFT.capacity));
+  const [notice, setNotice] = useState<{ title: string; message?: string; afterClose?: () => void } | null>(null);
+  const initialDraftRef = useRef<EducationalActivityDraft>({ ...EMPTY_EDUCATIONAL_ACTIVITY_DRAFT });
+  const draftIsDirty = editorMode === 'edit_published'
+    ? !!sourceActivity && publishedEditing && publishedEducationalActivityHasChanges(sourceActivity, draft)
+    : JSON.stringify(draft) !== JSON.stringify(initialDraftRef.current);
+  const { allowNextExit } = useUnsavedChangesGuard(navigation, draftIsDirty);
+
+  useEffect(() => {
+    if (activityId || draft.organizer) return;
+    const employeeId = String(user?.employeeIdExact || user?.employeeIdNormalized || user?.employeeId || '').trim();
+    const fullName = String(user?.fullName || user?.employeeName || '').trim();
+    if (!employeeId || !fullName) return;
+    const organizer = {
+      employeeDocumentId: String(user?.employeeDocumentId || user?.documentId || '').trim(),
+      authUid: String(user?.authUid || '').trim(),
+      employeeId,
+      employeeIdExact: employeeId,
+      employeeIdNormalized: employeeId,
+      fullName,
+      role: String(user?.role || ''),
+    };
+    setDraft((current) => ({ ...current, organizer }));
+    initialDraftRef.current = { ...initialDraftRef.current, organizer };
+  }, [activityId, user?.employeeId, user?.employeeIdNormalized, user?.fullName]);
+
+  useEffect(() => {
+    if (!activityId) return;
+    setLoadError('');
+    setLoading(true);
+    loadEducationalActivityBundle(activityId, user)
+      .then(({ activity }) => {
+        const mode = educationalActivityEditorMode(activity);
+        const loadedDraft = publishedEducationalActivityDraft(activity);
+        initialDraftRef.current = loadedDraft;
+        setSourceActivity(activity);
+        setEditorMode(mode);
+        setPublishedEditing(
+          mode === 'edit_published'
+            && ['published', 'booking_closed', 'in_progress'].includes(activity.status),
+        );
+        setDraft(loadedDraft);
+        setCapacityInput(String(loadedDraft.capacity));
+      })
+      .catch((error) => setLoadError(error.message || 'Activity unavailable.'))
+      .finally(() => setLoading(false));
+  }, [activityId]);
+
+  const sessions = useMemo(() => generateEducationalSessions({
+    ...draft,
+    audienceKeys: normalizeAudienceKeys(draft.audienceKeys, draft.specificEmployees),
+  }), [draft]);
+  const customTimeErrors = useMemo(
+    () => customStart && customEnd
+      ? validateCustomEducationalTimeSlot(customStart, customEnd, draft.timeSlots)
+      : [],
+    [customEnd, customStart, draft.timeSlots],
+  );
+
+  function patch(value: Partial<EducationalActivityDraft>) {
+    setDraft((current) => ({ ...current, ...value }));
+  }
+
+  function toggleArray<T>(values: T[], value: T) {
+    return values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
+  }
+
+  function toggleAudience(key: string) {
+    if (key === 'all') {
+      patch({ audienceKeys: ['all'], specificEmployees: [] });
+      return;
+    }
+    const withoutAll = draft.audienceKeys.filter((item) => item !== 'all');
+    patch({ audienceKeys: toggleArray(withoutAll, key) });
+    if (key === 'specific' && !withoutAll.includes('specific')) setPicker('audience');
+  }
+
+  function togglePreset(slot: EducationalTimeSlot) {
+    const exists = draft.timeSlots.some((item) => item.key === slot.key);
+    patch({ timeSlots: exists ? draft.timeSlots.filter((item) => item.key !== slot.key) : [...draft.timeSlots, slot] });
+  }
+
+  function addCustomTime() {
+    if (!customStart || !customEnd || customTimeErrors.length) return;
+    const slot = { key: `custom_${customStart.replace(':', '')}_${customEnd.replace(':', '')}`, startTime: customStart, endTime: customEnd };
+    patch({ timeSlots: [...draft.timeSlots, slot] });
+    setCustomStart('');
+    setCustomEnd('');
+  }
+
+  function changeSpeakerType(nextType: 'internal' | 'external') {
+    if (draft.speakerType === nextType) return;
+    const hasCurrent = draft.speakers.length > 0 || draft.externalSpeakers.length > 0;
+    const apply = () => patch({
+      speakerType: nextType,
+      speakers: [],
+      externalSpeakers: [],
+    });
+    if (!hasCurrent) {
+      apply();
+      return;
+    }
+    Alert.alert(
+      'Change Speaker Type?',
+      'Current Speaker selections will be cleared.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Continue', style: 'destructive', onPress: apply },
+      ],
+    );
+  }
+
+  function addExternalSpeaker() {
+    const name = externalSpeakerName.trim().replace(/\s+/g, ' ');
+    if (!name) return;
+    patch({
+      externalSpeakers: [
+        ...draft.externalSpeakers,
+        {
+          name,
+          title: externalSpeakerTitle.trim().replace(/\s+/g, ' '),
+          organization: externalSpeakerOrganization.trim().replace(/\s+/g, ' '),
+        },
+      ],
+    });
+    setExternalSpeakerName('');
+    setExternalSpeakerTitle('');
+    setExternalSpeakerOrganization('');
+  }
+
+  function commitCapacity(value: unknown) {
+    const capacity = normalizeEducationalCapacity(value, draft.capacity || 1);
+    setCapacityInput(String(capacity));
+    patch({ capacity });
+  }
+
+  function changeCapacity(value: string) {
+    const sanitized = sanitizeEducationalCapacityInput(value);
+    setCapacityInput(sanitized);
+    if (sanitized) patch({ capacity: normalizeEducationalCapacity(sanitized, draft.capacity || 1) });
+  }
+
+  function openReview() {
+    const normalized = { ...draft, audienceKeys: normalizeAudienceKeys(draft.audienceKeys, draft.specificEmployees) };
+    const validation = validateEducationalActivityDraft(normalized);
+    setErrors(validation);
+    if (!validation.length) {
+      setDraft(normalized);
+      setReview(true);
+    }
+  }
+
+  async function save(publish: boolean) {
+    setBusy(true);
+    try {
+      const result = await saveEducationalActivityDraft(draft, activityId, user);
+      if (publish) await publishEducationalActivity(result.activityId, user);
+      initialDraftRef.current = draft;
+      allowNextExit();
+      setNotice({
+        title: publish ? 'Activity published' : 'Draft saved',
+        afterClose: () => navigation.replace('EducationalActivityManagementDetails', { user, activityId: result.activityId }),
+      });
+    } catch (error: any) {
+      setNotice({ title: 'Could not save activity', message: error.message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function savePublishedChanges() {
+    if (!sourceActivity) return;
+    const normalizedDraft = {
+      ...draft,
+      audienceKeys: normalizeAudienceKeys(draft.audienceKeys, draft.specificEmployees),
+    };
+    const validation = validateEducationalActivityDraft(normalizedDraft);
+    if (validation.length) {
+      setNotice({ title: 'Could not save changes', message: validation[0] });
+      return;
+    }
+    const changes = publishedEducationalActivityChanges(draft);
+    if (!changes.title) {
+      setNotice({ title: 'Could not save changes', message: 'Activity Title is required.' });
+      return;
+    }
+    if (draft.speakerType === 'internal' && !changes.speakers.length) {
+      setNotice({ title: 'Could not save changes', message: 'Select at least one Speaker.' });
+      return;
+    }
+    if (draft.speakerType === 'external' && !changes.externalSpeakers.length) {
+      setNotice({ title: 'Could not save changes', message: 'Add at least one External Speaker.' });
+      return;
+    }
+    if (!changes.organizer) {
+      setNotice({ title: 'Could not save changes', message: 'Select an Organizer.' });
+      return;
+    }
+    setBusy(true);
+    try {
+      await updatePublishedEducationalActivity(activityId, changes, user);
+      initialDraftRef.current = draft;
+      allowNextExit();
+      setNotice({
+        title: 'Activity updated',
+        afterClose: () => navigation.replace('EducationalActivityManagementDetails', { user, activityId }),
+      });
+    } catch (error: any) {
+      setNotice({ title: 'Could not save changes', message: error.message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function cancelPublishedEdit() {
+    setDraft(initialDraftRef.current);
+    setPublishedEditing(false);
+  }
+
+  const draftRestricted = !!sourceActivity && sourceActivity.status === 'draft' && !canCreate;
+  if (!allowed || draftRestricted) return (
+    <SafeAreaView style={educationalStyles.screen}>
+      <ScrollView contentContainerStyle={educationalStyles.scroll}>
+        <AppHeader title="Educational Activity" user={user} navigation={navigation} showBack />
+        <Text style={educationalStyles.error}>Access restricted</Text>
+      </ScrollView>
+    </SafeAreaView>
+  );
+
+  return (
+    <SafeAreaView style={educationalStyles.screen} edges={['top', 'bottom']}>
+      <ScrollView contentContainerStyle={educationalStyles.scroll} keyboardShouldPersistTaps="handled">
+        <AppHeader
+          title={activityId ? 'Edit Activity' : 'Create Activity'}
+          subtitle={editorMode === 'edit_published'
+            ? (publishedEditing ? 'Edit published activity' : 'Published activity')
+            : review ? 'Review' : 'Activity details'}
+          user={user}
+          navigation={navigation}
+          showBack
+        />
+        {loading ? <EducationalLoading /> : loadError ? (
+          <EducationalErrorState
+            message={loadError}
+            onRetry={() => navigation.replace('EducationalActivityEditor', { user, activityId })}
+          />
+        ) : editorMode === 'edit_published' && sourceActivity ? (
+          publishedEditing ? (
+            <>
+              <Text style={educationalStyles.label}>Activity Title</Text>
+              <TextInput
+                style={educationalStyles.input}
+                value={draft.title}
+                onChangeText={(title) => patch({ title })}
+                maxLength={120}
+                placeholder="Activity Title"
+                placeholderTextColor={colors.mutedText}
+              />
+              <Text style={educationalStyles.label}>Activity Description</Text>
+              <TextInput
+                style={[educationalStyles.input, educationalStyles.multiline]}
+                value={draft.description}
+                onChangeText={(description) => patch({ description })}
+                maxLength={1200}
+                multiline
+                placeholder="Activity Description"
+                placeholderTextColor={colors.mutedText}
+              />
+              <Text style={educationalStyles.label}>Classification</Text>
+              <TextInput
+                style={educationalStyles.input}
+                value={draft.classification}
+                onChangeText={(classification) => patch({ classification })}
+                maxLength={120}
+                placeholder="Classification"
+                placeholderTextColor={colors.mutedText}
+              />
+              <Text style={educationalStyles.label}>Activity Type</Text>
+              <View style={educationalStyles.chipRow}>
+                {(['mandatory', 'optional'] as const).map((value) => (
+                  <Chip key={value} label={value === 'mandatory' ? 'Mandatory' : 'Optional'} active={draft.activityType === value} onPress={() => patch({ activityType: value })} />
+                ))}
+              </View>
+              <Text style={educationalStyles.label}>Session Delivery</Text>
+              <View style={educationalStyles.chipRow}>
+                {(['online', 'physical', 'blended'] as const).map((value) => (
+                  <Chip key={value} label={value === 'blended' ? 'Blended' : value === 'physical' ? 'Physical' : 'Online'} active={draft.deliveryMode === value} onPress={() => patch({ deliveryMode: value })} />
+                ))}
+              </View>
+              <Text style={educationalStyles.label}>Speaker Type</Text>
+              <FieldRow label="Speaker Type" value={draft.speakerType === 'external' ? 'External' : 'Internal'} />
+              {draft.speakerType === 'internal' ? (
+                <>
+                  <EducationalButton title="Select Speakers" icon="people-outline" onPress={() => setPicker('speakers')} secondary />
+                  {draft.speakers.map((person) => (
+                    <SelectedPerson
+                      key={person.employeeDocumentId || person.employeeIdExact || person.employeeIdNormalized}
+                      person={person}
+                      onRemove={() => patch({
+                        speakers: draft.speakers.filter((item) => item !== person),
+                      })}
+                    />
+                  ))}
+                </>
+              ) : (
+                <ExternalSpeakersEditor
+                  speakers={draft.externalSpeakers}
+                  name={externalSpeakerName}
+                  title={externalSpeakerTitle}
+                  organization={externalSpeakerOrganization}
+                  onName={setExternalSpeakerName}
+                  onTitle={setExternalSpeakerTitle}
+                  onOrganization={setExternalSpeakerOrganization}
+                  onAdd={addExternalSpeaker}
+                  onRemove={(index) => patch({ externalSpeakers: draft.externalSpeakers.filter((_, itemIndex) => itemIndex !== index) })}
+                />
+              )}
+              <Text style={educationalStyles.label}>Organizer</Text>
+              <EducationalButton title="Select Organizer" icon="person-outline" onPress={() => setPicker('organizer')} secondary />
+              {!!draft.organizer && <SelectedPerson person={draft.organizer} onRemove={() => patch({ organizer: null })} />}
+              <Text style={[educationalStyles.label, { marginTop: 14 }]}>Date Range</Text>
+              <View style={educationalStyles.fieldPair}>
+                <EducationalButton title={draft.startDateKey || 'Start Date'} onPress={() => setDatePicker('start')} secondary style={educationalStyles.fieldHalf} />
+                <EducationalButton title={draft.endDateKey || 'End Date'} onPress={() => setDatePicker('end')} secondary style={educationalStyles.fieldHalf} />
+              </View>
+              <Text style={[educationalStyles.label, { marginTop: 14 }]}>Session Date Generation</Text>
+              <View style={educationalStyles.chipRow}>
+                <Chip label="Available Weekdays" active={draft.dateMode === 'weekdays'} onPress={() => patch({ dateMode: 'weekdays', specificDateKeys: [] })} />
+                <Chip label="Specific Dates" active={draft.dateMode === 'specific_dates'} onPress={() => patch({ dateMode: 'specific_dates', weekdays: [] })} />
+              </View>
+              {draft.dateMode === 'weekdays' ? (
+                <View style={educationalStyles.chipRow}>
+                  {WEEKDAYS.map((day) => (
+                    <Chip
+                      key={day.value}
+                      label={day.label}
+                      active={draft.weekdays.includes(day.value)}
+                      onPress={() => patch({ weekdays: toggleArray(draft.weekdays, day.value) })}
+                    />
+                  ))}
+                </View>
+              ) : (
+                <>
+                  <EducationalButton title="Add Session Date" icon="calendar-outline" onPress={() => setDatePicker('specific')} secondary />
+                  <View style={educationalStyles.chipRow}>
+                    {[...draft.specificDateKeys].sort().map((value) => (
+                      <Chip
+                        key={value}
+                        label={value}
+                        active
+                        onPress={() => patch({ specificDateKeys: draft.specificDateKeys.filter((item) => item !== value) })}
+                      />
+                    ))}
+                  </View>
+                </>
+              )}
+              <Text style={educationalStyles.label}>Session Times</Text>
+              <View style={educationalStyles.chipRow}>
+                {PRESET_EDUCATIONAL_TIME_SLOTS.map((slot) => (
+                  <Chip
+                    key={slot.key}
+                    label={`${slot.startTime}-${slot.endTime}`}
+                    active={draft.timeSlots.some((item) => item.key === slot.key)}
+                    onPress={() => togglePreset(slot)}
+                  />
+                ))}
+                {draft.timeSlots.filter((slot) => slot.key.startsWith('custom_')).map((slot) => (
+                  <Chip
+                    key={slot.key}
+                    label={`${slot.startTime}-${slot.endTime}`}
+                    active
+                    onPress={() => patch({ timeSlots: draft.timeSlots.filter((item) => item.key !== slot.key) })}
+                  />
+                ))}
+              </View>
+              <View style={educationalStyles.fieldPair}>
+                <View style={educationalStyles.fieldHalf}>
+                  <Text style={educationalStyles.label}>Start Time</Text>
+                  <EducationalButton title={customStart || 'Start Time'} icon="time-outline" onPress={() => setDatePicker('custom_start')} secondary />
+                </View>
+                <View style={educationalStyles.fieldHalf}>
+                  <Text style={educationalStyles.label}>End Time</Text>
+                  <EducationalButton title={customEnd || 'End Time'} icon="time-outline" onPress={() => setDatePicker('custom_end')} secondary />
+                </View>
+              </View>
+              {!!customTimeErrors[0] && <Text style={educationalStyles.error}>{customTimeErrors[0]}</Text>}
+              <EducationalButton title="Add Custom Time" onPress={addCustomTime} secondary disabled={!customStart || !customEnd || !!customTimeErrors.length} />
+              <Text style={[educationalStyles.label, { marginTop: 14 }]}>Attendees per Session</Text>
+              <View style={educationalStyles.stepper}>
+                <TouchableOpacity
+                  style={[
+                    educationalStyles.stepperButton,
+                    draft.capacity <= 1 && educationalStyles.stepperButtonDisabled,
+                  ]}
+                  onPress={() => commitCapacity(draft.capacity - 1)}
+                  disabled={draft.capacity <= 1}
+                  accessibilityRole="button"
+                  accessibilityLabel="Decrease attendees"
+                >
+                  <Ionicons name="remove" size={22} color={colors.white} />
+                </TouchableOpacity>
+                <TextInput
+                  style={[educationalStyles.input, educationalStyles.stepperInput]}
+                  value={capacityInput}
+                  onChangeText={changeCapacity}
+                  onBlur={() => commitCapacity(capacityInput)}
+                  keyboardType="number-pad"
+                  selectTextOnFocus
+                  maxLength={String(EDUCATIONAL_ACTIVITY_MAX_CAPACITY).length}
+                  accessibilityLabel="Attendees per Session"
+                  placeholder="1"
+                  placeholderTextColor={colors.mutedText}
+                />
+                <TouchableOpacity
+                  style={[
+                    educationalStyles.stepperButton,
+                    draft.capacity >= EDUCATIONAL_ACTIVITY_MAX_CAPACITY && educationalStyles.stepperButtonDisabled,
+                  ]}
+                  onPress={() => commitCapacity(draft.capacity + 1)}
+                  disabled={draft.capacity >= EDUCATIONAL_ACTIVITY_MAX_CAPACITY}
+                  accessibilityRole="button"
+                  accessibilityLabel="Increase attendees"
+                >
+                  <Ionicons name="add" size={22} color={colors.white} />
+                </TouchableOpacity>
+              </View>
+              <Text style={educationalStyles.label}>Target Audience</Text>
+              <View style={educationalStyles.chipRow}>
+                {EDUCATIONAL_AUDIENCE_OPTIONS.map((option) => (
+                  <Chip
+                    key={option.key}
+                    label={option.label}
+                    active={draft.audienceKeys.includes(option.key)}
+                    onPress={() => toggleAudience(option.key)}
+                  />
+                ))}
+              </View>
+              {draft.specificEmployees.map((person) => (
+                <SelectedPerson
+                  key={person.employeeDocumentId || person.employeeIdExact || person.employeeIdNormalized}
+                  person={person}
+                  onRemove={() => patch({
+                    specificEmployees: draft.specificEmployees.filter((item) => item !== person),
+                  })}
+                />
+              ))}
+              {draft.audienceKeys.includes('specific') && (
+                <EducationalButton title="Select Employees" icon="people-outline" onPress={() => setPicker('audience')} secondary />
+              )}
+              {draft.deliveryMode !== 'online' && (
+                <>
+                  <Text style={[educationalStyles.label, { marginTop: 14 }]}>Activity Location</Text>
+                  <TextInput
+                    style={educationalStyles.input}
+                    value={draft.location}
+                    onChangeText={(location) => patch({ location })}
+                    placeholder="Activity Location"
+                    placeholderTextColor={colors.mutedText}
+                  />
+                </>
+              )}
+              {draft.deliveryMode !== 'physical' && (
+                <>
+                  <Text style={educationalStyles.label}>Online Meeting Link</Text>
+                  <TextInput
+                    style={educationalStyles.input}
+                    value={draft.meetingLink}
+                    onChangeText={(meetingLink) => patch({ meetingLink })}
+                    autoCapitalize="none"
+                    keyboardType="url"
+                    placeholder="https://"
+                    placeholderTextColor={colors.mutedText}
+                  />
+                </>
+              )}
+              <Text style={educationalStyles.label}>Specific Instructions</Text>
+              <View style={educationalStyles.chipRow}>
+                {EDUCATIONAL_INSTRUCTION_OPTIONS.map((option) => (
+                  <Chip
+                    key={option.key}
+                    label={option.label}
+                    active={draft.instructionKeys.includes(option.key)}
+                    onPress={() => patch({
+                      instructionKeys: toggleArray(draft.instructionKeys, option.key),
+                    })}
+                  />
+                ))}
+              </View>
+              <TextInput
+                style={[educationalStyles.input, educationalStyles.multiline]}
+                value={draft.instructionNotes}
+                onChangeText={(instructionNotes) => patch({ instructionNotes })}
+                multiline
+                placeholder="Additional instructions"
+                placeholderTextColor={colors.mutedText}
+              />
+              <Text style={educationalStyles.label}>Booking Deadline</Text>
+              <View style={educationalStyles.fieldPair}>
+                <EducationalButton
+                  title={draft.bookingDeadline ? bookingDeadlineParts(draft.bookingDeadline, draft.startDateKey).dateKey : 'Deadline Date'}
+                  icon="calendar-outline"
+                  onPress={() => setDatePicker('deadline_date')}
+                  secondary
+                  style={educationalStyles.fieldHalf}
+                />
+                <EducationalButton
+                  title={draft.bookingDeadline ? bookingDeadlineParts(draft.bookingDeadline, draft.startDateKey).timeKey : 'Deadline Time'}
+                  icon="time-outline"
+                  onPress={() => setDatePicker('deadline_time')}
+                  secondary
+                  style={educationalStyles.fieldHalf}
+                />
+              </View>
+              {!!draft.bookingDeadline && (
+                <View style={{ marginBottom: 14 }}>
+                  <Text style={educationalStyles.muted}>{formatEducationalDateTime(draft.bookingDeadline)}</Text>
+                  <EducationalButton title="Clear Deadline" onPress={() => patch({ bookingDeadline: '' })} secondary />
+                </View>
+              )}
+              <View style={educationalStyles.panel}>
+                <Text style={educationalStyles.sectionTitle}>Published settings</Text>
+                <FieldRow label="Activity Type" value={draft.activityType === 'mandatory' ? 'Mandatory' : 'Optional'} />
+                <FieldRow label="Delivery" value={draft.deliveryMode === 'blended' ? 'Blended' : draft.deliveryMode === 'online' ? 'Online' : 'Physical'} />
+                <FieldRow label="Date Range" value={`${draft.startDateKey} to ${draft.endDateKey}`} />
+                <FieldRow label="Sessions" value={sourceActivity.sessionCount} />
+                <FieldRow label="Attendees per Session" value={draft.capacity} />
+                <FieldRow label="Target Audience" value={publishedAudienceLabel(draft)} />
+                <FieldRow label="Booking Deadline" value={draft.bookingDeadline ? formatEducationalDateTime(draft.bookingDeadline) : 'None'} />
+              </View>
+              <View style={educationalStyles.actionRow}>
+                <EducationalButton title="Cancel" onPress={cancelPublishedEdit} secondary style={{ flex: 1 }} />
+                <EducationalButton title="Save Changes" onPress={() => void savePublishedChanges()} disabled={busy} style={{ flex: 1 }} />
+              </View>
+            </>
+          ) : (
+            <>
+              <View style={educationalStyles.panel}>
+                <FieldRow label="Status" value="Published" />
+                <FieldRow label="Activity Title" value={draft.title} />
+                {!!draft.description && <FieldRow label="Description" value={draft.description} />}
+                <FieldRow label="Activity Type" value={draft.activityType === 'mandatory' ? 'Mandatory' : 'Optional'} />
+                <FieldRow label="Delivery" value={draft.deliveryMode === 'blended' ? 'Blended' : draft.deliveryMode === 'online' ? 'Online' : 'Physical'} />
+                <FieldRow label="Speaker Type" value={draft.speakerType === 'external' ? 'External' : 'Internal'} />
+                <FieldRow label="Speakers" value={draft.speakerType === 'external'
+                  ? draft.externalSpeakers.map((person) => person.name).join(', ')
+                  : draft.speakers.map((person) => person.fullName).join(', ')} />
+                <FieldRow label="Organizer" value={draft.organizer?.fullName || 'Not assigned'} />
+                <FieldRow label="Date Range" value={`${draft.startDateKey} to ${draft.endDateKey}`} />
+                <FieldRow label="Sessions" value={sourceActivity.sessionCount} />
+                <FieldRow label="Attendees per Session" value={draft.capacity} />
+                <FieldRow label="Target Audience" value={publishedAudienceLabel(draft)} />
+                <FieldRow label="Booking Deadline" value={draft.bookingDeadline ? formatEducationalDateTime(draft.bookingDeadline) : 'None'} />
+                {!!draft.location && <FieldRow label="Location" value={draft.location} />}
+                {!!draft.meetingLink && <FieldRow label="Meeting Link" value={draft.meetingLink} />}
+                {!!draft.instructionNotes && <FieldRow label="Instructions" value={draft.instructionNotes} />}
+              </View>
+              {['published', 'booking_closed', 'in_progress'].includes(sourceActivity.status) && (
+                <EducationalButton title="Edit" icon="create-outline" onPress={() => setPublishedEditing(true)} />
+              )}
+            </>
+          )
+        ) : review ? (
+          <>
+            <View style={educationalStyles.panel}>
+              <FieldRow label="Activity Title" value={draft.title.trim()} />
+              {!!draft.description && <FieldRow label="Description" value={draft.description.trim()} />}
+              <FieldRow label="Activity Type" value={draft.activityType === 'mandatory' ? 'Mandatory' : 'Optional'} />
+              <FieldRow label="Delivery" value={draft.deliveryMode === 'blended' ? 'Blended' : draft.deliveryMode === 'online' ? 'Online' : 'Physical'} />
+              <FieldRow label="Speaker Type" value={draft.speakerType === 'external' ? 'External' : 'Internal'} />
+              <FieldRow label="Speakers" value={draft.speakerType === 'external'
+                ? draft.externalSpeakers.map((item) => item.name).join(', ')
+                : draft.speakers.map((item) => item.fullName).join(', ')} />
+              <FieldRow label="Organizer" value={draft.organizer?.fullName || 'Not assigned'} />
+              <FieldRow label="Date Range" value={`${draft.startDateKey} to ${draft.endDateKey}`} />
+              <FieldRow label="Sessions" value={sessions.length} />
+              <FieldRow label="Capacity" value={draft.capacity} />
+              {!!draft.location && <FieldRow label="Location" value={draft.location} />}
+              {!!draft.meetingLink && <FieldRow label="Meeting Link" value={draft.meetingLink} />}
+              {!!draft.instructionNotes && <FieldRow label="Instructions" value={draft.instructionNotes} />}
+            </View>
+            <Text style={educationalStyles.sectionTitle}>Generated Sessions</Text>
+            {sessions.map((session) => (
+              <View key={session.key} style={educationalStyles.selectedRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={educationalStyles.selectedName}>{session.sessionDateKey}</Text>
+                  <Text style={educationalStyles.selectedId}>{session.startTime} - {session.endTime}</Text>
+                </View>
+                <TouchableOpacity onPress={() => patch({ excludedSessionKeys: Array.from(new Set([...(draft.excludedSessionKeys || []), session.key])) })}>
+                  <Ionicons name="trash-outline" size={20} color={colors.red} />
+                </TouchableOpacity>
+              </View>
+            ))}
+            <View style={educationalStyles.actionRow}>
+              <EducationalButton title="Edit" onPress={() => setReview(false)} secondary style={{ flex: 1 }} />
+              <EducationalButton title="Save Draft" onPress={() => void save(false)} disabled={busy} style={{ flex: 1 }} />
+            </View>
+            <EducationalButton title="Publish Activity" onPress={() => void save(true)} disabled={busy} />
+          </>
+        ) : (
+          <>
+            {errors.map((error) => <Text key={error} style={educationalStyles.error}>{error}</Text>)}
+            <Text style={educationalStyles.label}>Activity Title</Text>
+            <TextInput style={educationalStyles.input} value={draft.title} onChangeText={(title) => patch({ title })} maxLength={120} placeholder="Activity Title" placeholderTextColor={colors.mutedText} />
+            <Text style={educationalStyles.label}>Activity Description</Text>
+            <TextInput style={[educationalStyles.input, educationalStyles.multiline]} value={draft.description} onChangeText={(description) => patch({ description })} maxLength={1200} multiline placeholder="Activity Description" placeholderTextColor={colors.mutedText} />
+            <Text style={educationalStyles.label}>Classification</Text>
+            <TextInput style={educationalStyles.input} value={draft.classification} onChangeText={(classification) => patch({ classification })} maxLength={120} placeholder="Classification" placeholderTextColor={colors.mutedText} />
+
+            <Text style={educationalStyles.label}>Activity Type</Text>
+            <View style={educationalStyles.chipRow}>
+              {(['mandatory', 'optional'] as const).map((value) => <Chip key={value} label={value === 'mandatory' ? 'Mandatory' : 'Optional'} active={draft.activityType === value} onPress={() => patch({ activityType: value })} />)}
+            </View>
+            <Text style={educationalStyles.label}>Session Delivery</Text>
+            <View style={educationalStyles.chipRow}>
+              {(['online', 'physical', 'blended'] as const).map((value) => <Chip key={value} label={value === 'blended' ? 'Blended / Combined' : value === 'physical' ? 'Physical Attendance' : 'Online'} active={draft.deliveryMode === value} onPress={() => patch({ deliveryMode: value })} />)}
+            </View>
+
+            <Text style={educationalStyles.label}>Speaker Type</Text>
+            <View style={educationalStyles.chipRow}>
+              <Chip label="Internal" active={draft.speakerType === 'internal'} onPress={() => changeSpeakerType('internal')} />
+              <Chip label="External" active={draft.speakerType === 'external'} onPress={() => changeSpeakerType('external')} />
+            </View>
+            {draft.speakerType === 'internal' ? (
+              <>
+                <EducationalButton title="Select Speakers" icon="people-outline" onPress={() => setPicker('speakers')} secondary />
+                {draft.speakers.map((person) => <SelectedPerson key={person.employeeDocumentId || person.employeeIdExact || person.employeeIdNormalized} person={person} onRemove={() => patch({ speakers: draft.speakers.filter((item) => item !== person) })} />)}
+              </>
+            ) : (
+              <ExternalSpeakersEditor
+                speakers={draft.externalSpeakers}
+                name={externalSpeakerName}
+                title={externalSpeakerTitle}
+                organization={externalSpeakerOrganization}
+                onName={setExternalSpeakerName}
+                onTitle={setExternalSpeakerTitle}
+                onOrganization={setExternalSpeakerOrganization}
+                onAdd={addExternalSpeaker}
+                onRemove={(index) => patch({ externalSpeakers: draft.externalSpeakers.filter((_, itemIndex) => itemIndex !== index) })}
+              />
+            )}
+            <Text style={educationalStyles.label}>Organizer</Text>
+            <EducationalButton title="Select Organizer" icon="person-outline" onPress={() => setPicker('organizer')} secondary />
+            {!!draft.organizer && <SelectedPerson person={draft.organizer} onRemove={() => patch({ organizer: null })} />}
+
+            <Text style={[educationalStyles.label, { marginTop: 14 }]}>Date Range</Text>
+            <View style={educationalStyles.fieldPair}>
+              <EducationalButton title={draft.startDateKey || 'Start Date'} onPress={() => setDatePicker('start')} secondary style={educationalStyles.fieldHalf} />
+              <EducationalButton title={draft.endDateKey || 'End Date'} onPress={() => setDatePicker('end')} secondary style={educationalStyles.fieldHalf} />
+            </View>
+            <Text style={[educationalStyles.label, { marginTop: 14 }]}>Session Date Generation</Text>
+            <View style={educationalStyles.chipRow}>
+              <Chip label="Available Weekdays" active={draft.dateMode === 'weekdays'} onPress={() => patch({ dateMode: 'weekdays', specificDateKeys: [] })} />
+              <Chip label="Specific Dates" active={draft.dateMode === 'specific_dates'} onPress={() => patch({ dateMode: 'specific_dates', weekdays: [] })} />
+            </View>
+            {draft.dateMode === 'weekdays' ? (
+              <View style={educationalStyles.chipRow}>
+                {WEEKDAYS.map((day) => <Chip key={day.value} label={day.label} active={draft.weekdays.includes(day.value)} onPress={() => patch({ weekdays: toggleArray(draft.weekdays, day.value) })} />)}
+              </View>
+            ) : (
+              <>
+                <EducationalButton title="Add Session Date" icon="calendar-outline" onPress={() => setDatePicker('specific')} secondary />
+                <View style={educationalStyles.chipRow}>
+                  {draft.specificDateKeys.sort().map((value) => <Chip key={value} label={value} active onPress={() => patch({ specificDateKeys: draft.specificDateKeys.filter((item) => item !== value) })} />)}
+                </View>
+              </>
+            )}
+
+            <Text style={educationalStyles.label}>Session Times</Text>
+            <View style={educationalStyles.chipRow}>
+              {PRESET_EDUCATIONAL_TIME_SLOTS.map((slot) => <Chip key={slot.key} label={`${slot.startTime}-${slot.endTime}`} active={draft.timeSlots.some((item) => item.key === slot.key)} onPress={() => togglePreset(slot)} />)}
+              {draft.timeSlots.filter((slot) => slot.key.startsWith('custom_')).map((slot) => (
+                <Chip
+                  key={slot.key}
+                  label={`${slot.startTime}-${slot.endTime}`}
+                  active
+                  onPress={() => patch({ timeSlots: draft.timeSlots.filter((item) => item.key !== slot.key) })}
+                />
+              ))}
+            </View>
+            <View style={educationalStyles.fieldPair}>
+              <View style={educationalStyles.fieldHalf}>
+                <Text style={educationalStyles.label}>Start Time</Text>
+                <EducationalButton title={customStart || 'Start Time'} icon="time-outline" onPress={() => setDatePicker('custom_start')} secondary />
+              </View>
+              <View style={educationalStyles.fieldHalf}>
+                <Text style={educationalStyles.label}>End Time</Text>
+                <EducationalButton title={customEnd || 'End Time'} icon="time-outline" onPress={() => setDatePicker('custom_end')} secondary />
+              </View>
+            </View>
+            {!!customTimeErrors[0] && <Text style={educationalStyles.error}>{customTimeErrors[0]}</Text>}
+            <EducationalButton title="Add Custom Time" onPress={addCustomTime} secondary disabled={!customStart || !customEnd || !!customTimeErrors.length} />
+
+            <Text style={[educationalStyles.label, { marginTop: 14 }]}>Attendees per Session</Text>
+            <View style={educationalStyles.stepper}>
+              <TouchableOpacity
+                style={[
+                  educationalStyles.stepperButton,
+                  draft.capacity <= 1 && educationalStyles.stepperButtonDisabled,
+                ]}
+                onPress={() => commitCapacity(draft.capacity - 1)}
+                disabled={draft.capacity <= 1}
+                accessibilityRole="button"
+                accessibilityLabel="Decrease attendees"
+              >
+                <Ionicons name="remove" size={22} color={colors.white} />
+              </TouchableOpacity>
+              <TextInput
+                style={[educationalStyles.input, educationalStyles.stepperInput]}
+                value={capacityInput}
+                onChangeText={changeCapacity}
+                onBlur={() => commitCapacity(capacityInput)}
+                keyboardType="number-pad"
+                selectTextOnFocus
+                maxLength={String(EDUCATIONAL_ACTIVITY_MAX_CAPACITY).length}
+                accessibilityLabel="Attendees per Session"
+                placeholder="1"
+                placeholderTextColor={colors.mutedText}
+              />
+              <TouchableOpacity
+                style={[
+                  educationalStyles.stepperButton,
+                  draft.capacity >= EDUCATIONAL_ACTIVITY_MAX_CAPACITY && educationalStyles.stepperButtonDisabled,
+                ]}
+                onPress={() => commitCapacity(draft.capacity + 1)}
+                disabled={draft.capacity >= EDUCATIONAL_ACTIVITY_MAX_CAPACITY}
+                accessibilityRole="button"
+                accessibilityLabel="Increase attendees"
+              >
+                <Ionicons name="add" size={22} color={colors.white} />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={educationalStyles.label}>Target Audience</Text>
+            <View style={educationalStyles.chipRow}>
+              {EDUCATIONAL_AUDIENCE_OPTIONS.map((option) => <Chip key={option.key} label={option.label} active={draft.audienceKeys.includes(option.key)} onPress={() => toggleAudience(option.key)} />)}
+            </View>
+            {draft.specificEmployees.map((person) => <SelectedPerson key={person.employeeIdNormalized} person={person} onRemove={() => patch({ specificEmployees: draft.specificEmployees.filter((item) => item.employeeIdNormalized !== person.employeeIdNormalized) })} />)}
+
+            {draft.deliveryMode !== 'online' && (
+              <>
+                <Text style={[educationalStyles.label, { marginTop: 14 }]}>Activity Location</Text>
+                <TextInput style={educationalStyles.input} value={draft.location} onChangeText={(location) => patch({ location })} placeholder="Activity Location" placeholderTextColor={colors.mutedText} />
+              </>
+            )}
+            {draft.deliveryMode !== 'physical' && (
+              <>
+                <Text style={educationalStyles.label}>Online Meeting Link</Text>
+                <TextInput style={educationalStyles.input} value={draft.meetingLink} onChangeText={(meetingLink) => patch({ meetingLink })} autoCapitalize="none" keyboardType="url" placeholder="https://" placeholderTextColor={colors.mutedText} />
+              </>
+            )}
+
+            <Text style={educationalStyles.label}>Specific Instructions</Text>
+            <View style={educationalStyles.chipRow}>
+              {EDUCATIONAL_INSTRUCTION_OPTIONS.map((option) => <Chip key={option.key} label={option.label} active={draft.instructionKeys.includes(option.key)} onPress={() => patch({ instructionKeys: toggleArray(draft.instructionKeys, option.key) })} />)}
+            </View>
+            <TextInput style={[educationalStyles.input, educationalStyles.multiline]} value={draft.instructionNotes} onChangeText={(instructionNotes) => patch({ instructionNotes })} multiline placeholder="Additional instructions" placeholderTextColor={colors.mutedText} />
+
+            <Text style={educationalStyles.label}>Booking Deadline</Text>
+            <View style={educationalStyles.fieldPair}>
+              <EducationalButton
+                title={draft.bookingDeadline ? bookingDeadlineParts(draft.bookingDeadline, draft.startDateKey).dateKey : 'Deadline Date'}
+                icon="calendar-outline"
+                onPress={() => setDatePicker('deadline_date')}
+                secondary
+                style={educationalStyles.fieldHalf}
+              />
+              <EducationalButton
+                title={draft.bookingDeadline ? bookingDeadlineParts(draft.bookingDeadline, draft.startDateKey).timeKey : 'Deadline Time'}
+                icon="time-outline"
+                onPress={() => setDatePicker('deadline_time')}
+                secondary
+                style={educationalStyles.fieldHalf}
+              />
+            </View>
+            {!!draft.bookingDeadline && (
+              <View style={{ marginBottom: 14 }}>
+                <Text style={educationalStyles.muted}>{formatEducationalDateTime(draft.bookingDeadline)}</Text>
+                <EducationalButton title="Clear Deadline" onPress={() => patch({ bookingDeadline: '' })} secondary />
+              </View>
+            )}
+            <EducationalButton title="Review Activity" icon="eye-outline" onPress={openReview} />
+          </>
+        )}
+      </ScrollView>
+      <EducationalPeoplePicker
+        user={user}
+        visible={!!picker}
+        title={picker === 'speakers' ? 'Select Speakers' : picker === 'organizer' ? 'Select Organizer' : 'Specific Employees'}
+        selected={picker === 'speakers' ? draft.speakers : picker === 'organizer' && draft.organizer ? [draft.organizer] : draft.specificEmployees}
+        single={picker === 'organizer'}
+        onClose={() => setPicker('')}
+        onChange={(people) => patch(
+          picker === 'speakers'
+            ? { speakers: people }
+            : picker === 'organizer'
+              ? { organizer: people[0] || null }
+              : { specificEmployees: people },
+        )}
+      />
+      {!!datePicker && (
+        <DateTimePicker
+          value={datePicker === 'custom_start'
+            ? timePickerValue(customStart)
+            : datePicker === 'custom_end'
+              ? timePickerValue(customEnd || customStart)
+              : datePicker.startsWith('deadline')
+            ? bookingDeadlinePickerValue(draft.bookingDeadline, draft.startDateKey)
+            : asDate(datePicker === 'end' ? draft.endDateKey : draft.startDateKey)}
+          mode={datePicker === 'deadline_time' || datePicker.startsWith('custom_') ? 'time' : 'date'}
+          display={Platform.OS === 'ios'
+            ? (datePicker === 'deadline_time' || datePicker.startsWith('custom_') ? 'compact' : 'inline')
+            : 'default'}
+          is24Hour
+          onChange={(_, value) => {
+            if (!value) {
+              setDatePicker('');
+              return;
+            }
+            const selected = dateKey(value);
+            if (datePicker === 'start') patch({ startDateKey: selected });
+            if (datePicker === 'end') patch({ endDateKey: selected });
+            if (datePicker === 'specific') patch({ specificDateKeys: Array.from(new Set([...draft.specificDateKeys, selected])) });
+            if (datePicker === 'deadline_date') {
+              const current = bookingDeadlineParts(draft.bookingDeadline, draft.startDateKey);
+              patch({ bookingDeadline: bookingDeadlineIso(selected, current.timeKey) });
+            }
+            if (datePicker === 'deadline_time') {
+              const current = bookingDeadlineParts(draft.bookingDeadline, draft.startDateKey);
+              const selectedTime = timeKey(value);
+              patch({ bookingDeadline: bookingDeadlineIso(current.dateKey, selectedTime) });
+            }
+            if (datePicker === 'custom_start') setCustomStart(timeKey(value));
+            if (datePicker === 'custom_end') setCustomEnd(timeKey(value));
+            setDatePicker('');
+          }}
+        />
+      )}
+      <EducationalAlertModal
+        visible={!!notice}
+        title={notice?.title || ''}
+        message={notice?.message}
+        onPrimary={() => {
+          const afterClose = notice?.afterClose;
+          setNotice(null);
+          afterClose?.();
+        }}
+      />
+    </SafeAreaView>
+  );
+}
+
+function publishedAudienceLabel(draft: EducationalActivityDraft): string {
+  if (draft.audienceKeys.includes('all')) return 'All Staff';
+  const labels: string[] = EDUCATIONAL_AUDIENCE_OPTIONS
+    .filter((option) => draft.audienceKeys.includes(option.key))
+    .map((option) => option.label);
+  if (draft.specificEmployees.length || draft.audienceKeys.some((key) => key.startsWith('employee:'))) {
+    labels.push(`${draft.specificEmployees.length} Specific Employee${draft.specificEmployees.length === 1 ? '' : 's'}`);
+  }
+  return labels.join(', ') || 'Not available';
+}
+
+function Chip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  return (
+    <TouchableOpacity style={[educationalStyles.chip, active && educationalStyles.chipActive]} onPress={onPress} activeOpacity={0.85}>
+      <Text style={[educationalStyles.chipText, active && educationalStyles.chipTextActive]}>{label}</Text>
+    </TouchableOpacity>
+  );
+}
+
+function SelectedPerson({ person, onRemove }: { person: EducationalPerson; onRemove: () => void }) {
+  return (
+    <View style={educationalStyles.selectedRow}>
+      <View style={{ flex: 1 }}>
+        <Text style={educationalStyles.selectedName}>{person.fullName}</Text>
+        <Text style={educationalStyles.selectedId}>{person.employeeId}</Text>
+      </View>
+      <TouchableOpacity onPress={onRemove} accessibilityLabel={`Remove ${person.fullName}`}>
+        <Ionicons name="close-circle" size={22} color={colors.red} />
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+function ExternalSpeakersEditor({
+  speakers,
+  name,
+  title,
+  organization,
+  onName,
+  onTitle,
+  onOrganization,
+  onAdd,
+  onRemove,
+}: {
+  speakers: EducationalExternalSpeaker[];
+  name: string;
+  title: string;
+  organization: string;
+  onName: (value: string) => void;
+  onTitle: (value: string) => void;
+  onOrganization: (value: string) => void;
+  onAdd: () => void;
+  onRemove: (index: number) => void;
+}) {
+  return (
+    <>
+      <TextInput style={educationalStyles.input} value={name} onChangeText={onName} placeholder="Speaker Name" placeholderTextColor={colors.mutedText} />
+      <TextInput style={educationalStyles.input} value={title} onChangeText={onTitle} placeholder="Title (optional)" placeholderTextColor={colors.mutedText} />
+      <TextInput style={educationalStyles.input} value={organization} onChangeText={onOrganization} placeholder="Organization (optional)" placeholderTextColor={colors.mutedText} />
+      <EducationalButton title="Add Speaker" icon="add" onPress={onAdd} secondary disabled={!name.trim()} />
+      {speakers.map((speaker, index) => (
+        <View key={`${speaker.name}_${index}`} style={educationalStyles.selectedRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={educationalStyles.selectedName}>{speaker.name}</Text>
+            {!!(speaker.title || speaker.organization) && (
+              <Text style={educationalStyles.selectedId}>
+                {[speaker.title, speaker.organization].filter(Boolean).join(' · ')}
+              </Text>
+            )}
+          </View>
+          <TouchableOpacity onPress={() => onRemove(index)}>
+            <Ionicons name="close-circle" size={22} color={colors.red} />
+          </TouchableOpacity>
+        </View>
+      ))}
+    </>
+  );
+}
