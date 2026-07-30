@@ -1,6 +1,7 @@
 import { doc, getDoc } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
+import { buildRosterCacheScope } from './rosterCacheScope';
 import { getPeriodForDate, getPeriodsForYear } from './usePeriodCalculation';
 
 export type CurrentRosterType = 'admin' | 'cc' | 'gc' | 'ambulatory';
@@ -235,9 +236,7 @@ export function buildRosterDocIdsForEmployee(
 export function buildRosterUploadScope(
   uploads: Record<CurrentRosterType, CurrentRosterUploadMeta | null>,
 ) {
-  return ROSTER_TYPES
-    .map((rosterType) => uploads[rosterType]?.uploadKey || uploads[rosterType]?.docId || `${rosterType}:none`)
-    .join('|');
+  return buildRosterCacheScope(ROSTER_TYPES, uploads);
 }
 
 export function getCurrentRosterUploadKeys(

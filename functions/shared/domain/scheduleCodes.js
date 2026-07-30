@@ -337,9 +337,20 @@ function classifyScheduleCode(value, options = {}) {
 
   if (isOrienteeCode(code)) {
     const parsed = parseOrienteeCode(code, options);
+    const targetShift = parsed.targetShift === "day" || parsed.targetShift === "night"
+      ? parsed.targetShift
+      : null;
+    const targetArea = parsed.targetArea && parsed.targetArea !== "unassigned"
+      ? parsed.targetArea
+      : standardArea(rosterType);
+    const durationHours = parsed.targetDurationHours || (targetShift ? 12 : null);
     return classified(code, {
       classification: "orientee",
+      shift: targetShift,
+      area: targetArea,
       category: "orientee",
+      durationHours,
+      isWorking: !!targetShift,
       isOrientee: true,
       displayLabel: code === "O" ? "Orientee" : `Orientee ${code}`,
       orientee: parsed,

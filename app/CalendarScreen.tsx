@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   RefreshControl,
@@ -12,11 +12,19 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 
 import { colors, shadow } from './theme';
-import { AppHeader, EmptyBox, PremiumCard, StatusBadge, formatHumanDate, ui } from './DutySyncUI';
+import { AppHeader, EmptyBox, PremiumCard, StatusBadge, formatHumanDate, roleKey, ui } from './DutySyncUI';
 import { RosterItem, toIsoDate } from './useRoster';
 import { getMonthGridDays, useRosterCalendar } from './useRosterCalendar';
 import { staffDisplayId } from './staffDirectoryService';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { useAppSession } from './session/AppSessionContext';
+import {
+  buildOrienteeScheduleTrainerRequest,
+  isOrienteeScheduleWorkItem,
+  shouldCommitOrienteeTrainerResult,
+  type OrienteeScheduleTrainerResult,
+} from './orienteeScheduleTrainer';
+import { orienteeScheduleTrainerCoordinator } from './orienteeScheduleTrainerFirestore';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -29,10 +37,16 @@ function monthLabel(date: Date) {
 }
 
 export default function CalendarScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
-  const employeeId = staffDisplayId(user);
+  const session = useAppSession();
+  const user = session.currentUser || route?.params?.user || {};
+  const employeeId = session.employeeId || staffDisplayId(user);
+  const isOrientee = roleKey(user?.role) === 'orientee';
   const [visibleMonth, setVisibleMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1, 12, 0, 0, 0));
   const [selectedDate, setSelectedDate] = useState(() => toIsoDate(new Date()));
+  const [trainerSelectionDate, setTrainerSelectionDate] = useState<string | null>(null);
+  const [trainerLoading, setTrainerLoading] = useState(false);
+  const [trainerResult, setTrainerResult] = useState<OrienteeScheduleTrainerResult | null>(null);
+  const trainerRequestRef = useRef(0);
   const { daily, byDate, loading, fromCache, refresh, refreshOnFocus } = useRosterCalendar(employeeId, visibleMonth);
 
   const days = useMemo(() => getMonthGridDays(visibleMonth), [visibleMonth]);
@@ -50,6 +64,15 @@ export default function CalendarScreen({ navigation, route }: any) {
     });
   }, [byDate, selectedDate]);
   const selectedMain = daily[selectedDate] || selectedRows[0] || null;
+  const selectedTrainerRequest = useMemo(() => (
+    selectedMain
+      ? buildOrienteeScheduleTrainerRequest({
+        employeeId,
+        isOrientee,
+        item: selectedMain,
+      })
+      : null
+  ), [employeeId, isOrientee, selectedMain]);
 
   useEffect(() => {
     const currentMonth = new Date(`${selectedDate}T12:00:00`);
@@ -62,6 +85,88 @@ export default function CalendarScreen({ navigation, route }: any) {
     const unsubscribe = navigation?.addListener?.('focus', () => refreshOnFocus());
     return unsubscribe;
   }, [navigation, refreshOnFocus]);
+
+  useEffect(() => {
+    const requestId = ++trainerRequestRef.current;
+    if (
+      !isOrientee
+      || trainerSelectionDate !== selectedDate
+      || !selectedMain
+      || !isOrienteeScheduleWorkItem(selectedMain)
+    ) {
+      setTrainerLoading(false);
+      setTrainerResult(null);
+      return;
+    }
+
+    const input = {
+      employeeId,
+      isOrientee: true,
+      item: selectedMain,
+    };
+    const cached = orienteeScheduleTrainerCoordinator.peek(input);
+    if (cached) {
+      setTrainerResult(cached);
+      setTrainerLoading(false);
+      return;
+    }
+
+    setTrainerLoading(true);
+    setTrainerResult(null);
+    orienteeScheduleTrainerCoordinator.load(input)
+      .then((result) => {
+        if (shouldCommitOrienteeTrainerResult({
+          requestId,
+          latestRequestId: trainerRequestRef.current,
+          requestedDate: trainerSelectionDate,
+          selectedDate,
+        })) {
+          setTrainerResult(result);
+        }
+      })
+      .catch((error) => {
+        if (shouldCommitOrienteeTrainerResult({
+          requestId,
+          latestRequestId: trainerRequestRef.current,
+          requestedDate: trainerSelectionDate,
+          selectedDate,
+        })) {
+          console.log('Orientee calendar trainer load error:', error);
+          setTrainerResult({
+            status: 'not_found',
+            name: '',
+            code: '',
+            expectedCode: selectedTrainerRequest?.entry.derivedTargetTrainerCode || '',
+            area: selectedTrainerRequest?.targetArea || '',
+            shift: selectedTrainerRequest?.targetShift || '',
+            cacheKey: selectedTrainerRequest?.cacheKey || '',
+          });
+        }
+      })
+      .finally(() => {
+        if (requestId === trainerRequestRef.current) setTrainerLoading(false);
+      });
+  }, [
+    employeeId,
+    isOrientee,
+    selectedDate,
+    selectedMain,
+    selectedTrainerRequest,
+    trainerSelectionDate,
+  ]);
+
+  function changeMonth(months: number) {
+    trainerRequestRef.current += 1;
+    setTrainerSelectionDate(null);
+    setTrainerLoading(false);
+    setTrainerResult(null);
+    setVisibleMonth((prev) => addMonths(prev, months));
+  }
+
+  function selectDay(date: string) {
+    setSelectedDate(date);
+    setTrainerSelectionDate(date);
+  }
 
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
@@ -81,11 +186,11 @@ export default function CalendarScreen({ navigation, route }: any) {
 
         <PremiumCard style={s.monthCard}>
           <View style={s.monthHead}>
-            <TouchableOpacity style={s.monthBtn} onPress={() => setVisibleMonth((prev) => addMonths(prev, -1))}>
+            <TouchableOpacity style={s.monthBtn} onPress={() => changeMonth(-1)}>
               <Ionicons name="chevron-back" size={20} color={colors.text} />
             </TouchableOpacity>
             <Text style={s.monthTitle}>{monthLabel(visibleMonth)}</Text>
-            <TouchableOpacity style={s.monthBtn} onPress={() => setVisibleMonth((prev) => addMonths(prev, 1))}>
+            <TouchableOpacity style={s.monthBtn} onPress={() => changeMonth(1)}>
               <Ionicons name="chevron-forward" size={20} color={colors.text} />
             </TouchableOpacity>
           </View>
@@ -102,6 +207,13 @@ export default function CalendarScreen({ navigation, route }: any) {
                 {week.map((day) => {
                   const item = daily[day.iso];
                   const selected = selectedDate === day.iso;
+                  const orienteeContext = isOrientee && item
+                    ? buildOrienteeScheduleTrainerRequest({
+                      employeeId,
+                      isOrientee: true,
+                      item,
+                    })
+                    : null;
                   return (
                     <TouchableOpacity
                       key={day.iso}
@@ -110,7 +222,7 @@ export default function CalendarScreen({ navigation, route }: any) {
                         !day.inMonth && s.dayCellMuted,
                         selected && s.dayCellSelected,
                       ]}
-                      onPress={() => setSelectedDate(day.iso)}
+                      onPress={() => selectDay(day.iso)}
                       activeOpacity={0.82}
                     >
                       <Text style={[s.dayNumber, !day.inMonth && s.mutedText, selected && s.selectedText]}>{day.date.getDate()}</Text>
@@ -120,6 +232,11 @@ export default function CalendarScreen({ navigation, route }: any) {
                         </View>
                       ) : null}
                       {isWorkingShift(item) ? <View style={s.shiftDot} /> : <View style={s.shiftDotSpacer} />}
+                      {orienteeContext ? (
+                        <Text numberOfLines={1} style={[s.shiftMeta, selected && s.selectedText]}>
+                          {orienteeContext.targetShift === 'night' ? 'N' : 'D'} {areaLabel(orienteeContext.targetArea)}
+                        </Text>
+                      ) : null}
                       <Text numberOfLines={1} style={[s.shiftCode, selected && s.selectedText]}>{item?.shiftCode || '-'}</Text>
                     </TouchableOpacity>
                   );
@@ -145,10 +262,37 @@ export default function CalendarScreen({ navigation, route }: any) {
             </View>
 
             {selectedRows.length ? (
-              selectedRows.map((item, index) => <ShiftRow key={`${item.id}_${index}`} item={item} />)
+              selectedRows.map((item, index) => (
+                <ShiftRow
+                  key={`${item.id}_${index}`}
+                  item={item}
+                  employeeId={employeeId}
+                  isOrientee={isOrientee}
+                />
+              ))
             ) : (
-              <ShiftRow item={selectedMain} />
+              <ShiftRow item={selectedMain} employeeId={employeeId} isOrientee={isOrientee} />
             )}
+
+            {isOrientee
+              && trainerSelectionDate === selectedDate
+              && isOrienteeScheduleWorkItem(selectedMain) ? (
+                <View style={s.trainerBox}>
+                  <Text style={s.trainerLabel}>Trainer</Text>
+                  {trainerLoading ? (
+                    <ActivityIndicator size="small" color={colors.coral} />
+                  ) : trainerResult?.status === 'matched' || trainerResult?.status === 'manual' ? (
+                    <View style={s.trainerValueRow}>
+                      <Text style={s.trainerName}>{trainerResult.name}</Text>
+                      <Text style={s.trainerCode}>{trainerResult.code || trainerResult.expectedCode}</Text>
+                    </View>
+                  ) : trainerResult?.status === 'not_found' ? (
+                    <Text style={s.trainerEmpty}>Trainer: Not found</Text>
+                  ) : (
+                    <Text style={s.trainerEmpty}>Trainer: Not assigned</Text>
+                  )}
+                </View>
+              ) : null}
           </PremiumCard>
         ) : (
           <EmptyBox title="No schedule for this day" subtitle="Upload or refresh the schedule if this looks wrong." />
@@ -158,20 +302,43 @@ export default function CalendarScreen({ navigation, route }: any) {
   );
 }
 
-function ShiftRow({ item }: { item: RosterItem }) {
+function ShiftRow({
+  item,
+  employeeId,
+  isOrientee,
+}: {
+  item: RosterItem;
+  employeeId: string;
+  isOrientee: boolean;
+}) {
   const time = item.startTime && item.endTime ? `${item.startTime} - ${item.endTime}` : 'No time';
+  const context = buildOrienteeScheduleTrainerRequest({ employeeId, isOrientee, item });
+  const source = context
+    ? `${areaLabel(context.targetArea)} | ${context.targetShift === 'night' ? 'Night' : 'Day'}`
+    : item.rosterSource || item.rosterType;
   return (
     <View style={s.shiftRow}>
       {isWorkingShift(item) ? <View style={s.rowDot} /> : <View style={s.rowDotSpacer} />}
       <View style={{ flex: 1 }}>
         <Text style={s.rowTitle}>{item.shiftLabel || item.shiftCode || 'Off Duty'}</Text>
         <Text style={s.rowSub}>
-          {item.rosterSource || item.rosterType}  {time}{item.isSwapped ? '  • swapped' : ''}
+          {source} | {time}{item.isSwapped ? ' | Swapped' : ''}
         </Text>
       </View>
       <Text style={s.rowCode}>{item.shiftCode || 'OFF'}</Text>
     </View>
   );
+}
+
+function areaLabel(area: string) {
+  const normalized = String(area || '').trim().toLowerCase();
+  if (normalized === 'cc') return 'CC';
+  if (normalized === 'gc') return 'GC';
+  if (normalized === 'er') return 'ER';
+  if (normalized === 'ambulatory') return 'AMB';
+  if (normalized === 'education') return 'Education';
+  if (normalized === 'admin') return 'Admin';
+  return normalized ? normalized.toUpperCase() : 'Area';
 }
 
 function isWorkingShift(item?: RosterItem | null) {
@@ -196,7 +363,7 @@ const s = StyleSheet.create({
   weekText: { flex: 1, textAlign: 'center', color: colors.mutedText, fontSize: 11, fontWeight: '900' },
   grid: { gap: 5 },
   dateRow: { flexDirection: 'row', gap: 5 },
-  dayCell: { flex: 1, minHeight: 58, borderRadius: 16, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, padding: 6, alignItems: 'center', justifyContent: 'space-between' },
+  dayCell: { flex: 1, minHeight: 68, borderRadius: 16, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, padding: 6, alignItems: 'center', justifyContent: 'space-between' },
   dayCellMuted: { opacity: 0.45 },
   dayCellSelected: { backgroundColor: colors.navy, borderColor: colors.navy },
   dayNumber: { color: colors.text, fontSize: 12, fontWeight: '900' },
@@ -228,6 +395,7 @@ const s = StyleSheet.create({
     color: '#fff',
   },
   shiftCode: { color: colors.text, fontSize: 10, fontWeight: '900', maxWidth: '100%' },
+  shiftMeta: { color: colors.mutedText, fontSize: 8, fontWeight: '800', maxWidth: '100%' },
   detailHead: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 10 },
   detailIcon: { width: 44, height: 44, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coralSoft },
   detailTitle: { color: colors.text, fontSize: 16, fontWeight: '900' },
@@ -238,4 +406,17 @@ const s = StyleSheet.create({
   rowTitle: { color: colors.text, fontSize: 14, fontWeight: '900', lineHeight: 19, flexShrink: 1 },
   rowSub: { color: colors.mutedText, fontSize: 11, fontWeight: '800', marginTop: 3, lineHeight: 16, flexShrink: 1 },
   rowCode: { color: colors.coral, fontSize: 12, fontWeight: '900' },
+  trainerBox: {
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(16,33,61,0.07)',
+    paddingTop: 14,
+    marginTop: 2,
+    minHeight: 52,
+    justifyContent: 'center',
+  },
+  trainerLabel: { color: colors.mutedText, fontSize: 11, fontWeight: '900', marginBottom: 7 },
+  trainerValueRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  trainerName: { color: colors.text, fontSize: 14, fontWeight: '900', flex: 1 },
+  trainerCode: { color: colors.coral, fontSize: 13, fontWeight: '900' },
+  trainerEmpty: { color: colors.mutedText, fontSize: 13, fontWeight: '800' },
 });

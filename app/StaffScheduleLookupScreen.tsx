@@ -16,6 +16,7 @@ import { RosterItem, normalizeEmployeeId, useRoster } from './useRoster';
 import { EmptyBox, SectionTitle, formatHumanDate, roleKey, ui } from './DutySyncUI';
 import { colors, shadow } from './theme';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { getDemoEmployees, isDemoUser } from './demoData';
 
 type Props = {
   navigation: any;
@@ -27,6 +28,7 @@ const ALLOWED_ROLES = new Set(['line_manager', 'operation', 'owner']);
 export default function StaffScheduleLookupScreen({ navigation, route }: Props) {
   const user = route?.params?.user || {};
   const currentRole = roleKey(user?.role);
+  const demo = isDemoUser(user);
   const allowed = ALLOWED_ROLES.has(currentRole);
   const [search, setSearch] = useState('');
   const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
@@ -56,6 +58,11 @@ export default function StaffScheduleLookupScreen({ navigation, route }: Props) 
     const timer = setTimeout(() => {
       setLoadingEmployees(true);
       setSearchError('');
+      if (demo) {
+        setEmployees(getDemoEmployees() as Employee[]);
+        setLoadingEmployees(false);
+        return;
+      }
 
       // Search only after the user types. Keep reads bounded.
       loadScheduleLookupEmployeesOnce(250, 500)
@@ -78,7 +85,7 @@ export default function StaffScheduleLookupScreen({ navigation, route }: Props) 
       mounted = false;
       clearTimeout(timer);
     };
-  }, [allowed, shouldSearch, trimmedSearch]);
+  }, [allowed, demo, shouldSearch, trimmedSearch]);
 
   const groupedSchedule = useMemo(() => groupRosterItemsByDate(items), [items]);
   const workingCount = useMemo(() => items.filter(isWorkingShift).length, [items]);

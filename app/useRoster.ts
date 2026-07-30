@@ -11,10 +11,12 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from './firebaseConfig';
+import { buildDashboardTimeContext } from './dashboard/dashboardContext';
 import { getDemoRosterItems, isDemoUser } from './demoData';
 import { subscribeInitialSnapshotBatch } from './firestoreReadPolicy';
-import { getOperationalShiftSlots, matchesShiftSlotType } from './shiftTiming';
+import { matchesShiftSlotType } from './shiftTiming';
 import { normalizeBookingLeaveImpacts } from './bookingScheduleImpact';
+import { normalizeRosterEmployeeId } from './rosterIdentity';
 import {
   classifyScheduleCode,
   getDisplayLabelForCode,
@@ -46,6 +48,22 @@ export type RosterShift = {
   startTime?: string | null;
   endTime?: string | null;
   rosterType: RosterType;
+  sourceRosterType?: RosterType;
+  sourceSheetName?: string;
+  sourceShift?: string;
+  isOrientee?: boolean;
+  trainerNumber?: string;
+  trainerScope?: string;
+  trainerRosterType?: string;
+  trainerShift?: string;
+  targetArea?: string;
+  targetShift?: string;
+  derivedTargetTrainerCode?: string;
+  targetResolutionType?: string;
+  specialTargetCode?: string;
+  orienteeMetadataNumber?: string;
+  targetCategory?: string;
+  targetDurationHours?: number | null;
   period: number;
   year: number;
   swapId?: string;
@@ -96,6 +114,23 @@ export type RosterItem = {
   sourceDocId?: string;
   uploadKey?: string;
   scheduleSortTime?: number;
+  isOrientee?: boolean;
+  orienteeArea?: string;
+  sourceRosterType?: RosterType;
+  sourceSheetName?: string;
+  sourceShift?: string;
+  trainerNumber?: string;
+  trainerScope?: string;
+  trainerRosterType?: string;
+  trainerShift?: string;
+  targetArea?: string;
+  targetShift?: string;
+  derivedTargetTrainerCode?: string;
+  targetResolutionType?: string;
+  specialTargetCode?: string;
+  orienteeMetadataNumber?: string;
+  targetCategory?: string;
+  targetDurationHours?: number | null;
 };
 
 type RosterEventImpact = {
@@ -114,7 +149,7 @@ type RosterEventImpact = {
 };
 
 export function normalizeEmployeeId(value: any): string {
-  return String(value || '').replace(/[^\d]/g, '').replace(/^0+/, '').trim();
+  return normalizeRosterEmployeeId(value);
 }
 
 export function toIsoDate(date: Date): string {
@@ -122,6 +157,21 @@ export function toIsoDate(date: Date): string {
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+function getRosterOperationalShiftSlots(now = new Date()) {
+  const context = buildDashboardTimeContext(now);
+  return {
+    calendarDate: context.riyadhCalendarDateKey,
+    current: {
+      date: context.currentSlot.dateKey,
+      shift: context.currentSlot.shift === 'night' ? 'NIGHT' as const : 'DAY' as const,
+    },
+    next: {
+      date: context.nextSlot.dateKey,
+      shift: context.nextSlot.shift === 'night' ? 'NIGHT' as const : 'DAY' as const,
+    },
+  };
 }
 
 const ACTIVE_EVENT_IMPACT_STATUSES = [
@@ -162,9 +212,28 @@ export function getRosterSourceLabel(rosterType?: RosterType, code?: string): st
   return 'Schedule';
 }
 
-export function classifyShift(code: string): ShiftType {
-  const result = classifyScheduleCode(code);
-  if (!result.normalizedCode || result.classification === 'off' || result.isOrientee || result.isOutOfService) return 'OFF';
+type ShiftResolutionContext = {
+  sourceRosterType?: string;
+  sourceSheetName?: string;
+  sourceShift?: string;
+  targetShift?: string;
+  trainerShift?: string;
+};
+
+export function classifyShift(code: string, rosterType?: RosterType, context: ShiftResolutionContext = {}): ShiftType {
+  const sourceShift = context.sourceShift || context.targetShift || context.trainerShift;
+  const result = classifyScheduleCode(code, {
+    rosterType,
+    sourceRosterType: context.sourceRosterType || rosterType,
+    sourceSheetName: context.sourceSheetName,
+    sourceShift,
+  });
+  if (!result.normalizedCode || result.classification === 'off' || result.isOutOfService) return 'OFF';
+  if (result.isOrientee) {
+    if (result.shift === 'day') return 'DAY_SHIFT';
+    if (result.shift === 'night') return 'NIGHT_SHIFT';
+    return 'OTHER';
+  }
   if (result.isLeave || result.classification === 'overtime') return 'VACATION';
   if (result.category === 'supervisor_day') return 'SUPERVISOR_DAY';
   if (result.category === 'supervisor_night') return 'SUPERVISOR_NIGHT';
@@ -175,8 +244,14 @@ export function classifyShift(code: string): ShiftType {
   return 'OTHER';
 }
 
-export function getShiftTime(code: string): { startTime: string | null; endTime: string | null } {
-  const result = classifyScheduleCode(code);
+export function getShiftTime(code: string, rosterType?: RosterType, context: ShiftResolutionContext = {}): { startTime: string | null; endTime: string | null } {
+  const sourceShift = context.sourceShift || context.targetShift || context.trainerShift;
+  const result = classifyScheduleCode(code, {
+    rosterType,
+    sourceRosterType: context.sourceRosterType || rosterType,
+    sourceSheetName: context.sourceSheetName,
+    sourceShift,
+  });
   if (!result.isWorking || !result.shift || !result.durationHours) return { startTime: null, endTime: null };
   if (result.shift === 'night') return { startTime: '19:00', endTime: '07:00' };
   if (result.durationHours === 6) return { startTime: '10:00', endTime: '16:00' };
@@ -322,6 +397,21 @@ function flattenEmployeeRoster(docData: EmployeeRosterDoc): RosterItem[] {
     if (!normalizedDate) return [];
     const code = shift.code || '';
     const rosterType = shift.rosterType || docData.rosterType;
+    const orienteeContext: ShiftResolutionContext = {
+      sourceRosterType: shift.sourceRosterType || docData.rosterType,
+      sourceSheetName: shift.sourceSheetName,
+      sourceShift: shift.sourceShift,
+      targetShift: shift.targetShift,
+      trainerShift: shift.trainerShift,
+    };
+    const classification = classifyScheduleCode(code, {
+      rosterType,
+      sourceRosterType: orienteeContext.sourceRosterType,
+      sourceSheetName: orienteeContext.sourceSheetName,
+      sourceShift: orienteeContext.sourceShift || orienteeContext.targetShift || orienteeContext.trainerShift,
+    });
+    const resolvedType = classifyShift(code, rosterType, orienteeContext);
+    const resolvedTime = getShiftTime(code, rosterType, orienteeContext);
     return [{
       id: `${sourceDocId || docData.rosterType}_${docData.employeeIdNormalized}_${normalizedDate}`,
       rosterType,
@@ -331,10 +421,10 @@ function flattenEmployeeRoster(docData: EmployeeRosterDoc): RosterItem[] {
       employeeName: docData.employeeName,
       date: normalizedDate,
       shiftCode: code,
-      shiftType: shift.type || classifyShift(code),
+      shiftType: classification.isOrientee ? resolvedType : shift.type || resolvedType,
       shiftLabel: shift.label || getShiftLabel(code, rosterType),
-      startTime: shift.startTime ?? null,
-      endTime: shift.endTime ?? null,
+      startTime: shift.startTime ?? resolvedTime.startTime,
+      endTime: shift.endTime ?? resolvedTime.endTime,
       period: shift.period || docData.period,
       year: shift.year || docData.year,
       sourceFile: docData.sourceFile || '',
@@ -342,6 +432,23 @@ function flattenEmployeeRoster(docData: EmployeeRosterDoc): RosterItem[] {
       sourceDocId,
       uploadKey,
       scheduleSortTime,
+      isOrientee: classification.isOrientee || shift.isOrientee,
+      orienteeArea: shift.targetArea,
+      sourceRosterType: shift.sourceRosterType || docData.rosterType,
+      sourceSheetName: shift.sourceSheetName,
+      sourceShift: shift.sourceShift,
+      trainerNumber: shift.trainerNumber,
+      trainerScope: shift.trainerScope,
+      trainerRosterType: shift.trainerRosterType,
+      trainerShift: shift.trainerShift,
+      targetArea: shift.targetArea,
+      targetShift: shift.targetShift,
+      derivedTargetTrainerCode: shift.derivedTargetTrainerCode,
+      targetResolutionType: shift.targetResolutionType,
+      specialTargetCode: shift.specialTargetCode,
+      orienteeMetadataNumber: shift.orienteeMetadataNumber,
+      targetCategory: shift.targetCategory,
+      targetDurationHours: shift.targetDurationHours,
     }];
   });
 }
@@ -518,12 +625,12 @@ export function buildEmployeeScheduleTimeline(rows: RosterItem[], startDate?: st
 }
 
 export function getTodayDuty(timeline: RosterItem[], now = new Date()) {
-  const slots = getOperationalShiftSlots(now);
+  const slots = getRosterOperationalShiftSlots(now);
   return chooseShiftSlotRow(timeline.filter((item) => item.date === slots.current.date), slots.current.shift);
 }
 
 export function getNextDuty(timeline: RosterItem[], todayShift: RosterItem | null, now = new Date()) {
-  const slots = getOperationalShiftSlots(now);
+  const slots = getRosterOperationalShiftSlots(now);
   const directNextShift = chooseShiftSlotRow(timeline.filter((item) => item.date === slots.next.date), slots.next.shift);
   if (directNextShift && isRealWorkShift(directNextShift) && directNextShift.id !== todayShift?.id) return directNextShift;
 
@@ -578,8 +685,8 @@ export function useRoster(employeeId?: string) {
         }
 
         const now = new Date();
-        const today = toIsoDate(now);
-        const operationalSlots = getOperationalShiftSlots(now);
+        const operationalSlots = getRosterOperationalShiftSlots(now);
+        const today = operationalSlots.calendarDate;
         const upcomingPeriodLookahead = toIsoDate(addDaysLocal(now, 21));
         const periodCandidates = [today, operationalSlots.current.date, operationalSlots.next.date, upcomingPeriodLookahead]
           .map((value) => getPeriodForDate(value))
@@ -706,7 +813,7 @@ export function useRoster(employeeId?: string) {
 
   const summary = useMemo(() => {
     const now = new Date();
-    const slots = getOperationalShiftSlots(now);
+    const slots = getRosterOperationalShiftSlots(now);
     const timeline = buildEmployeeScheduleTimeline(items, slots.current.date);
     const todayShift = getTodayDuty(timeline, now);
     const nextShift = getNextDuty(timeline, todayShift, now);

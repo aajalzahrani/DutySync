@@ -153,11 +153,16 @@ export async function loadScheduleLookupEmployeesOnce(maxEmployeeResults = 500, 
   return mergeEmployeeCandidates([...(employeeRows || []), ...rosterRows]);
 }
 
-export function useEmployees(activeOnly = true) {
-  const [employees, setEmployees] = useState<Employee[]>([]);
-  const [loading, setLoading] = useState(true);
+export function useEmployees(activeOnly = true, localRows?: Employee[]) {
+  const [employees, setEmployees] = useState<Employee[]>(() => localRows ? sortEmployees(localRows) : []);
+  const [loading, setLoading] = useState(!localRows);
 
   useEffect(() => {
+    if (localRows) {
+      setEmployees(sortEmployees(localRows));
+      setLoading(false);
+      return undefined;
+    }
     const q = activeOnly
       ? query(collection(db, 'employees'), where('isActive', '==', true))
       : query(collection(db, 'employees'));
@@ -168,7 +173,7 @@ export function useEmployees(activeOnly = true) {
     }, () => setLoading(false));
 
     return () => unsub();
-  }, [activeOnly]);
+  }, [activeOnly, localRows]);
 
   return { employees, loading };
 }

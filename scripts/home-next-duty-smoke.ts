@@ -32,7 +32,7 @@ try {
   Module._load = originalLoad;
 }
 
-const { classifyShift, getNearestLeaveOrOff, getNextDuty, getTodayDuty } = roster;
+const { classifyShift, getNearestLeaveOrOff, getNextDuty, getShiftTime, getTodayDuty } = roster;
 const { getOperationalShiftSlots } = require(path.join(ROOT, 'app/shiftTiming.ts'));
 let passed = 0;
 
@@ -155,6 +155,31 @@ test('canonical schedule classifications remain unchanged', () => {
   assert.equal(classifyShift('9'), 'ADMIN_DAY');
   assert.equal(classifyShift('DS'), 'SUPERVISOR_DAY');
   assert.equal(classifyShift('NS'), 'SUPERVISOR_NIGHT');
+});
+
+test('CC Day orientee is a working Day shift, not OFF', () => {
+  assert.equal(classifyShift('O31', 'cc', { sourceShift: 'day' }), 'DAY_SHIFT');
+  assert.deepEqual(
+    getShiftTime('O31', 'cc', { sourceShift: 'day' }),
+    { startTime: '07:00', endTime: '19:00' },
+  );
+});
+
+test('GC Night orientee is a working Night shift, not OFF', () => {
+  assert.equal(classifyShift('O12', 'gc', { sourceShift: 'night' }), 'NIGHT_SHIFT');
+  assert.deepEqual(
+    getShiftTime('O12', 'gc', { sourceShift: 'night' }),
+    { startTime: '19:00', endTime: '07:00' },
+  );
+});
+
+test('Ambulatory explicit night orientee is a working Night shift', () => {
+  assert.equal(classifyShift('ONC31', 'ambulatory'), 'NIGHT_SHIFT');
+});
+
+test('unresolved orientee remains visible as training, never Rest day', () => {
+  assert.equal(classifyShift('O31', 'cc'), 'OTHER');
+  assert.notEqual(classifyShift('O31', 'cc'), 'OFF');
 });
 
 const useRosterSource = fs.readFileSync(path.join(ROOT, 'app/useRoster.ts'), 'utf8');

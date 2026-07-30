@@ -112,6 +112,15 @@ function chooseDailyRow(rows: RosterItem[]): RosterItem | null {
 }
 
 function flattenRosterDoc(docData: EmployeeRosterDoc): RosterItem[] {
+  const sourceDocId = String(docData.id || '').trim();
+  const uploadKey = String(docData.uploadKey || docData.latestUploadKey || sourceDocId || '').trim();
+  const scheduleSortTime = Number(
+    docData.uploadedAt?.toMillis?.()
+      || docData.importedAt?.toMillis?.()
+      || docData.updatedAt?.toMillis?.()
+      || Date.parse(docData.uploadedAt || docData.importedAt || docData.updatedAt || '')
+      || 0,
+  );
   return Object.entries(docData.shifts || {}).map(([date, shift]: any) => {
     const rosterType = shift.rosterType || docData.rosterType;
     const code = shift.code || '';
@@ -132,6 +141,26 @@ function flattenRosterDoc(docData: EmployeeRosterDoc): RosterItem[] {
       year: shift.year || docData.year,
       sourceFile: docData.sourceFile || '',
       isSwapped: Boolean(shift.swapId || shift.originalShift || shift.scheduleUpdatedAt),
+      sourceDocId,
+      uploadKey,
+      scheduleSortTime,
+      isOrientee: Boolean(shift.isOrientee),
+      orienteeArea: shift.targetArea,
+      sourceRosterType: shift.sourceRosterType || docData.rosterType,
+      sourceSheetName: shift.sourceSheetName,
+      sourceShift: shift.sourceShift,
+      trainerNumber: shift.trainerNumber,
+      trainerScope: shift.trainerScope,
+      trainerRosterType: shift.trainerRosterType,
+      trainerShift: shift.trainerShift,
+      targetArea: shift.targetArea,
+      targetShift: shift.targetShift,
+      derivedTargetTrainerCode: shift.derivedTargetTrainerCode,
+      targetResolutionType: shift.targetResolutionType,
+      specialTargetCode: shift.specialTargetCode,
+      orienteeMetadataNumber: shift.orienteeMetadataNumber,
+      targetCategory: shift.targetCategory,
+      targetDurationHours: shift.targetDurationHours,
     };
   });
 }

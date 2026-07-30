@@ -30,14 +30,24 @@ import {
   formatHumanDate,
   ui,
 } from './DutySyncUI';
-import { getDemoRecentRequests, isDemoUser } from './demoData';
+import { getDemoRecentRequests, getDemoRequests, isDemoUser } from './demoData';
 import { PersonnelFileRecord, loadPersonnelFileForUser } from './personnelFileService';
-import { orienteeMatchesTrainer } from './orienteeUtils';
-import { getShiftInfoForPeriod } from './shiftTiming';
+import { buildDashboardTimeContext } from './dashboard/dashboardContext';
+import {
+  resolveHomeRosterLink,
+  type HomeOrienteeTrainerSummary,
+  type HomeRosterLinkResult,
+} from './homeRosterLink';
+import { buildOrienteeScheduleTrainerRequest } from './orienteeScheduleTrainer';
+import {
+  primeOrienteeScheduleTrainer,
+  readOrienteeManualAssignmentDocument,
+} from './orienteeScheduleTrainerFirestore';
 import {
   createBoundedHomeRosterUploadLookup,
   selectTrustedHomeRosterUploadId,
 } from './homeRosterUploadPolicy';
+import { loadAvailableEducationalSessions } from './educationalActivities/educationalActivityService';
 
 const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS = 15 * 1000;
 
@@ -71,7 +81,7 @@ export default function HomeScreen({ navigation, route }: any) {
   const { width } = useWindowDimensions();
   const homeCardColumns = width >= 360 ? 2 : 1;
   const homeCardCellStyle = [s.homeCardCell, homeCardColumns === 1 && s.homeCardCellFull];
-  const employeeId = user?.employeeId || user?.id || '';
+  const employeeId = session.employeeId || user?.employeeId || user?.employeeIdNormalized || user?.id || '';
   const { loading, todayShift, nextShift, nextOff, nextVacation } = useRoster(employeeId);
   const currentRole = roleKey(user?.role);
   const isOrientee = currentRole === 'orientee';
@@ -82,10 +92,16 @@ export default function HomeScreen({ navigation, route }: any) {
   const [loadingRequests, setLoadingRequests] = useState(false);
   const [loadStatsContext, setLoadStatsContext] = useState<any>(null);
   const [heroTrainees, setHeroTrainees] = useState<Array<{ name: string; code: string }>>([]);
+  const [homeRosterLink, setHomeRosterLink] = useState<HomeRosterLinkResult | null>(null);
+  const [loadingHomeRosterLink, setLoadingHomeRosterLink] = useState(isOrientee);
   const [personnelFile, setPersonnelFile] = useState<PersonnelFileRecord | null>(null);
   const [personnelFileCardEnabled, setPersonnelFileCardEnabled] = useState(false);
   const [loadingPersonnelFile, setLoadingPersonnelFile] = useState(false);
+  const [educationalAvailableCount, setEducationalAvailableCount] = useState<number | null>(null);
+  const [loadingEducationalActivities, setLoadingEducationalActivities] = useState(false);
   const homeRefreshRef = useRef<{ key: string; startedAt: number; promise: Promise<void> | null } | null>(null);
+  const homeRosterLinkRequestRef = useRef(0);
+  const homeRosterLinkLoadRef = useRef<{ key: string; startedAt: number; promise: Promise<void> | null } | null>(null);
   const showLoadStatsCard = ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
 
   useEffect(() => {
@@ -110,6 +126,7 @@ export default function HomeScreen({ navigation, route }: any) {
         isOrientee ? Promise.resolve() : loadRecentRequests(false),
         showLoadStatsCard && !loading ? loadLoadStatsContext() : Promise.resolve(),
         loadPersonnelFileCard(),
+        loadEducationalActivitiesCount(false),
       ]).then(() => undefined);
       homeRefreshRef.current = { key: refreshKey, startedAt: now, promise };
       try {
@@ -132,12 +149,35 @@ export default function HomeScreen({ navigation, route }: any) {
   }, [employeeId, navigation, showLoadStatsCard, isOrientee, loading, todayShift?.date, todayShift?.rosterType, todayShift?.shiftCode, todayShift?.uploadKey, nextShift?.uploadKey]);
 
   useEffect(() => {
-    void loadHeroTrainees();
-  }, [employeeId, todayShift?.date, todayShift?.shiftCode, todayShift?.rosterType]);
+    void loadHomeRosterLink();
+  }, [employeeId, isOrientee, todayShift?.date, todayShift?.shiftCode, todayShift?.rosterType, todayShift?.uploadKey, todayShift?.scheduleSortTime]);
+
+  useEffect(() => {
+    const refresh = () => { void loadHomeRosterLink(); };
+    const unsubscribe = navigation?.addListener?.('focus', refresh);
+    const appSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refresh();
+    });
+    return () => {
+      homeRosterLinkRequestRef.current += 1;
+      unsubscribe?.();
+      appSub.remove();
+    };
+  }, [employeeId, isOrientee, navigation, todayShift?.date, todayShift?.shiftCode, todayShift?.rosterType, todayShift?.uploadKey, todayShift?.scheduleSortTime]);
 
   async function loadLoadStatsContext() {
     const baseGroup = inferHomeLoadGroup(user, todayShift, nextShift);
     const shiftInfo = getHomeShiftInfo('this');
+    if (isDemoUser(user)) {
+      setLoadStatsContext({
+        group: baseGroup,
+        isTransferred: false,
+        rosterUploadId: 'DEMO-ROSTER-LOCAL',
+        date: shiftInfo.date,
+        shift: shiftInfo.shift,
+      });
+      return;
+    }
     try {
       const rosterUploadId = selectTrustedHomeRosterUploadId(todayShift, nextShift)
         || await loadBoundedHomeRosterUploadId();
@@ -161,8 +201,14 @@ export default function HomeScreen({ navigation, route }: any) {
     if (!employeeId || isOrientee) return;
     if (isDemoUser(user)) {
       const demoRows = getDemoRecentRequests();
+      const allDemoRows = getDemoRequests();
       setRecentRequests(demoRows);
-      setRequestStats({ total: demoRows.length, approved: 1, pending: 1, rejected: 0 });
+      setRequestStats({
+        total: allDemoRows.length,
+        approved: allDemoRows.filter((item) => item.status === 'Approved').length,
+        pending: allDemoRows.filter((item) => item.status === 'Pending').length,
+        rejected: allDemoRows.filter((item) => item.status === 'Rejected').length,
+      });
       setLoadingRequests(false);
       return;
     }
@@ -212,6 +258,12 @@ export default function HomeScreen({ navigation, route }: any) {
 
 
   async function loadPersonnelFileCard() {
+    if (isOrientee) {
+      setPersonnelFileCardEnabled(false);
+      setPersonnelFile(null);
+      setLoadingPersonnelFile(false);
+      return;
+    }
     if (!employeeId) return;
     try {
       setLoadingPersonnelFile(true);
@@ -227,52 +279,132 @@ export default function HomeScreen({ navigation, route }: any) {
     }
   }
 
-  async function loadHeroTrainees() {
-    if (!employeeId || !todayShift?.shiftCode || !todayShift?.rosterType) {
-      setHeroTrainees([]);
+  async function loadEducationalActivitiesCount(force = false) {
+    if (!employeeId) {
+      setEducationalAvailableCount(null);
       return;
     }
-
     try {
-      const shiftInfo = getHomeShiftInfo('this');
-      const rosterTypes = ['cc', 'gc', 'admin', 'ambulatory'];
-      const snaps = await Promise.all(
-        rosterTypes.map((rosterType) => getDoc(doc(db, 'rosterDailyCoverage', `${shiftInfo.date}_${rosterType}`)))
-      );
-
-      const orienteeStaff = snaps.flatMap((snap) => {
-        if (!snap.exists()) return [];
-        const data: any = snap.data();
-        return Array.isArray(data?.orienteeStaff) ? data.orienteeStaff : [];
-      });
-
-      const trainer = {
-        employeeId: todayShift.employeeId,
-        employeeIdNormalized: todayShift.employeeIdNormalized,
-        employeeName: todayShift.employeeName,
-        shiftCode: todayShift.shiftCode,
-        shift: todayShift.shiftType === 'NIGHT_SHIFT' || todayShift.shiftType === 'SUPERVISOR_NIGHT' ? 'night' : 'day',
-        rosterType: todayShift.rosterType,
-        area: todayShift.rosterType,
-      };
-
-      const matches = orienteeStaff
-        .filter((entry) => orienteeMatchesTrainer(trainer, entry, todayShift.rosterType, trainer.shift))
-        .map((entry: any) => ({
-          name: String(entry?.employeeName || '').trim(),
-          code: String(entry?.orienteeCode || entry?.shiftCode || 'O').trim(),
-        }))
-        .filter((entry) => entry.name)
-        .sort((a, b) => a.name.localeCompare(b.name, 'en'));
-
-      setHeroTrainees(matches);
+      setLoadingEducationalActivities(true);
+      const page = await loadAvailableEducationalSessions(user, { home: true, force });
+      setEducationalAvailableCount(page.sessions.length);
     } catch (error) {
-      console.log('Home hero trainee load error:', error);
-      setHeroTrainees([]);
+      console.log('Home educational activities error:', error);
+      setEducationalAvailableCount(null);
+    } finally {
+      setLoadingEducationalActivities(false);
     }
   }
 
+  function loadHomeRosterLink() {
+    if (!employeeId || (!isOrientee && (!todayShift?.shiftCode || !todayShift?.rosterType))) {
+      homeRosterLinkRequestRef.current += 1;
+      setHeroTrainees([]);
+      setHomeRosterLink(null);
+      setLoadingHomeRosterLink(false);
+      return Promise.resolve();
+    }
+    if (isDemoUser(user)) {
+      homeRosterLinkRequestRef.current += 1;
+      setHeroTrainees([]);
+      setHomeRosterLink(null);
+      setLoadingHomeRosterLink(false);
+      return Promise.resolve();
+    }
+
+    const shiftInfo = getHomeShiftInfo('this');
+    const requestKey = [
+      employeeId,
+      isOrientee ? 'orientee' : 'staff',
+      shiftInfo.date,
+      shiftInfo.shift,
+      todayShift?.shiftCode || '',
+      todayShift?.rosterType || '',
+      todayShift?.uploadKey || '',
+      todayShift?.scheduleSortTime || 0,
+    ].join('|');
+    const now = Date.now();
+    const current = homeRosterLinkLoadRef.current;
+    if (current?.key === requestKey && current.promise) return current.promise;
+    if (current?.key === requestKey && now - current.startedAt < HOME_LIFECYCLE_REFRESH_COOLDOWN_MS) {
+      return Promise.resolve();
+    }
+
+    const requestId = ++homeRosterLinkRequestRef.current;
+    const operation = (async () => {
+      if (isOrientee) setLoadingHomeRosterLink(true);
+      const rosterTypes = ['cc', 'gc', 'admin', 'ambulatory'];
+      const snaps = await Promise.all(
+        rosterTypes.map((rosterType) =>
+          getDoc(doc(db, 'rosterDailyCoverage', `${shiftInfo.date}_${rosterType}`))),
+      );
+      if (requestId !== homeRosterLinkRequestRef.current) return;
+
+      const coverageDocuments = snaps
+        .filter((snap) => snap.exists())
+        .map((snap) => ({ id: snap.id, ...(snap.data() as any) }));
+      const baseInput = {
+        employeeId,
+        employeeName: user?.fullName || user?.employeeName || user?.name,
+        isOrientee,
+        todayShift,
+        date: shiftInfo.date,
+        selectedShift: shiftInfo.shift,
+        coverageDocuments,
+      };
+      const preliminary = resolveHomeRosterLink(baseInput);
+      let manualAssignments: any[] = [];
+      if (isOrientee && preliminary.displayShift && preliminary.orienteeEntry) {
+        const manualRequest = buildOrienteeScheduleTrainerRequest({
+          employeeId,
+          isOrientee: true,
+          item: preliminary.displayShift,
+        });
+        if (manualRequest) {
+          const manualAssignment = await readOrienteeManualAssignmentDocument(
+            manualRequest.manualDocumentId,
+          ).catch(() => null);
+          if (requestId !== homeRosterLinkRequestRef.current) return;
+          if (manualAssignment) manualAssignments = [manualAssignment];
+        }
+      }
+      const resolved = manualAssignments.length
+        ? resolveHomeRosterLink({ ...baseInput, manualAssignments })
+        : preliminary;
+      setHomeRosterLink(resolved);
+      if (isOrientee && resolved.displayShift && resolved.trainer) {
+        primeOrienteeScheduleTrainer({
+          employeeId,
+          isOrientee: true,
+          item: resolved.displayShift,
+        }, resolved.trainer);
+      }
+      setHeroTrainees(
+        resolved.trainees
+          .slice()
+          .sort((left, right) => left.name.localeCompare(right.name, 'en')),
+      );
+    })();
+    const promise = operation
+      .catch((error) => {
+        console.log('Home hero trainee load error:', error);
+        if (requestId === homeRosterLinkRequestRef.current) {
+          setHeroTrainees([]);
+          setHomeRosterLink(null);
+        }
+      })
+      .finally(() => {
+        if (requestId === homeRosterLinkRequestRef.current) setLoadingHomeRosterLink(false);
+        if (homeRosterLinkLoadRef.current?.promise === promise) {
+          homeRosterLinkLoadRef.current = { key: requestKey, startedAt: now, promise: null };
+        }
+      });
+    homeRosterLinkLoadRef.current = { key: requestKey, startedAt: now, promise };
+    return promise;
+  }
+
   const nearestOffLeave = useMemo(() => chooseNearestOffLeave(nextVacation, nextOff), [nextVacation, nextOff]);
+  const displayedTodayShift = homeRosterLink?.displayShift || todayShift;
 
   return (
     <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
@@ -285,11 +417,16 @@ export default function HomeScreen({ navigation, route }: any) {
           onBell={() => navigation.navigate('Alerts', { user })}
         />
 
-        {loading ? (
+        {loading || (isOrientee && loadingHomeRosterLink) ? (
           <View style={s.loader}><ActivityIndicator color={colors.coral} /></View>
         ) : (
           <>
-            <TodayShiftCard item={todayShift} trainees={heroTrainees} />
+            <TodayShiftCard
+              item={displayedTodayShift}
+              trainees={heroTrainees}
+              orienteeArea={homeRosterLink?.orienteeArea}
+              orienteeTrainer={homeRosterLink?.trainer}
+            />
 
             <View style={s.grid2}>
               <MiniShiftCard title="Next Duty" item={nextShift} empty="No upcoming shift" tone="purple" />
@@ -297,7 +434,7 @@ export default function HomeScreen({ navigation, route }: any) {
             </View>
 
             <View style={s.homeCardGrid}>
-              {personnelFileCardEnabled && (
+              {!isOrientee && personnelFileCardEnabled && (
                 <View style={homeCardCellStyle}>
                   <PersonnelFileHomeCard
                     loading={loadingPersonnelFile}
@@ -307,28 +444,31 @@ export default function HomeScreen({ navigation, route }: any) {
                 </View>
               )}
 
-              {!isOrientee && (
-                <>
-                  <View style={homeCardCellStyle}>
-                    <ActionTile
-                      icon="calendar-outline"
-                      title="Schedule Calendar"
-                      subtitle="Monthly shift view"
-                      tone="blue"
-                      onPress={() => navigation.navigate('Calendar', { user })}
-                    />
-                  </View>
-                  <View style={homeCardCellStyle}>
-                    <ActionTile
-                      icon="swap-horizontal-outline"
-                      title="Shift Swap"
-                      subtitle="Track & request"
-                      tone="purple"
-                      onPress={() => navigation.navigate('SwapInbox', { user })}
-                    />
-                  </View>
-                </>
-              )}
+              <View style={homeCardCellStyle}>
+                <ActionTile
+                  icon="calendar-outline"
+                  title="Schedule Calendar"
+                  subtitle="Monthly shift view"
+                  tone="blue"
+                  onPress={() => navigation.navigate('Calendar', { user })}
+                />
+              </View>
+
+              <View style={homeCardCellStyle}>
+                <ActionTile
+                  icon="school-outline"
+                  title="Educational Activities"
+                  subtitle={loadingEducationalActivities
+                    ? 'Loading activities...'
+                    : educationalAvailableCount == null
+                      ? 'Activities unavailable'
+                      : educationalAvailableCount === 0
+                      ? 'No Available Activities'
+                      : `${educationalAvailableCount >= 10 ? '10+' : educationalAvailableCount} Available Activit${educationalAvailableCount === 1 ? 'y' : 'ies'}`}
+                  tone="purple"
+                  onPress={() => navigation.navigate('EducationalActivities', { user })}
+                />
+              </View>
 
               <View style={homeCardCellStyle}>
                 <ActionTile
@@ -436,7 +576,12 @@ function inferHomeLoadGroup(user: any, todayShift?: RosterItem | null, nextShift
 }
 
 function getHomeShiftInfo(period: 'this' | 'next') {
-  return getShiftInfoForPeriod(period);
+  const context = buildDashboardTimeContext(new Date());
+  const slot = period === 'next' ? context.nextSlot : context.currentSlot;
+  return {
+    date: slot.dateKey,
+    shift: slot.shift.toUpperCase() as 'DAY' | 'NIGHT',
+  };
 }
 
 function resolveTransferredLoadGroupForUser(user: any, adjustment: any, rosterUploadId: string) {
@@ -462,7 +607,17 @@ function buildUserAdjustmentKeys(value: any) {
   return [id, email, name, rawKey].filter(Boolean);
 }
 
-function TodayShiftCard({ item, trainees }: { item: RosterItem | null; trainees?: Array<{ name: string; code: string }> }) {
+function TodayShiftCard({
+  item,
+  trainees,
+  orienteeArea,
+  orienteeTrainer,
+}: {
+  item: RosterItem | null;
+  trainees?: Array<{ name: string; code: string }>;
+  orienteeArea?: string;
+  orienteeTrainer?: HomeOrienteeTrainerSummary | null;
+}) {
   const code = item?.shiftCode?.trim() || 'OFF';
   const label = item?.shiftLabel || 'Off Duty';
   const time = item?.startTime && item?.endTime ? `${item.startTime} - ${item.endTime}` : item?.shiftType === 'VACATION' ? 'Approved leave' : 'No shift today';
@@ -480,6 +635,23 @@ function TodayShiftCard({ item, trainees }: { item: RosterItem | null; trainees?
           <Text style={s.heroTitle}>{label}</Text>
           <View style={s.codePill}><Text style={s.codeText}>Code: {code}</Text></View>
           <Text style={s.sourceText}>Source: {source}</Text>
+          {item?.isOrientee ? (
+            <View style={s.heroTraineeBox}>
+              <Ionicons name="person-outline" size={15} color="#BFE4FF" />
+              <View style={s.heroRosterDetails}>
+                {!!orienteeArea && (
+                  <Text style={s.heroTraineeText}>Area: {formatHomeRosterArea(orienteeArea)}</Text>
+                )}
+                <Text style={s.heroTraineeText}>
+                  {orienteeTrainer?.name
+                    ? `Trainer: ${orienteeTrainer.name} (${orienteeTrainer.code || orienteeTrainer.expectedCode})`
+                    : orienteeTrainer?.status === 'not_found'
+                      ? `Trainer: Not found${orienteeTrainer.expectedCode ? ` (${orienteeTrainer.expectedCode})` : ''}`
+                      : 'Trainer: Not assigned'}
+                </Text>
+              </View>
+            </View>
+          ) : null}
           {trainerNames.length ? (
             <View style={s.heroTraineeBox}>
               <Ionicons name="school-outline" size={15} color="#BFE4FF" />
@@ -502,6 +674,17 @@ function TodayShiftCard({ item, trainees }: { item: RosterItem | null; trainees?
       </View>
     </LinearGradient>
   );
+}
+
+function formatHomeRosterArea(value: string) {
+  const area = String(value || '').trim().toLowerCase();
+  if (area === 'cc') return 'Critical Care';
+  if (area === 'gc') return 'General Care';
+  if (area === 'er') return 'Emergency';
+  if (area === 'education') return 'Education';
+  if (area === 'ambulatory') return 'Ambulatory';
+  if (area === 'admin') return 'Admin';
+  return area ? area.toUpperCase() : '';
 }
 
 function MiniShiftCard({ title, item, empty, tone }: { title: string; item: RosterItem | null; empty: string; tone: 'purple' | 'sage' }) {
@@ -619,6 +802,7 @@ const s = StyleSheet.create({
     borderColor: 'rgba(191,228,255,0.18)',
   },
   heroTraineeText: { color: '#D8EEFF', fontSize: 11, fontWeight: '800', lineHeight: 15, flexShrink: 1 },
+  heroRosterDetails: { flexShrink: 1, gap: 2 },
   heroBottom: { marginTop: 18, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 },
   heroTime: { color: '#fff', fontSize: 24, fontWeight: '900' },
   heroDate: { color: 'rgba(255,255,255,0.68)', fontSize: 13, fontWeight: '700', marginTop: 5 },

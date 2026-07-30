@@ -11,7 +11,9 @@ import {
   canViewStaffPersonnelFiles,
   personnelStatusLabel,
   searchPersonnelFiles,
+  buildDemoPersonnelFile,
 } from './personnelFileService';
+import { getDemoEmployees, isDemoUser } from './demoData';
 
 function num(value: any) {
   return Number(value || 0);
@@ -44,7 +46,14 @@ export default function StaffPersonnelFileLookupScreen({ navigation, route }: an
       setLoading(true);
       setError('');
       setSearched(true);
-      const rows = await searchPersonnelFiles(searchText, 500);
+      const rows = isDemoUser(user)
+        ? getDemoEmployees()
+          .filter((employee) => {
+            const query = searchText.trim().toLowerCase();
+            return !query || `${employee.employeeId} ${employee.fullName}`.toLowerCase().includes(query);
+          })
+          .map((employee) => buildDemoPersonnelFile(employee))
+        : await searchPersonnelFiles(searchText, 500);
       setResults(rows);
       setSelected(null);
     } catch (searchError) {

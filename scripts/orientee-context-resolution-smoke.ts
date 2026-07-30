@@ -344,6 +344,16 @@ function verifyLocalRosters(): LocalVerification {
         sourceSheetName: row.sourceSheetName,
         sourceShift: row.sourceShift,
       });
+      assert.notEqual(row.shiftType, 'OFF', `${input.roster} ${row.shiftCode} was incorrectly stored as OFF`);
+      if (resolution.targetShift === 'day') {
+        assert.equal(row.shiftType, 'DAY_SHIFT');
+        assert.equal(row.startTime, '07:00');
+      }
+      if (resolution.targetShift === 'night') {
+        assert.equal(row.shiftType, 'NIGHT_SHIFT');
+        assert.equal(row.startTime, '19:00');
+        assert.equal(row.endTime, '07:00');
+      }
       if (resolution.valid && resolution.canonical && resolution.derivedTargetTrainerCode) {
         result.resolvedCanonically += 1;
       }

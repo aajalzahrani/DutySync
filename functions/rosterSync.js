@@ -225,9 +225,19 @@ function getRosterTypeLabel(rosterType) {
   return String(rosterType || "").toUpperCase();
 }
 
-function classifyShift(code) {
-  const result = classifyScheduleCode(code);
-  if (!result.normalizedCode || result.classification === "off" || result.isOrientee || result.isOutOfService) return "OFF";
+function classifyShift(code, rosterType = "", sourceContext = {}) {
+  const result = classifyScheduleCode(code, {
+    rosterType,
+    sourceRosterType: rosterType,
+    sourceSheetName: sourceContext.sourceSheetName,
+    sourceShift: sourceContext.sourceShift,
+  });
+  if (!result.normalizedCode || result.classification === "off" || result.isOutOfService) return "OFF";
+  if (result.isOrientee) {
+    if (result.shift === "day") return "DAY_SHIFT";
+    if (result.shift === "night") return "NIGHT_SHIFT";
+    return "OTHER";
+  }
   if (result.isLeave || result.classification === "overtime") return "VACATION";
   if (result.category === "supervisor_day") return "SUPERVISOR_DAY";
   if (result.category === "supervisor_night") return "SUPERVISOR_NIGHT";
@@ -238,8 +248,13 @@ function classifyShift(code) {
   return "OTHER";
 }
 
-function getShiftTime(code) {
-  const result = classifyScheduleCode(code);
+function getShiftTime(code, rosterType = "", sourceContext = {}) {
+  const result = classifyScheduleCode(code, {
+    rosterType,
+    sourceRosterType: rosterType,
+    sourceSheetName: sourceContext.sourceSheetName,
+    sourceShift: sourceContext.sourceShift,
+  });
   if (!result.isWorking || !result.shift || !result.durationHours) return { startTime: null, endTime: null };
   if (result.shift === "night") return { startTime: "19:00", endTime: "07:00" };
   if (result.durationHours === 6) return { startTime: "10:00", endTime: "16:00" };
@@ -284,7 +299,13 @@ function parseOrienteeCode(rawCode, sourceRosterType, sourceContext = {}) {
 
 function analyzeCoverageCode(rawCode, sourceRosterType, sourceContext = {}) {
   const code = normalizeScheduleCode(rawCode);
-  const canonical = classifyScheduleCode(code, { rosterType: sourceRosterType, sourceArea: sourceRosterType });
+  const canonical = classifyScheduleCode(code, {
+    rosterType: sourceRosterType,
+    sourceRosterType,
+    sourceArea: sourceRosterType,
+    sourceSheetName: sourceContext.sourceSheetName,
+    sourceShift: sourceContext.sourceShift,
+  });
   const orientee = parseOrienteeCode(code, sourceRosterType, sourceContext);
   const clinic = ["pft", "pr", "bronchoscopy", "racd", "ambulatory"].includes(String(canonical.category || ""))
     ? canonical.category
@@ -427,9 +448,10 @@ function parseWorkbook(workbook, rosterType, sourceFile) {
           ? toIsoDate(new Date(periodStartDate.getFullYear(), periodStartDate.getMonth(), periodStartDate.getDate() + index))
           : item.dateIso;
         const shiftCode = normalizeShiftCode(matrix[r]?.[col] || "");
-        const analysis = analyzeCoverageCode(shiftCode, rosterType, { sourceSheetName: sheetName });
+        const sourceContext = { sourceSheetName: sheetName };
+        const analysis = analyzeCoverageCode(shiftCode, rosterType, sourceContext);
         const effectiveRosterType = analysis.effectiveRosterType || rosterType;
-        const time = getShiftTime(shiftCode);
+        const time = getShiftTime(shiftCode, rosterType, sourceContext);
         const periodInfo = getPeriodForDate(date);
         rows.push({
           rosterType,
@@ -441,7 +463,7 @@ function parseWorkbook(workbook, rosterType, sourceFile) {
           weekday: String(matrix[weekdayRowIndex]?.[col] || "").trim(),
           hijriDay: hijriRowIndex >= 0 ? String(matrix[hijriRowIndex]?.[col] || "").trim() : "",
           shiftCode,
-          shiftType: classifyShift(shiftCode),
+          shiftType: classifyShift(shiftCode, rosterType, sourceContext),
           shiftLabel: getShiftLabel(shiftCode, effectiveRosterType),
           startTime: time.startTime,
           endTime: time.endTime,
@@ -450,6 +472,19 @@ function parseWorkbook(workbook, rosterType, sourceFile) {
           sourceFile,
           sourceSheetName: sheetName,
           sourceShift: analysis.sourceShift || "",
+          isOrientee: !!analysis.isOrientee,
+          trainerNumber: analysis.trainerNumber || "",
+          trainerScope: analysis.trainerScope || "",
+          trainerRosterType: analysis.trainerRosterType || "",
+          trainerShift: analysis.trainerShift || "",
+          targetArea: analysis.targetArea || "",
+          targetShift: analysis.targetShift || "",
+          derivedTargetTrainerCode: analysis.derivedTargetTrainerCode || "",
+          targetResolutionType: analysis.targetResolutionType || "",
+          specialTargetCode: analysis.specialTargetCode || "",
+          orienteeMetadataNumber: analysis.orienteeMetadataNumber || "",
+          targetCategory: analysis.targetCategory || "",
+          targetDurationHours: analysis.targetDurationHours == null ? null : analysis.targetDurationHours,
         });
       });
     }
@@ -767,7 +802,26 @@ function makeRosterHash(docData) {
   const compactShifts = {};
   Object.keys(docData.shifts).sort().forEach((date) => {
     const s = docData.shifts[date];
-    compactShifts[date] = { codeKey: s.codeKey, type: s.type, label: s.label || "", rosterType: s.rosterType || "", startTime: s.startTime || "", endTime: s.endTime || "" };
+    compactShifts[date] = {
+      codeKey: s.codeKey,
+      type: s.type,
+      label: s.label || "",
+      rosterType: s.rosterType || "",
+      startTime: s.startTime || "",
+      endTime: s.endTime || "",
+      sourceSheetName: s.sourceSheetName || "",
+      sourceShift: s.sourceShift || "",
+      isOrientee: !!s.isOrientee,
+      trainerNumber: s.trainerNumber || "",
+      trainerRosterType: s.trainerRosterType || "",
+      trainerShift: s.trainerShift || "",
+      targetArea: s.targetArea || "",
+      targetShift: s.targetShift || "",
+      derivedTargetTrainerCode: s.derivedTargetTrainerCode || "",
+      targetResolutionType: s.targetResolutionType || "",
+      specialTargetCode: s.specialTargetCode || "",
+      targetDurationHours: s.targetDurationHours == null ? null : s.targetDurationHours,
+    };
   });
   return stableStringify({
     rosterType: docData.rosterType,
@@ -940,6 +994,22 @@ async function saveEmployeeRosters(ctx, rows, uploadKey) {
       startTime: row.startTime,
       endTime: row.endTime,
       rosterType: row.effectiveRosterType || row.rosterType,
+      sourceRosterType: row.rosterType,
+      sourceSheetName: row.sourceSheetName || "",
+      sourceShift: row.sourceShift || "",
+      isOrientee: !!row.isOrientee,
+      trainerNumber: row.trainerNumber || "",
+      trainerScope: row.trainerScope || "",
+      trainerRosterType: row.trainerRosterType || "",
+      trainerShift: row.trainerShift || "",
+      targetArea: row.targetArea || "",
+      targetShift: row.targetShift || "",
+      derivedTargetTrainerCode: row.derivedTargetTrainerCode || "",
+      targetResolutionType: row.targetResolutionType || "",
+      specialTargetCode: row.specialTargetCode || "",
+      orienteeMetadataNumber: row.orienteeMetadataNumber || "",
+      targetCategory: row.targetCategory || "",
+      targetDurationHours: row.targetDurationHours == null ? null : row.targetDurationHours,
       period: row.period,
       year: row.year,
     };

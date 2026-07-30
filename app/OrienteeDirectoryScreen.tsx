@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useState } from 'react';
-import { ActivityIndicator, Linking, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { EmptyBox, PremiumCard, formatDateTime, ui } from './DutySyncUI';
@@ -13,6 +13,7 @@ import {
 } from './orienteeDirectoryService';
 import { colors, shadow } from './theme';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { isDemoUser } from './demoData';
 
 const HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -44,7 +45,12 @@ export default function OrienteeDirectoryScreen({ navigation, route }: any) {
       setLoading(true);
       setError('');
       setSearched(true);
-      const rows = await searchOrienteeDirectory(searchText, 25);
+      const rows = isDemoUser(user)
+        ? demoOrienteeDirectory().filter((record) => {
+          const query = searchText.trim().toLowerCase();
+          return !query || `${record.id} ${orienteeDisplayName(record)}`.toLowerCase().includes(query);
+        })
+        : await searchOrienteeDirectory(searchText, 25);
       setResults(rows);
       setSelected(null);
     } catch (searchError) {
@@ -115,7 +121,7 @@ export default function OrienteeDirectoryScreen({ navigation, route }: any) {
               </PremiumCard>
             )}
 
-            {selected && <OrienteeDetails record={selected} />}
+            {selected && <OrienteeDetails record={selected} demo={isDemoUser(user)} />}
           </>
         )}
       </ScrollView>
@@ -123,7 +129,7 @@ export default function OrienteeDirectoryScreen({ navigation, route }: any) {
   );
 }
 
-function OrienteeDetails({ record }: { record: OrienteeDirectoryRecord }) {
+function OrienteeDetails({ record, demo }: { record: OrienteeDirectoryRecord; demo: boolean }) {
   const profile = record.orienteeProfile || {};
   const phone = String(record.phoneNumber || profile.phoneNumber || '').trim();
   const email = String(record.kfmcEmail || profile.kfmcEmail || profile.email || '').trim();
@@ -144,11 +150,42 @@ function OrienteeDetails({ record }: { record: OrienteeDirectoryRecord }) {
       </View>
 
       <View style={s.contactRow}>
-        <ContactButton icon="call-outline" label="Call" disabled={!phone} onPress={() => Linking.openURL(`tel:${phone}`)} />
-        <ContactButton icon="mail-outline" label="Email" disabled={!email} onPress={() => Linking.openURL(`mailto:${email}`)} />
+        <ContactButton icon="call-outline" label="Call" disabled={!phone} onPress={() => demo ? Alert.alert('Demo contact action') : Linking.openURL(`tel:${phone}`)} />
+        <ContactButton icon="mail-outline" label="Email" disabled={!email} onPress={() => demo ? Alert.alert('Demo contact action') : Linking.openURL(`mailto:${email}`)} />
       </View>
     </PremiumCard>
   );
+}
+
+function demoOrienteeDirectory(): OrienteeDirectoryRecord[] {
+  return [
+    {
+      id: 'DEMO-ORIENTEE-0001',
+      orienteeId: 'DEMO-ORIENTEE-0001',
+      displayName: 'Demo Orientee 01',
+      orienteeActive: true,
+      phoneNumber: '0000000401',
+      kfmcEmail: 'demo.orientee01@example.invalid',
+      gender: 'Female',
+      level: 'Intern',
+      startDate: '2026-07-01',
+      finishDate: '2026-09-30',
+      orienteeProfile: {},
+    } as OrienteeDirectoryRecord,
+    {
+      id: 'DEMO-ORIENTEE-0002',
+      orienteeId: 'DEMO-ORIENTEE-0002',
+      displayName: 'Demo Orientee 02',
+      orienteeActive: true,
+      phoneNumber: '0000000402',
+      kfmcEmail: 'demo.orientee02@example.invalid',
+      gender: 'Male',
+      level: 'Intern',
+      startDate: '2026-07-01',
+      finishDate: '2026-09-30',
+      orienteeProfile: {},
+    } as OrienteeDirectoryRecord,
+  ];
 }
 
 function Info({ label, value }: { label: string; value: any }) {
