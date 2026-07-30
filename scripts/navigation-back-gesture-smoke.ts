@@ -87,7 +87,7 @@ const expectedRoutes = [
   'OwnerPasswordReset', 'ForceChangePassword', 'MainTabs', 'Alerts', 'NewRequest', 'RequestDetails',
   'EmployeeManagement', 'RequestSettings', 'IdealSettings', 'LoadStats', 'AccessRequests',
   'OperationsPortal', 'Reports', 'Calendar', 'ResourceTable', 'HelpfulTools', 'ProfileGroupDetail',
-  'Bookings', 'Events', 'Dashboard', 'PersonnelFile', 'StaffScheduleLookup',
+  'Bookings', 'Events', 'IosEventDetails', 'Dashboard', 'PersonnelFile', 'StaffScheduleLookup',
   'StaffPersonnelFileLookupScreen', 'StaffDirectory', 'OrienteeDirectory', 'RespiratoryEquipment',
   'RespiratoryEquipmentAdmin', 'EducationalActivities', 'EducationalActivityDetails',
   'EducationalActivityManagement', 'EducationalActivityEditor', 'EducationalActivityManagementDetails',
@@ -111,6 +111,7 @@ const runtimeBackFiles = [
   'app/EducationalActivityManagementDetailsScreen.tsx',
   'app/EducationalActivityQrScannerScreen.tsx',
   'app/EducationalActivityQrDisplayScreen.tsx',
+  'app/events/components/IosEventDetailsScreen.tsx',
   'app/NewRequestScreen.tsx',
   'app/OperationsPortalScreen.tsx',
   'app/OrienteeDirectoryScreen.tsx',
@@ -192,8 +193,8 @@ test('GestureHandlerRootView owns the navigation tree and entry import is first'
 });
 
 test('every registered route appears exactly once in the route matrix', () => {
-  assert.equal(registeredRoutes.length, 54);
-  assert.equal(matrixRows.length, 54);
+  assert.equal(registeredRoutes.length, 55);
+  assert.equal(matrixRows.length, 55);
   assert.deepEqual([...new Set(matrixRows.map((row) => row.route))].sort(), [...registeredRoutes].sort());
 });
 

@@ -58,6 +58,7 @@ import OwnerPasswordResetScreen from './app/OwnerPasswordResetScreen';
 import AccessRequestsScreen     from './app/AccessRequestsScreen';
 import OperationsPortalScreen   from './app/OperationsPortalScreen';
 import EventsScreen             from './app/EventsScreen';
+import IosEventDetailsScreen    from './app/events/components/IosEventDetailsScreen';
 import PersonnelFileScreen      from './app/PersonnelFileScreen';
 import StaffScheduleLookupScreen from './app/StaffScheduleLookupScreen';
 import StaffPersonnelFileLookupScreen from './app/StaffPersonnelFileLookupScreen';
@@ -694,6 +695,7 @@ function DutySyncApp() {
         <Stack.Screen name="ProfileGroupDetail" component={ProfileGroupDetailWrapper} />
         <Stack.Screen name="Bookings" component={BookingsScreen} />
         <Stack.Screen name="Events" component={EventsScreen} />
+        <Stack.Screen name="IosEventDetails" component={IosEventDetailsScreen} />
         <Stack.Screen name="Dashboard" component={OperationsDashboardScreen} />
         <Stack.Screen name="PersonnelFile" component={PersonnelFileScreen} />
         <Stack.Screen name="StaffScheduleLookup" component={StaffScheduleLookupScreen} />

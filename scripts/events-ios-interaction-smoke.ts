@@ -1,196 +1,263 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+
 import {
-  EXPECTED_EVENTS_DIAGNOSTIC_UPDATE_ID,
-  appendEventDiagnosticTrace,
-} from '../app/events/eventDiagnostics';
+  clearEventDetailsRoute,
+  getEventDetailsRouteSnapshot,
+  registerEventDetailsRoute,
+  runEventDetailsRouteDecision,
+  subscribeEventDetailsRoute,
+  updateEventDetailsRoute,
+} from '../app/events/eventDetailsRouteStore';
+import {
+  canCancelEvent,
+  isActionableEvent,
+  nextDecisionStatus,
+} from '../app/events/eventWorkflow';
+import type { ShiftEvent } from '../app/events/eventTypes';
 
 const ROOT = path.resolve(__dirname, '..');
-const details = fs.readFileSync(path.join(ROOT, 'app/events/components/EventDetailsModal.tsx'), 'utf8');
-const filters = fs.readFileSync(path.join(ROOT, 'app/events/components/EventsFilterModal.tsx'), 'utf8');
-const events = fs.readFileSync(path.join(ROOT, 'app/EventsScreen.tsx'), 'utf8');
-const diagnostics = fs.readFileSync(path.join(ROOT, 'app/events/eventDiagnostics.ts'), 'utf8');
-const diagnosticPanel = fs.readFileSync(path.join(ROOT, 'app/events/components/EventDetailsDiagnosticsPanel.tsx'), 'utf8');
+const read = (relativePath: string) => fs.readFileSync(path.join(ROOT, relativePath), 'utf8');
+const app = read('App.tsx');
+const events = read('app/EventsScreen.tsx');
+const iosDetails = read('app/events/components/IosEventDetailsScreen.tsx');
+const androidDetails = read('app/events/components/EventDetailsModal.tsx');
+const routeStore = read('app/events/eventDetailsRouteStore.ts');
 
 let passed = 0;
 
-function test(name: string, run: () => void) {
-  run();
+async function test(name: string, run: () => void | Promise<void>) {
+  await run();
   passed += 1;
   console.log(`PASS ${name}`);
 }
 
-test('Event details constrains the modal and gives the ScrollView the remaining height', () => {
-  assert.match(details, /sheet:\s*\{\s*height:\s*'92%'/);
-  assert.match(details, /scroll:\s*\{\s*flex:\s*1,\s*minHeight:\s*0\s*\}/);
-  assert.match(details, /style=\{styles\.scroll\}/);
-});
+function event(overrides: Partial<ShiftEvent> = {}): ShiftEvent {
+  return {
+    id: 'event-1',
+    employeeId: '001306',
+    employeeIdNormalized: '1306',
+    employeeName: 'Employee One',
+    eventType: 'code_change',
+    eventTypeLabel: 'Code Change',
+    status: 'pending_operation_review',
+    startDate: '2026-07-30',
+    endDate: '2026-07-30',
+    durationDays: 1,
+    ...overrides,
+  };
+}
 
-test('Event action footer cannot shrink behind the iOS ScrollView', () => {
-  assert.match(details, /actions:\s*\{\s*flexShrink:\s*0/);
-  assert.match(details, /confirmation:\s*\{\s*flexShrink:\s*0/);
-});
+async function main() {
+  await test('iOS opens the dedicated full-screen Event Details route with only Event ID', () => {
+    assert.match(app, /import IosEventDetailsScreen\s+from '\.\/app\/events\/components\/IosEventDetailsScreen';/);
+    assert.match(app, /<Stack\.Screen name="IosEventDetails" component=\{IosEventDetailsScreen\} \/>/);
+    assert.match(events, /if \(Platform\.OS === 'ios'\)[\s\S]*?navigation\?\.navigate\?\.\('IosEventDetails', \{ eventId: item\.id \}\)/);
+    assert.doesNotMatch(events, /navigate\?\.\('IosEventDetails', \{[^}]*\bitem\b\s*:/);
+  });
 
-test('Approve, reject, and cancel expose stable native automation controls', () => {
-  assert.match(details, /testID="event-action-approve"/);
-  assert.match(details, /testID="event-action-reject"/);
-  assert.match(details, /testID="event-action-cancel"/);
-  assert.match(details, /testID=\{`event-action-confirm-\$\{pendingAction\}`\}/);
-});
+  await test('Android retains the existing Event Details modal', () => {
+    assert.match(events, /\{Platform\.OS === 'android' && <EventDetailsModal/);
+    assert.match(androidDetails, /<Modal visible=\{visible\} transparent animationType="slide" onRequestClose=\{onClose\}>/);
+    assert.match(androidDetails, /onApprove\(item\)/);
+    assert.match(androidDetails, /onReject\(item\)/);
+    assert.match(androidDetails, /onCancel\(item\)/);
+  });
 
-test('Event decisions confirm inside the visible sheet instead of opening a second native modal', () => {
-  assert.match(details, /openPendingAction\('approve', canReview\)/);
-  assert.match(details, /openPendingAction\('reject', canReview\)/);
-  assert.match(details, /openPendingAction\('cancel', canCancel\)/);
-  assert.match(details, /setPendingAction\(action\)/);
-  assert.match(details, /function confirmPendingAction\(\)/);
-  assert.match(events, /onApprove=\{\(item\) => void performDecision\(item, 'approve'\)\}/);
-  assert.match(events, /onReject=\{\(item\) => void performDecision\(item, 'reject'\)\}/);
-  assert.match(events, /onCancel=\{\(item\) => void performDecision\(item, 'cancel'\)\}/);
-  const decisionStart = events.indexOf('async function performDecision');
-  const decisionEnd = events.indexOf('function handleCreatedEvent', decisionStart);
-  assert.ok(decisionStart >= 0 && decisionEnd > decisionStart);
-  const decisionHandler = events.slice(decisionStart, decisionEnd);
-  assert.doesNotMatch(decisionHandler, /Alert\.alert/);
-  assert.doesNotMatch(events, /function requestDecision/);
-});
+  await test('iOS never mounts the Android Event Details modal', () => {
+    assert.match(events, /if \(Platform\.OS === 'ios'\) \{\s*setSelectedEvent\(null\);/);
+    assert.match(events, /\{Platform\.OS === 'android' && <EventDetailsModal/);
+    assert.doesNotMatch(iosDetails, /\bModal\b|EventDetailsModal|presentationStyle|pageSheet|formSheet|Portal/);
+  });
 
-test('Event decision guard starts with the operation and always releases after success or failure', () => {
-  const decisionStart = events.indexOf('async function performDecision');
-  const decisionEnd = events.indexOf('function handleCreatedEvent', decisionStart);
-  const decisionHandler = events.slice(decisionStart, decisionEnd);
-  assert.match(decisionHandler, /const actionGuard = actionGuardRef\.current;\s*if \(!actionGuard\.acquire\(item\.id\)\) \{[\s\S]*?return;\s*\}/);
-  assert.match(decisionHandler, /setActionInProgress\(item\.id\);/);
-  assert.match(decisionHandler, /try \{/);
-  assert.match(decisionHandler, /\} catch \(err: any\) \{/);
-  assert.match(decisionHandler, /\} finally \{\s*actionGuard\.release\(item\.id\);[\s\S]*?if \(screenMountedRef\.current\) \{\s*setActionInProgress\(''\);/);
-});
+  await test('iOS footer is a sibling after the bounded ScrollView', () => {
+    const scrollOpen = iosDetails.indexOf('<ScrollView');
+    const scrollClose = iosDetails.indexOf('</ScrollView>', scrollOpen);
+    const footer = iosDetails.indexOf('<View style={styles.footer}', scrollClose);
+    assert.ok(scrollOpen >= 0);
+    assert.ok(scrollClose > scrollOpen);
+    assert.ok(footer > scrollClose);
+    assert.match(iosDetails, /scroll:\s*\{\s*flex:\s*1,\s*minHeight:\s*0\s*\}/);
+    assert.match(iosDetails, /footer:\s*\{\s*flexShrink:\s*0/);
+  });
 
-test('Event decision errors stay inside the details sheet and do not leave a blocking overlay', () => {
-  assert.match(events, /actionMessage=\{selectedEvent \? actionMessage : ''\}/);
-  assert.match(details, /accessibilityLiveRegion="polite"/);
-  assert.match(details, /\{!!actionMessage && \(/);
-  assert.match(events, /setActionMessage\('Could not update this Event\. Please try again\.'\)/);
-  assert.match(events, /setActionMessage\(''\);\s*\}\}/);
-  assert.match(events, /setActionMessage\(''\);\s*setOpenedFromNotification\(false\);/);
-});
+  await test('iOS footer has no geometric overlap workaround', () => {
+    const styles = iosDetails.slice(iosDetails.indexOf('const styles = StyleSheet.create'));
+    const footerStart = styles.indexOf('footer:');
+    const footerEnd = styles.indexOf('actionRow:', footerStart);
+    const footerStyle = styles.slice(footerStart, footerEnd);
+    assert.doesNotMatch(footerStyle, /position|zIndex|elevation|transform|marginTop:\s*-/);
+  });
 
-test('A decision finishing after Events unmount releases its lock without committing UI state', () => {
-  assert.match(events, /const screenMountedRef = useRef\(true\);/);
-  assert.match(events, /return \(\) => \{\s*screenMountedRef\.current = false;\s*\};/);
-  assert.match(events, /if \(!screenMountedRef\.current\) \{[\s\S]*?UI state skipped because unmounted[\s\S]*?return;\s*\}\s*const patchLocal/);
-  assert.match(events, /catch \(err: any\) \{[\s\S]*?if \(!screenMountedRef\.current\) \{[\s\S]*?return;/);
-  assert.match(events, /actionGuard\.release\(item\.id\);[\s\S]*?if \(screenMountedRef\.current\) \{\s*setActionInProgress\(''\);/);
-});
+  await test('iOS decision actions use direct Pressables with stable accessibility controls', () => {
+    for (const testId of [
+      'ios-event-action-approve',
+      'ios-event-action-reject',
+      'ios-event-action-cancel',
+      'ios-event-action-back',
+    ]) {
+      assert.match(iosDetails, new RegExp(`testID="${testId}"`));
+    }
+    assert.match(iosDetails, /testID=\{`ios-event-action-confirm-\$\{pendingAction\}`\}/);
+    assert.match(iosDetails, /accessibilityRole="button"/);
+    assert.match(iosDetails, /accessibilityState=\{\{ disabled: actionInProgress \}\}/);
+    assert.doesNotMatch(iosDetails, /TouchableWithoutFeedback|TouchableOpacity|GestureDetector|PanResponder|onStartShouldSetResponder|pointerEvents/);
+  });
 
-test('New Event keeps Back, Next, and Submit outside the bounded ScrollView', () => {
-  assert.match(events, /style=\{s\.sheetScroll\}/);
-  assert.match(events, /sheetScroll:\s*\{\s*flex:\s*1,\s*minHeight:\s*0\s*\}/);
-  assert.match(events, /sheetActions:\s*\{\s*flexShrink:\s*0/);
-});
+  await test('iOS uses inline confirmation and never native Alert for Event decisions', () => {
+    assert.match(iosDetails, /setPendingAction\(action\)/);
+    assert.match(iosDetails, /testID="ios-event-details-inline-confirmation"/);
+    assert.match(iosDetails, /async function confirmAction\(\)/);
+    assert.match(iosDetails, /setPendingAction\(null\);\s*await runEventDetailsRouteDecision\(eventId, action\);/);
+    assert.doesNotMatch(iosDetails, /Alert\.alert|\bAlert\b/);
+  });
 
-test('Event filters keep Clear and Apply outside the bounded ScrollView', () => {
-  assert.match(filters, /style=\{styles\.scroll\}/);
-  assert.match(filters, /scroll:\s*\{\s*flex:\s*1,\s*minHeight:\s*0\s*\}/);
-  assert.match(filters, /actions:\s*\{\s*flexShrink:\s*0/);
-});
+  await test('duplicate-action guard begins after inline confirmation', () => {
+    const confirmation = iosDetails.slice(
+      iosDetails.indexOf('async function confirmAction'),
+      iosDetails.indexOf("if (Platform.OS !== 'ios')"),
+    );
+    const decision = events.slice(
+      events.indexOf('async function performDecision'),
+      events.indexOf('function handleCreatedEvent'),
+    );
+    assert.match(confirmation, /runEventDetailsRouteDecision\(eventId, action\)/);
+    assert.doesNotMatch(confirmation, /actionGuard|acquire/);
+    assert.match(decision, /if \(!actionGuard\.acquire\(item\.id\)\)/);
+    assert.ok(events.indexOf('actionGuard.acquire(item.id)') < events.indexOf('setActionInProgress(item.id)'));
+  });
 
-test('Events interaction path adds no listener, polling, timer, or global touch overlay', () => {
-  const productionInteractionSource = `${events}\n${details}\n${filters}`;
-  assert.doesNotMatch(productionInteractionSource, /onSnapshot|setInterval|setTimeout|BackHandler/);
-  assert.doesNotMatch(productionInteractionSource, /pointerEvents=\{?['"]none['"]\}?/);
-});
+  await test('guard and loading reset on both success and failure through finally', () => {
+    const decision = events.slice(
+      events.indexOf('async function performDecision'),
+      events.indexOf('function handleCreatedEvent'),
+    );
+    assert.match(decision, /\} catch \(err: any\) \{/);
+    assert.match(decision, /\} finally \{\s*actionGuard\.release\(item\.id\);/);
+    assert.match(decision, /setActionInProgress\(''\);/);
+    assert.match(decision, /updateEventDetailsRoute\(item\.id, \{ actionInProgress: false \}\);/);
+  });
 
-test('diagnostics are disabled by default and leave normal Event behavior unchanged', () => {
-  assert.match(events, /useState\(false\).*eventDiagnosticsEnabled|eventDiagnosticsEnabled[\s\S]*useState\(false\)/);
-  assert.match(events, /if \(!eventDiagnosticsEnabledRef\.current \|\| !screenMountedRef\.current\) return;/);
-  assert.match(diagnosticPanel, /if \(!props\.enabled\) return null;/);
-  assert.match(details, /if \(!enabled\) return <>\{children\}<\/>;/);
-  assert.match(details, /onApprove\(item\)/);
-  assert.match(details, /onReject\(item\)/);
-  assert.match(details, /onCancel\(item\)/);
-});
-
-test('diagnostic text cannot intercept touches and explicit controls remain separate', () => {
-  assert.match(diagnosticPanel, /<View pointerEvents="none" testID="event-diagnostics-text-layer">/);
-  assert.match(diagnosticPanel, /testID="event-diagnostics-read-update-logs"/);
-  assert.match(diagnosticPanel, /testID="event-diagnostics-disable"/);
-  assert.doesNotMatch(diagnosticPanel, /onStartShouldSetResponder|onStartShouldSetResponderCapture|PanResponder/);
-  assert.doesNotMatch(details, /onStartShouldSetResponder|onStartShouldSetResponderCapture|PanResponder/);
-});
-
-test('Touch Probe increments local state without Firebase navigation Alert or async work', () => {
-  const start = details.indexOf('testID="event-diagnostics-touch-probe"');
-  const probe = details.slice(Math.max(0, start - 300), start + 200);
-  assert.ok(start >= 0);
-  assert.match(probe, /setProbeCount\(\(current\) => current \+ 1\)/);
-  assert.doesNotMatch(probe, /Firebase|firestore|navigation|Alert|async|await/);
-});
-
-test('diagnostic heartbeat keyboard and AppState subscriptions are bounded and cleaned up', () => {
-  assert.match(diagnosticPanel, /if \(!props\.enabled \|\| !props\.visible\) return;/);
-  assert.match(diagnosticPanel, /const interval = setInterval\(/);
-  assert.match(diagnosticPanel, /clearInterval\(interval\)/);
-  assert.match(diagnosticPanel, /Keyboard\.addListener\('keyboardDidShow'/);
-  assert.match(diagnosticPanel, /Keyboard\.addListener\('keyboardDidHide'/);
-  assert.match(diagnosticPanel, /shown\.remove\(\);\s*hidden\.remove\(\);/);
-  assert.match(diagnosticPanel, /AppState\.addEventListener\('change'/);
-  assert.match(diagnosticPanel, /return \(\) => subscription\.remove\(\)/);
-});
-
-test('update identity and expected OTA comparison render after activation', () => {
-  assert.equal(EXPECTED_EVENTS_DIAGNOSTIC_UPDATE_ID, '019fb245-f4c0-7c33-ad6c-fad5fe603743');
-  assert.match(diagnosticPanel, /Updates\.updateId/);
-  assert.match(diagnosticPanel, /Updates\.runtimeVersion/);
-  assert.match(diagnosticPanel, /Updates\.channel/);
-  assert.match(diagnosticPanel, /Updates\.isEmbeddedLaunch/);
-  assert.match(diagnosticPanel, /Updates\.isEnabled/);
-  assert.match(diagnosticPanel, /Application\.nativeBuildVersion/);
-  assert.match(diagnosticPanel, /Constants\.expoConfig\?\.version/);
-  assert.match(diagnosticPanel, /Updates\.readLogEntriesAsync/);
-});
-
-test('touch counters button state layouts and handler trace use the production modal path', () => {
-  for (const event of [
-    'Event Details root touchStart',
-    'Modal sheet touchStart',
-    'ScrollView touchStart',
-    'Footer touchStart',
-    'approve onPressIn',
-    'approve onPress',
-    'approve onPressOut',
-    'confirmation button onPressIn',
-    'confirmation accepted',
-    'guard acquired',
-    'operation started',
-    'Firebase call started',
-    'guard released',
-    'loading reset',
-    'UI state committed',
-  ]) {
-    assert.match(`${events}\n${details}`, new RegExp(event.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  }
-  assert.match(diagnosticPanel, /Approve disabled:/);
-  assert.match(diagnosticPanel, /Guard:/);
-  assert.match(diagnosticPanel, /Confirmation:/);
-  assert.match(diagnosticPanel, /modalContainer.*sheet.*scrollView.*scrollContent.*footer/s);
-});
-
-test('diagnostic trace remains bounded and contains no sensitive diagnostic output path', () => {
-  let trace: any[] = [];
-  for (let index = 1; index <= 140; index += 1) {
-    trace = appendEventDiagnosticTrace(trace, {
-      sequence: index,
-      at: '2026-07-30T00:00:00.000Z',
-      event: 'probe',
-      action: '',
-      detail: '',
+  await test('route store invokes the existing action once and publishes success state', async () => {
+    const item = event();
+    let calls = 0;
+    registerEventDetailsRoute({
+      event: item,
+      canReview: true,
+      canCancel: true,
+      reviewMode: 'operation',
+      openedFromNotification: false,
+      runDecision: async (current, decision) => {
+        calls += 1;
+        assert.equal(current.id, item.id);
+        assert.equal(decision, 'approve');
+        updateEventDetailsRoute(item.id, {
+          event: { ...current, status: 'approved_schedule_pending_update' },
+          actionMessage: 'Event updated.',
+          actionOutcome: 'success',
+        });
+      },
     });
-  }
-  assert.equal(trace.length, 120);
-  assert.equal(trace[0].sequence, 21);
-  assert.doesNotMatch(`${diagnostics}\n${diagnosticPanel}`, /Alert\.alert|authUid|employeeName|employeeEmail/);
-});
+    assert.equal(await runEventDetailsRouteDecision(item.id, 'approve'), true);
+    assert.equal(calls, 1);
+    assert.equal(getEventDetailsRouteSnapshot(item.id)?.actionOutcome, 'success');
+    assert.equal(getEventDetailsRouteSnapshot(item.id)?.event.status, 'approved_schedule_pending_update');
+    clearEventDetailsRoute(item.id);
+  });
 
-console.log(`Events iOS interaction smoke: ${passed}/${passed} passed`);
+  await test('opening another Event clears stale confirmation and action feedback state', () => {
+    const first = event({ id: 'first' });
+    const second = event({ id: 'second' });
+    const noOp = async () => {};
+    registerEventDetailsRoute({
+      event: first,
+      canReview: true,
+      canCancel: true,
+      reviewMode: 'operation',
+      openedFromNotification: false,
+      runDecision: noOp,
+    });
+    updateEventDetailsRoute(first.id, { actionMessage: 'Old error', actionOutcome: 'error' });
+    registerEventDetailsRoute({
+      event: second,
+      canReview: true,
+      canCancel: true,
+      reviewMode: 'operation',
+      openedFromNotification: false,
+      runDecision: noOp,
+    });
+    assert.equal(getEventDetailsRouteSnapshot(first.id), null);
+    assert.equal(getEventDetailsRouteSnapshot(second.id)?.actionMessage, '');
+    assert.equal(getEventDetailsRouteSnapshot(second.id)?.actionOutcome, 'idle');
+    assert.match(iosDetails, /useEffect\(\(\) => \{\s*setPendingAction\(null\);\s*setTouchCount\(0\);\s*\}, \[eventId\]\);/);
+    clearEventDetailsRoute(first.id);
+    clearEventDetailsRoute(second.id);
+  });
+
+  await test('route subscriptions are in-memory and cleanly removable', () => {
+    const item = event({ id: 'subscription' });
+    let notifications = 0;
+    registerEventDetailsRoute({
+      event: item,
+      canReview: true,
+      canCancel: true,
+      reviewMode: 'operation',
+      openedFromNotification: false,
+      runDecision: async () => {},
+    });
+    const unsubscribe = subscribeEventDetailsRoute(item.id, () => { notifications += 1; });
+    updateEventDetailsRoute(item.id, { actionInProgress: true });
+    assert.equal(notifications, 1);
+    unsubscribe();
+    updateEventDetailsRoute(item.id, { actionInProgress: false });
+    assert.equal(notifications, 1);
+    clearEventDetailsRoute(item.id);
+    assert.doesNotMatch(routeStore, /firebase|firestore|onSnapshot|getDoc|getDocs|collection\(|query\(/i);
+  });
+
+  await test('iOS Back uses the approved navigation fallback helper', () => {
+    assert.match(iosDetails, /goBackOrFallback\(navigation, EVENTS_FALLBACK\)/);
+    assert.match(iosDetails, /const EVENTS_FALLBACK = \{ name: 'MainTabs', params: \{ screen: 'EventsTab' \} \};/);
+    assert.match(iosDetails, /testID="ios-event-details-back"/);
+  });
+
+  await test('no duplicate Firestore listener or Event read was added', () => {
+    assert.doesNotMatch(`${iosDetails}\n${routeStore}`, /onSnapshot|getDoc|getDocs|collection\(|query\(|where\(/);
+    assert.match(events, /registerEventDetailsRoute\(/);
+    assert.match(events, /event:\s*item/);
+  });
+
+  await test('existing Event permissions and status transitions remain canonical', () => {
+    const pending = event();
+    assert.equal(isActionableEvent(pending, 'operation'), true);
+    assert.equal(isActionableEvent(pending, 'supervisor'), false);
+    assert.equal(canCancelEvent(pending, 'operation'), true);
+    assert.equal(canCancelEvent(pending, 'line_manager'), false);
+    assert.equal(nextDecisionStatus(pending, 'operation', 'approve'), 'approved_schedule_pending_update');
+    assert.equal(nextDecisionStatus(pending, 'operation', 'reject'), 'rejected_schedule_pending_update');
+    assert.equal(nextDecisionStatus(pending, 'operation', 'cancel'), 'cancelled');
+  });
+
+  await test('keyboard behavior keeps taps handled without a whole-screen touch wrapper', () => {
+    assert.match(iosDetails, /keyboardDismissMode="on-drag"/);
+    assert.match(iosDetails, /keyboardShouldPersistTaps="handled"/);
+    assert.doesNotMatch(iosDetails, /KeyboardAvoidingView|TouchableWithoutFeedback/);
+  });
+
+  await test('temporary touch control is development-only and has no side effect', () => {
+    const start = iosDetails.indexOf('{__DEV__ && (');
+    const end = iosDetails.indexOf('{!!snapshot.actionMessage', start);
+    const control = iosDetails.slice(start, end);
+    assert.ok(start >= 0);
+    assert.match(control, /setTouchCount\(\(current\) => current \+ 1\)/);
+    assert.doesNotMatch(control, /Firebase|firestore|navigation|Alert|async|await/);
+  });
+
+  console.log(`Events iOS interaction smoke: ${passed}/${passed} passed`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

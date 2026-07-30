@@ -459,7 +459,8 @@ async function main() {
     assert.match(screen, /applyEventFilters/);
     assert.match(screen, /applyEventDecisionTransaction/);
     assert.match(screen, /resolveDeepLinkedEvent/);
-    assert.match(screen, /setOpenedFromNotification\(false\);[\s\S]*?setSelectedEvent\(item\)/);
+    assert.match(screen, /onPress=\{\(\) => openEventDetails\(item\)\}/);
+    assert.match(screen, /navigation\?\.navigate\?\.\('IosEventDetails', \{ eventId: item\.id \}\)/);
     assert.match(screen, /failedDeepLinkId && void openDeepLinkedEvent\(failedDeepLinkId\)/);
     assert.match(screen, /<FlatList/);
     assert.match(screen, /keyExtractor=\{\(item\) => item\.id\}/);

@@ -100,6 +100,10 @@ import {
   type EventDiagnosticRecorder,
   type EventDiagnosticTraceEntry,
 } from './events/eventDiagnostics';
+import {
+  registerEventDetailsRoute,
+  updateEventDetailsRoute,
+} from './events/eventDetailsRouteStore';
 import { validateEventDraft } from './events/eventValidation';
 import { EventCard } from './events/components/EventCard';
 import { EventDetailsModal } from './events/components/EventDetailsModal';
@@ -322,8 +326,7 @@ export default function EventsScreen({ navigation, route }: any) {
       if (sequence !== deepLinkSequenceRef.current) return;
       if (result.state === 'opened' && result.event) {
         setActionMessage('');
-        setSelectedEvent(result.event as ShiftEvent);
-        setOpenedFromNotification(true);
+        openEventDetails(result.event as ShiftEvent, true);
         setDeepLinkState('idle');
         return;
       }
@@ -584,24 +587,41 @@ export default function EventsScreen({ navigation, route }: any) {
     const actionGuard = actionGuardRef.current;
     if (!actionGuard.acquire(item.id)) {
       recordEventDiagnostic('guard blocked duplicate action', '', decision);
+      updateEventDetailsRoute(item.id, {
+        actionMessage: 'This action is already in progress.',
+        actionOutcome: 'error',
+      });
       return;
     }
     activeEventActionRef.current = decision;
     recordEventDiagnostic('guard acquired', '', decision);
     setActionInProgress(item.id);
     setActionMessage('');
+    updateEventDetailsRoute(item.id, {
+      actionInProgress: true,
+      actionMessage: '',
+      actionOutcome: 'idle',
+    });
     recordEventDiagnostic('operation started', '', decision);
     try {
       if (demo) {
         const status = decision === 'approve'
           ? 'approved_schedule_pending_update'
           : decision === 'reject' ? 'operation_rejected' : 'cancelled';
+        const updatedEvent = { ...item, status } as ShiftEvent;
         const patchLocal = (rows: ShiftEvent[]) => rows.map((row) =>
-          row.id === item.id ? { ...row, status } as ShiftEvent : row);
+          row.id === item.id ? updatedEvent : row);
         setRangeEvents(patchLocal);
         setTodayCache((current) => ({ ...current, events: patchLocal(current.events) }));
         setPendingEvents((rows) => patchLocal(rows).filter((event) => isActionableEvent(event as any, currentRole)));
-        setSelectedEvent((current) => current?.id === item.id ? { ...current, status } as ShiftEvent : current);
+        setSelectedEvent((current) => current?.id === item.id ? updatedEvent : current);
+        updateEventDetailsRoute(item.id, {
+          event: updatedEvent,
+          canReview: false,
+          canCancel: canCancelProductionEvent(updatedEvent as any, currentRole),
+          actionMessage: 'Event updated.',
+          actionOutcome: 'success',
+        });
         recordEventDiagnostic('UI state committed', 'demo local action', decision);
         return;
       }
@@ -632,6 +652,13 @@ export default function EventsScreen({ navigation, route }: any) {
       setTodayCache((current) => ({ ...current, events: patchLocal(current.events) }));
       setPendingEvents((rows) => patchLocal(rows).filter((event) => isActionableEvent(event as any, currentRole)));
       setSelectedEvent((current) => current?.id === item.id ? { ...current, ...result.patch } as ShiftEvent : current);
+      updateEventDetailsRoute(item.id, {
+        event: updatedEvent,
+        canReview: !demo && isActionableEvent(updatedEvent as any, currentRole),
+        canCancel: !demo && canCancelProductionEvent(updatedEvent as any, currentRole),
+        actionMessage: 'Event updated.',
+        actionOutcome: 'success',
+      });
       recordEventDiagnostic('UI state committed', 'decision result', decision);
     } catch (err: any) {
       recordEventDiagnostic('Firebase call rejected', err instanceof EventDecisionError ? err.code : 'unclassified', decision);
@@ -641,11 +668,23 @@ export default function EventsScreen({ navigation, route }: any) {
       }
       if (err instanceof EventDecisionError && err.code === 'conflict') {
         setActionMessage('This Event was already updated.');
+        updateEventDetailsRoute(item.id, {
+          actionMessage: 'This Event was already updated.',
+          actionOutcome: 'error',
+        });
       } else if (err instanceof EventDecisionError && err.code === 'not_allowed') {
         setActionMessage('You no longer have permission to update this Event.');
+        updateEventDetailsRoute(item.id, {
+          actionMessage: 'You no longer have permission to update this Event.',
+          actionOutcome: 'error',
+        });
       } else {
         console.log('Event decision failed', { eventId: item.id, decision });
         setActionMessage('Could not update this Event. Please try again.');
+        updateEventDetailsRoute(item.id, {
+          actionMessage: 'Could not update this Event. Please try again.',
+          actionOutcome: 'error',
+        });
       }
       recordEventDiagnostic('UI state committed', 'inline error', decision);
     } finally {
@@ -654,6 +693,7 @@ export default function EventsScreen({ navigation, route }: any) {
       activeEventActionRef.current = '';
       if (screenMountedRef.current) {
         setActionInProgress('');
+        updateEventDetailsRoute(item.id, { actionInProgress: false });
         recordEventDiagnostic('loading reset', '', decision);
       } else {
         recordEventDiagnostic('loading reset skipped because unmounted', '', decision);
@@ -677,6 +717,28 @@ export default function EventsScreen({ navigation, route }: any) {
         : current);
     }
     closeNewEventModal();
+  }
+
+  function openEventDetails(item: ShiftEvent, fromNotification = false) {
+    setActionMessage('');
+    setOpenedFromNotification(fromNotification);
+    setDeepLinkState('idle');
+    if (Platform.OS === 'ios') {
+      setSelectedEvent(null);
+      registerEventDetailsRoute({
+        event: item,
+        canReview: !demo && isActionableEvent(item as any, currentRole),
+        canCancel: !demo && canCancelProductionEvent(item as any, currentRole),
+        reviewMode: currentRole === 'line_manager' ? 'line_manager' : 'operation',
+        openedFromNotification: fromNotification,
+        runDecision: async (latestEvent, decision) => {
+          await performDecision(latestEvent, decision);
+        },
+      });
+      navigation?.navigate?.('IosEventDetails', { eventId: item.id });
+      return;
+    }
+    setSelectedEvent(item);
   }
 
   const sectionRows = useMemo(() => {
@@ -728,12 +790,7 @@ export default function EventsScreen({ navigation, route }: any) {
           <EventCard
             item={item}
             actionRequired={isActionableEvent(item as any, currentRole)}
-            onPress={() => {
-              setActionMessage('');
-              setOpenedFromNotification(false);
-              setDeepLinkState('idle');
-              setSelectedEvent(item);
-            }}
+            onPress={() => openEventDetails(item)}
           />
         )}
         contentContainerStyle={ui.scroll}
@@ -886,7 +943,7 @@ export default function EventsScreen({ navigation, route }: any) {
         onSaved={handleCreatedEvent}
       />
 
-      <EventDetailsModal
+      {Platform.OS === 'android' && <EventDetailsModal
         visible={!!selectedEvent}
         item={selectedEvent}
         canReview={!demo && !!selectedEvent && isActionableEvent(selectedEvent as any, currentRole)}
@@ -910,7 +967,7 @@ export default function EventsScreen({ navigation, route }: any) {
         onDiagnosticsEnabledChange={changeEventDiagnosticsEnabled}
         onDiagnosticTrace={recordEventDiagnostic}
         reviewMode={currentRole === 'line_manager' ? 'line_manager' : 'operation'}
-      />
+      />}
 
       <EventsFilterModal
         visible={filtersVisible}

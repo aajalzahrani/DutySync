@@ -39,6 +39,7 @@ The legitimate roots are `Login`, `MainTabs`, `HomeTab`, `RequestsTab`, `Booking
 | ProfileGroupDetail | `ProfileGroupDetailWrapper` / `ProfileGroupDetailScreen` | Root Stack | Child | Yes | Same component and role gate | Enabled | Stack pop | No | Approved |
 | Bookings | `BookingsScreen` | Root Stack | Child / deep link | Yes | Same component, local bookings | Enabled | Stack pop | No | Approved |
 | Events | `EventsScreen` | Root Stack | Child / deep link | Yes | Same component, local Events | Enabled | Stack pop | No | Approved |
+| IosEventDetails | `IosEventDetailsScreen` | Root Stack | Child | Yes | Full-screen iOS Event details | Enabled | Stack pop | No | Approved |
 | Dashboard | `OperationsDashboardScreen` | Root Stack | Child | Yes | Same component, local bundle | Enabled edge-only | Stack pop | No | Horizontal content preserved |
 | PersonnelFile | `PersonnelFileScreen` | Root Stack | Child | Yes | Same component | Enabled | Stack pop | No | Approved |
 | StaffScheduleLookup | `StaffScheduleLookupScreen` | Root Stack | Child | Yes | Same component, Demo roster source | Enabled | Stack pop | No | Approved |
