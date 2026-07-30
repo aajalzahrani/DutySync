@@ -141,6 +141,7 @@ export default function EventsScreen({ navigation, route }: any) {
   const sessionCacheRef = useRef(createEventSessionCache());
   const sessionIdentityRef = useRef('');
   const actionGuardRef = useRef(createEventActionGuard());
+  const screenMountedRef = useRef(true);
 
   const [rangeEvents, setRangeEvents] = useState<ShiftEvent[]>([]);
   const [todayCache, setTodayCache] = useState<TodayEventCache>({ events: [], authoritative: false });
@@ -173,6 +174,13 @@ export default function EventsScreen({ navigation, route }: any) {
   const [newVisible, setNewVisible] = useState(false);
   const [newEventSessionKey, setNewEventSessionKey] = useState(0);
   const [selectedEvent, setSelectedEvent] = useState<ShiftEvent | null>(null);
+
+  useEffect(() => {
+    screenMountedRef.current = true;
+    return () => {
+      screenMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -270,6 +278,7 @@ export default function EventsScreen({ navigation, route }: any) {
       });
       if (sequence !== deepLinkSequenceRef.current) return;
       if (result.state === 'opened' && result.event) {
+        setActionMessage('');
         setSelectedEvent(result.event as ShiftEvent);
         setOpenedFromNotification(true);
         setDeepLinkState('idle');
@@ -528,32 +537,24 @@ export default function EventsScreen({ navigation, route }: any) {
     }
   }
 
-  function requestDecision(item: ShiftEvent, decision: EventDecision) {
-    if (demo) {
-      Alert.alert('Demo mode', 'This is sample data. Sign in with your account to take action.');
-      return;
-    }
-    if (!actionGuardRef.current.acquire(item.id)) return;
-    const labels = { approve: 'Approve Event', reject: 'Reject Event', cancel: 'Cancel Event' };
-    Alert.alert(
-      labels[decision],
-      `Confirm ${decision} for ${item.employeeName}?`,
-      [
-        { text: 'Back', style: 'cancel', onPress: () => actionGuardRef.current.release(item.id) },
-        {
-          text: decision === 'approve' ? 'Approve' : decision === 'reject' ? 'Reject' : 'Cancel Event',
-          style: decision === 'approve' ? 'default' : 'destructive',
-          onPress: () => void performDecision(item, decision),
-        },
-      ],
-      { cancelable: false }
-    );
-  }
-
   async function performDecision(item: ShiftEvent, decision: EventDecision) {
+    const actionGuard = actionGuardRef.current;
+    if (!actionGuard.acquire(item.id)) return;
     setActionInProgress(item.id);
     setActionMessage('');
     try {
+      if (demo) {
+        const status = decision === 'approve'
+          ? 'approved_schedule_pending_update'
+          : decision === 'reject' ? 'operation_rejected' : 'cancelled';
+        const patchLocal = (rows: ShiftEvent[]) => rows.map((row) =>
+          row.id === item.id ? { ...row, status } as ShiftEvent : row);
+        setRangeEvents(patchLocal);
+        setTodayCache((current) => ({ ...current, events: patchLocal(current.events) }));
+        setPendingEvents((rows) => patchLocal(rows).filter((event) => isActionableEvent(event as any, currentRole)));
+        setSelectedEvent((current) => current?.id === item.id ? { ...current, status } as ShiftEvent : current);
+        return;
+      }
       const result = await applyEventDecisionTransaction({
         eventId: item.id,
         expectedStatus: item.status,
@@ -565,6 +566,7 @@ export default function EventsScreen({ navigation, route }: any) {
         },
         managedEmployeeIds,
       });
+      if (!screenMountedRef.current) return;
       const patchLocal = (rows: ShiftEvent[]) => rows.map((row) => row.id === item.id ? { ...row, ...result.patch } as ShiftEvent : row);
       sessionCacheRef.current.patchEvent(item.id, result.patch as Partial<ShiftEvent>);
       const updatedEvent = { ...item, ...result.patch } as ShiftEvent;
@@ -576,18 +578,18 @@ export default function EventsScreen({ navigation, route }: any) {
       setPendingEvents((rows) => patchLocal(rows).filter((event) => isActionableEvent(event as any, currentRole)));
       setSelectedEvent((current) => current?.id === item.id ? { ...current, ...result.patch } as ShiftEvent : current);
     } catch (err: any) {
+      if (!screenMountedRef.current) return;
       if (err instanceof EventDecisionError && err.code === 'conflict') {
         setActionMessage('This Event was already updated.');
-        Alert.alert('Event changed', 'This Event was already updated.');
       } else if (err instanceof EventDecisionError && err.code === 'not_allowed') {
-        Alert.alert('Not allowed', 'You no longer have permission to update this Event.');
+        setActionMessage('You no longer have permission to update this Event.');
       } else {
         console.log('Event decision failed', { eventId: item.id, decision });
-        Alert.alert('Update failed', 'Could not update this Event. Please try again.');
+        setActionMessage('Could not update this Event. Please try again.');
       }
     } finally {
-      actionGuardRef.current.release(item.id);
-      setActionInProgress('');
+      actionGuard.release(item.id);
+      if (screenMountedRef.current) setActionInProgress('');
     }
   }
 
@@ -659,6 +661,7 @@ export default function EventsScreen({ navigation, route }: any) {
             item={item}
             actionRequired={isActionableEvent(item as any, currentRole)}
             onPress={() => {
+              setActionMessage('');
               setOpenedFromNotification(false);
               setDeepLinkState('idle');
               setSelectedEvent(item);
@@ -821,14 +824,16 @@ export default function EventsScreen({ navigation, route }: any) {
         canReview={!demo && !!selectedEvent && isActionableEvent(selectedEvent as any, currentRole)}
         canCancel={!demo && !!selectedEvent && canCancelProductionEvent(selectedEvent as any, currentRole)}
         actionInProgress={selectedEvent?.id === actionInProgress}
+        actionMessage={selectedEvent ? actionMessage : ''}
         openedFromNotification={openedFromNotification}
         onClose={() => {
           setSelectedEvent(null);
           setOpenedFromNotification(false);
+          setActionMessage('');
         }}
-        onApprove={(item) => requestDecision(item, 'approve')}
-        onReject={(item) => requestDecision(item, 'reject')}
-        onCancel={(item) => requestDecision(item, 'cancel')}
+        onApprove={(item) => void performDecision(item, 'approve')}
+        onReject={(item) => void performDecision(item, 'reject')}
+        onCancel={(item) => void performDecision(item, 'cancel')}
         reviewMode={currentRole === 'line_manager' ? 'line_manager' : 'operation'}
       />
 
@@ -1113,10 +1118,6 @@ function NewEventModal({
   }
 
   async function saveEvent() {
-    if (demo) {
-      Alert.alert('Demo mode', 'This is sample data. Sign in with your account to create events.');
-      return;
-    }
     setTouchedFields(new Set(['employeeId', 'eventType', 'startDate', 'durationDays', 'reason', 'code', 'hours']));
     const validation = validateEventDraft({
       employeeId: selectedEmployee?.employeeId,
@@ -1133,6 +1134,29 @@ function NewEventModal({
     if (!validation.valid || !validation.normalized) {
       const first = Object.values(validation.errors)[0] || 'Review the required Event fields.';
       Alert.alert('Review Event details', first);
+      return;
+    }
+    if (demo) {
+      const employeeName = selectedEmployee.employeeName || selectedEmployee.employeeId;
+      const createdEvent = normalizeEvent(`DEMO-EVENT-LOCAL-${Date.now()}`, {
+        employeeId: validation.normalized.employeeId,
+        employeeIdNormalized: validation.normalized.employeeIdNormalized,
+        employeeName,
+        eventType,
+        eventTypeLabel: selectedType.label,
+        status: 'pending_operation_review',
+        startDate: validation.normalized.startDate,
+        endDate: validation.normalized.endDate,
+        durationDays: validation.normalized.durationDays,
+        shift: validation.normalized.shift,
+        area: area === 'all' ? normalizeEventAreaKey(selectedEmployee?.area || 'other') : area,
+        reason: validation.normalized.reason,
+        notes: validation.normalized.notes,
+        createdAt: new Date().toISOString(),
+        createdByName: user?.fullName || user?.employeeName || 'Demo Line Manager',
+      });
+      resetForm();
+      onSaved?.(createdEvent);
       return;
     }
 
@@ -1292,7 +1316,13 @@ function NewEventModal({
             ))}
           </View>
 
-          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: Math.max(18, insets.bottom + 12) }}>
+          <ScrollView
+            style={s.sheetScroll}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+            contentContainerStyle={{ paddingBottom: 12 }}
+          >
             {step === 0 && (
               <>
                 <View style={s.optionGrid}>
@@ -1748,8 +1778,8 @@ function makeEventPrefillKey(prefill: any) {
 function makeDemoEvents(date: string): ShiftEvent[] {
   return [
     normalizeEvent('demo-event-1', {
-      employeeId: '1306',
-      employeeName: 'Analyn Basallote',
+      employeeId: 'DEMO-0001',
+      employeeName: 'Demo Employee 01',
       eventType: 'sick_leave',
       eventTypeLabel: 'Sick Leave',
       status: 'pending_operation_review',
@@ -1763,8 +1793,8 @@ function makeDemoEvents(date: string): ShiftEvent[] {
       createdByName: 'Demo Supervisor',
     }),
     normalizeEvent('demo-event-2', {
-      employeeId: '999002',
-      employeeName: 'Sarah Demo',
+      employeeId: 'DEMO-0002',
+      employeeName: 'Demo Employee 02',
       eventType: 'absence',
       eventTypeLabel: 'Absence',
       status: 'approved_schedule_pending_update',
@@ -1778,8 +1808,8 @@ function makeDemoEvents(date: string): ShiftEvent[] {
       createdByName: 'Line Manager Demo',
     }),
     normalizeEvent('demo-event-3', {
-      employeeId: '999003',
-      employeeName: 'Fahad Demo',
+      employeeId: 'DEMO-0101',
+      employeeName: 'Demo Operations Contact',
       eventType: 'code_change',
       eventTypeLabel: 'Code Change',
       status: 'operation_closed',
@@ -1794,8 +1824,8 @@ function makeDemoEvents(date: string): ShiftEvent[] {
       createdByName: 'Operation Demo',
     }),
     normalizeEvent('demo-event-4', {
-      employeeId: '999004',
-      employeeName: 'Mona Demo',
+      employeeId: 'DEMO-0201',
+      employeeName: 'Demo Trainer',
       eventType: 'overtime',
       eventTypeLabel: 'Overtime',
       status: 'operation_closed',
@@ -1810,8 +1840,8 @@ function makeDemoEvents(date: string): ShiftEvent[] {
       createdByName: 'Operation Demo',
     }),
     normalizeEvent('demo-event-5', {
-      employeeId: '999005',
-      employeeName: 'Noura Demo',
+      employeeId: 'DEMO-0301',
+      employeeName: 'Demo Employee 03',
       eventType: 'time_owing',
       eventTypeLabel: 'Time Owing',
       status: 'operation_closed',
@@ -1826,8 +1856,8 @@ function makeDemoEvents(date: string): ShiftEvent[] {
       createdByName: 'Operation Demo',
     }),
     normalizeEvent('demo-event-6', {
-      employeeId: '999006',
-      employeeName: 'Hala Demo',
+      employeeId: 'DEMO-0401',
+      employeeName: 'Demo Employee 04',
       eventType: 'annual_leave',
       eventTypeLabel: 'Annual Leave',
       status: 'cancelled',
@@ -1933,8 +1963,9 @@ const s = StyleSheet.create({
   includeCancelledRow: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14 },
   includeCancelledText: { color: colors.text, fontSize: 14, fontWeight: '900' },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(7,20,38,0.42)', justifyContent: 'flex-end' },
-  sheet: { maxHeight: '92%', backgroundColor: colors.cream, borderTopLeftRadius: 30, borderTopRightRadius: 30, padding: 18, borderWidth: 1, borderColor: colors.lightBorder },
+  sheet: { height: '92%', backgroundColor: colors.cream, borderTopLeftRadius: 30, borderTopRightRadius: 30, padding: 18, borderWidth: 1, borderColor: colors.lightBorder },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 12 },
+  sheetScroll: { flex: 1, minHeight: 0 },
   sheetTitle: { color: colors.text, fontSize: 26, fontWeight: '900', letterSpacing: -0.4 },
   sheetSub: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 4 },
   closeButton: { width: 52, height: 52, borderRadius: 18, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.lightBorder, ...shadow.soft },
@@ -1972,7 +2003,7 @@ const s = StyleSheet.create({
   employeeMeta: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 4 },
   warningText: { color: colors.coral, fontSize: 12, fontWeight: '900', marginTop: 8, lineHeight: 17 },
   reviewNote: { color: colors.mutedText, fontSize: 13, fontWeight: '800', lineHeight: 19, marginTop: 12 },
-  sheetActions: { flexDirection: 'row', gap: 10, paddingTop: 12 },
+  sheetActions: { flexShrink: 0, flexDirection: 'row', gap: 10, paddingTop: 12 },
   primaryButton: { flex: 1, minHeight: 54, borderRadius: 20, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center' },
   primaryButtonText: { color: '#fff', fontSize: 15, fontWeight: '900' },
   secondaryButton: { flex: 1, minHeight: 54, borderRadius: 20, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center' },
