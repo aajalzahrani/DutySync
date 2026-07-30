@@ -89,7 +89,9 @@ const expectedRoutes = [
   'OperationsPortal', 'Reports', 'Calendar', 'ResourceTable', 'HelpfulTools', 'ProfileGroupDetail',
   'Bookings', 'Events', 'Dashboard', 'PersonnelFile', 'StaffScheduleLookup',
   'StaffPersonnelFileLookupScreen', 'StaffDirectory', 'OrienteeDirectory', 'RespiratoryEquipment',
-  'RespiratoryEquipmentAdmin', 'ScheduleBuilder', 'SchedulingMasterData',
+  'RespiratoryEquipmentAdmin', 'EducationalActivities', 'EducationalActivityDetails',
+  'EducationalActivityManagement', 'EducationalActivityEditor', 'EducationalActivityManagementDetails',
+  'EducationalActivityQrScanner', 'EducationalActivityQrDisplay', 'ScheduleBuilder', 'SchedulingMasterData',
   'SchedulingEmployeeProfilesReadiness', 'SchedulingEmployeeProfileEditor', 'SchedulingOwnerWorkflow',
   'SwapRequest', 'SwapInbox', 'SwapApprovals',
   'HomeTab', 'RequestsTab', 'BookingsTab', 'EventsTab', 'DashboardTab', 'Profile',
@@ -102,6 +104,13 @@ const runtimeBackFiles = [
   'app/AlertsScreen.tsx',
   'app/CalendarScreen.tsx',
   'app/EmployeeManagementScreen.tsx',
+  'app/EducationalActivitiesScreen.tsx',
+  'app/EducationalActivityDetailsScreen.tsx',
+  'app/EducationalActivityManagementScreen.tsx',
+  'app/EducationalActivityEditorScreen.tsx',
+  'app/EducationalActivityManagementDetailsScreen.tsx',
+  'app/EducationalActivityQrScannerScreen.tsx',
+  'app/EducationalActivityQrDisplayScreen.tsx',
   'app/NewRequestScreen.tsx',
   'app/OperationsPortalScreen.tsx',
   'app/OrienteeDirectoryScreen.tsx',
@@ -183,8 +192,8 @@ test('GestureHandlerRootView owns the navigation tree and entry import is first'
 });
 
 test('every registered route appears exactly once in the route matrix', () => {
-  assert.equal(registeredRoutes.length, 47);
-  assert.equal(matrixRows.length, 47);
+  assert.equal(registeredRoutes.length, 54);
+  assert.equal(matrixRows.length, 54);
   assert.deepEqual([...new Set(matrixRows.map((row) => row.route))].sort(), [...registeredRoutes].sort());
 });
 
@@ -220,6 +229,27 @@ test('every production Modal has an explicit onRequestClose contract', () => {
   const modalTags = appFiles.flatMap((file) => openingModalTags(fs.readFileSync(file, 'utf8')).map((tag) => ({ file, tag })));
   assert.ok(modalTags.length > 0);
   modalTags.forEach(({ file, tag }) => assert.match(tag, /\bonRequestClose=/, path.relative(root, file)));
+});
+
+test('shared Demo entry and high-risk feature routes have explicit gesture contracts', () => {
+  const required = [
+    'EducationalActivityQrScanner',
+    'EducationalActivityQrDisplay',
+    'EducationalActivityEditor',
+    'StaffDirectory',
+    'RequestDetails',
+    'AccessRequests',
+    'Events',
+    'Dashboard',
+    'EmployeeManagement',
+    'ScheduleBuilder',
+  ];
+  required.forEach((route) => {
+    const row = matrixRows.find((item) => item.route === route);
+    assert.ok(row, route);
+    assert.match(row?.iosEdgeSwipe || '', /Enabled/);
+    assert.ok(row?.androidSystemBack, route);
+  });
 });
 
 test('Events modal inventory has explicit and distinct Android back contracts', () => {
@@ -599,7 +629,7 @@ test('an ignored no-history fallback cannot permanently lock navigation', () => 
 });
 
 test('every notification-opened screen has a safe fallback', () => {
-  const routes = ['Alerts', 'AccessRequests', 'Bookings', 'Events', 'SwapInbox', 'SwapApprovals'];
+  const routes = ['Alerts', 'AccessRequests', 'Bookings', 'Events', 'EducationalActivityDetails', 'SwapInbox', 'SwapApprovals'];
   routes.forEach((route) => {
     const row = matrixRows.find((item) => item.route === route);
     assert.equal(row?.classification, 'Deep-link/notification entry');
@@ -621,7 +651,7 @@ test('tab switching preserves one continuously mounted navigator', () => {
 });
 
 test('replace and reset remain limited to approved auth redirect and completion flows', () => {
-  const sources = ['App.tsx', 'app/ActivateAccountScreen.tsx', 'app/ForceChangePasswordScreen.tsx', 'app/LoginScreen.tsx', 'app/MobileSchedulingUnavailableScreen.tsx', 'app/OperationsPortalScreen.tsx', 'app/ProfileGroupDetailScreen.tsx', 'app/ProfileScreen.tsx', 'app/SwapRequestScreen.tsx'];
+  const sources = ['App.tsx', 'app/ActivateAccountScreen.tsx', 'app/EducationalActivityEditorScreen.tsx', 'app/ForceChangePasswordScreen.tsx', 'app/LoginScreen.tsx', 'app/MobileSchedulingUnavailableScreen.tsx', 'app/OperationsPortalScreen.tsx', 'app/ProfileGroupDetailScreen.tsx', 'app/ProfileScreen.tsx', 'app/SwapRequestScreen.tsx'];
   const allOtherRuntime = runtimeBackFiles.filter((file) => !sources.includes(file)).map(read).join('\n');
   assert.doesNotMatch(allOtherRuntime, /navigation\.(replace|reset)\(/);
 });
@@ -644,7 +674,7 @@ test('navigation correction adds no timer polling or AppState subscription', () 
   assert.doesNotMatch(`${policySource}\n${coreSource}`, /setInterval|setTimeout|AppState|addEventListener\(['"]change/);
 });
 
-test('no route name or deep-link path changed', () => {
+test('registered route set matches the approved route matrix', () => {
   assert.deepEqual(registeredRoutes, expectedRoutes);
   assert.doesNotMatch(appSource, /\blink(ing)?\s*=/);
 });
@@ -672,7 +702,7 @@ test('horizontal Calendar and list gestures remain available', () => {
 });
 
 test('existing notification navigation coordinator remains unchanged by this task', () => {
-  assert.equal(gitDiffNames().some((file) => file.startsWith('app/notifications/')), false);
+  assert.equal(gitDiffNames().includes('app/notifications/NotificationResponseCoordinator.tsx'), false);
   assert.match(read('app/notifications/NotificationResponseCoordinator.tsx'), /navigationRef\.navigate\(target\.route, target\.params\)/);
 });
 

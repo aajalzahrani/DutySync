@@ -1,12 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useState } from 'react';
-import { ActivityIndicator, Linking, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { EmptyBox, PremiumCard, formatDateTime, ui } from './DutySyncUI';
 import { colors, shadow } from './theme';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { canUseMobileSchedulingOperations } from './mobileSchedulingOperations';
+import { isDemoUser } from './demoData';
+import { useDemoMode } from './demo/DemoModeContext';
+import { resolveStaffDirectoryRows } from './demo/demoDirectoryBoundary';
 import {
   StaffDirectoryRecord,
   canViewStaffDirectory,
@@ -31,7 +34,9 @@ function formatIsoDateForDisplay(value: any) {
 
 export default function StaffDirectoryScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
-  const allowed = canViewStaffDirectory(user?.role);
+  const demoMode = useDemoMode();
+  const demo = isDemoUser(user);
+  const allowed = demo || canViewStaffDirectory(user?.role);
   const [searchText, setSearchText] = useState('');
   const [results, setResults] = useState<StaffDirectoryRecord[]>([]);
   const [selected, setSelected] = useState<StaffDirectoryRecord | null>(null);
@@ -45,7 +50,32 @@ export default function StaffDirectoryScreen({ navigation, route }: any) {
       setLoading(true);
       setError('');
       setSearched(true);
-      const rows = await searchStaffDirectory(searchText, 25);
+      const rows = await resolveStaffDirectoryRows<StaffDirectoryRecord>({
+        isDemoMode: demo,
+        input: searchText,
+        maxResults: 25,
+        searchDemo: (input, maxResults) => demoMode.searchDirectory(input, maxResults).map((record) => ({
+          id: record.id,
+          employeeId: record.employeeId,
+          employeeName: record.fullName,
+          fullName: record.fullName,
+          employeeIdNormalized: record.employeeIdNormalized,
+          employeeIdRaw: record.employeeId,
+          staffActive: record.staffActive,
+          staffProfile: {
+            employeeId: record.employeeId,
+            displayName: record.fullName,
+            mobile: record.phone,
+            email: record.email,
+            position: record.position,
+            department: record.department,
+            section: record.section,
+            workingAreas: record.workingAreas,
+            status: record.accountStatus,
+          },
+        })),
+        searchProduction: searchStaffDirectory,
+      });
       setResults(rows);
       setSelected(null);
     } catch (searchError) {
@@ -67,7 +97,10 @@ export default function StaffDirectoryScreen({ navigation, route }: any) {
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
             <Text style={s.kicker}>DutySync</Text>
-            <Text style={s.title}>Staff Directory</Text>
+            <View style={s.titleLine}>
+              <Text style={s.title}>Staff Directory</Text>
+              {demo && <View style={s.demoBadge}><Text style={s.demoBadgeText}>Demo</Text></View>}
+            </View>
             <Text style={s.subtitle}>Search staff contact and work profile details.</Text>
           </View>
         </View>
@@ -116,7 +149,7 @@ export default function StaffDirectoryScreen({ navigation, route }: any) {
               </PremiumCard>
             )}
 
-            {selected && <StaffDetails record={selected} navigation={navigation} user={user} />}
+            {selected && <StaffDetails record={selected} navigation={navigation} user={user} demo={demo} />}
           </>
         )}
       </ScrollView>
@@ -124,7 +157,7 @@ export default function StaffDirectoryScreen({ navigation, route }: any) {
   );
 }
 
-function StaffDetails({ record, navigation, user }: { record: StaffDirectoryRecord; navigation: any; user: any }) {
+function StaffDetails({ record, navigation, user, demo }: { record: StaffDirectoryRecord; navigation: any; user: any; demo: boolean }) {
   const profile = record.staffProfile || {};
   const phone = String(profile.mobile || '').trim();
   const email = String(profile.email || '').trim();
@@ -152,8 +185,8 @@ function StaffDetails({ record, navigation, user }: { record: StaffDirectoryReco
       </View>
 
       <View style={s.contactRow}>
-        <ContactButton icon="call-outline" label="Call" disabled={!phone} onPress={() => Linking.openURL(`tel:${phone}`)} />
-        <ContactButton icon="mail-outline" label="Email" disabled={!email} onPress={() => Linking.openURL(`mailto:${email}`)} />
+        <ContactButton icon="call-outline" label="Call" disabled={!phone} onPress={() => demo ? Alert.alert('Demo contact action') : Linking.openURL(`tel:${phone}`)} />
+        <ContactButton icon="mail-outline" label="Email" disabled={!email} onPress={() => demo ? Alert.alert('Demo contact action') : Linking.openURL(`mailto:${email}`)} />
       </View>
       {canUseMobileSchedulingOperations(['owner', 'operation'].includes(String(user?.role || '').trim().toLowerCase())) ? <TouchableOpacity style={s.scheduleProfileButton} onPress={() => navigation.navigate('SchedulingEmployeeProfileEditor', { user, employeeId: staffDisplayId(record) })}><Ionicons name="calendar-outline" size={19} color={colors.navy} /><Text style={s.scheduleProfileText}>Review Scheduling Eligibility</Text></TouchableOpacity> : null}
     </PremiumCard>
@@ -183,6 +216,9 @@ const s = StyleSheet.create({
   backBtn: { width: 54, height: 54, borderRadius: 18, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
   kicker: { color: colors.coral, fontSize: 13, fontWeight: '900' },
   title: { color: colors.text, fontSize: 34, fontWeight: '900' },
+  titleLine: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
+  demoBadge: { borderRadius: 6, backgroundColor: colors.coralSoft, paddingHorizontal: 8, paddingVertical: 4 },
+  demoBadgeText: { color: colors.coral, fontSize: 11, fontWeight: '900' },
   subtitle: { color: colors.mutedText, fontSize: 14, fontWeight: '800', marginTop: 2 },
   cardTitle: { color: colors.text, fontSize: 19, fontWeight: '900', marginBottom: 12 },
   input: { minHeight: 56, borderRadius: 20, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: colors.cream, paddingHorizontal: 16, color: colors.text, fontSize: 15, fontWeight: '800', marginBottom: 12 },

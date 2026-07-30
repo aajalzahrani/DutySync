@@ -39,6 +39,7 @@ import { RequestTimelineEvent, makeTimelineEvent } from './requestTimeline';
 import { finalizeSwapDecision } from './swapDecisionService';
 import RosterImport from './components/RosterImport';
 import { BOOKING_LEAVE_TYPES, normalizeLeaveTypeName } from './leaveTypes';
+import { buildClientNotificationDocument } from './notifications/notificationDocument';
 
 type PortalQueueKey = 'requests' | 'bookings' | 'swaps' | 'access';
 
@@ -387,20 +388,15 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
         ? 'Your request has been approved by Operation.'
         : 'Your request has been rejected by Operation.';
 
-      await addDoc(collection(db, 'notifications'), {
-        userId: item.employeeId,
-        employeeId: item.employeeId,
-        employeeDocId: item.employeeId,
+      await addDoc(collection(db, 'notifications'), buildClientNotificationDocument({
+        recipientEmployeeId: item.employeeId,
         title,
-        message,
+        body: message,
         type: 'request',
-        targetType: 'request',
-        targetId: item.id,
         requestId: item.id,
         status: decision,
-        isRead: false,
         createdAt: Timestamp.now(),
-      });
+      }));
 
       
       await loadPortal(true);
@@ -418,19 +414,14 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
         confirmedAt: Timestamp.now(),
         updatedAt: Timestamp.now(),
       });
-      await addDoc(collection(db, 'notifications'), {
-        userId: item.employeeId,
-        employeeId: item.employeeId,
-        employeeDocId: item.employeeId,
+      await addDoc(collection(db, 'notifications'), buildClientNotificationDocument({
+        recipientEmployeeId: item.employeeId,
         title: 'Vacation Booking Confirmed',
-        message: `Your vacation booking for ${item.totalBookingPeriod} has been confirmed.`,
+        body: `Your vacation booking for ${item.totalBookingPeriod} has been confirmed.`,
         type: 'booking',
-        targetType: 'booking',
-        targetId: item.id,
         bookingId: item.id,
-        isRead: false,
         createdAt: Timestamp.now(),
-      });
+      }));
             await loadPortal(true);
     } catch (error) {
       console.log('Portal booking confirm error:', error);
@@ -448,19 +439,14 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
         cancelledAt: now,
         updatedAt: now,
       });
-      batch.set(doc(collection(db, 'notifications')), {
-        userId: item.employeeId,
-        employeeId: item.employeeId,
-        employeeDocId: item.employeeId,
+      batch.set(doc(collection(db, 'notifications')), buildClientNotificationDocument({
+        recipientEmployeeId: item.employeeId,
         type: 'booking',
-        targetType: 'booking',
-        targetId: item.id,
         bookingId: item.id,
         title: 'Vacation Confirmation Cancelled',
-        message: `Your vacation confirmation for ${item.totalBookingPeriod} has been cancelled.`,
-        isRead: false,
+        body: `Your vacation confirmation for ${item.totalBookingPeriod} has been cancelled.`,
         createdAt: now,
-      });
+      }));
       await batch.commit();
             await loadPortal(true);
     } catch (error) {
@@ -471,19 +457,14 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
 
   async function resendBooking(item: PortalBooking) {
     try {
-      await writeBatch(db).set(doc(collection(db, 'notifications')), {
-        userId: item.employeeId,
-        employeeId: item.employeeId,
-        employeeDocId: item.employeeId,
+      await writeBatch(db).set(doc(collection(db, 'notifications')), buildClientNotificationDocument({
+        recipientEmployeeId: item.employeeId,
         title: 'Vacation Confirmation Resent',
-        message: `Your vacation confirmation for ${item.totalBookingPeriod} has been resent.${item.officialSystemEntryDeadline ? ` Official system entry deadline: ${item.officialSystemEntryDeadline}.` : ''}`,
+        body: `Your vacation confirmation for ${item.totalBookingPeriod} has been resent.${item.officialSystemEntryDeadline ? ` Official system entry deadline: ${item.officialSystemEntryDeadline}.` : ''}`,
         type: 'booking',
-        targetType: 'booking',
-        targetId: item.id,
         bookingId: item.id,
-        isRead: false,
         createdAt: Timestamp.now(),
-      }).commit();
+      })).commit();
             Alert.alert('Resent', 'The employee will see the refreshed confirmation.');
     } catch (error) {
       console.log('Portal booking resend error:', error);
@@ -534,20 +515,14 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
       };
 
       batch.set(bookingRef, bookingData);
-      batch.set(doc(collection(db, 'notifications')), {
-        userId: employee.employeeId,
-        employeeId: employee.employeeId,
-        employeeDocId: employee.employeeId,
+      batch.set(doc(collection(db, 'notifications')), buildClientNotificationDocument({
+        recipientEmployeeId: employee.employeeId,
         type: 'booking',
-        relatedId: bookingRef.id,
-        targetType: 'booking',
-        targetId: bookingRef.id,
         bookingId: bookingRef.id,
         title: 'Vacation Confirmation',
-        message: `Your vacation confirmation for ${totalBookingPeriod} is ready.${bookingData.officialSystemEntryDeadline ? ` Please enter it in the official system before ${bookingData.officialSystemEntryDeadline}.` : ''}`,
-        isRead: false,
+        body: `Your vacation confirmation for ${totalBookingPeriod} is ready.${bookingData.officialSystemEntryDeadline ? ` Please enter it in the official system before ${bookingData.officialSystemEntryDeadline}.` : ''}`,
         createdAt: now,
-      });
+      }));
       await batch.commit();
       
       setBookingQuery('');

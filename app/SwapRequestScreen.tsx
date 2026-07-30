@@ -26,9 +26,11 @@ import type { Employee } from './useEmployees';
 import { SwapCandidate, useSwapSuggestions } from './useSwapSuggestions';
 import { makeTimelineEvent } from './requestTimeline';
 import { normalizeEmployeeId } from './useRoster';
-import { isDemoUser } from './demoData';
+import { getDemoEmployees, isDemoUser } from './demoData';
+import { dispatchDemoAction } from './demo/demoStore';
 import { checkPersonnelFileRequestAllowed } from './personnelFileService';
 import { APP_HOME_FALLBACK, goBackOrFallback, useUnsavedChangesGuard } from './navigation/navigationBackPolicy';
+import { buildClientNotificationDocument } from './notifications/notificationDocument';
 
 type ShiftType = 'Day' | 'Night';
 type SwapMode = 'manual' | 'smart';
@@ -43,7 +45,9 @@ function formatDate(date: Date): string {
 
 export default function SwapRequestScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
-  const { employees } = useEmployees(true);
+  const demo = isDemoUser(user);
+  const demoEmployees = useMemo(() => demo ? getDemoEmployees() as Employee[] : undefined, [demo]);
+  const { employees } = useEmployees(true, demoEmployees);
 
   const [colleague, setColleague] = useState<Employee | null>(null);
   const [yourShiftDate, setYourShiftDate] = useState(new Date());
@@ -98,21 +102,15 @@ export default function SwapRequestScreen({ navigation, route }: any) {
   }
 
   async function notifyUser(userId: string, title: string, message: string, relatedId: string, status: string) {
-    await addDoc(collection(db, 'notifications'), {
-      userId,
-      employeeId: userId,
+    await addDoc(collection(db, 'notifications'), buildClientNotificationDocument({
+      recipientEmployeeId: userId,
       type: 'swap',
-      relatedId,
-      requestId: relatedId,
       swapId: relatedId,
-      targetId: relatedId,
-      targetType: 'swap',
       title,
-      message,
+      body: message,
       status,
-      isRead: false,
       createdAt: serverTimestamp(),
-    });
+    }));
   }
 
   function isSupervisorShiftCode(value: any) {
@@ -165,16 +163,34 @@ export default function SwapRequestScreen({ navigation, route }: any) {
   }
 
   async function handleSubmit() {
-    if (isDemoUser(user)) {
-      Alert.alert('Demo mode', 'This is sample data. Sign in with your account to send real swap requests.');
-      return;
-    }
     if (!user?.employeeId) {
       Alert.alert('Missing user', 'User information is missing.');
       return;
     }
     if (!colleague) {
       Alert.alert(mode === 'smart' ? 'Select a match' : 'Select employee', mode === 'smart' ? 'Please select one of the smart suggestions first.' : 'Please select the employee you want to swap with.');
+      return;
+    }
+    if (demo) {
+      dispatchDemoAction({
+        type: 'create_swap',
+        toUserId: colleague.employeeId,
+        toUserName: colleague.fullName,
+        yourShiftDate: yourDateTxt,
+        yourShiftType,
+        colleagueShiftDate: colDateTxt,
+        colleagueShiftType,
+        note: note.trim(),
+      });
+      Alert.alert('Request sent', 'The employee will be notified first. You can track this request from Shift Swap Inbox.', [
+        {
+          text: 'Open Inbox',
+          onPress: () => {
+            allowNextExit();
+            navigation?.replace?.('SwapInbox', { user });
+          },
+        },
+      ]);
       return;
     }
 

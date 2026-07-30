@@ -1,0 +1,10 @@
+category,unique_surfaces,source_occurrences,definition
+Registered navigation routes,54,54,RootStack and MainTabs route registrations.
+Reachable screen components,49,56,Unique screen components reachable from App.tsx import graph or route registration.
+Source-only or unreachable screen components,10,10,Screen-named source components not reachable from the current App.tsx import graph.
+Unique screen source files,56,66,Distinct source files represented by screen inventory rows.
+Native Alert.alert call sites,286,349,Native alert call sites; not counted as custom modal components.
+Custom modal/dialog/sheet/overlay surfaces,36,39,React Native Modal and custom modal/dialog/sheet/overlay occurrences; excludes Alert.alert and DateTimePicker.
+Fields,178,205,Canonical field surfaces and JSX usage occurrences.
+User actions,551,625,Canonical press/button/link/chip/tab actions and JSX usage occurrences.
+iOS capabilities,9,75,Canonical platform capabilities and import/call-site occurrences.

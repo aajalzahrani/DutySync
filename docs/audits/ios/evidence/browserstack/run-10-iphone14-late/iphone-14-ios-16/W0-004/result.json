@@ -1,0 +1,21 @@
+{
+  "testId": "W0-004",
+  "testName": "Logout and authenticated back prevention",
+  "runtimeIds": [
+    "IOS-RUNTIME-0033",
+    "IOS-RUNTIME-0024"
+  ],
+  "deviceModel": "iPhone 14",
+  "iosVersion": "16",
+  "easBuildId": "d6dc03ff-d32c-4234-bb20-8981786d511d",
+  "browserStackSessionId": "72d14e211473f72175e3a9730512163b9e39d323",
+  "browserStackSessionLink": "https://automate.browserstack.com/dashboard/v2/sessions/72d14e211473f72175e3a9730512163b9e39d323",
+  "timestamp": "2026-07-28T12:24:40.131Z",
+  "result": "FAIL",
+  "durationMs": 50862,
+  "retryAttempts": 0,
+  "screenshot": "failed.png",
+  "video": "https://automate.browserstack.com/dashboard/v2/sessions/72d14e211473f72175e3a9730512163b9e39d323",
+  "error": "Could not return to the primary tab navigator.",
+  "reproduction": "Run test W0-004 on iPhone 14 iOS 16."
+}

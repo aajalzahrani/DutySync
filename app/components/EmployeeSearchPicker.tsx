@@ -108,7 +108,7 @@ export default function EmployeeSearchPicker(props: PickerProps) {
     <>
       {trigger}
       <Modal visible={visible} transparent animationType="slide" onRequestClose={close}>
-        <Pressable style={s.backdrop} onPress={close} />
+        <Pressable style={s.backdrop} onPress={close} accessible={false} />
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[s.sheetWrap, { paddingTop: insets.top + 8 }]}>
           <View style={[s.sheet, { paddingBottom: Math.max(16, insets.bottom + 14) }]}>
             <View style={s.handle} />
@@ -117,7 +117,12 @@ export default function EmployeeSearchPicker(props: PickerProps) {
                 <Text style={s.title}>{props.title || 'Select Employee'}</Text>
                 <Text style={s.sub}>Search by employee name only</Text>
               </View>
-              <TouchableOpacity style={s.closeBtn} onPress={close}>
+              <TouchableOpacity
+                style={s.closeBtn}
+                onPress={close}
+                accessibilityRole="button"
+                accessibilityLabel="Close employee selector"
+              >
                 <Ionicons name="close" size={20} color={colors.text} />
               </TouchableOpacity>
             </View>

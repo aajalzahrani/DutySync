@@ -25,6 +25,7 @@ import { getDemoRequests, isDemoUser } from './demoData';
 import DutySyncAdBanner from './DutySyncAdBanner';
 import { useAppSession } from './session/AppSessionContext';
 import { finalizeSwapDecision } from './swapDecisionService';
+import { buildClientNotificationDocument } from './notifications/notificationDocument';
 
 const FILTERS = ['All', 'Vacation Requests', 'Swap Requests', 'Days OFF Requests'];
 const ACTIVE_REQUEST_STATUSES = ['Pending', 'Pending Employee Response', 'Pending Operation Approval'];
@@ -262,20 +263,15 @@ export default function RequestsScreen({ navigation, route }: any) {
               ? 'Your request has been approved by Operation.'
               : 'Your request has been rejected by Operation.';
 
-            await addDoc(collection(db, 'notifications'), {
-              userId: item.employeeId,
-              employeeId: item.employeeId,
-              employeeDocId: item.employeeId,
+            await addDoc(collection(db, 'notifications'), buildClientNotificationDocument({
+              recipientEmployeeId: item.employeeId,
               title: notificationTitle,
-              message: notificationMessage,
+              body: notificationMessage,
               type: 'request',
-              targetType: 'request',
-              targetId: item.id,
               requestId: item.id,
               status,
-              isRead: false,
               createdAt: Timestamp.now(),
-            });
+            }));
 
             
             setRequests((prev) => prev.map((r) => (r.id === item.id ? { ...r, ...updates } : r)));

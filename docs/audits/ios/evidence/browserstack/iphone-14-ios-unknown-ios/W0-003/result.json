@@ -1,0 +1,21 @@
+{
+  "testId": "W0-003",
+  "testName": "Synthetic Demo login",
+  "runtimeIds": [
+    "IOS-RUNTIME-0024",
+    "IOS-RUNTIME-0021"
+  ],
+  "deviceModel": "iPhone 14",
+  "iosVersion": "unknown-ios",
+  "easBuildId": "d6dc03ff-d32c-4234-bb20-8981786d511d",
+  "browserStackSessionId": "ad022cf1e69e7b182ad4fa081dbe6d41b8b2cda6",
+  "browserStackSessionLink": "https://automate.browserstack.com/dashboard/v2/sessions/ad022cf1e69e7b182ad4fa081dbe6d41b8b2cda6",
+  "timestamp": "2026-07-28T11:17:15.643Z",
+  "result": "FAIL",
+  "durationMs": 13543,
+  "retryAttempts": 0,
+  "screenshot": "failed.png",
+  "video": "https://automate.browserstack.com/dashboard/v2/sessions/ad022cf1e69e7b182ad4fa081dbe6d41b8b2cda6",
+  "error": "Visible or accessible element not found: Explore Demo",
+  "reproduction": "Run test W0-003 on iPhone 14 iOS unknown-ios."
+}

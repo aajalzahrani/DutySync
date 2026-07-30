@@ -1,0 +1,21 @@
+{
+  "testId": "W0-005",
+  "testName": "Version and build",
+  "runtimeIds": [
+    "IOS-RUNTIME-0024",
+    "IOS-RUNTIME-0033"
+  ],
+  "deviceModel": "iPhone 14",
+  "iosVersion": "unknown-ios",
+  "easBuildId": "d6dc03ff-d32c-4234-bb20-8981786d511d",
+  "browserStackSessionId": "ad022cf1e69e7b182ad4fa081dbe6d41b8b2cda6",
+  "browserStackSessionLink": "https://automate.browserstack.com/dashboard/v2/sessions/ad022cf1e69e7b182ad4fa081dbe6d41b8b2cda6",
+  "timestamp": "2026-07-28T11:15:42.671Z",
+  "result": "FAIL",
+  "durationMs": 16639,
+  "retryAttempts": 0,
+  "screenshot": "failed.png",
+  "video": "https://automate.browserstack.com/dashboard/v2/sessions/ad022cf1e69e7b182ad4fa081dbe6d41b8b2cda6",
+  "error": "element (\"~v1.28.84 (134)\") still not displayed after 15000ms",
+  "reproduction": "Run test W0-005 on iPhone 14 iOS unknown-ios."
+}

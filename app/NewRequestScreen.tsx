@@ -25,6 +25,7 @@ import { isDemoUser } from './demoData';
 import { checkPersonnelFileRequestAllowed } from './personnelFileService';
 import DutySyncAdBanner from './DutySyncAdBanner';
 import { APP_HOME_FALLBACK, goBackOrFallback, useUnsavedChangesGuard } from './navigation/navigationBackPolicy';
+import { dispatchDemoAction } from './demo/demoStore';
 
 function daysBetween(start: Date, end: Date) {
   return Math.max(0, Math.floor((end.getTime() - start.getTime()) / 86400000) + 1);
@@ -178,10 +179,6 @@ export default function NewRequestScreen({ navigation, route }: any) {
   }
 
   async function submit() {
-    if (isDemoUser(user)) {
-      Alert.alert('Demo mode', 'This is sample data. Sign in with your account to submit real requests.');
-      return;
-    }
     if (!startDate || !endDate) {
       Alert.alert('Missing dates', 'Please select From and To dates.');
       return;
@@ -196,6 +193,26 @@ export default function NewRequestScreen({ navigation, route }: any) {
     }
     if (requestType === 'days_off' && daysOffLimit > 0 && totalDays > daysOffLimit) {
       Alert.alert('Duration limit', `Days OFF requests are limited to ${daysOffLimit} day${daysOffLimit > 1 ? 's' : ''}.`);
+      return;
+    }
+    if (isDemoUser(user)) {
+      dispatchDemoAction({
+        type: 'create_request',
+        requestType: requestLabel(requestType),
+        startDate: isoDate(startDate),
+        endDate: isoDate(endDate),
+        totalDays,
+        notes: notes.trim(),
+      });
+      Alert.alert('Request submitted', requestType === 'days_off' ? 'Days OFF request was submitted to Operation.' : 'Vacation request was sent to Operation.', [
+        {
+          text: 'OK',
+          onPress: () => {
+            allowNextExit();
+            goBackOrFallback(navigation, APP_HOME_FALLBACK);
+          },
+        },
+      ]);
       return;
     }
     if (requestType === 'days_off') {

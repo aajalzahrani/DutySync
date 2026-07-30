@@ -4,6 +4,7 @@ import { doc, getDoc } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { RosterType, normalizeEmployeeId } from './useRoster';
+import { getDemoEmployees, isDemoUser } from './demoData';
 
 export type SwapCandidate = {
   employeeId: string;
@@ -241,6 +242,7 @@ function isValidSwapCandidate(
 }
 
 export function useSwapSuggestions(date: string, shiftType: string, employeeId: string, receiverDate = '') {
+  const demo = isDemoUser(employeeId);
   const shiftOptions = useMemo(() => normalizedShiftOptions(shiftType), [shiftType]);
   const shiftKey = useMemo(() => shiftOptions.join('_'), [shiftOptions]);
   const currentEmployeeId = useMemo(() => normalizeEmployeeId(employeeId), [employeeId]);
@@ -251,6 +253,22 @@ export function useSwapSuggestions(date: string, shiftType: string, employeeId: 
   const loadSuggestions = useCallback(async () => {
     if (!date) {
       setCandidates([]);
+      return;
+    }
+    if (demo) {
+      setCandidates(getDemoEmployees()
+        .filter((employee) => employee.employeeId !== employeeId)
+        .map((employee) => ({
+          employeeId: employee.employeeId,
+          employeeIdNormalized: employee.employeeId,
+          employeeName: employee.fullName,
+          fullName: employee.fullName,
+          shift: shiftOptions[0] || 'day',
+          shiftCode: shiftOptions[0] === 'night' ? 'N14' : 'D14',
+          date,
+        })));
+      setFromCache(false);
+      setLoading(false);
       return;
     }
 
@@ -307,7 +325,7 @@ export function useSwapSuggestions(date: string, shiftType: string, employeeId: 
     } finally {
       setLoading(false);
     }
-  }, [currentEmployeeId, date, receiverDate, shiftKey, shiftOptions]);
+  }, [currentEmployeeId, date, demo, employeeId, receiverDate, shiftKey, shiftOptions]);
 
   useEffect(() => {
     loadSuggestions();

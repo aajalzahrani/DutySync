@@ -1,0 +1,21 @@
+{
+  "testId": "W0-003",
+  "testName": "Synthetic Demo login",
+  "runtimeIds": [
+    "IOS-RUNTIME-0024",
+    "IOS-RUNTIME-0021"
+  ],
+  "deviceModel": "iPhone 14",
+  "iosVersion": "16",
+  "easBuildId": "d6dc03ff-d32c-4234-bb20-8981786d511d",
+  "browserStackSessionId": "62b6554faf3b1852f3744c6ea9a0891a0883e518",
+  "browserStackSessionLink": "https://automate.browserstack.com/dashboard/v2/sessions/62b6554faf3b1852f3744c6ea9a0891a0883e518",
+  "timestamp": "2026-07-28T11:54:13.314Z",
+  "result": "PASS",
+  "durationMs": 7034,
+  "retryAttempts": 0,
+  "screenshot": "passed.png",
+  "video": "https://automate.browserstack.com/dashboard/v2/sessions/62b6554faf3b1852f3744c6ea9a0891a0883e518",
+  "error": "",
+  "reproduction": ""
+}

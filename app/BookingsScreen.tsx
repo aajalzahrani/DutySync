@@ -25,6 +25,7 @@ import { chunkIds, loadManagedEmployeeIds } from './managerScope';
 import { getDemoBookings, getDemoEmployees, isDemoUser } from './demoData';
 import { APP_HOME_FALLBACK } from './navigation/navigationBackPolicy';
 import { BOOKING_LEAVE_TYPES, normalizeLeaveTypeName } from './leaveTypes';
+import { buildClientNotificationDocument } from './notifications/notificationDocument';
 
 type BookingStatus = 'Confirmation Sent' | 'Confirmed' | 'Cancelled';
 type Segment = { vacationType: string; from: string; to: string };
@@ -147,25 +148,20 @@ export default function BookingsScreen({ navigation, route }: any) {
 
   async function resendConfirmation(item: Booking) {
     if (isDemoUser(user)) {
-      Alert.alert('Demo mode', 'This is sample data. Sign in with your account to take action.');
+      Alert.alert('Confirmation resent', 'The confirmation notification has been resent to the employee.');
       return;
     }
     try {
       const totalBookingPeriod = item.totalBookingPeriod || getTotalPeriod(item.segments);
 
-      await writeBatch(db).set(doc(collection(db, 'notifications')), {
-        userId: item.employeeId,
-        employeeId: item.employeeId,
-        employeeDocId: item.employeeId,
+      await writeBatch(db).set(doc(collection(db, 'notifications')), buildClientNotificationDocument({
+        recipientEmployeeId: item.employeeId,
         title: 'Vacation Confirmation Resent',
-        message: `Your vacation confirmation for ${totalBookingPeriod} has been resent.${item.officialSystemEntryDeadline ? ` Official system entry deadline: ${item.officialSystemEntryDeadline}.` : ''}`,
+        body: `Your vacation confirmation for ${totalBookingPeriod} has been resent.${item.officialSystemEntryDeadline ? ` Official system entry deadline: ${item.officialSystemEntryDeadline}.` : ''}`,
         type: 'booking',
-        targetType: 'booking',
-        targetId: item.id,
         bookingId: item.id,
-        isRead: false,
         createdAt: Timestamp.now(),
-      }).commit();
+      })).commit();
 
       Alert.alert('Confirmation resent', 'The confirmation notification has been resent to the employee.');
     } catch (error) {
@@ -176,7 +172,8 @@ export default function BookingsScreen({ navigation, route }: any) {
 
   async function markAsConfirmed(item: Booking) {
     if (isDemoUser(user)) {
-      Alert.alert('Demo mode', 'This is sample data. Sign in with your account to take action.');
+      setBookings((prev) => prev.map((booking) =>
+        booking.id === item.id ? { ...booking, status: 'Confirmed', confirmedAt: new Date().toISOString() } : booking));
       return;
     }
     Alert.alert('Mark as Confirmed', 'Use this only after HR/RMS/Mawared approval is confirmed.', [
@@ -203,7 +200,18 @@ export default function BookingsScreen({ navigation, route }: any) {
 
   async function cancelConfirmation(item: Booking) {
     if (isDemoUser(user)) {
-      Alert.alert('Demo mode', 'This is sample data. Sign in with your account to take action.');
+      Alert.alert('Cancel Confirmation', 'Cancel this vacation confirmation and notify the employee only?', [
+        { text: 'Keep', style: 'cancel' },
+        {
+          text: 'Cancel Confirmation',
+          style: 'destructive',
+          onPress: () => {
+            setBookings((prev) => prev.map((booking) =>
+              booking.id === item.id ? { ...booking, status: 'Cancelled', cancelledAt: new Date().toISOString() } : booking));
+            Alert.alert('Cancelled', 'The employee has been notified.');
+          },
+        },
+      ]);
       return;
     }
     Alert.alert('Cancel Confirmation', 'Cancel this vacation confirmation and notify the employee only?', [
@@ -222,19 +230,14 @@ export default function BookingsScreen({ navigation, route }: any) {
               cancelledAt: now,
               updatedAt: now,
             });
-            batch.set(doc(collection(db, 'notifications')), {
-              userId: item.employeeId,
-              employeeId: item.employeeId,
-              employeeDocId: item.employeeId,
+            batch.set(doc(collection(db, 'notifications')), buildClientNotificationDocument({
+              recipientEmployeeId: item.employeeId,
               type: 'booking',
-              targetType: 'booking',
-              targetId: item.id,
               bookingId: item.id,
               title: 'Vacation Confirmation Cancelled',
-              message: `Your vacation confirmation for ${item.totalBookingPeriod || getTotalPeriod(item.segments)} has been cancelled.`,
-              isRead: false,
+              body: `Your vacation confirmation for ${item.totalBookingPeriod || getTotalPeriod(item.segments)} has been cancelled.`,
               createdAt: now,
-            });
+            }));
             await batch.commit();
             setBookings((prev) => prev.map((b) => (b.id === item.id ? { ...b, status: 'Cancelled', cancelledAt: now } : b)));
             Alert.alert('Cancelled', 'The employee has been notified.');
@@ -249,7 +252,25 @@ export default function BookingsScreen({ navigation, route }: any) {
 
   async function createConfirmation(employee: EmployeeLite, payload: NewConfirmationPayload) {
     if (isDemoUser(user)) {
-      Alert.alert('Demo mode', 'This is sample data. Sign in with your account to create confirmations.');
+      const segments = payload.segments || [];
+      if (!employee.employeeId || !segments.length) {
+        Alert.alert('Missing details', 'Please select an employee and add at least one vacation segment.');
+        return;
+      }
+      setBookings((current) => [{
+        id: `DEMO-LEAVE-BOOKING-LOCAL-${current.length + 1}`,
+        employeeName: employee.fullName,
+        employeeId: employee.employeeId,
+        employeeEmail: employee.email,
+        status: 'Confirmation Sent',
+        segments,
+        totalBookingPeriod: getTotalPeriod(segments),
+        totalDays: calculateTotalDays(segments),
+        createdAt: new Date().toISOString(),
+        officialSystemEntryDeadline: payload.officialSystemEntryDeadline,
+      }, ...current]);
+      setModalVisible(false);
+      Alert.alert('Confirmation created');
       return;
     }
     if (!employee.employeeId) {

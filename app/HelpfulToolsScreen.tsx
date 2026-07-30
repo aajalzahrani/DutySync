@@ -8,6 +8,7 @@ import { AppHeader, PremiumCard, ui } from './DutySyncUI';
 import DutySyncAdBanner from './DutySyncAdBanner';
 import { colors } from './theme';
 import { APP_HOME_FALLBACK } from './navigation/navigationBackPolicy';
+import { isDemoUser } from './demoData';
 
 type HelpfulSection = 'ibw' | 'rr' | 'tidal' | 'rox' | 'oxygen' | 'medication' | 'date' | 'currency';
 
@@ -31,6 +32,7 @@ const defaultManualRates: Record<string, number> = {
 };
 
 export default function HelpfulToolsScreen({ navigation, route }: any) {
+  const demo = isDemoUser(route?.params?.user);
   const [section, setSection] = useState<HelpfulSection>(normalizeSection(route?.params?.section));
 
   const [heightCm, setHeightCm] = useState('170');
@@ -110,6 +112,13 @@ export default function HelpfulToolsScreen({ navigation, route }: any) {
     const numericAmount = number(amount);
     if (!numericAmount) {
       Alert.alert('Missing amount', 'Enter an amount to convert.');
+      return;
+    }
+
+    if (demo) {
+      const demoRate = number(manualRate) || Number(defaultManualRates[`${fromCurrency}_${toCurrency}`]) || 1;
+      setCurrencyResult(`${formatAmount(numericAmount * demoRate)} ${toCurrency}`);
+      setCurrencyNote(`Demo rate used. 1 ${fromCurrency} = ${round4(demoRate)} ${toCurrency}.`);
       return;
     }
 

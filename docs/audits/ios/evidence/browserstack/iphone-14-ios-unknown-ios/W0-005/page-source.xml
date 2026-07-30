@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?><AppiumAUT><XCUIElementTypeApplication type="XCUIElementTypeApplication" name="DutySync" label="DutySync" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="" processId="4738" bundleId="com.aajalzahrani.dutysyncios">
+  <XCUIElementTypeWindow type="XCUIElementTypeWindow" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+    <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+      <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+              <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+                <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="91" index="0" traits=""/>
+                <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="844" index="1" traits=""/>
+                <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="2" traits="">
+                  <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+                    <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+                      <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+                        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+                            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+                              <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+                                <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="47" width="390" height="763" index="0" traits="">
+                                  <XCUIElementTypeScrollView type="XCUIElementTypeScrollView" enabled="true" visible="true" accessible="false" x="0" y="47" width="390" height="763" index="0" traits="">
+                                    <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="47" width="390" height="812" index="0" traits="">
+                                      <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="47" width="390" height="812" index="0" traits="">
+                                        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="149" y="75" width="92" height="92" index="0" traits="">
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="DS" name="DS" label="DS" enabled="true" visible="true" accessible="false" x="173" y="103" width="44" height="36" index="0" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="DS" name="DS" label="DS" enabled="true" visible="true" accessible="true" x="173" y="103" width="44" height="36" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                        </XCUIElementTypeOther>
+                                        <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="DutySync" name="DutySync" label="DutySync" enabled="true" visible="true" accessible="false" x="110" y="181" width="170" height="43" index="1" traits="StaticText">
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="DutySync" name="DutySync" label="DutySync" enabled="true" visible="true" accessible="true" x="110" y="181" width="170" height="43" index="0" traits="StaticText"/>
+                                        </XCUIElementTypeStaticText>
+                                        <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Schedule, requests, and bookings." name="Schedule, requests, and bookings." label="Schedule, requests, and bookings." enabled="true" visible="true" accessible="false" x="75" y="230" width="240" height="20" index="2" traits="StaticText">
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Schedule, requests, and bookings." name="Schedule, requests, and bookings." label="Schedule, requests, and bookings." enabled="true" visible="true" accessible="true" x="75" y="230" width="240" height="20" index="0" traits="StaticText"/>
+                                        </XCUIElementTypeStaticText>
+                                        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="22" y="274" width="346" height="519" index="3" traits="">
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Sign In" name="Sign In" label="Sign In" enabled="true" visible="true" accessible="false" x="43" y="295" width="304" height="27" index="0" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Sign In" name="Sign In" label="Sign In" enabled="true" visible="true" accessible="true" x="43" y="295" width="304" height="27" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Use the username or work email" name="Use the username or work email" label="Use the username or work email" enabled="true" visible="true" accessible="false" x="43" y="326" width="304" height="20" index="1" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Use the username or work email" name="Use the username or work email" label="Use the username or work email" enabled="true" visible="true" accessible="true" x="43" y="326" width="304" height="20" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="43" y="361" width="304" height="55" index="2" traits="">
+                                            <XCUIElementTypeTextField type="XCUIElementTypeTextField" value="Username or Work Email" label="" enabled="true" visible="true" accessible="true" x="44" y="362" width="302" height="53" index="0" placeholderValue="Username or Work Email" traits=""/>
+                                          </XCUIElementTypeOther>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="43" y="427" width="304" height="55" index="3" traits="">
+                                            <XCUIElementTypeSecureTextField type="XCUIElementTypeSecureTextField" value="Password" label="" enabled="true" visible="true" accessible="true" x="44" y="428" width="302" height="53" index="0" placeholderValue="Password" traits=""/>
+                                          </XCUIElementTypeOther>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" name="Sign In" label="Sign In" enabled="true" visible="true" accessible="true" x="43" y="497" width="304" height="55" index="4" traits=""/>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" name=", Explore Demo" label=", Explore Demo" enabled="true" visible="true" accessible="true" x="43" y="565" width="304" height="45" index="5" traits=""/>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" name=", Request Access" label=", Request Access" enabled="true" visible="true" accessible="true" x="43" y="619" width="304" height="45" index="6" traits=""/>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" name=", Forgot password?" label=", Forgot password?" enabled="true" visible="true" accessible="true" x="43" y="673" width="304" height="45" index="7" traits=""/>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" name=", First time login?" label=", First time login?" enabled="true" visible="true" accessible="true" x="43" y="727" width="304" height="45" index="8" traits=""/>
+                                        </XCUIElementTypeOther>
+                                        <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="v1.28.84 (134)" name="v1.28.84 (134)" label="v1.28.84 (134)" enabled="true" visible="false" accessible="false" x="22" y="812" width="346" height="15" index="4" traits="StaticText">
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="v1.28.84 (134)" name="v1.28.84 (134)" label="v1.28.84 (134)" enabled="true" visible="false" accessible="true" x="22" y="812" width="346" height="15" index="0" traits="StaticText"/>
+                                        </XCUIElementTypeStaticText>
+                                      </XCUIElementTypeOther>
+                                    </XCUIElementTypeOther>
+                                    <XCUIElementTypeOther type="XCUIElementTypeOther" value="0%" name="Horizontal scroll bar, 1 page" label="Horizontal scroll bar, 1 page" enabled="true" visible="true" accessible="false" x="0" y="777" width="390" height="30" index="1" traits="Adjustable"/>
+                                  </XCUIElementTypeScrollView>
+                                </XCUIElementTypeOther>
+                              </XCUIElementTypeOther>
+                            </XCUIElementTypeOther>
+                          </XCUIElementTypeOther>
+                        </XCUIElementTypeOther>
+                      </XCUIElementTypeOther>
+                    </XCUIElementTypeOther>
+                  </XCUIElementTypeOther>
+                </XCUIElementTypeOther>
+              </XCUIElementTypeOther>
+            </XCUIElementTypeOther>
+          </XCUIElementTypeOther>
+        </XCUIElementTypeOther>
+      </XCUIElementTypeOther>
+    </XCUIElementTypeOther>
+  </XCUIElementTypeWindow>
+</XCUIElementTypeApplication></AppiumAUT>

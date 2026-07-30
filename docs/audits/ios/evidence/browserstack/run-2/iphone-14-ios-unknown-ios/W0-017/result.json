@@ -1,0 +1,20 @@
+{
+  "testId": "W0-017",
+  "testName": "Foreground, background, and resume",
+  "runtimeIds": [
+    "IOS-RUNTIME-0021"
+  ],
+  "deviceModel": "iPhone 14",
+  "iosVersion": "unknown-ios",
+  "easBuildId": "d6dc03ff-d32c-4234-bb20-8981786d511d",
+  "browserStackSessionId": "a6c9757c4a6633a6042fb43efc58482c35217652",
+  "browserStackSessionLink": "https://automate.browserstack.com/dashboard/v2/sessions/a6c9757c4a6633a6042fb43efc58482c35217652",
+  "timestamp": "2026-07-28T11:28:12.844Z",
+  "result": "PASS",
+  "durationMs": 9786,
+  "retryAttempts": 0,
+  "screenshot": "passed.png",
+  "video": "https://automate.browserstack.com/dashboard/v2/sessions/a6c9757c4a6633a6042fb43efc58482c35217652",
+  "error": "",
+  "reproduction": ""
+}

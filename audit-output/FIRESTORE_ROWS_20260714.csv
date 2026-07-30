@@ -1,0 +1,80 @@
+sourceDocument,sourceArray,sourceIndex,date,rawEmployeeId,normalizedEmployeeId,employeeName,rawCode,normalizedCode,area,shift,rosterType,sourceRosterType,sourceFile
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,0,2026-07-14,22616,22616,ABDULRAHMAN W,D11,D11,cc,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,1,2026-07-14,9959,9959,AINNA I,NGC,NGC,gc,day,gc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,2,2026-07-14,22466,22466,ANAS Z,D39,D39,cc,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,3,2026-07-14,5557,5557,CATHERINE M,D5,D5,cc,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,4,2026-07-14,6192,6192,EDGAR R,D6,D6,cc,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,5,2026-07-14,15420,15420,GIGI G,D2,D2,cc,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,6,2026-07-14,17572,17572,HAMID W,D28,D28,cc,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,7,2026-07-14,11239,11239,IRENE M,D44,D44,er,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,8,2026-07-14,20096,20096,JAWAHER O,DGC,DGC,gc,day,gc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,9,2026-07-14,6896,6896,JERANDY B,D35,D35,cc,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,10,2026-07-14,22475,22475,JOUD,D29,D29,cc,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,11,2026-07-14,14960,14960,KRIS R,D13,D13,cc,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,12,2026-07-14,19674,19674,LAMA M,D1,D1,cc,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,13,2026-07-14,12544,12544,M. ELLAINE C,D15,D15,cc,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,14,2026-07-14,1575,1575,MARDIYA L,D31,D31,cc,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,15,2026-07-14,5827,5827,MARICEL M,D9,D9,cc,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,16,2026-07-14,240104,240104,MOHAMMED A A,D20,D20,cc,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,17,2026-07-14,22603,22603,MOHAMMED K,D19,D19,cc,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,18,2026-07-14,22661,22661,MUSLIH S,D14,D14,cc,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,19,2026-07-14,260021,260021,NABA,D10,D10,cc,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,20,2026-07-14,19479,19479,NORAH F,D4,D4,cc,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,21,2026-07-14,20204,20204,NORAH J,D21,D21,cc,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,22,2026-07-14,22620,22620,RAKAN Q,D36,D36,cc,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,23,2026-07-14,22536,22536,SAHAR H,D40,D40,er,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,24,2026-07-14,22643,22643,SHROUQ M,D41,D41,er,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffDay,25,2026-07-14,19648,19648,TAIF S,D3,D3,cc,day,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,0,2026-07-14,22626,22626,AFNAN A,N41,N41,er,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,1,2026-07-14,19644,19644,AFNAN M,N36,N36,cc,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,2,2026-07-14,22623,22623,ALHANOUF M,N31,N31,cc,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,3,2026-07-14,7784,7784,CARSUM U,N29,N29,cc,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,4,2026-07-14,20675,20675,DHAI S,N14,N14,cc,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,5,2026-07-14,22496,22496,FAISAL A,N9,N9,cc,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,6,2026-07-14,12918,12918,GLENDA G,N2,N2,cc,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,7,2026-07-14,17259,17259,HESSA S,N39,N39,cc,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,8,2026-07-14,16080,16080,JACKYLYN F,N15,N15,cc,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,9,2026-07-14,22481,22481,MAJED O,N10,N10,cc,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,10,2026-07-14,22600,22600,MARYAM H,N40,N40,er,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,11,2026-07-14,22579,22579,MOHAMMED A N,N5,N5,cc,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,12,2026-07-14,20057,20057,MOHAMMED N,N35,N35,cc,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,13,2026-07-14,18710,18710,NASSER D,N4,N4,cc,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,14,2026-07-14,18978,18978,NASSER H,N6,N6,cc,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,15,2026-07-14,22613,22613,NAWAF S M,N1,N1,cc,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,16,2026-07-14,22890,22890,NORAH A M,N3,N3,cc,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,17,2026-07-14,19673,19673,NUHA A,N13,N13,cc,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,18,2026-07-14,19721,19721,OMAR G,N19,N19,cc,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,19,2026-07-14,7982,7982,OMAR GO,N28,N28,cc,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,20,2026-07-14,22646,22646,SHAHAD M,N44,N44,er,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,21,2026-07-14,22509,22509,WESAL N,N11,N11,cc,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_cc,onDutyStaffNight,22,2026-07-14,20078,20078,YASIR A,N20,N20,cc,night,cc,cc,Period 5-June 28th to August 8th (CC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffDay,0,2026-07-14,17594,17594,ABDULLAH A,D2,D2,gc,day,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffDay,1,2026-07-14,2959,2959,BIANNI O,D1,D1,gc,day,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffDay,2,2026-07-14,22480,22480,FAISAL NF,D7,D7,gc,day,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffDay,3,2026-07-14,22537,22537,FATEMAH E,D10,D10,gc,day,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffDay,4,2026-07-14,14657,14657,FRANCIS D,D21,D21,gc,day,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffDay,5,2026-07-14,22465,22465,HAMAD WT,D9,D9,gc,day,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffDay,6,2026-07-14,8278,8278,KAYE L,D11,D11,gc,day,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffDay,7,2026-07-14,5143,5143,M. GRACE D,D17,D17,gc,day,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffDay,8,2026-07-14,19518,19518,MARAM H,D8,D8,gc,day,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffDay,9,2026-07-14,5555,5555,MELINDA F,D25,D25,gc,day,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffDay,10,2026-07-14,22484,22484,NAWAF M,D13,D13,gc,day,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffDay,11,2026-07-14,11685,11685,NIHMA M,D14,D14,gc,day,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffDay,12,2026-07-14,20163,20163,RAZAN F,D28,D28,gc,day,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffDay,13,2026-07-14,19744,19744,ZAHRA A,D3,D3,gc,day,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffDay,14,2026-07-14,20042,20042,ZAHRA AJ,D23,D23,gc,day,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffNight,0,2026-07-14,20062,20062,ABDULRAHMAN D,N7,N7,gc,night,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffNight,1,2026-07-14,20063,20063,FAHAD T,N11,N11,gc,night,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffNight,2,2026-07-14,7983,7983,GABRIAL Q,N,N,gc,night,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffNight,3,2026-07-14,21869,21869,HANIN S,N10,N10,gc,night,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffNight,4,2026-07-14,19682,19682,LAYALY G,N2,N2,gc,night,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffNight,5,2026-07-14,20699,20699,LAYAN S,N13,N13,gc,night,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffNight,6,2026-07-14,18050,18050,MOHAMMED B,N21,N21,gc,night,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffNight,7,2026-07-14,15852,15852,MOHAMMED P,N3,N3,gc,night,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffNight,8,2026-07-14,1788,1788,NAWIRA L,N9,N9,gc,night,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffNight,9,2026-07-14,17312,17312,NORAH S,N23,N23,gc,night,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffNight,10,2026-07-14,1999,1999,OLIVER B,N50,N50,er,night,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffNight,11,2026-07-14,14391,14391,SATHYAM J,N25,N25,gc,night,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffNight,12,2026-07-14,20010,20010,SAUD Q,N17,N17,gc,night,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffNight,13,2026-07-14,22553,22553,SAUD T,N1,N1,gc,night,gc,gc,Period 5-June 28th to August 8th (GC).xlsx
+rosterDailyCoverage/2026-07-14_gc,onDutyStaffNight,14,2026-07-14,19477,19477,SHADEN F,N28,N28,gc,night,gc,gc,Period 5-June 28th to August 8th (GC).xlsx

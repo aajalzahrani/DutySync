@@ -23,6 +23,16 @@ import { EmptyBox, FieldRow, PremiumCard, formatDateTime, ui } from './DutySyncU
 import { colors, shadow } from './theme';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import EquipmentPlateScannerModal from './components/EquipmentPlateScannerModal';
+import {
+  findDemoEquipment,
+  getDemoEquipmentLogs,
+  getDemoEquipmentLookups,
+  getDemoEquipmentReadiness,
+  getDemoReadinessDevices,
+  searchDemoEquipment,
+} from './demo/demoEquipmentRepository';
+import { useDemoMode } from './demo/DemoModeContext';
+import { isDemoUser } from './demoData';
 import { findEquipmentByUniversalIdentifier, normalizeEquipmentIdentifier } from './equipmentIdentifierUtils';
 import {
   RespiratoryDevice,
@@ -208,6 +218,8 @@ function logDetailText(log: any): string {
 
 export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
+  const demo = isDemoUser(user);
+  const demoMode = useDemoMode();
   const insets = useSafeAreaInsets();
   const [permission, requestPermission] = useCameraPermissions();
   const [mode, setMode] = useState<Mode>('menu');
@@ -266,13 +278,17 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
 
   useEffect(() => {
     if (!canView) return;
+    if (demo) {
+      setLookups(getDemoEquipmentLookups());
+      return;
+    }
     loadRespiratoryLookups()
       .then((rows: any) => setLookups({ ...emptyLookups, ...rows, stores: rows.stores || [] }))
       .catch((error) => {
         console.log('Respiratory lookup load error:', error);
         setLookups(emptyLookups);
       });
-  }, [canView]);
+  }, [canView, demo]);
 
   useEffect(() => {
     navigation?.setOptions?.({ gestureEnabled: Platform.OS === 'ios' && mode === 'menu' });
@@ -317,6 +333,8 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
       let result;
       if (localMatches.length) {
         result = { matches: localMatches };
+      } else if (demo) {
+        result = { matches: findDemoEquipment(demoMode.state, normalized) };
       } else {
         let request = inFlightDeviceLookupRef.current.get(normalized);
         if (!request) {
@@ -352,7 +370,9 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
       setMode('update');
       setLookupFeedback(`Loaded ${resolveRespiratoryEffectiveAssetTag(nextDevice) || nextDevice.assetTag}`);
       Keyboard.dismiss();
-      const nextLogs = await loadRespiratoryLogs(getRespiratoryDocumentId(nextDevice), 15);
+      const nextLogs = demo
+        ? getDemoEquipmentLogs(demoMode.state, getRespiratoryDocumentId(nextDevice), 15)
+        : await loadRespiratoryLogs(getRespiratoryDocumentId(nextDevice), 15);
       if (requestId === deviceRequestRef.current) setLogs(nextLogs);
     } catch (error: any) {
       if (lastDeviceLookupRef.current === normalized) lastDeviceLookupRef.current = '';
@@ -407,7 +427,9 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
     const requestId = ++searchRequestRef.current;
     try {
       setLoading(true);
-      const page = await searchRespiratoryDevices(q, 25);
+      const page = demo
+        ? { rows: searchDemoEquipment(demoMode.state, q, 25), cursor: null, hasMore: false }
+        : await searchRespiratoryDevices(q, 25);
       if (requestId !== searchRequestRef.current) return;
       setResults(page.rows);
       setResultCursor(page.cursor);
@@ -479,6 +501,7 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
   async function loadMoreResults() {
     const q = searchText.trim();
     if (!q || !resultCursor || loadingMore) return;
+    if (demo) return;
     try {
       setLoadingMore(true);
       const page = await loadMoreRespiratoryDevices(q, resultCursor, 25);
@@ -496,7 +519,9 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
   async function loadReport() {
     try {
       setLoading(true);
-      const page = await loadRespiratoryReportPage(25, null);
+      const page = demo
+        ? { rows: searchDemoEquipment(demoMode.state, '', 25), cursor: null, hasMore: false }
+        : await loadRespiratoryReportPage(25, null);
       setReportRows(page.rows);
       setReportCursor(page.cursor);
       setHasMoreReport(page.hasMore);
@@ -511,6 +536,7 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
 
   async function loadMoreReport() {
     if (!reportCursor || loadingMoreReport) return;
+    if (demo) return;
     try {
       setLoadingMoreReport(true);
       const page = await loadRespiratoryReportPage(25, reportCursor);
@@ -527,7 +553,9 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
   async function openReadiness() {
     try {
       setLoadingReadiness(true);
-      const rows = await loadRespiratoryReadiness();
+      const rows = demo
+        ? getDemoEquipmentReadiness(demoMode.state)
+        : await loadRespiratoryReadiness();
       setReadinessRows(rows);
       setReadinessDetail(null);
       setReadinessDevices([]);
@@ -550,7 +578,9 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
       setReadinessDevices([]);
       setReadinessCursor(null);
       setHasMoreReadinessDevices(false);
-      const page = await loadRespiratoryReadinessDevices(row.deviceTypeId, group, 25, null);
+      const page = demo
+        ? { rows: getDemoReadinessDevices(demoMode.state, row.deviceTypeId, group, 25), cursor: null, hasMore: false }
+        : await loadRespiratoryReadinessDevices(row.deviceTypeId, group, 25, null);
       setReadinessDevices(page.rows);
       setReadinessCursor(page.cursor);
       setHasMoreReadinessDevices(page.hasMore);
@@ -575,6 +605,7 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
 
   async function loadMoreReadinessDevices() {
     if (!readinessDetail || !readinessCursor || loadingReadinessDevices) return;
+    if (demo) return;
     try {
       setLoadingReadinessDevices(true);
       const page = await loadRespiratoryReadinessDevices(readinessDetail.row.deviceTypeId, readinessDetail.group, 25, readinessCursor);
@@ -590,6 +621,10 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
 
   async function exportReport() {
     if (!canExport || exportingReport) return;
+    if (demo) {
+      Alert.alert('Demo mode', 'Demo equipment report prepared locally.');
+      return;
+    }
     try {
       setExportingReport(true);
       await exportRespiratoryReportExcel();
@@ -638,6 +673,28 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
         soiledRoomName: keepLastKnownLocation ? device.soiledRoomName || '' : targetType === 'soiledRoom' ? selectedSoiledRoom?.label || '' : '',
         notes: notes.trim(),
       };
+      if (demo) {
+        const documentId = getRespiratoryDocumentId(device);
+        demoMode.dispatch({ type: 'update_equipment', documentId, patch: patch as any });
+        const updatedDevice = { ...device, ...patch, updatedAt: demoMode.state.anchorIso };
+        cacheDevice(updatedDevice);
+        hydrateForm(updatedDevice);
+        setLogs([
+          {
+            id: `DEMO-EQ-LOG-LOCAL-${documentId}`,
+            action: 'status_update',
+            before: device,
+            after: updatedDevice,
+            changedAt: demoMode.state.anchorIso,
+            changedByName: user?.fullName || 'Demo Line Manager',
+            changedByEmployeeId: user?.employeeId || 'DEMO-LM-0001',
+            note: notes.trim(),
+          },
+          ...getDemoEquipmentLogs(demoMode.state, documentId, 14),
+        ]);
+        Alert.alert('Updated', 'Respiratory equipment location was updated.');
+        return;
+      }
       await updateRespiratoryDeviceStatus(getRespiratoryDocumentId(device), patch, user);
       Alert.alert('Updated', 'Respiratory equipment location was updated.');
       await loadDevice(getRespiratoryDocumentId(device), { force: true });
@@ -883,7 +940,12 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
 
       <Modal visible={!!readinessDetail} transparent animationType="slide" onRequestClose={closeReadinessSheet}>
         <View style={s.readinessSheetBackdrop}>
-          <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={closeReadinessSheet} />
+          <TouchableOpacity
+            style={StyleSheet.absoluteFill}
+            activeOpacity={1}
+            onPress={closeReadinessSheet}
+            accessible={false}
+          />
           {!!readinessDetail && (
             <View style={[s.readinessSheet, { paddingBottom: insets.bottom + 14 }]}>
               <View style={s.readinessSheetHeader}>

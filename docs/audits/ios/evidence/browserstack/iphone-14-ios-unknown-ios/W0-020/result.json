@@ -1,0 +1,20 @@
+{
+  "testId": "W0-020",
+  "testName": "Leading-zero employee ID input",
+  "runtimeIds": [
+    "IOS-RUNTIME-0024"
+  ],
+  "deviceModel": "iPhone 14",
+  "iosVersion": "unknown-ios",
+  "easBuildId": "d6dc03ff-d32c-4234-bb20-8981786d511d",
+  "browserStackSessionId": "ad022cf1e69e7b182ad4fa081dbe6d41b8b2cda6",
+  "browserStackSessionLink": "https://automate.browserstack.com/dashboard/v2/sessions/ad022cf1e69e7b182ad4fa081dbe6d41b8b2cda6",
+  "timestamp": "2026-07-28T11:16:19.740Z",
+  "result": "FAIL",
+  "durationMs": 30989,
+  "retryAttempts": 0,
+  "screenshot": "failed.png",
+  "video": "https://automate.browserstack.com/dashboard/v2/sessions/ad022cf1e69e7b182ad4fa081dbe6d41b8b2cda6",
+  "error": "Can't call getElementAttribute on element with selector \"-ios predicate string:type == \"XCUIElementTypeTextField\" AND (value == \"Employee ID\" OR name == \"Employee ID\" OR label == \"Employee ID\")\" because element wasn't found",
+  "reproduction": "Run test W0-020 on iPhone 14 iOS unknown-ios."
+}

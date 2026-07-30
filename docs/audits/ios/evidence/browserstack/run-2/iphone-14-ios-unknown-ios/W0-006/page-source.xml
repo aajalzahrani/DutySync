@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?><AppiumAUT><XCUIElementTypeApplication type="XCUIElementTypeApplication" name=" " label=" " enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="" processId="32" bundleId="com.apple.springboard">
+  <XCUIElementTypeWindow type="XCUIElementTypeWindow" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+    <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+      <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="100" index="0" traits=""/>
+      </XCUIElementTypeOther>
+      <XCUIElementTypeOther type="XCUIElementTypeOther" name="Home screen icons" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="1" traits="">
+        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+            <XCUIElementTypeIcon type="XCUIElementTypeIcon" enabled="true" visible="false" accessible="false" x="0" y="0" width="0" height="0" index="0" traits="">
+              <XCUIElementTypeIcon type="XCUIElementTypeIcon" name="Photos" label="Photos" enabled="true" visible="false" accessible="false" x="0" y="0" width="0" height="0" index="0" traits=""/>
+              <XCUIElementTypeIcon type="XCUIElementTypeIcon" name="Camera" label="Camera" enabled="true" visible="false" accessible="false" x="0" y="0" width="0" height="0" index="1" traits=""/>
+              <XCUIElementTypeIcon type="XCUIElementTypeIcon" name="Photos" label="Photos" enabled="true" visible="false" accessible="false" x="0" y="0" width="0" height="0" index="2" traits=""/>
+              <XCUIElementTypeIcon type="XCUIElementTypeIcon" name="App Store" label="App Store" enabled="true" visible="false" accessible="false" x="0" y="0" width="0" height="0" index="3" traits=""/>
+              <XCUIElementTypeIcon type="XCUIElementTypeIcon" name="Wallet" label="Wallet" enabled="true" visible="false" accessible="false" x="0" y="0" width="0" height="0" index="4" traits=""/>
+              <XCUIElementTypeIcon type="XCUIElementTypeIcon" name="Settings" label="Settings" enabled="true" visible="false" accessible="false" x="0" y="0" width="0" height="0" index="5" traits=""/>
+            </XCUIElementTypeIcon>
+            <XCUIElementTypeIcon type="XCUIElementTypeIcon" enabled="true" visible="true" accessible="false" x="0" y="0" width="0" height="0" index="1" traits="">
+              <XCUIElementTypeIcon type="XCUIElementTypeIcon" name="Find My" label="Find My" enabled="true" visible="true" accessible="true" x="27" y="75" width="66" height="87" index="0" traits="UpdatesFrequently"/>
+              <XCUIElementTypeIcon type="XCUIElementTypeIcon" name="Fitness" label="Fitness" enabled="true" visible="true" accessible="true" x="118" y="75" width="64" height="87" index="1" traits="UpdatesFrequently"/>
+              <XCUIElementTypeIcon type="XCUIElementTypeIcon" name="Translate" label="Translate" enabled="true" visible="true" accessible="true" x="203" y="75" width="75" height="87" index="2" traits="UpdatesFrequently"/>
+              <XCUIElementTypeIcon type="XCUIElementTypeIcon" name="Files" label="Files" enabled="true" visible="true" accessible="true" x="298" y="75" width="64" height="87" index="3" traits="UpdatesFrequently"/>
+              <XCUIElementTypeIcon type="XCUIElementTypeIcon" name="Chrome" label="Chrome" enabled="true" visible="true" accessible="true" x="27" y="173" width="66" height="87" index="4" traits="UpdatesFrequently"/>
+              <XCUIElementTypeIcon type="XCUIElementTypeIcon" name="TestFlight" label="TestFlight" enabled="true" visible="true" accessible="true" x="111" y="173" width="78" height="87" index="5" traits="UpdatesFrequently"/>
+              <XCUIElementTypeIcon type="XCUIElementTypeIcon" name="BrowserStack" label="BrowserStack" enabled="true" visible="true" accessible="true" x="190" y="173" width="101" height="87" index="6" traits="UpdatesFrequently"/>
+              <XCUIElementTypeIcon type="XCUIElementTypeIcon" name="Launcher" label="Launcher" enabled="true" visible="true" accessible="true" x="293" y="173" width="75" height="87" index="7" traits="UpdatesFrequently"/>
+              <XCUIElementTypeIcon type="XCUIElementTypeIcon" name="Redirect" label="Redirect" enabled="true" visible="true" accessible="true" x="26" y="271" width="69" height="87" index="8" traits="UpdatesFrequently"/>
+              <XCUIElementTypeIcon type="XCUIElementTypeIcon" name="WebDriverAgentRunner-Runner" label="WebDriverAgentRunner-Runner" enabled="true" visible="true" accessible="true" x="99" y="271" width="102" height="87" index="9" traits="UpdatesFrequently"/>
+              <XCUIElementTypeIcon type="XCUIElementTypeIcon" name="DutySync" label="DutySync" enabled="true" visible="true" accessible="true" x="202" y="271" width="77" height="87" index="10" traits="UpdatesFrequently"/>
+            </XCUIElementTypeIcon>
+            <XCUIElementTypeOther type="XCUIElementTypeOther" value="Page 2 of 2" enabled="true" visible="true" accessible="true" x="156" y="688" width="78" height="30" index="2" traits="Adjustable">
+              <XCUIElementTypePageIndicator type="XCUIElementTypePageIndicator" value="Page 2 of 2" name="Page control" enabled="true" visible="true" accessible="false" x="117" y="674" width="156" height="63" index="0" traits="Adjustable"/>
+              <XCUIElementTypeOther type="XCUIElementTypeOther" name="spotlight-pill" enabled="true" visible="true" accessible="false" x="156" y="688" width="78" height="30" index="1" traits="">
+                <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="156" y="688" width="78" height="30" index="0" traits="">
+                  <XCUIElementTypeImage type="XCUIElementTypeImage" name="Search" label="Search" enabled="true" visible="true" accessible="false" x="167" y="697" width="12" height="11" index="0" traits="Image"/>
+                  <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Search" name="Search" label="Search" enabled="true" visible="true" accessible="false" x="182" y="695" width="41" height="15" index="1" traits="StaticText"/>
+                </XCUIElementTypeOther>
+              </XCUIElementTypeOther>
+            </XCUIElementTypeOther>
+            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="736" width="390" height="108" index="3" traits="">
+              <XCUIElementTypeOther type="XCUIElementTypeOther" name="Dock" label="Dock" enabled="true" visible="true" accessible="false" x="0" y="736" width="390" height="96" index="0" traits="">
+                <XCUIElementTypeIcon type="XCUIElementTypeIcon" name="Phone" label="Phone" enabled="true" visible="true" accessible="true" x="73" y="752" width="64" height="64" index="0" traits="UpdatesFrequently"/>
+                <XCUIElementTypeIcon type="XCUIElementTypeIcon" name="Safari" label="Safari" enabled="true" visible="true" accessible="true" x="163" y="752" width="64" height="64" index="1" traits="UpdatesFrequently"/>
+                <XCUIElementTypeIcon type="XCUIElementTypeIcon" value="Has alert" name="Messages" label="Messages" enabled="true" visible="true" accessible="true" x="253" y="741" width="75" height="75" index="2" traits="UpdatesFrequently"/>
+              </XCUIElementTypeOther>
+              <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="12" y="736" width="366" height="96" index="1" traits=""/>
+            </XCUIElementTypeOther>
+          </XCUIElementTypeOther>
+        </XCUIElementTypeOther>
+      </XCUIElementTypeOther>
+      <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="2" traits=""/>
+    </XCUIElementTypeOther>
+  </XCUIElementTypeWindow>
+  <XCUIElementTypeWindow type="XCUIElementTypeWindow" enabled="true" visible="false" accessible="false" x="0" y="0" width="1170" height="2532" index="1" traits="">
+    <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="1170" height="2532" index="0" traits=""/>
+  </XCUIElementTypeWindow>
+  <XCUIElementTypeWindow type="XCUIElementTypeWindow" enabled="true" visible="false" accessible="false" x="0" y="0" width="1170" height="2532" index="2" traits="">
+    <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="1170" height="2532" index="0" traits="">
+      <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="1170" height="2532" index="0" traits="">
+        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="1170" height="2532" index="0" traits="">
+          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="1170" height="2532" index="0" traits="">
+            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="1170" height="2532" index="0" traits=""/>
+            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="1170" height="2532" index="1" traits=""/>
+            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="1170" height="2532" index="2" traits=""/>
+            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="1170" height="2532" index="3" traits=""/>
+            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="1170" height="2532" index="4" traits=""/>
+            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="1170" height="2532" index="5" traits=""/>
+            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="1170" height="2532" index="6" traits=""/>
+          </XCUIElementTypeOther>
+        </XCUIElementTypeOther>
+      </XCUIElementTypeOther>
+    </XCUIElementTypeOther>
+  </XCUIElementTypeWindow>
+  <XCUIElementTypeWindow type="XCUIElementTypeWindow" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="844" index="3" traits="">
+    <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+      <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="844" index="0" traits=""/>
+      <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="844" width="390" height="233" index="1" traits=""/>
+    </XCUIElementTypeOther>
+  </XCUIElementTypeWindow>
+  <XCUIElementTypeWindow type="XCUIElementTypeWindow" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="844" index="4" traits="">
+    <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="844" index="0" traits=""/>
+  </XCUIElementTypeWindow>
+  <XCUIElementTypeWindow type="XCUIElementTypeWindow" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="844" index="5" traits="">
+    <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+      <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="844" index="0" traits=""/>
+      <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="844" width="390" height="233" index="1" traits=""/>
+    </XCUIElementTypeOther>
+  </XCUIElementTypeWindow>
+  <XCUIElementTypeWindow type="XCUIElementTypeWindow" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="6" traits="">
+    <XCUIElementTypeStatusBar type="XCUIElementTypeStatusBar" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="47" index="0" traits="">
+      <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="47" index="0" traits="">
+        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="47" index="0" traits="">
+          <XCUIElementTypeButton type="XCUIElementTypeButton" name="Screen recording in progress, 11:28" label="Screen recording in progress, 11:28" enabled="true" visible="true" accessible="true" x="32" y="10" width="68" height="24" index="0" traits="UpdatesFrequently, Button"/>
+          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="11:28" name="11:28" label="11:28" enabled="true" visible="true" accessible="false" x="47" y="13" width="38" height="19" index="1" traits="UpdatesFrequently, StaticText"/>
+          <XCUIElementTypeOther type="XCUIElementTypeOther" value="No signal" name="Mobile Data" label="Mobile Data" enabled="true" visible="true" accessible="true" x="311" y="19" width="20" height="13" index="2" traits=""/>
+          <XCUIElementTypeOther type="XCUIElementTypeOther" value="Charging" name="100% battery power" label="100% battery power" enabled="true" visible="true" accessible="true" x="336" y="19" width="28" height="14" index="3" traits="UpdatesFrequently"/>
+        </XCUIElementTypeOther>
+      </XCUIElementTypeOther>
+    </XCUIElementTypeStatusBar>
+  </XCUIElementTypeWindow>
+  <XCUIElementTypeWindow type="XCUIElementTypeWindow" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="844" index="7" traits="">
+    <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="844" index="0" traits=""/>
+  </XCUIElementTypeWindow>
+  <XCUIElementTypeWindow type="XCUIElementTypeWindow" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="844" index="8" traits="">
+    <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="844" index="0" traits=""/>
+  </XCUIElementTypeWindow>
+  <XCUIElementTypeWindow type="XCUIElementTypeWindow" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="844" index="9" traits="">
+    <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+      <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="844" index="0" traits=""/>
+      <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="844" width="390" height="233" index="1" traits=""/>
+    </XCUIElementTypeOther>
+  </XCUIElementTypeWindow>
+</XCUIElementTypeApplication></AppiumAUT>

@@ -1,0 +1,21 @@
+{
+  "testId": "W0-002",
+  "testName": "Onboarding to login",
+  "runtimeIds": [
+    "IOS-RUNTIME-0027",
+    "IOS-RUNTIME-0024"
+  ],
+  "deviceModel": "iPhone 15",
+  "iosVersion": "17",
+  "easBuildId": "d6dc03ff-d32c-4234-bb20-8981786d511d",
+  "browserStackSessionId": "4f195f67c6876b520ca84f3cb0ecdedc3a4ffe96",
+  "browserStackSessionLink": "https://automate.browserstack.com/dashboard/v2/sessions/4f195f67c6876b520ca84f3cb0ecdedc3a4ffe96",
+  "timestamp": "2026-07-28T12:25:39.402Z",
+  "result": "PASS",
+  "durationMs": 8630,
+  "retryAttempts": 0,
+  "screenshot": "passed.png",
+  "video": "https://automate.browserstack.com/dashboard/v2/sessions/4f195f67c6876b520ca84f3cb0ecdedc3a4ffe96",
+  "error": "",
+  "reproduction": ""
+}

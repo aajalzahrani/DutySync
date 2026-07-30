@@ -1,0 +1,25 @@
+{
+  "testId": "W0-006",
+  "testName": "Safe Area, status bar, home indicator, and tabs",
+  "runtimeIds": [
+    "IOS-RUNTIME-0021",
+    "IOS-RUNTIME-0039",
+    "IOS-RUNTIME-0005",
+    "IOS-RUNTIME-0018",
+    "IOS-RUNTIME-0008",
+    "IOS-RUNTIME-0033"
+  ],
+  "deviceModel": "iPhone 15",
+  "iosVersion": "17",
+  "easBuildId": "d6dc03ff-d32c-4234-bb20-8981786d511d",
+  "browserStackSessionId": "4f195f67c6876b520ca84f3cb0ecdedc3a4ffe96",
+  "browserStackSessionLink": "https://automate.browserstack.com/dashboard/v2/sessions/4f195f67c6876b520ca84f3cb0ecdedc3a4ffe96",
+  "timestamp": "2026-07-28T12:27:07.355Z",
+  "result": "PASS",
+  "durationMs": 67709,
+  "retryAttempts": 0,
+  "screenshot": "passed.png",
+  "video": "https://automate.browserstack.com/dashboard/v2/sessions/4f195f67c6876b520ca84f3cb0ecdedc3a4ffe96",
+  "error": "",
+  "reproduction": ""
+}

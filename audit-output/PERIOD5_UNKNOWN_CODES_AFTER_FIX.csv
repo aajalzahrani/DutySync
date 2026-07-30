@@ -1,0 +1,8 @@
+rawCode,normalizedCode,sourceRosterType,effectiveRosterType,area,shift,category,countedInDashboard,reason,winningRule,sourceLocation,occurrences,distinctEmployees
+DA,DA,ambulatory,ambulatory,,,other,no,unclassified; saved in other and reconciliation warning,no coverage rule,functions/rosterSync.js:378,1,1
+DA1,DA1,ambulatory,ambulatory,,,other,no,unclassified; saved in other and reconciliation warning,no coverage rule,functions/rosterSync.js:378,40,4
+DA2,DA2,ambulatory,ambulatory,,,other,no,unclassified; saved in other and reconciliation warning,no coverage rule,functions/rosterSync.js:378,42,4
+DA3,DA3,ambulatory,ambulatory,,,other,no,unclassified; saved in other and reconciliation warning,no coverage rule,functions/rosterSync.js:378,9,3
+GRADUATION,GRADUATION,ambulatory,ambulatory,,,other,no,unclassified; saved in other and reconciliation warning,no coverage rule,functions/rosterSync.js:378,14,14
+PMAH,PMAH,ambulatory,ambulatory,,,other,no,unclassified; saved in other and reconciliation warning,no coverage rule,functions/rosterSync.js:378,2,2
+GRADUATION,GRADUATION,cc,cc,,,other,no,unclassified; saved in other and reconciliation warning,no coverage rule,functions/rosterSync.js:378,2,2

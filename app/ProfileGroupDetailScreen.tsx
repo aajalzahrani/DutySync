@@ -32,6 +32,10 @@ import { isDemoUser } from './demoData';
 import { useAppSession } from './session/AppSessionContext';
 import { useNotificationCenter } from './notifications/NotificationProvider';
 import {
+  canSeeEducationalManagementEntry,
+  educationalProfileDestination,
+} from './educationalActivities/educationalActivityGovernance';
+import {
   isAccountDeletionAuthenticationError,
   requestPermanentAccountDeletion,
 } from './accountDeletionService';
@@ -94,7 +98,12 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
   const verifiedForManagement = demo || session.verificationStatus === 'verified';
   const ownerOnly = verifiedForManagement && normalizedRole === 'owner';
   const ownerOrOperation = verifiedForManagement && ['owner', 'operation'].includes(normalizedRole);
-  const canViewManagement = ownerOrOperation || canViewStaffPersonnelFiles(user?.role);
+  const canViewEducationManagement = verifiedForManagement
+    && canSeeEducationalManagementEntry(user?.role);
+  const educationDestination = educationalProfileDestination(user?.role);
+  const canViewManagement = ownerOrOperation
+    || canViewStaffPersonnelFiles(user?.role)
+    || canViewEducationManagement;
   const canViewStaffAndOrienteeDirectories = ['owner', 'operation', 'line_manager', 'supervisor', 'admin', 'management'].includes(normalizedRole);
   const [savingNotificationsSetting, setSavingNotificationsSetting] = useState(false);
   const [accountDeletionState, setAccountDeletionState] = useState<'idle' | 'deleting'>('idle');
@@ -465,27 +474,41 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
       case 'management':
         if (!canViewManagement) return <EmptyBox title="Access restricted" subtitle="This section is available to Line Manager, Operation, and Owner roles." />;
         return renderRowList([
-          {
+          ...(ownerOrOperation || canViewStaffPersonnelFiles(user?.role) ? [{
             key: 'employee-management',
             title: 'Employee Management',
             subtitle: 'Manage employees and access active staff tools.',
-            icon: 'people-outline',
+            icon: 'people-outline' as const,
             onPress: () => navigation.navigate('EmployeeManagement', { user }),
-          },
-          {
+          }] : []),
+          ...(canViewEducationManagement ? [{
+            key: 'educational-activities',
+            title: 'Educational Activities',
+            subtitle: educationDestination === 'management'
+              ? 'Manage educational activities.'
+              : 'Open educational activities.',
+            icon: 'school-outline' as const,
+            onPress: () => navigation.navigate(
+              educationDestination === 'management'
+                ? 'EducationalActivityManagement'
+                : 'EducationalActivities',
+              { user },
+            ),
+          }] : []),
+          ...(ownerOrOperation || canViewStaffPersonnelFiles(user?.role) ? [{
             key: 'staff-schedule-lookup',
             title: 'Staff Schedule Lookup',
             subtitle: 'Search and review employee schedule details.',
-            icon: 'calendar-outline',
+            icon: 'calendar-outline' as const,
             onPress: () => navigation.navigate('StaffScheduleLookup', { user }),
           },
           {
             key: 'staff-personnel-files',
             title: 'Staff Personnel Files',
             subtitle: 'Search and view employee Personnel File status.',
-            icon: 'folder-open-outline',
+            icon: 'folder-open-outline' as const,
             onPress: () => navigation.navigate('StaffPersonnelFileLookupScreen', { user }),
-          },
+          }] : []),
         ]);
       case 'operation':
         if (!ownerOrOperation) return <EmptyBox title="Access restricted" subtitle="This section is available to Operation and Owner roles." />;

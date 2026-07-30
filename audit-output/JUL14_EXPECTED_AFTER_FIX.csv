@@ -1,0 +1,79 @@
+date,shift,area,normalizedEmployeeId,rawEmployeeId,employeeName,rawCode,normalizedCode,sourceRosterType,effectiveRosterType,sourceFile,sheet,cellAddress
+2026-07-14,day,cc,22616,22616,ABDULRAHMAN W,D11,D11,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R15
+2026-07-14,day,cc,22466,22466,ANAS Z,D39,D39,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R20
+2026-07-14,day,cc,5557,5557,CATHERINE M,D5,D5,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R22
+2026-07-14,day,cc,6192,6192,EDGAR R,D6,D6,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R24
+2026-07-14,day,cc,15420,15420,GIGI G,D2,D2,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R26
+2026-07-14,day,cc,17572,17572,HAMID W,D28,D28,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R27
+2026-07-14,day,cc,6896,6896,JERANDY B,D35,D35,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R31
+2026-07-14,day,cc,22475,22475,JOUD,D29,D29,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R34
+2026-07-14,day,cc,14960,14960,KRIS R,D13,D13,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R37
+2026-07-14,day,cc,19674,19674,LAMA M,D1,D1,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R38
+2026-07-14,day,cc,12544,12544,M. ELLAINE C,D15,D15,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R41
+2026-07-14,day,cc,1575,1575,MARDIYA L,D31,D31,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R46
+2026-07-14,day,cc,5827,5827,MARICEL M,D9,D9,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R47
+2026-07-14,day,cc,240104,240104,MOHAMMED A A,D20,D20,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R49
+2026-07-14,day,cc,22603,22603,MOHAMMED K,D19,D19,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R50
+2026-07-14,day,cc,22661,22661,MUSLIH S,D14,D14,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R52
+2026-07-14,day,cc,260021,260021,NABA,D10,D10,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R53
+2026-07-14,day,cc,19479,19479,NORAH F,D4,D4,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R56
+2026-07-14,day,cc,20204,20204,NORAH J,D21,D21,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R57
+2026-07-14,day,cc,22620,22620,RAKAN Q,D36,D36,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R58
+2026-07-14,day,cc,19648,19648,TAIF S,D3,D3,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R63
+2026-07-14,day,er,11239,11239,IRENE M,D44,D44,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R29
+2026-07-14,day,er,22536,22536,SAHAR H,D40,D40,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R60
+2026-07-14,day,er,22643,22643,SHROUQ M,D41,D41,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Day,R62
+2026-07-14,day,gc,17594,17594,ABDULLAH A,D2,D2,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Day,R19
+2026-07-14,day,gc,2959,2959,BIANNI O,D1,D1,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Day,R22
+2026-07-14,day,gc,22480,22480,FAISAL NF,D7,D7,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Day,R24
+2026-07-14,day,gc,22537,22537,FATEMAH E,D10,D10,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Day,R25
+2026-07-14,day,gc,22465,22465,HAMAD WT,D9,D9,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Day,R28
+2026-07-14,day,gc,20096,20096,JAWAHER O,DGC,DGC,cc,gc,Period 5-June 28th to August 8th (CC).xlsx,Day,R30
+2026-07-14,day,gc,8278,8278,KAYE L,D11,D11,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Day,R30
+2026-07-14,day,gc,5143,5143,M. GRACE D,D17,D17,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Day,R35
+2026-07-14,day,gc,19518,19518,MARAM H,D8,D8,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Day,R37
+2026-07-14,day,gc,5555,5555,MELINDA F,D25,D25,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Day,R39
+2026-07-14,day,gc,22484,22484,NAWAF M,D13,D13,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Day,R41
+2026-07-14,day,gc,11685,11685,NIHMA M,D14,D14,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Day,R42
+2026-07-14,day,gc,20163,20163,RAZAN F,D28,D28,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Day,R43
+2026-07-14,day,gc,19744,19744,ZAHRA A,D3,D3,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Day,R48
+2026-07-14,day,gc,20042,20042,ZAHRA AJ,D23,D23,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Day,R49
+2026-07-14,night,cc,19644,19644,AFNAN M,N36,N36,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R14
+2026-07-14,night,cc,22623,22623,ALHANOUF M,N31,N31,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R17
+2026-07-14,night,cc,7784,7784,CARSUM U,N29,N29,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R21
+2026-07-14,night,cc,20675,20675,DHAI S,N14,N14,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R23
+2026-07-14,night,cc,22496,22496,FAISAL A,N9,N9,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R24
+2026-07-14,night,cc,12918,12918,GLENDA G,N2,N2,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R25
+2026-07-14,night,cc,17259,17259,HESSA S,N39,N39,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R26
+2026-07-14,night,cc,16080,16080,JACKYLYN F,N15,N15,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R27
+2026-07-14,night,cc,22481,22481,MAJED O,N10,N10,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R29
+2026-07-14,night,cc,22579,22579,MOHAMMED A N,N5,N5,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R35
+2026-07-14,night,cc,20057,20057,MOHAMMED N,N35,N35,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R37
+2026-07-14,night,cc,18710,18710,NASSER D,N4,N4,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R39
+2026-07-14,night,cc,18978,18978,NASSER H,N6,N6,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R40
+2026-07-14,night,cc,22613,22613,NAWAF S M,N1,N1,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R41
+2026-07-14,night,cc,22890,22890,NORAH A M,N3,N3,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R44
+2026-07-14,night,cc,19673,19673,NUHA A,N13,N13,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R45
+2026-07-14,night,cc,19721,19721,OMAR G,N19,N19,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R46
+2026-07-14,night,cc,7982,7982,OMAR GO,N28,N28,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R47
+2026-07-14,night,cc,22509,22509,WESAL N,N11,N11,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R56
+2026-07-14,night,cc,20078,20078,YASIR A,N20,N20,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R57
+2026-07-14,night,er,22626,22626,AFNAN A,N41,N41,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R13
+2026-07-14,night,er,22600,22600,MARYAM H,N40,N40,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R33
+2026-07-14,night,er,1999,1999,OLIVER B,N50,N50,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Night,R41
+2026-07-14,night,er,22646,22646,SHAHAD M,N44,N44,cc,cc,Period 5-June 28th to August 8th (CC).xlsx,Night,R53
+2026-07-14,night,gc,20062,20062,ABDULRAHMAN D,N7,N7,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Night,R23
+2026-07-14,night,gc,9959,9959,AINNA I,NGC,NGC,cc,gc,Period 5-June 28th to August 8th (CC).xlsx,Night,R16
+2026-07-14,night,gc,20063,20063,FAHAD T,N11,N11,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Night,R27
+2026-07-14,night,gc,7983,7983,GABRIAL Q,N,N,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Night,R28
+2026-07-14,night,gc,21869,21869,HANIN S,N10,N10,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Night,R30
+2026-07-14,night,gc,19682,19682,LAYALY G,N2,N2,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Night,R31
+2026-07-14,night,gc,20699,20699,LAYAN S,N13,N13,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Night,R32
+2026-07-14,night,gc,18050,18050,MOHAMMED B,N21,N21,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Night,R35
+2026-07-14,night,gc,15852,15852,MOHAMMED P,N3,N3,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Night,R37
+2026-07-14,night,gc,1788,1788,NAWIRA L,N9,N9,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Night,R39
+2026-07-14,night,gc,17312,17312,NORAH S,N23,N23,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Night,R40
+2026-07-14,night,gc,14391,14391,SATHYAM J,N25,N25,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Night,R45
+2026-07-14,night,gc,20010,20010,SAUD Q,N17,N17,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Night,R46
+2026-07-14,night,gc,22553,22553,SAUD T,N1,N1,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Night,R47
+2026-07-14,night,gc,19477,19477,SHADEN F,N28,N28,gc,gc,Period 5-June 28th to August 8th (GC).xlsx,Night,R11

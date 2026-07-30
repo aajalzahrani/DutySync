@@ -1,7 +1,7 @@
 ﻿import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Application from 'expo-application';
 import React, { useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -11,6 +11,8 @@ import { canViewStaffPersonnelFiles } from './personnelFileService';
 import { canUseMobileSchedulingOperations } from './mobileSchedulingOperations';
 import { isDemoUser } from './demoData';
 import { useAppSession } from './session/AppSessionContext';
+import { useDemoMode } from './demo/DemoModeContext';
+import { canSeeEducationalManagementEntry } from './educationalActivities/educationalActivityGovernance';
 
 type GroupRow = {
   key: string;
@@ -26,7 +28,7 @@ const SECTION_DEFS = [
   { title: 'Personal', keys: ['myProfile', 'notifications'] },
   { title: 'Work Tools', keys: ['communicationDirectory', 'myTools', 'management'] },
   { title: 'Administration', keys: ['operation', 'schedulingEngine', 'owner'] },
-  { title: 'Support', keys: ['policies', 'about'] },
+  { title: 'Support', keys: ['resetDemo', 'policies', 'about'] },
 ];
 
 function formatRoleLabel(role?: string) {
@@ -40,14 +42,20 @@ function formatRoleLabel(role?: string) {
 
 export default function ProfileScreen({ navigation, route }: any) {
   const { currentUser, signOutSafely, verificationStatus } = useAppSession();
+  const demoMode = useDemoMode();
   const user = currentUser || route?.params?.user || {};
+  const demo = isDemoUser(user);
   const insets = useSafeAreaInsets();
   const normalizedRole = roleKey(user?.role);
   const verifiedForManagement = isDemoUser(user) || verificationStatus === 'verified';
   const ownerOrOperation = verifiedForManagement && ['owner', 'operation'].includes(normalizedRole);
   const ownerOnly = verifiedForManagement && normalizedRole === 'owner';
   const showSchedulingEngine = canUseMobileSchedulingOperations(ownerOrOperation);
-  const canViewManagement = verifiedForManagement && (ownerOrOperation || canViewStaffPersonnelFiles(user?.role));
+  const canViewManagement = verifiedForManagement && (
+    ownerOrOperation
+    || canViewStaffPersonnelFiles(user?.role)
+    || canSeeEducationalManagementEntry(user?.role)
+  );
 
   const groups = useMemo<GroupRow[]>(
     () => [
@@ -108,6 +116,13 @@ export default function ProfileScreen({ navigation, route }: any) {
         visible: ownerOnly,
       },
       {
+        key: 'resetDemo',
+        title: 'Reset Demo Data',
+        subtitle: 'Restore the original Demo records.',
+        icon: 'refresh-circle-outline',
+        visible: demo,
+      },
+      {
         key: 'policies',
         title: 'Policies',
         subtitle: 'Privacy Policy and User Policy.',
@@ -124,7 +139,7 @@ export default function ProfileScreen({ navigation, route }: any) {
         visible: true,
       },
     ],
-    [canViewManagement, ownerOnly, ownerOrOperation, showSchedulingEngine],
+    [canViewManagement, demo, ownerOnly, ownerOrOperation, showSchedulingEngine],
   );
 
   const groupByKey = useMemo(
@@ -155,6 +170,13 @@ export default function ProfileScreen({ navigation, route }: any) {
   })`;
 
   function openGroup(group: GroupRow) {
+    if (group.key === 'resetDemo') {
+      Alert.alert('Reset Demo Data?', 'This restores the original Demo records.', [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Reset', style: 'destructive', onPress: demoMode.resetDemoData },
+      ]);
+      return;
+    }
     if (group.key === 'schedulingEngine') {
       navigation.navigate('ScheduleBuilder', { user });
       return;

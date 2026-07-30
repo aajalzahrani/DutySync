@@ -40,6 +40,13 @@ SchedulingOwnerWorkflow,MobileSchedulingUnavailableScreen,Root Stack,Legacy sche
 SwapRequest,SwapRequestScreen,Root Stack,"Requests tab; Swap Inbox",Form with unsaved data,Accessible custom back,Enabled through beforeRemove,Pop through beforeRemove,Yes,MainTabs/HomeTab,Corrected guarded form
 SwapInbox,SwapInboxScreen,Root Stack,"Home/Requests tab; Alerts; notification",Deep-link/notification entry,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Corrected safe fallback
 SwapApprovals,SwapApprovalsScreen,Root Stack,"Alerts; notification",Deep-link/notification entry,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Corrected safe fallback
+EducationalActivities,EducationalActivitiesScreen,Root Stack,"Home shortcut; direct navigation",Stack detail,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Approved
+EducationalActivityDetails,EducationalActivityDetailsScreen,Root Stack,"Educational Activities; mandatory notification; session reminder",Deep-link/notification entry,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Approved safe fallback
+EducationalActivityManagement,EducationalActivityManagementScreen,Root Stack,Profile Management Tools,Stack detail,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Approved
+EducationalActivityEditor,EducationalActivityEditorScreen,Root Stack,Educational Activity Management,Form with unsaved data,Accessible custom back,Enabled through beforeRemove,Pop through beforeRemove,Yes,EducationalActivityManagement,Approved guarded form
+EducationalActivityManagementDetails,EducationalActivityManagementDetailsScreen,Root Stack,"Management list; Speaker Activities",Stack detail,Accessible custom back,Enabled,Pop one route,No,EducationalActivities,Approved
+EducationalActivityQrScanner,EducationalActivityQrScannerScreen,Root Stack,Educational Activity details,Camera detail,Accessible close,Enabled,Pop one route,No,EducationalActivities,Approved
+EducationalActivityQrDisplay,EducationalActivityQrDisplayScreen,Root Stack,Assigned session management,Stack detail,Accessible custom back,Enabled,Pop one route,No,EducationalActivities,Approved
 HomeTab,HomeScreen,Bottom Tabs,MainTabs default,Tab root,None expected,N/A,"Tab/root behavior; no custom interception",No,N/A,Approved tab root
 RequestsTab,RequestsScreen,Bottom Tabs,"Tab bar; notification request target",Tab root,None expected,N/A,"Tab/root behavior; no custom interception",No,N/A,Approved tab root
 BookingsTab,BookingsScreen,Bottom Tabs,Role-gated tab bar,Tab root,None expected,N/A,"Tab/root behavior; no custom interception",No,N/A,Approved tab root

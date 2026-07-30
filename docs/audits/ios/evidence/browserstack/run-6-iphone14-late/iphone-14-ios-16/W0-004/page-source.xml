@@ -1,0 +1,337 @@
+<?xml version="1.0" encoding="UTF-8"?><AppiumAUT><XCUIElementTypeApplication type="XCUIElementTypeApplication" name="DutySync" label="DutySync" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="" processId="5723" bundleId="com.aajalzahrani.dutysyncios">
+  <XCUIElementTypeWindow type="XCUIElementTypeWindow" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+    <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+      <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+              <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+                <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="91" index="0" traits=""/>
+                <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="844" index="1" traits=""/>
+                <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="2" traits="">
+                  <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+                    <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+                      <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+                        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+                            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+                              <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+                                <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="59" width="390" height="751" index="0" traits="">
+                                  <XCUIElementTypeScrollView type="XCUIElementTypeScrollView" enabled="true" visible="true" accessible="false" x="0" y="59" width="390" height="751" index="0" traits="">
+                                    <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="59" width="390" height="2249" index="0" traits="">
+                                      <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="59" width="390" height="2249" index="0" traits="">
+                                        <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Shift Swap Inbox" name="Shift Swap Inbox" label="Shift Swap Inbox" enabled="true" visible="true" accessible="false" x="74" y="73" width="242" height="32" index="0" traits="StaticText">
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Shift Swap Inbox" name="Shift Swap Inbox" label="Shift Swap Inbox" enabled="true" visible="true" accessible="true" x="74" y="73" width="242" height="32" index="0" traits="StaticText"/>
+                                        </XCUIElementTypeStaticText>
+                                        <XCUIElementTypeButton type="XCUIElementTypeButton" name="Go back" label="Go back" enabled="true" visible="true" accessible="true" x="18" y="83" width="44" height="45" index="1" traits="Button"/>
+                                        <XCUIElementTypeOther type="XCUIElementTypeOther" name="" label="" enabled="true" visible="true" accessible="true" x="328" y="83" width="44" height="45" index="2" traits=""/>
+                                        <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Track sent swaps and respond to requests" name="Track sent swaps and respond to requests" label="Track sent swaps and respond to requests" enabled="true" visible="true" accessible="false" x="74" y="106" width="242" height="32" index="3" traits="StaticText">
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Track sent swaps and respond to requests" name="Track sent swaps and respond to requests" label="Track sent swaps and respond to requests" enabled="true" visible="true" accessible="true" x="74" y="106" width="242" height="32" index="0" traits="StaticText"/>
+                                        </XCUIElementTypeStaticText>
+                                        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="155" width="390" height="39" index="4" traits="">
+                                          <XCUIElementTypeScrollView type="XCUIElementTypeScrollView" enabled="true" visible="true" accessible="false" x="0" y="155" width="390" height="39" index="0" traits="">
+                                            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="155" width="405" height="39" index="0" traits="">
+                                              <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="155" width="405" height="39" index="0" traits="">
+                                                <XCUIElementTypeOther type="XCUIElementTypeOther" name="All 4" label="All 4" enabled="true" visible="true" accessible="true" x="18" y="155" width="64" height="39" index="0" traits=""/>
+                                                <XCUIElementTypeOther type="XCUIElementTypeOther" name="With you" label="With you" enabled="true" visible="true" accessible="true" x="90" y="155" width="93" height="39" index="1" traits=""/>
+                                                <XCUIElementTypeOther type="XCUIElementTypeOther" name="Waiting 2" label="Waiting 2" enabled="true" visible="true" accessible="true" x="192" y="155" width="97" height="39" index="2" traits=""/>
+                                                <XCUIElementTypeOther type="XCUIElementTypeOther" name="Done 1" label="Done 1" enabled="true" visible="true" accessible="true" x="297" y="155" width="78" height="39" index="3" traits=""/>
+                                              </XCUIElementTypeOther>
+                                            </XCUIElementTypeOther>
+                                            <XCUIElementTypeOther type="XCUIElementTypeOther" value="0%" name="Vertical scroll bar, 1 page" label="Vertical scroll bar, 1 page" enabled="true" visible="true" accessible="false" x="357" y="155" width="30" height="39" index="1" traits="Adjustable"/>
+                                          </XCUIElementTypeScrollView>
+                                        </XCUIElementTypeOther>
+                                        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="18" y="207" width="112" height="83" index="5" traits="">
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="0" name="0" label="0" enabled="true" visible="true" accessible="false" x="31" y="220" width="86" height="29" index="0" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="0" name="0" label="0" enabled="true" visible="true" accessible="true" x="31" y="220" width="86" height="29" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Needs action" name="Needs action" label="Needs action" enabled="true" visible="true" accessible="false" x="31" y="251" width="86" height="15" index="1" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Needs action" name="Needs action" label="Needs action" enabled="true" visible="true" accessible="true" x="31" y="251" width="86" height="15" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="19" y="283" width="110" height="6" index="2" traits=""/>
+                                        </XCUIElementTypeOther>
+                                        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="139" y="207" width="112" height="83" index="6" traits="">
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="2" name="2" label="2" enabled="true" visible="true" accessible="false" x="152" y="220" width="86" height="29" index="0" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="2" name="2" label="2" enabled="true" visible="true" accessible="true" x="152" y="220" width="86" height="29" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Waiting" name="Waiting" label="Waiting" enabled="true" visible="true" accessible="false" x="152" y="251" width="86" height="15" index="1" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Waiting" name="Waiting" label="Waiting" enabled="true" visible="true" accessible="true" x="152" y="251" width="86" height="15" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="140" y="283" width="110" height="6" index="2" traits=""/>
+                                        </XCUIElementTypeOther>
+                                        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="260" y="207" width="113" height="83" index="7" traits="">
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="1" name="1" label="1" enabled="true" visible="true" accessible="false" x="273" y="220" width="87" height="29" index="0" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="1" name="1" label="1" enabled="true" visible="true" accessible="true" x="273" y="220" width="87" height="29" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Closed" name="Closed" label="Closed" enabled="true" visible="true" accessible="false" x="273" y="251" width="87" height="15" index="1" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Closed" name="Closed" label="Closed" enabled="true" visible="true" accessible="true" x="273" y="251" width="87" height="15" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="261" y="283" width="111" height="6" index="2" traits=""/>
+                                        </XCUIElementTypeOther>
+                                        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="18" y="303" width="354" height="428" index="8" traits="">
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="37" y="322" width="46" height="47" index="0" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Swap Request" name="Swap Request" label="Swap Request" enabled="true" visible="true" accessible="false" x="95" y="322" width="258" height="21" index="1" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Swap Request" name="Swap Request" label="Swap Request" enabled="true" visible="true" accessible="true" x="95" y="322" width="258" height="21" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="" name="" label="" enabled="true" visible="true" accessible="false" x="49" y="333" width="22" height="24" index="2" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="" name="" label="" enabled="true" visible="true" accessible="true" x="49" y="333" width="22" height="24" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Requested by Demo Employee 01" name="Requested by Demo Employee 01" label="Requested by Demo Employee 01" enabled="true" visible="true" accessible="false" x="95" y="345" width="258" height="18" index="3" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Requested by Demo Employee 01" name="Requested by Demo Employee 01" label="Requested by Demo Employee 01" enabled="true" visible="true" accessible="true" x="95" y="345" width="258" height="18" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="95" y="372" width="134" height="30" index="4" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Pending Approval" name="Pending Approval" label="Pending Approval" enabled="true" visible="true" accessible="false" x="105" y="379" width="114" height="15" index="5" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Pending Approval" name="Pending Approval" label="Pending Approval" enabled="true" visible="true" accessible="true" x="105" y="379" width="114" height="15" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="37" y="414" width="316" height="112" index="6" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="REQUESTER SHIFT" name="REQUESTER SHIFT" label="REQUESTER SHIFT" enabled="true" visible="true" accessible="false" x="51" y="428" width="288" height="16" index="7" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="REQUESTER SHIFT" name="REQUESTER SHIFT" label="REQUESTER SHIFT" enabled="true" visible="true" accessible="true" x="51" y="428" width="288" height="16" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Night  Jul 31, 2026 " name="Night  Jul 31, 2026 " label="Night  Jul 31, 2026 " enabled="true" visible="true" accessible="false" x="51" y="447" width="288" height="19" index="8" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Night  Jul 31, 2026 " name="Night  Jul 31, 2026 " label="Night  Jul 31, 2026 " enabled="true" visible="true" accessible="true" x="51" y="447" width="288" height="19" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="YOUR SHIFT" name="YOUR SHIFT" label="YOUR SHIFT" enabled="true" visible="true" accessible="false" x="51" y="475" width="288" height="15" index="9" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="YOUR SHIFT" name="YOUR SHIFT" label="YOUR SHIFT" enabled="true" visible="true" accessible="true" x="51" y="475" width="288" height="15" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Day  Aug 4, 2026" name="Day  Aug 4, 2026" label="Day  Aug 4, 2026" enabled="true" visible="true" accessible="false" x="51" y="493" width="288" height="19" index="10" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Day  Aug 4, 2026" name="Day  Aug 4, 2026" label="Day  Aug 4, 2026" enabled="true" visible="true" accessible="true" x="51" y="493" width="288" height="19" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Note: Demo shift swap" name="Note: Demo shift swap" label="Note: Demo shift swap" enabled="true" visible="true" accessible="false" x="37" y="537" width="316" height="20" index="11" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Note: Demo shift swap" name="Note: Demo shift swap" label="Note: Demo shift swap" enabled="true" visible="true" accessible="true" x="37" y="537" width="316" height="20" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="37" y="570" width="316" height="88" index="12" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Timeline" name="Timeline" label="Timeline" enabled="true" visible="true" accessible="false" x="37" y="583" width="316" height="17" index="13" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Timeline" name="Timeline" label="Timeline" enabled="true" visible="true" accessible="true" x="37" y="583" width="316" height="17" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="37" y="607" width="316" height="52" index="14" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Submitted" name="Submitted" label="Submitted" enabled="true" visible="true" accessible="false" x="47" y="617" width="296" height="15" index="15" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Submitted" name="Submitted" label="Submitted" enabled="true" visible="true" accessible="true" x="47" y="617" width="296" height="15" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Jul 27, 2026 at 6:00 AM  By Demo Employee 01" name="Jul 27, 2026 at 6:00 AM  By Demo Employee 01" label="Jul 27, 2026 at 6:00 AM  By Demo Employee 01" enabled="true" visible="true" accessible="false" x="47" y="634" width="296" height="14" index="16" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Jul 27, 2026 at 6:00 AM  By Demo Employee 01" name="Jul 27, 2026 at 6:00 AM  By Demo Employee 01" label="Jul 27, 2026 at 6:00 AM  By Demo Employee 01" enabled="true" visible="true" accessible="true" x="47" y="634" width="296" height="14" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="37" y="671" width="316" height="41" index="17" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Pending Approval" name="Pending Approval" label="Pending Approval" enabled="true" visible="true" accessible="false" x="134" y="683" width="122" height="17" index="18" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Pending Approval" name="Pending Approval" label="Pending Approval" enabled="true" visible="true" accessible="true" x="134" y="683" width="122" height="17" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                        </XCUIElementTypeOther>
+                                        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="18" y="744" width="354" height="428" index="9" traits="">
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="37" y="763" width="46" height="47" index="0" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Swap Request" name="Swap Request" label="Swap Request" enabled="true" visible="true" accessible="false" x="95" y="763" width="258" height="22" index="1" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Swap Request" name="Swap Request" label="Swap Request" enabled="true" visible="true" accessible="true" x="95" y="763" width="258" height="22" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="" name="" label="" enabled="true" visible="true" accessible="false" x="49" y="775" width="22" height="24" index="2" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="" name="" label="" enabled="true" visible="true" accessible="true" x="49" y="775" width="22" height="24" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Requested by Demo Employee 01" name="Requested by Demo Employee 01" label="Requested by Demo Employee 01" enabled="true" visible="true" accessible="false" x="95" y="787" width="258" height="18" index="3" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Requested by Demo Employee 01" name="Requested by Demo Employee 01" label="Requested by Demo Employee 01" enabled="true" visible="true" accessible="true" x="95" y="787" width="258" height="18" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="95" y="814" width="80" height="29" index="4" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="ineligible" name="ineligible" label="ineligible" enabled="true" visible="false" accessible="false" x="105" y="821" width="60" height="15" index="5" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="ineligible" name="ineligible" label="ineligible" enabled="true" visible="false" accessible="true" x="105" y="821" width="60" height="15" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="37" y="856" width="316" height="112" index="6" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="REQUESTER SHIFT" name="REQUESTER SHIFT" label="REQUESTER SHIFT" enabled="true" visible="false" accessible="false" x="51" y="870" width="288" height="15" index="7" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="REQUESTER SHIFT" name="REQUESTER SHIFT" label="REQUESTER SHIFT" enabled="true" visible="false" accessible="true" x="51" y="870" width="288" height="15" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Night  Aug 9, 2026 " name="Night  Aug 9, 2026 " label="Night  Aug 9, 2026 " enabled="true" visible="false" accessible="false" x="51" y="888" width="288" height="19" index="8" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Night  Aug 9, 2026 " name="Night  Aug 9, 2026 " label="Night  Aug 9, 2026 " enabled="true" visible="false" accessible="true" x="51" y="888" width="288" height="19" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="YOUR SHIFT" name="YOUR SHIFT" label="YOUR SHIFT" enabled="true" visible="false" accessible="false" x="51" y="916" width="288" height="16" index="9" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="YOUR SHIFT" name="YOUR SHIFT" label="YOUR SHIFT" enabled="true" visible="false" accessible="true" x="51" y="916" width="288" height="16" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Day  Aug 10, 2026" name="Day  Aug 10, 2026" label="Day  Aug 10, 2026" enabled="true" visible="false" accessible="false" x="51" y="935" width="288" height="19" index="10" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Day  Aug 10, 2026" name="Day  Aug 10, 2026" label="Day  Aug 10, 2026" enabled="true" visible="false" accessible="true" x="51" y="935" width="288" height="19" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Note: Demo shift swap" name="Note: Demo shift swap" label="Note: Demo shift swap" enabled="true" visible="false" accessible="false" x="37" y="979" width="316" height="20" index="11" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Note: Demo shift swap" name="Note: Demo shift swap" label="Note: Demo shift swap" enabled="true" visible="false" accessible="true" x="37" y="979" width="316" height="20" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="37" y="1012" width="316" height="88" index="12" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Timeline" name="Timeline" label="Timeline" enabled="true" visible="false" accessible="false" x="37" y="1025" width="316" height="16" index="13" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Timeline" name="Timeline" label="Timeline" enabled="true" visible="false" accessible="true" x="37" y="1025" width="316" height="16" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="37" y="1048" width="316" height="52" index="14" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Submitted" name="Submitted" label="Submitted" enabled="true" visible="false" accessible="false" x="47" y="1058" width="296" height="16" index="15" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Submitted" name="Submitted" label="Submitted" enabled="true" visible="false" accessible="true" x="47" y="1058" width="296" height="16" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Jul 27, 2026 at 6:00 AM  By Demo Employee 01" name="Jul 27, 2026 at 6:00 AM  By Demo Employee 01" label="Jul 27, 2026 at 6:00 AM  By Demo Employee 01" enabled="true" visible="false" accessible="false" x="47" y="1076" width="296" height="14" index="16" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Jul 27, 2026 at 6:00 AM  By Demo Employee 01" name="Jul 27, 2026 at 6:00 AM  By Demo Employee 01" label="Jul 27, 2026 at 6:00 AM  By Demo Employee 01" enabled="true" visible="false" accessible="true" x="47" y="1076" width="296" height="14" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="37" y="1113" width="316" height="40" index="17" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="ineligible" name="ineligible" label="ineligible" enabled="true" visible="false" accessible="false" x="163" y="1125" width="64" height="16" index="18" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="ineligible" name="ineligible" label="ineligible" enabled="true" visible="false" accessible="true" x="163" y="1125" width="64" height="16" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                        </XCUIElementTypeOther>
+                                        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="18" y="1186" width="354" height="428" index="10" traits="">
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="37" y="1205" width="46" height="46" index="0" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Swap Request" name="Swap Request" label="Swap Request" enabled="true" visible="false" accessible="false" x="95" y="1205" width="258" height="21" index="1" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Swap Request" name="Swap Request" label="Swap Request" enabled="true" visible="false" accessible="true" x="95" y="1205" width="258" height="21" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="" name="" label="" enabled="true" visible="false" accessible="false" x="49" y="1216" width="22" height="24" index="2" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="" name="" label="" enabled="true" visible="false" accessible="true" x="49" y="1216" width="22" height="24" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Sent to Demo Employee 01" name="Sent to Demo Employee 01" label="Sent to Demo Employee 01" enabled="true" visible="false" accessible="false" x="95" y="1228" width="258" height="18" index="3" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Sent to Demo Employee 01" name="Sent to Demo Employee 01" label="Sent to Demo Employee 01" enabled="true" visible="false" accessible="true" x="95" y="1228" width="258" height="18" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="95" y="1255" width="203" height="29" index="4" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Pending Employee Response" name="Pending Employee Response" label="Pending Employee Response" enabled="true" visible="false" accessible="false" x="105" y="1262" width="183" height="15" index="5" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Pending Employee Response" name="Pending Employee Response" label="Pending Employee Response" enabled="true" visible="false" accessible="true" x="105" y="1262" width="183" height="15" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="37" y="1297" width="316" height="112" index="6" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="REQUESTER SHIFT" name="REQUESTER SHIFT" label="REQUESTER SHIFT" enabled="true" visible="false" accessible="false" x="51" y="1311" width="288" height="16" index="7" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="REQUESTER SHIFT" name="REQUESTER SHIFT" label="REQUESTER SHIFT" enabled="true" visible="false" accessible="true" x="51" y="1311" width="288" height="16" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Day  Aug 1, 2026 " name="Day  Aug 1, 2026 " label="Day  Aug 1, 2026 " enabled="true" visible="false" accessible="false" x="51" y="1329" width="288" height="19" index="8" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Day  Aug 1, 2026 " name="Day  Aug 1, 2026 " label="Day  Aug 1, 2026 " enabled="true" visible="false" accessible="true" x="51" y="1329" width="288" height="19" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="YOUR SHIFT" name="YOUR SHIFT" label="YOUR SHIFT" enabled="true" visible="false" accessible="false" x="51" y="1357" width="288" height="16" index="9" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="YOUR SHIFT" name="YOUR SHIFT" label="YOUR SHIFT" enabled="true" visible="false" accessible="true" x="51" y="1357" width="288" height="16" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Night  Aug 5, 2026" name="Night  Aug 5, 2026" label="Night  Aug 5, 2026" enabled="true" visible="false" accessible="false" x="51" y="1376" width="288" height="19" index="10" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Night  Aug 5, 2026" name="Night  Aug 5, 2026" label="Night  Aug 5, 2026" enabled="true" visible="false" accessible="true" x="51" y="1376" width="288" height="19" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Note: Demo shift swap" name="Note: Demo shift swap" label="Note: Demo shift swap" enabled="true" visible="false" accessible="false" x="37" y="1420" width="316" height="20" index="11" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Note: Demo shift swap" name="Note: Demo shift swap" label="Note: Demo shift swap" enabled="true" visible="false" accessible="true" x="37" y="1420" width="316" height="20" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="37" y="1453" width="316" height="88" index="12" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Timeline" name="Timeline" label="Timeline" enabled="true" visible="false" accessible="false" x="37" y="1466" width="316" height="16" index="13" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Timeline" name="Timeline" label="Timeline" enabled="true" visible="false" accessible="true" x="37" y="1466" width="316" height="16" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="37" y="1490" width="316" height="51" index="14" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Submitted" name="Submitted" label="Submitted" enabled="true" visible="false" accessible="false" x="47" y="1500" width="296" height="15" index="15" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Submitted" name="Submitted" label="Submitted" enabled="true" visible="false" accessible="true" x="47" y="1500" width="296" height="15" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Jul 26, 2026 at 6:00 AM  By Demo Line Manager" name="Jul 26, 2026 at 6:00 AM  By Demo Line Manager" label="Jul 26, 2026 at 6:00 AM  By Demo Line Manager" enabled="true" visible="false" accessible="false" x="47" y="1517" width="296" height="14" index="16" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Jul 26, 2026 at 6:00 AM  By Demo Line Manager" name="Jul 26, 2026 at 6:00 AM  By Demo Line Manager" label="Jul 26, 2026 at 6:00 AM  By Demo Line Manager" enabled="true" visible="false" accessible="true" x="47" y="1517" width="296" height="14" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="37" y="1554" width="316" height="41" index="17" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Pending Employee Response" name="Pending Employee Response" label="Pending Employee Response" enabled="true" visible="false" accessible="false" x="97" y="1566" width="196" height="17" index="18" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Pending Employee Response" name="Pending Employee Response" label="Pending Employee Response" enabled="true" visible="false" accessible="true" x="97" y="1566" width="196" height="17" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                        </XCUIElementTypeOther>
+                                        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="18" y="1627" width="354" height="428" index="11" traits="">
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="37" y="1646" width="46" height="47" index="0" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Swap Request" name="Swap Request" label="Swap Request" enabled="true" visible="false" accessible="false" x="95" y="1646" width="258" height="21" index="1" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Swap Request" name="Swap Request" label="Swap Request" enabled="true" visible="false" accessible="true" x="95" y="1646" width="258" height="21" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="" name="" label="" enabled="true" visible="false" accessible="false" x="49" y="1658" width="22" height="23" index="2" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="" name="" label="" enabled="true" visible="false" accessible="true" x="49" y="1658" width="22" height="23" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Requested by Demo Employee 01" name="Requested by Demo Employee 01" label="Requested by Demo Employee 01" enabled="true" visible="false" accessible="false" x="95" y="1669" width="258" height="18" index="3" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Requested by Demo Employee 01" name="Requested by Demo Employee 01" label="Requested by Demo Employee 01" enabled="true" visible="false" accessible="true" x="95" y="1669" width="258" height="18" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="95" y="1696" width="83" height="30" index="4" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Approved" name="Approved" label="Approved" enabled="true" visible="false" accessible="false" x="105" y="1703" width="63" height="16" index="5" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Approved" name="Approved" label="Approved" enabled="true" visible="false" accessible="true" x="105" y="1703" width="63" height="16" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="37" y="1739" width="316" height="111" index="6" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="REQUESTER SHIFT" name="REQUESTER SHIFT" label="REQUESTER SHIFT" enabled="true" visible="false" accessible="false" x="51" y="1753" width="288" height="15" index="7" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="REQUESTER SHIFT" name="REQUESTER SHIFT" label="REQUESTER SHIFT" enabled="true" visible="false" accessible="true" x="51" y="1753" width="288" height="15" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Day  Jul 20, 2026 " name="Day  Jul 20, 2026 " label="Day  Jul 20, 2026 " enabled="true" visible="false" accessible="false" x="51" y="1771" width="288" height="19" index="8" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Day  Jul 20, 2026 " name="Day  Jul 20, 2026 " label="Day  Jul 20, 2026 " enabled="true" visible="false" accessible="true" x="51" y="1771" width="288" height="19" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="YOUR SHIFT" name="YOUR SHIFT" label="YOUR SHIFT" enabled="true" visible="false" accessible="false" x="51" y="1799" width="288" height="15" index="9" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="YOUR SHIFT" name="YOUR SHIFT" label="YOUR SHIFT" enabled="true" visible="false" accessible="true" x="51" y="1799" width="288" height="15" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Night  Jul 23, 2026" name="Night  Jul 23, 2026" label="Night  Jul 23, 2026" enabled="true" visible="false" accessible="false" x="51" y="1817" width="288" height="19" index="10" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Night  Jul 23, 2026" name="Night  Jul 23, 2026" label="Night  Jul 23, 2026" enabled="true" visible="false" accessible="true" x="51" y="1817" width="288" height="19" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Note: Demo shift swap" name="Note: Demo shift swap" label="Note: Demo shift swap" enabled="true" visible="false" accessible="false" x="37" y="1861" width="316" height="20" index="11" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Note: Demo shift swap" name="Note: Demo shift swap" label="Note: Demo shift swap" enabled="true" visible="false" accessible="true" x="37" y="1861" width="316" height="20" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="37" y="1894" width="316" height="89" index="12" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Timeline" name="Timeline" label="Timeline" enabled="true" visible="false" accessible="false" x="37" y="1907" width="316" height="17" index="13" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Timeline" name="Timeline" label="Timeline" enabled="true" visible="false" accessible="true" x="37" y="1907" width="316" height="17" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="37" y="1931" width="316" height="52" index="14" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Submitted" name="Submitted" label="Submitted" enabled="true" visible="false" accessible="false" x="47" y="1941" width="296" height="15" index="15" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Submitted" name="Submitted" label="Submitted" enabled="true" visible="false" accessible="true" x="47" y="1941" width="296" height="15" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Jul 18, 2026 at 6:00 AM  By Demo Employee 01" name="Jul 18, 2026 at 6:00 AM  By Demo Employee 01" label="Jul 18, 2026 at 6:00 AM  By Demo Employee 01" enabled="true" visible="false" accessible="false" x="47" y="1958" width="296" height="15" index="16" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Jul 18, 2026 at 6:00 AM  By Demo Employee 01" name="Jul 18, 2026 at 6:00 AM  By Demo Employee 01" label="Jul 18, 2026 at 6:00 AM  By Demo Employee 01" enabled="true" visible="false" accessible="true" x="47" y="1958" width="296" height="15" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="37" y="1996" width="316" height="40" index="17" traits=""/>
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Approved" name="Approved" label="Approved" enabled="true" visible="false" accessible="false" x="161" y="2008" width="68" height="16" index="18" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Approved" name="Approved" label="Approved" enabled="true" visible="false" accessible="true" x="161" y="2008" width="68" height="16" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                        </XCUIElementTypeOther>
+                                        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="18" y="2076" width="354" height="94" index="12" traits="">
+                                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Sponsored" name="Sponsored" label="Sponsored" enabled="true" visible="false" accessible="false" x="29" y="2083" width="59" height="13" index="0" traits="StaticText">
+                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Sponsored" name="Sponsored" label="Sponsored" enabled="true" visible="false" accessible="true" x="29" y="2083" width="59" height="13" index="0" traits="StaticText"/>
+                                          </XCUIElementTypeStaticText>
+                                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="2101" width="390" height="62" index="1" traits="">
+                                            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="2101" width="390" height="62" index="0" traits="">
+                                              <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="2101" width="390" height="62" index="0" traits="">
+                                                <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="2101" width="390" height="62" index="0" traits="">
+                                                  <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="2101" width="390" height="62" index="0" traits="">
+                                                    <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="2101" width="390" height="62" index="0" traits="">
+                                                      <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="2101" width="390" height="62" index="0" traits="">
+                                                        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="2101" width="390" height="62" index="0" traits="">
+                                                          <XCUIElementTypeWebView type="XCUIElementTypeWebView" enabled="true" visible="false" accessible="false" x="0" y="2101" width="390" height="62" index="0" traits="">
+                                                            <XCUIElementTypeWebView type="XCUIElementTypeWebView" enabled="true" visible="false" accessible="false" x="0" y="2101" width="390" height="62" index="0" traits="">
+                                                            <XCUIElementTypeWebView type="XCUIElementTypeWebView" enabled="true" visible="false" accessible="false" x="0" y="2101" width="390" height="62" index="0" traits="">
+                                                            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+                                                            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="844" index="0" traits="">
+                                                            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="2101" width="390" height="62" index="0" traits="">
+                                                            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="2101" width="390" height="62" index="0" traits="">
+                                                            <XCUIElementTypeLink type="XCUIElementTypeLink" enabled="true" visible="true" accessible="true" x="16" y="2109" width="53" height="46" index="0" traits="Link"/>
+                                                            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="68" y="2111" width="60" height="25" index="1" traits="">
+                                                            <XCUIElementTypeLink type="XCUIElementTypeLink" name="Google" label="Google" enabled="true" visible="true" accessible="false" x="68" y="2111" width="61" height="25" index="0" traits="Link">
+                                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Google" name="Google" label="Google" enabled="true" visible="true" accessible="true" x="68" y="2111" width="61" height="25" index="0" traits="Link, StaticText"/>
+                                                            </XCUIElementTypeLink>
+                                                            </XCUIElementTypeOther>
+                                                            <XCUIElementTypeLink type="XCUIElementTypeLink" enabled="true" visible="true" accessible="true" x="68" y="2134" width="57" height="19" index="2" traits="Link"/>
+                                                            <XCUIElementTypeLink type="XCUIElementTypeLink" name="Get" label="Get" enabled="true" visible="true" accessible="false" x="279" y="2121" width="31" height="22" index="3" traits="Link">
+                                                            <XCUIElementTypeLink type="XCUIElementTypeLink" name="Get" label="Get" enabled="true" visible="true" accessible="false" x="279" y="2121" width="31" height="22" index="0" traits="Link">
+                                                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Get" name="Get" label="Get" enabled="true" visible="true" accessible="true" x="279" y="2121" width="31" height="22" index="0" traits="Link, StaticText"/>
+                                                            </XCUIElementTypeLink>
+                                                            </XCUIElementTypeLink>
+                                                            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="1" y="2131" width="15" height="31" index="4" traits="">
+                                                            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="1" y="2131" width="15" height="20" index="0" traits="">
+                                                            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="1" y="2131" width="15" height="20" index="0" traits=""/>
+                                                            </XCUIElementTypeOther>
+                                                            <XCUIElementTypeButton type="XCUIElementTypeButton" enabled="true" visible="true" accessible="true" x="1" y="2146" width="15" height="16" index="1" traits="Button"/>
+                                                            </XCUIElementTypeOther>
+                                                            </XCUIElementTypeOther>
+                                                            </XCUIElementTypeOther>
+                                                            </XCUIElementTypeOther>
+                                                            </XCUIElementTypeOther>
+                                                            </XCUIElementTypeWebView>
+                                                            <XCUIElementTypeOther type="XCUIElementTypeOther" value="0%" name="Vertical scroll bar, 1 page" label="Vertical scroll bar, 1 page" enabled="true" visible="false" accessible="false" x="357" y="2101" width="30" height="62" index="1" traits="Adjustable"/>
+                                                            <XCUIElementTypeOther type="XCUIElementTypeOther" value="0%" name="Horizontal scroll bar, 1 page" label="Horizontal scroll bar, 1 page" enabled="true" visible="false" accessible="false" x="0" y="2129" width="390" height="31" index="2" traits="Adjustable"/>
+                                                            </XCUIElementTypeWebView>
+                                                          </XCUIElementTypeWebView>
+                                                        </XCUIElementTypeOther>
+                                                      </XCUIElementTypeOther>
+                                                    </XCUIElementTypeOther>
+                                                  </XCUIElementTypeOther>
+                                                </XCUIElementTypeOther>
+                                              </XCUIElementTypeOther>
+                                            </XCUIElementTypeOther>
+                                          </XCUIElementTypeOther>
+                                        </XCUIElementTypeOther>
+                                      </XCUIElementTypeOther>
+                                    </XCUIElementTypeOther>
+                                    <XCUIElementTypeOther type="XCUIElementTypeOther" value="0%" name="Horizontal scroll bar, 1 page" label="Horizontal scroll bar, 1 page" enabled="true" visible="true" accessible="false" x="0" y="777" width="390" height="30" index="1" traits="Adjustable"/>
+                                  </XCUIElementTypeScrollView>
+                                </XCUIElementTypeOther>
+                              </XCUIElementTypeOther>
+                            </XCUIElementTypeOther>
+                          </XCUIElementTypeOther>
+                        </XCUIElementTypeOther>
+                      </XCUIElementTypeOther>
+                    </XCUIElementTypeOther>
+                  </XCUIElementTypeOther>
+                </XCUIElementTypeOther>
+              </XCUIElementTypeOther>
+            </XCUIElementTypeOther>
+          </XCUIElementTypeOther>
+        </XCUIElementTypeOther>
+      </XCUIElementTypeOther>
+    </XCUIElementTypeOther>
+  </XCUIElementTypeWindow>
+  <XCUIElementTypeWindow type="XCUIElementTypeWindow" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="844" index="1" traits="">
+    <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="390" height="844" index="0" traits=""/>
+  </XCUIElementTypeWindow>
+</XCUIElementTypeApplication></AppiumAUT>

@@ -1,0 +1,246 @@
+sourceFile,sheet,excelRow,excelColumn,cellAddress,rawEmployeeId,normalizedEmployeeId,employeeName,date,rawShiftCode,normalizedCode,cellRawValue,cellFormattedValue,cellType,cellNumberFormat,cellFormula,sourceRosterType,effectiveRosterType,area,shift,workbookExpectedShift,correctedShift,classificationIssue,category,countedInDashboard,exclusionReason,shiftType
+Period 5-June 28th to August 8th (CC).xlsx,Supervisors,10,R,R10,13353,13353,BADER T,2026-07-14,9P,9P,9P,9P,s,General,,cc,cc,,day,,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (CC).xlsx,Supervisors,11,R,R11,15730,15730,MOHAMMED O,2026-07-14,9A,9A,9A,9A,s,General,,cc,cc,,day,,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (CC).xlsx,Supervisors,12,R,R12,14975,14975,RAHAF H,2026-07-14,9C1,9C1,9C1,9C1,s,General,,cc,cc,,day,,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (CC).xlsx,Supervisors,13,R,R13,17399,17399,ABDULRAHMAN B,2026-07-14,,,,,z,General,,cc,cc,,,,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Supervisors,14,R,R14,15919,15919,ABDULRAHMAN H,2026-07-14,DS,DS,DS,DS,s,General,,cc,cc,cc,day,,day,,supervisorDay,no,supervisor coverage tracked separately,SUPERVISOR_DAY
+Period 5-June 28th to August 8th (CC).xlsx,Supervisors,15,R,R15,19543,19543,ABEER M,2026-07-14,V,V,V,V,s,General,,cc,cc,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (CC).xlsx,Supervisors,16,R,R16,1306,1306,ANALYN B,2026-07-14,V,V,V,V,s,General,,cc,cc,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (CC).xlsx,Supervisors,17,R,R17,19456,19456,BADER O,2026-07-14,9P1,9P1,9P1,9P1,s,General,,cc,cc,,day,,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (CC).xlsx,Supervisors,18,R,R18,19700,19700,FAHAD H,2026-07-14,9A1,9A1,9A1,9A1,s,General,,cc,cc,,day,,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (CC).xlsx,Supervisors,19,R,R19,2857,2857,GERARD H,2026-07-14,V,V,V,V,s,General,,cc,cc,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (CC).xlsx,Supervisors,20,R,R20,19704,19704,HAYA Q,2026-07-14,9CP1,9CP1,9CP1,9CP1,s,General,,cc,cc,,day,,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (CC).xlsx,Supervisors,21,R,R21,4955,4955,JEANETTE S,2026-07-14,9N1,9N1,9N1,9N1,s,General,,cc,cc,,day,,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (CC).xlsx,Supervisors,22,R,R22,20041,20041,MOHAMMED M,2026-07-14,O12DS,O12DS,O12DS,O12DS,s,General,,cc,cc,,,,,,orientee,no,orientee tracked separately,OTHER
+Period 5-June 28th to August 8th (CC).xlsx,Supervisors,23,R,R23,14978,14978,TAHANI E,2026-07-14,9A2,9A2,9A2,9A2,s,General,,cc,cc,,day,,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (CC).xlsx,Supervisors,29,R,R29,3949,3949,ALTHEA L,2026-07-14,PN,PN,PN,PN,s,General,,cc,cc,cc,night,,night,,supervisorNight,no,supervisor coverage tracked separately,SUPERVISOR_NIGHT
+Period 5-June 28th to August 8th (CC).xlsx,Supervisors,30,R,R30,4428,4428,ERWIN D,2026-07-14,,,,,z,General,,cc,cc,,,,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Supervisors,31,R,R31,7870,7870,MICHAEL T,2026-07-14,AN,AN,AN,AN,s,General,,cc,cc,cc,night,,night,,supervisorNight,no,supervisor coverage tracked separately,SUPERVISOR_NIGHT
+Period 5-June 28th to August 8th (CC).xlsx,Supervisors,32,R,R32,16190,16190,SULTAN O,2026-07-14,,,,,z,General,,cc,cc,,,,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Day,10,R,R10,19923,19923,ABDULAZIZ A,2026-07-14,,,,,z,General,,cc,cc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Day,11,R,R11,17583,17583,ABDULAZIZ S,2026-07-14,,,,,z,General,,cc,cc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Day,12,R,R12,14472,14472,ABDULAZIZ SHD,2026-07-14,,,,,z,General,,cc,cc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Day,13,R,R13,22668,22668,ABDULMOHSEN O,2026-07-14,V,V,V,V,s,General,,cc,cc,,,day,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (CC).xlsx,Day,14,R,R14,20008,20008,ABDULMOHSEN S,2026-07-14,,,,,z,General,,cc,cc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Day,15,R,R15,22616,22616,ABDULRAHMAN W,2026-07-14,D11,D11,D11,D11,s,General,,cc,cc,cc,day,day,day,,cc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,16,R,R16,22566,22566,AHAD S,2026-07-14,,,,,z,General,,cc,cc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Day,17,R,R17,22485,22485,AHMED M,2026-07-14,,,,,z,General,,cc,cc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Day,18,R,R18,5836,5836,ALBEN P,2026-07-14,V,V,V,V,s,General,,cc,cc,,,day,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (CC).xlsx,Day,19,R,R19,22494,22494,ALI S,2026-07-14,,,,,z,General,,cc,cc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Day,20,R,R20,22466,22466,ANAS Z,2026-07-14,D39,D39,D39,D39,s,General,,cc,cc,cc,day,day,day,,cc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,21,R,R21,19930,19930,BODOR S,2026-07-14,MTL,MTL,MTL,MTL,s,General,,cc,cc,,,day,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (CC).xlsx,Day,22,R,R22,5557,5557,CATHERINE M,2026-07-14,D5,D5,D5,D5,s,General,,cc,cc,cc,day,day,day,,cc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,23,R,R23,3981,3981,CLARISA O,2026-07-14,,,,,z,General,,cc,cc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Day,24,R,R24,6192,6192,EDGAR R,2026-07-14,D6,D6,D6,D6,s,General,,cc,cc,cc,day,day,day,,cc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,25,R,R25,19315,19315,FATIMAH O,2026-07-14,,,,,z,General,,cc,cc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Day,26,R,R26,15420,15420,GIGI G,2026-07-14,D2,D2,D2,D2,s,General,,cc,cc,cc,day,day,day,,cc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,27,R,R27,17572,17572,HAMID W,2026-07-14,D28,D28,D28,D28,s,General,,cc,cc,cc,day,day,day,,cc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,28,R,R28,8238,8238,HENRY T,2026-07-14,V,V,V,V,s,General,,cc,cc,,,day,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (CC).xlsx,Day,29,R,R29,11239,11239,IRENE M,2026-07-14,D44,D44,D44,D44,s,General,,cc,cc,er,day,day,day,,er,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,30,R,R30,20096,20096,JAWAHER O,2026-07-14,DGC,DGC,DGC,DGC,s,General,,cc,gc,gc,day,day,day,,gc,yes,,OTHER
+Period 5-June 28th to August 8th (CC).xlsx,Day,31,R,R31,6896,6896,JERANDY B,2026-07-14,D35,D35,D35,D35,s,General,,cc,cc,cc,day,day,day,,cc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,32,R,R32,11098,11098,JOSEPH T,2026-07-14,V,V,V,V,s,General,,cc,cc,,,day,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (CC).xlsx,Day,33,R,R33,2908,2908,JOSIE S,2026-07-14,V,V,V,V,s,General,,cc,cc,,,day,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (CC).xlsx,Day,34,R,R34,22475,22475,JOUD,2026-07-14,D29,D29,D29,D29,s,General,,cc,cc,cc,day,day,day,,cc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,35,R,R35,15788,15788,KHALAF,2026-07-14,V,V,V,V,s,General,,cc,cc,,,day,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (CC).xlsx,Day,36,R,R36,A260650,A260650,KHALID S,2026-07-14,O31,O31,O31,O31,s,General,,cc,cc,,,day,,,orientee,no,orientee tracked separately,OTHER
+Period 5-June 28th to August 8th (CC).xlsx,Day,37,R,R37,14960,14960,KRIS R,2026-07-14,D13,D13,D13,D13,s,General,,cc,cc,cc,day,day,day,,cc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,38,R,R38,19674,19674,LAMA M,2026-07-14,D1,D1,D1,D1,s,General,,cc,cc,cc,day,day,day,,cc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,39,R,R39,22854,22854,LUBNA M,2026-07-14,,,,,z,General,,cc,cc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Day,40,R,R40,3743,3743,M. CECILIA A,2026-07-14,,,,,z,General,,cc,cc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Day,41,R,R41,12544,12544,M. ELLAINE C,2026-07-14,D15,D15,D15,D15,s,General,,cc,cc,cc,day,day,day,,cc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,42,R,R42,15084,15084,M. PURITA B,2026-07-14,V,V,V,V,s,General,,cc,cc,,,day,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (CC).xlsx,Day,43,R,R43,8247,8247,M. SHERWINA B,2026-07-14,EF,EF,EF,EF,s,General,,cc,cc,,,day,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (CC).xlsx,Day,44,R,R44,240321,240321,MAHDI H,2026-07-14,9,9,9,9,n,General,,cc,cc,,day,day,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (CC).xlsx,Day,45,R,R45,20742,20742,MARAM A,2026-07-14,V,V,V,V,s,General,,cc,cc,,,day,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (CC).xlsx,Day,46,R,R46,1575,1575,MARDIYA L,2026-07-14,D31,D31,D31,D31,s,General,,cc,cc,cc,day,day,day,,cc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,47,R,R47,5827,5827,MARICEL M,2026-07-14,D9,D9,D9,D9,s,General,,cc,cc,cc,day,day,day,,cc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,48,R,R48,6372,6372,MARLYN D,2026-07-14,,,,,z,General,,cc,cc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Day,49,R,R49,240104,240104,MOHAMMED A A,2026-07-14,D20,D20,D20,D20,s,General,,cc,cc,cc,day,day,day,,cc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,50,R,R50,22603,22603,MOHAMMED K,2026-07-14,D19,D19,D19,D19,s,General,,cc,cc,cc,day,day,day,,cc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,51,R,R51,A260573,A260573,MOUSA E,2026-07-14,O28,O28,O28,O28,s,General,,cc,cc,,,day,,,orientee,no,orientee tracked separately,OTHER
+Period 5-June 28th to August 8th (CC).xlsx,Day,52,R,R52,22661,22661,MUSLIH S,2026-07-14,D14,D14,D14,D14,s,General,,cc,cc,cc,day,day,day,,cc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,53,R,R53,260021,260021,NABA,2026-07-14,D10,D10,D10,D10,s,General,,cc,cc,cc,day,day,day,,cc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,54,R,R54,19677,19677,NIZAR J,2026-07-14,,,,,z,General,,cc,cc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Day,55,R,R55,8268,8268,NOILA S,2026-07-14,V,V,V,V,s,General,,cc,cc,,,day,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (CC).xlsx,Day,56,R,R56,19479,19479,NORAH F,2026-07-14,D4,D4,D4,D4,s,General,,cc,cc,cc,day,day,day,,cc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,57,R,R57,20204,20204,NORAH J,2026-07-14,D21,D21,D21,D21,s,General,,cc,cc,cc,day,day,day,,cc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,58,R,R58,22620,22620,RAKAN Q,2026-07-14,D36,D36,D36,D36,s,General,,cc,cc,cc,day,day,day,,cc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,59,R,R59,15745,15745,ROMINIC L,2026-07-14,,,,,z,General,,cc,cc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Day,60,R,R60,22536,22536,SAHAR H,2026-07-14,D40,D40,D40,D40,s,General,,cc,cc,er,day,day,day,,er,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,61,R,R61,19720,19720,SHAIKAH D,2026-07-14,,,,,z,General,,cc,cc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Day,62,R,R62,22643,22643,SHROUQ M,2026-07-14,D41,D41,D41,D41,s,General,,cc,cc,er,day,day,day,,er,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,63,R,R63,19648,19648,TAIF S,2026-07-14,D3,D3,D3,D3,s,General,,cc,cc,cc,day,day,day,,cc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Day,64,R,R64,7993,7993,TONI J,2026-07-14,V,V,V,V,s,General,,cc,cc,,,day,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (CC).xlsx,Day,65,R,R65,22666,22666,WALEED T,2026-07-14,,,,,z,General,,cc,cc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Day,66,R,R66,20091,20091,ZAINAB M,2026-07-14,,,,,z,General,,cc,cc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Night,10,R,R10,22527,22527,ABDULAZIZ T,2026-07-14,,,,,z,General,,cc,cc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Night,11,R,R11,22933,22933,ABDULLAH AJ,2026-07-14,,,,,z,General,,cc,cc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Night,12,R,R12,22658,22658,ABEER G,2026-07-14,,,,,z,General,,cc,cc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Night,13,R,R13,22626,22626,AFNAN A,2026-07-14,N41,N41,N41,N41,s,General,,cc,cc,er,night,night,night,,er,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,14,R,R14,19644,19644,AFNAN M,2026-07-14,N36,N36,N36,N36,s,General,,cc,cc,cc,night,night,night,,cc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,15,R,R15,22559,22559,AFNAN S,2026-07-14,V,V,V,V,s,General,,cc,cc,,,night,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (CC).xlsx,Night,16,R,R16,9959,9959,AINNA I,2026-07-14,NGC,NGC,NGC,NGC,s,General,,cc,gc,gc,day,night,night,production classified day; workbook sheet and shift-total formula classify night,gc,yes,,OTHER
+Period 5-June 28th to August 8th (CC).xlsx,Night,17,R,R17,22623,22623,ALHANOUF M,2026-07-14,N31,N31,N31,N31,s,General,,cc,cc,cc,night,night,night,,cc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,18,R,R18,22573,22573,ALI M,2026-07-14,,,,,z,General,,cc,cc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Night,19,R,R19,19678,19678,ANHAR A,2026-07-14,DL,DL,DL,DL,s,General,,cc,cc,,,night,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (CC).xlsx,Night,20,R,R20,19941,19941,ARYOUF M,2026-07-14,,,,,z,General,,cc,cc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Night,21,R,R21,7784,7784,CARSUM U,2026-07-14,N29,N29,N29,N29,s,General,,cc,cc,cc,night,night,night,,cc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,22,R,R22,11473,11473,CECILLE R,2026-07-14,EF,EF,EF,EF,s,General,,cc,cc,,,night,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (CC).xlsx,Night,23,R,R23,20675,20675,DHAI S,2026-07-14,N14,N14,N14,N14,s,General,,cc,cc,cc,night,night,night,,cc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,24,R,R24,22496,22496,FAISAL A,2026-07-14,N9,N9,N9,N9,s,General,,cc,cc,cc,night,night,night,,cc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,25,R,R25,12918,12918,GLENDA G,2026-07-14,N2,N2,N2,N2,s,General,,cc,cc,cc,night,night,night,,cc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,26,R,R26,17259,17259,HESSA S,2026-07-14,N39,N39,N39,N39,s,General,,cc,cc,cc,night,night,night,,cc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,27,R,R27,16080,16080,JACKYLYN F,2026-07-14,N15,N15,N15,N15,s,General,,cc,cc,cc,night,night,night,,cc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,28,R,R28,10044,10044,M. JEDDAHLYN P,2026-07-14,,,,,z,General,,cc,cc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Night,29,R,R29,22481,22481,MAJED O,2026-07-14,N10,N10,N10,N10,s,General,,cc,cc,cc,night,night,night,,cc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,30,R,R30,19657,19657,MANAHIL A,2026-07-14,,,,,z,General,,cc,cc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Night,31,R,R31,1395,1395,MARILYN J,2026-07-14,EF,EF,EF,EF,s,General,,cc,cc,,,night,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (CC).xlsx,Night,32,R,R32,5556,5556,MARY SUE M,2026-07-14,,,,,z,General,,cc,cc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Night,33,R,R33,22600,22600,MARYAM H,2026-07-14,N40,N40,N40,N40,s,General,,cc,cc,er,night,night,night,,er,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,34,R,R34,6564,6564,MICHAEL A,2026-07-14,V,V,V,V,s,General,,cc,cc,,,night,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (CC).xlsx,Night,35,R,R35,22579,22579,MOHAMMED A N,2026-07-14,N5,N5,N5,N5,s,General,,cc,cc,cc,night,night,night,,cc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,36,R,R36,19751,19751,MOHAMMED J,2026-07-14,,,,,z,General,,cc,cc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Night,37,R,R37,20057,20057,MOHAMMED N,2026-07-14,N35,N35,N35,N35,s,General,,cc,cc,cc,night,night,night,,cc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,38,R,R38,17462,17462,MUHANNAD J,2026-07-14,,,,,z,General,,cc,cc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Night,39,R,R39,18710,18710,NASSER D,2026-07-14,N4,N4,N4,N4,s,General,,cc,cc,cc,night,night,night,,cc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,40,R,R40,18978,18978,NASSER H,2026-07-14,N6,N6,N6,N6,s,General,,cc,cc,cc,night,night,night,,cc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,41,R,R41,22613,22613,NAWAF S M,2026-07-14,N1,N1,N1,N1,s,General,,cc,cc,cc,night,night,night,,cc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,42,R,R42,15144,15144,NEIL A,2026-07-14,,,,,z,General,,cc,cc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Night,43,R,R43,11365,11365,NIZAR I,2026-07-14,,,,,z,General,,cc,cc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Night,44,R,R44,22890,22890,NORAH A M,2026-07-14,N3,N3,N3,N3,s,General,,cc,cc,cc,night,night,night,,cc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,45,R,R45,19673,19673,NUHA A,2026-07-14,N13,N13,N13,N13,s,General,,cc,cc,cc,night,night,night,,cc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,46,R,R46,19721,19721,OMAR G,2026-07-14,N19,N19,N19,N19,s,General,,cc,cc,cc,night,night,night,,cc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,47,R,R47,7982,7982,OMAR GO,2026-07-14,N28,N28,N28,N28,s,General,,cc,cc,cc,night,night,night,,cc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,48,R,R48,19350,19350,OTHMAN N,2026-07-14,,,,,z,General,,cc,cc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Night,49,R,R49,15817,15817,OWEN L,2026-07-14,,,,,z,General,,cc,cc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Night,50,R,R50,22630,22630,RAWAN A,2026-07-14,,,,,z,General,,cc,cc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Night,51,R,R51,19515,19515,RAYAN D,2026-07-14,,,,,z,General,,cc,cc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Night,52,R,R52,15404,15404,RUSHELLA M,2026-07-14,,,,,z,General,,cc,cc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Night,53,R,R53,22646,22646,SHAHAD M,2026-07-14,N44,N44,N44,N44,s,General,,cc,cc,er,night,night,night,,er,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,54,R,R54,20189,20189,SHAYKHAH Q,2026-07-14,,,,,z,General,,cc,cc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Night,55,R,R55,11356,11356,VICTOR B,2026-07-14,,,,,z,General,,cc,cc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (CC).xlsx,Night,56,R,R56,22509,22509,WESAL N,2026-07-14,N11,N11,N11,N11,s,General,,cc,cc,cc,night,night,night,,cc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (CC).xlsx,Night,57,R,R57,20078,20078,YASIR A,2026-07-14,N20,N20,N20,N20,s,General,,cc,cc,cc,night,night,night,,cc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Day,10,R,R10,11342,11342,MOHAMMED S,2026-07-14,9A,9A,9A,9A,s,General,,gc,gc,,day,day,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (GC).xlsx,Day,11,R,R11,10899,10899,MANSOUR S,2026-07-14,V,V,V,V,s,General,,gc,gc,,,day,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (GC).xlsx,Day,12,R,R12,10902,10902,IBRAHIM S,2026-07-14,DS,DS,DS,DS,s,General,,gc,gc,gc,day,day,day,,supervisorDay,no,supervisor coverage tracked separately,SUPERVISOR_DAY
+Period 5-June 28th to August 8th (GC).xlsx,Day,13,R,R13,19687,19687,RAHAF R,2026-07-14,,,,,z,General,,gc,gc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Day,14,R,R14,16191,16191,ABDULELAH M,2026-07-14,9AD,9AD,9AD,9AD,s,General,,gc,gc,,day,day,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (GC).xlsx,Day,15,R,R15,018347,18347,ABDULAZIZ Z,2026-07-14,9PE,9PE,9PE,9PE,s,General,,gc,gc,,day,day,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (GC).xlsx,Day,16,R,R16,19985,19985,AREEJ H,2026-07-14,9PE,9PE,9PE,9PE,s,General,,gc,gc,,day,day,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (GC).xlsx,Day,19,R,R19,17594,17594,ABDULLAH A,2026-07-14,D2,D2,D2,D2,s,General,,gc,gc,gc,day,day,day,,gc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Day,20,R,R20,19654,19654,ABDULLAH O,2026-07-14,,,,,z,General,,gc,gc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Day,21,R,R21,18575,18575,ASMA K,2026-07-14,,,,,z,General,,gc,gc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Day,22,R,R22,2959,2959,BIANNI O,2026-07-14,D1,D1,D1,D1,s,General,,gc,gc,gc,day,day,day,,gc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Day,23,R,R23,12542,12542,CATHERINE D,2026-07-14,,,,,z,General,,gc,gc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Day,24,R,R24,22480,22480,FAISAL NF,2026-07-14,D7,D7,D7,D7,s,General,,gc,gc,gc,day,day,day,,gc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Day,25,R,R25,22537,22537,FATEMAH E,2026-07-14,D10,D10,D10,D10,s,General,,gc,gc,gc,day,day,day,,gc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Day,26,R,R26,22516,22516,FATIMAH A,2026-07-14,,,,,z,General,,gc,gc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Day,27,R,R27,14657,14657,FRANCIS D,2026-07-14,,,,,z,General,,gc,gc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Day,28,R,R28,22465,22465,HAMAD WT,2026-07-14,D9,D9,D9,D9,s,General,,gc,gc,gc,day,day,day,,gc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Day,29,R,R29,7981,7981,JEREMIAS B,2026-07-14,,,,,z,General,,gc,gc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Day,30,R,R30,8278,8278,KAYE L,2026-07-14,D11,D11,D11,D11,s,General,,gc,gc,gc,day,day,day,,gc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Day,31,R,R31,8451,8451,LAARNI A,2026-07-14,V,V,V,V,s,General,,gc,gc,,,day,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (GC).xlsx,Day,32,R,R32,8272,8272,LANIE R,2026-07-14,,,,,z,General,,gc,gc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Day,33,R,R33,19764,19764,LUJAIN M,2026-07-14,,,,,z,General,,gc,gc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Day,34,R,R34,10347,10347,M. ALICIA R,2026-07-14,V,V,V,V,s,General,,gc,gc,,,day,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (GC).xlsx,Day,35,R,R35,5143,5143,M. GRACE D,2026-07-14,D17,D17,D17,D17,s,General,,gc,gc,gc,day,day,day,,gc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Day,36,R,R36,8840,8840,M. KATHERINA V,2026-07-14,,,,,z,General,,gc,gc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Day,37,R,R37,19518,19518,MARAM H,2026-07-14,D8,D8,D8,D8,s,General,,gc,gc,gc,day,day,day,,gc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Day,38,R,R38,19703,19703,MAZEN R,2026-07-14,V,V,V,V,s,General,,gc,gc,,,day,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (GC).xlsx,Day,39,R,R39,5555,5555,MELINDA F,2026-07-14,D25,D25,D25,D25,s,General,,gc,gc,gc,day,day,day,,gc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Day,40,R,R40,7988,7988,NAJIYYA A,2026-07-14,,,,,z,General,,gc,gc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Day,41,R,R41,22484,22484,NAWAF M,2026-07-14,D13,D13,D13,D13,s,General,,gc,gc,gc,day,day,day,,gc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Day,42,R,R42,11685,11685,NIHMA M,2026-07-14,D14,D14,D14,D14,s,General,,gc,gc,gc,day,day,day,,gc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Day,43,R,R43,20163,20163,RAZAN F,2026-07-14,D28,D28,D28,D28,s,General,,gc,gc,gc,day,day,day,,gc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Day,44,R,R44,11582,11582,RIZALINA S,2026-07-14,,,,,z,General,,gc,gc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Day,45,R,R45,22542,22542,SAJEDAH A,2026-07-14,,,,,z,General,,gc,gc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Day,46,R,R46,18144,18144,TAGHREED O,2026-07-14,V,V,V,V,s,General,,gc,gc,,,day,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (GC).xlsx,Day,47,R,R47,13747,13747,YAZEED O,2026-07-14,,,,,z,General,,gc,gc,,,day,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Day,48,R,R48,19744,19744,ZAHRA A,2026-07-14,D3,D3,D3,D3,s,General,,gc,gc,gc,day,day,day,,gc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Day,49,R,R49,20042,20042,ZAHRA AJ,2026-07-14,D23,D23,D23,D23,s,General,,gc,gc,gc,day,day,day,,gc,yes,,DAY_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Night,10,R,R10,11338,11338,TAREQ O,2026-07-14,NS,NS,NS,NS,s,General,,gc,gc,gc,night,night,night,,supervisorNight,no,supervisor coverage tracked separately,SUPERVISOR_NIGHT
+Period 5-June 28th to August 8th (GC).xlsx,Night,11,R,R11,19477,19477,SHADEN F,2026-07-14,N28,N28,N28,N28,s,General,,gc,gc,gc,night,night,night,,gc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Night,21,R,R21,7990,7990,ABDEL AZIS S,2026-07-14,,,,,z,General,,gc,gc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Night,22,R,R22,20117,20117,ABDULAZIZ SHM,2026-07-14,,,,,z,General,,gc,gc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Night,23,R,R23,20062,20062,ABDULRAHMAN D,2026-07-14,N7,N7,N7,N7,s,General,,gc,gc,gc,night,night,night,,gc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Night,24,R,R24,20496,20496,ALAA N,2026-07-14,,,,,z,General,,gc,gc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Night,25,R,R25,19867,19867,AMAL S,2026-07-14,,,,,z,General,,gc,gc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Night,26,R,R26,20688,20688,BADER S,2026-07-14,,,,,z,General,,gc,gc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Night,27,R,R27,20063,20063,FAHAD T,2026-07-14,N11,N11,N11,N11,s,General,,gc,gc,gc,night,night,night,,gc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Night,28,R,R28,7983,7983,GABRIAL Q,2026-07-14,N,N,N,N,s,General,,gc,gc,gc,night,night,night,,gc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Night,29,R,R29,18629,18629,HANAN Q,2026-07-14,,,,,z,General,,gc,gc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Night,30,R,R30,21869,21869,HANIN S,2026-07-14,N10,N10,N10,N10,s,General,,gc,gc,gc,night,night,night,,gc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Night,31,R,R31,19682,19682,LAYALY G,2026-07-14,N2,N2,N2,N2,s,General,,gc,gc,gc,night,night,night,,gc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Night,32,R,R32,20699,20699,LAYAN S,2026-07-14,N13,N13,N13,N13,s,General,,gc,gc,gc,night,night,night,,gc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Night,33,R,R33,13622,13622,M. SHIELA R,2026-07-14,V,V,V,V,s,General,,gc,gc,,,night,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (GC).xlsx,Night,34,R,R34,19522,19522,MOHAMMAD F,2026-07-14,,,,,z,General,,gc,gc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Night,35,R,R35,18050,18050,MOHAMMED B,2026-07-14,N21,N21,N21,N21,s,General,,gc,gc,gc,night,night,night,,gc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Night,36,R,R36,20687,20687,MOHAMMED N E,2026-07-14,V,V,V,V,s,General,,gc,gc,,,night,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (GC).xlsx,Night,37,R,R37,15852,15852,MOHAMMED P,2026-07-14,N3,N3,N3,N3,s,General,,gc,gc,gc,night,night,night,,gc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Night,38,R,R38,22569,22569,MUTLAQ E,2026-07-14,,,,,z,General,,gc,gc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Night,39,R,R39,1788,1788,NAWIRA L,2026-07-14,N9,N9,N9,N9,s,General,,gc,gc,gc,night,night,night,,gc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Night,40,R,R40,17312,17312,NORAH S,2026-07-14,N23,N23,N23,N23,s,General,,gc,gc,gc,night,night,night,,gc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Night,41,R,R41,1999,1999,OLIVER B,2026-07-14,N50,N50,N50,N50,s,General,,gc,gc,er,night,night,night,,er,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Night,42,R,R42,20790,20790,RAHAF A,2026-07-14,,,,,z,General,,gc,gc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Night,43,R,R43,2863,2863,RYAN R,2026-07-14,V,V,V,V,s,General,,gc,gc,,,night,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (GC).xlsx,Night,44,R,R44,17250,17250,SARAH S,2026-07-14,,,,,z,General,,gc,gc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (GC).xlsx,Night,45,R,R45,14391,14391,SATHYAM J,2026-07-14,N25,N25,N25,N25,s,General,,gc,gc,gc,night,night,night,,gc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Night,46,R,R46,20010,20010,SAUD Q,2026-07-14,N17,N17,N17,N17,s,General,,gc,gc,gc,night,night,night,,gc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Night,47,R,R47,22553,22553,SAUD T,2026-07-14,N1,N1,N1,N1,s,General,,gc,gc,gc,night,night,night,,gc,yes,,NIGHT_SHIFT
+Period 5-June 28th to August 8th (GC).xlsx,Night,48,R,R48,20226,20226,YQEN A,2026-07-14,,,,,z,General,,gc,gc,,,night,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,11,R,R11,16220,16220,MOHAMMAD KH,2026-07-14,9EM,9EM,9EM,9EM,s,General,,ambulatory,ambulatory,,day,,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,12,R,R12,19671,19671,SAMAR D,2026-07-14,9P,9P,9P,9P,s,General,,ambulatory,ambulatory,,day,,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,13,R,R13,19691,19691,MOHAMMED SHM,2026-07-14,V,V,V,V,s,General,,ambulatory,ambulatory,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,14,R,R14,15915,15915,FAHAD S,2026-07-14,C1,C1,C1,C1,s,General,,ambulatory,ambulatory,,day,,day,,racd,no,clinic coverage tracked separately,DAY_SHIFT
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,15,R,R15,20141,20141,HANEEN M,2026-07-14,BR1,BR1,BR1,BR1,s,General,,ambulatory,ambulatory,,day,,day,,bronchoscopy,no,clinic coverage tracked separately,DAY_SHIFT
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,16,R,R16,2000,2000,YASMIN L,2026-07-14,P15,P15,P15,P15,s,General,,ambulatory,ambulatory,,day,,day,,pft,no,clinic coverage tracked separately,DAY_SHIFT
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,17,R,R17,18704,18704,INAAM N,2026-07-14,RH1,RH1,RH1,RH1,s,General,,ambulatory,ambulatory,,day,,day,,pr,no,clinic coverage tracked separately,DAY_SHIFT
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,18,R,R18,19718,19718,NORAH R,2026-07-14,P1,P1,P1,P1,s,General,,ambulatory,ambulatory,,day,,day,,pft,no,clinic coverage tracked separately,DAY_SHIFT
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,19,R,R19,19836,19836,SALMA D,2026-07-14,,,,,z,General,,ambulatory,ambulatory,,,,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,20,R,R20,19697,19697,HAMDI R,2026-07-14,P11,P11,P11,P11,s,General,,ambulatory,ambulatory,,day,,day,,pft,no,clinic coverage tracked separately,DAY_SHIFT
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,27,R,R27,8954,8954,ABDULRAHMAN J,2026-07-14,9Q,9Q,9Q,9Q,s,General,,ambulatory,ambulatory,,day,,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,28,R,R28,16203,16203,FAISAL O,2026-07-14,9Q1,9Q1,9Q1,9Q1,s,General,,ambulatory,ambulatory,,day,,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,32,R,R32,11340,11340,YOUSEF H,2026-07-14,9D1,9D1,9D1,9D1,s,General,,ambulatory,ambulatory,,day,,day,,educator9d,no,education coverage tracked separately,DAY_SHIFT
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,33,R,R33,18688,18688,KHALID H,2026-07-14,9D2,9D2,9D2,9D2,s,General,,ambulatory,ambulatory,,day,,day,,educator9d,no,education coverage tracked separately,DAY_SHIFT
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,34,R,R34,20146,20146,SULTAN A,2026-07-14,9D3,9D3,9D3,9D3,s,General,,ambulatory,ambulatory,,day,,day,,educator9d,no,education coverage tracked separately,DAY_SHIFT
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,35,R,R35,17396,17396,MALAK K,2026-07-14,9D5,9D5,9D5,9D5,s,General,,ambulatory,ambulatory,,day,,day,,educator9d,no,education coverage tracked separately,DAY_SHIFT
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,36,R,R36,20157,20157,NOURA H,2026-07-14,V,V,V,V,s,General,,ambulatory,ambulatory,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,37,R,R37,20040,20040,RAZAN O,2026-07-14,9D6,9D6,9D6,9D6,s,General,,ambulatory,ambulatory,,day,,day,,educator9d,no,education coverage tracked separately,DAY_SHIFT
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,38,R,R38,19604,19604,ZAHRA MH,2026-07-14,9D7,9D7,9D7,9D7,s,General,,ambulatory,ambulatory,,day,,day,,educator9d,no,education coverage tracked separately,DAY_SHIFT
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,49,R,R49,A260497,A260497,ABDULLAH H,2026-07-14,V,V,V,V,s,General,,ambulatory,ambulatory,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,50,R,R50,A260246,A260246,ABDULRHMAN M,2026-07-14,V,V,V,V,s,General,,ambulatory,ambulatory,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,51,R,R51,A260496,A260496,AHMAD H,2026-07-14,V,V,V,V,s,General,,ambulatory,ambulatory,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,52,R,R52,A250969,A250969,ALBARAA N,2026-07-14,V,V,V,V,s,General,,ambulatory,ambulatory,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,53,R,R53,A260249,A260249,ALHANOUF H,2026-07-14,V,V,V,V,s,General,,ambulatory,ambulatory,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,54,R,R54,A260303,A260303,FAYEZ O,2026-07-14,V,V,V,V,s,General,,ambulatory,ambulatory,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,55,R,R55,A260300,A260300,HAYA T,2026-07-14,V,V,V,V,s,General,,ambulatory,ambulatory,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,56,R,R56,A260495,A260495,HESAH E,2026-07-14,V,V,V,V,s,General,,ambulatory,ambulatory,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,57,R,R57,A260502,A260502,JANA R,2026-07-14,V,V,V,V,s,General,,ambulatory,ambulatory,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,58,R,R58,A260248,A260248,JAWAD S,2026-07-14,OC19,OC19,OC19,OC19,s,General,,ambulatory,ambulatory,,,,,,orientee,no,orientee tracked separately,OTHER
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,59,R,R59,A260302,A260302,LAYAN H,2026-07-14,V,V,V,V,s,General,,ambulatory,ambulatory,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,60,R,R60,A250973,A250973,LEENAH H,2026-07-14,V,V,V,V,s,General,,ambulatory,ambulatory,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,61,R,R61,A250974,A250974,LUJAIN,2026-07-14,OC35,OC35,OC35,OC35,s,General,,ambulatory,ambulatory,,,,,,orientee,no,orientee tracked separately,OTHER
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,62,R,R62,A260498,A260498,NOJOUD N,2026-07-14,V,V,V,V,s,General,,ambulatory,ambulatory,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,63,R,R63,A260301,A260301,NOOR A,2026-07-14,V,V,V,V,s,General,,ambulatory,ambulatory,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,64,R,R64,A250965,A250965,RAGAHD M,2026-07-14,OC21,OC21,OC21,OC21,s,General,,ambulatory,ambulatory,,,,,,orientee,no,orientee tracked separately,OTHER
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,65,R,R65,A260503,A260503,REEM H,2026-07-14,V,V,V,V,s,General,,ambulatory,ambulatory,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,66,R,R66,A260247,A260247,RIHAM A,2026-07-14,V,V,V,V,s,General,,ambulatory,ambulatory,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,67,R,R67,A260504,A260504,WAFA M,2026-07-14,V,V,V,V,s,General,,ambulatory,ambulatory,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,107,R,R107,15725,15725,SALMAN W,2026-07-14,9,9,9,9,n,General,,ambulatory,ambulatory,,day,,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,108,R,R108,7972,7972,RODERICK P,2026-07-14,9DA,9DA,9DA,9DA,s,General,,ambulatory,ambulatory,,day,,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,109,R,R109,16098,16098,ANNALIE A,2026-07-14,,,,,z,General,,ambulatory,ambulatory,,,,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,110,R,R110,15819,15819,BERMINA T,2026-07-14,DA1,DA1,DA1,DA1,s,General,,ambulatory,ambulatory,,,,,,other,no,unclassified code,OTHER
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,111,R,R111,14972,14972,RADZMA L,2026-07-14,DA2,DA2,DA2,DA2,s,General,,ambulatory,ambulatory,,,,,,other,no,unclassified code,OTHER
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,112,R,R112,5831,5831,BENSAL P,2026-07-14,,,,,z,General,,ambulatory,ambulatory,,,,,,off,no,empty shift cell,OFF
+Period 5-June 28th to August 8th (Ambulatory-ED-Tech).xlsx,Ambulatory-ED-Tech,113,R,R113,15807,15807,SHERHIDA H,2026-07-14,V,V,V,V,s,General,,ambulatory,ambulatory,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (Admin-On Call).xlsx,Admin-On Call,16,R,R16,7838,7838,ABDULRAHEEM Z,2026-07-14,9,9,9,9,n,General,,admin,admin,,day,,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (Admin-On Call).xlsx,Admin-On Call,17,R,R17,7002,7002,ABDULRAHMAN K,2026-07-14,9,9,9,9,n,General,,admin,admin,,day,,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (Admin-On Call).xlsx,Admin-On Call,18,R,R18,7895,7895,MOHAMMAD Q,2026-07-14,9,9,9,9,n,General,,admin,admin,,day,,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (Admin-On Call).xlsx,Admin-On Call,19,R,R19,9929,9929,MOHAMMED D,2026-07-14,9,9,9,9,n,General,,admin,admin,,day,,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (Admin-On Call).xlsx,Admin-On Call,20,R,R20,8994,8994,MOHAMMED Z,2026-07-14,9,9,9,9,n,General,,admin,admin,,day,,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (Admin-On Call).xlsx,Admin-On Call,21,R,R21,10900,10900,SULTAN S,2026-07-14,EA,EA,EA,EA,s,General,,admin,admin,,,,,,leave,no,non-coverage/leave code,VACATION
+Period 5-June 28th to August 8th (Admin-On Call).xlsx,Admin-On Call,26,R,R26,10289,10289,ARCHIMEDES L,2026-07-14,9B,9B,9B,9B,s,General,,admin,admin,,day,,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (Admin-On Call).xlsx,Admin-On Call,27,R,R27,16581,16581,MUTAEB B,2026-07-14,9C,9C,9C,9C,s,General,,admin,admin,,day,,day,,adminDay,no,admin coverage tracked separately,ADMIN_DAY
+Period 5-June 28th to August 8th (Admin-On Call).xlsx,Admin-On Call,28,R,R28,16109,16109,RAQUEL B,2026-07-14,V,V,V,V,s,General,,admin,admin,,,,,,leave,no,non-coverage/leave code,VACATION

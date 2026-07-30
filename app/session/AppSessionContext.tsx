@@ -9,6 +9,10 @@ import { auth, db } from '../firebaseConfig';
 import { clearDeletedAccountLocalData } from '../accountDeletionService';
 import { canonicalEmployeeId, evaluateEffectiveEmployeeAccess } from '../employeeAccess';
 import { isDemoUser } from '../demoData';
+import {
+  shouldClearProductionSession,
+  shouldPersistProductionSession,
+} from '../demo/demoSessionBoundary';
 import { clearManagedEmployeeScopeCache } from '../managerScope';
 import { getRoleCapabilities, normalizeRole, type CanonicalRole, type RoleCapabilities } from '../roles';
 import {
@@ -69,11 +73,15 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
   useEffect(() => { latestUserRef.current = currentUser; }, [currentUser]);
 
   const setSessionUser = useCallback(async (user: any | null, status?: SessionVerificationStatus) => {
+    const previousUser = latestUserRef.current;
     latestUserRef.current = user;
     setCurrentUser(user);
     setVerificationStatus(status || (user ? 'verified' : 'signed_out'));
-    if (user) await AsyncStorage.setItem('currentUser', JSON.stringify(user));
-    else await AsyncStorage.removeItem('currentUser');
+    if (shouldPersistProductionSession(user)) {
+      await AsyncStorage.setItem('currentUser', JSON.stringify(user));
+    } else if (!user && shouldClearProductionSession(previousUser)) {
+      await AsyncStorage.removeItem('currentUser');
+    }
   }, []);
 
   const refreshSession = useCallback(async () => {
@@ -103,7 +111,25 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
           return null;
         }
         const effectiveAccess = evaluateEffectiveEmployeeAccess(latest);
-        const merged = { ...(cached || {}), ...latest, employeeId, employeeIdNormalized: employeeId };
+        const employeeDocumentId = String(
+          latest.employeeDocumentId || latest.documentId || latest.id || '',
+        ).trim();
+        const employeeIdExact = String(
+          latest.employeeIdExact
+            || latest.employeeIdRaw
+            || latest.staffProfile?.employeeId
+            || latest.employeeId
+            || latest.id
+            || '',
+        ).trim().normalize('NFKC');
+        const merged = {
+          ...(cached || {}),
+          ...latest,
+          employeeId,
+          employeeIdNormalized: employeeId,
+          employeeDocumentId,
+          employeeIdExact,
+        };
         latestUserRef.current = merged;
         setCurrentUser(merged);
         setVerificationStatus(effectiveAccess.allowed ? 'verified' : 'blocked');
@@ -122,6 +148,10 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
 
   const signOutSafely = useCallback(async () => {
     const user = latestUserRef.current;
+    if (isDemoUser(user)) {
+      await setSessionUser(null, 'signed_out');
+      return;
+    }
     if (user && !isDemoUser(user) && auth.currentUser) {
       await disableCurrentNotificationDeviceForLogout(user).catch(() => null);
     }

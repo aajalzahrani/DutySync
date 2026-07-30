@@ -1,0 +1,20 @@
+{
+  "testId": "W0-019",
+  "testName": "Arabic and mixed-script input",
+  "runtimeIds": [
+    "IOS-RUNTIME-0024"
+  ],
+  "deviceModel": "iPhone 14",
+  "iosVersion": "unknown-ios",
+  "easBuildId": "d6dc03ff-d32c-4234-bb20-8981786d511d",
+  "browserStackSessionId": "ad022cf1e69e7b182ad4fa081dbe6d41b8b2cda6",
+  "browserStackSessionLink": "https://automate.browserstack.com/dashboard/v2/sessions/ad022cf1e69e7b182ad4fa081dbe6d41b8b2cda6",
+  "timestamp": "2026-07-28T11:16:57.726Z",
+  "result": "FAIL",
+  "durationMs": 13435,
+  "retryAttempts": 0,
+  "screenshot": "failed.png",
+  "video": "https://automate.browserstack.com/dashboard/v2/sessions/ad022cf1e69e7b182ad4fa081dbe6d41b8b2cda6",
+  "error": "Visible or accessible element not found: Request Access",
+  "reproduction": "Run test W0-019 on iPhone 14 iOS unknown-ios."
+}

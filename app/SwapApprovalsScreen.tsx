@@ -27,6 +27,8 @@ import { finalizeSwapDecision } from './swapDecisionService';
 import { colors, shadow } from './theme';
 import { EmptyBox, PremiumCard, StatusBadge, formatDateTime, formatHumanDate, ui } from './DutySyncUI';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { getDemoSwaps, isDemoUser } from './demoData';
+import { dispatchDemoAction } from './demo/demoStore';
 
 type SwapRow = {
   id: string;
@@ -90,6 +92,15 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
     try {
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
+      if (isDemoUser(user)) {
+        const list = getDemoSwaps()
+          .filter((item) => item.status === 'pending_supervisor')
+          .map((item) => normalizeSwap(item.id, item));
+        setApprovalMode('on_call');
+        setOnCallLabel('Demo Line Manager');
+        setSwaps(list);
+        return;
+      }
       const snap = await getDocs(query(collection(db, 'swaps'), where('status', '==', 'pending_supervisor'), limit(50)));
       const rawList = snap.docs.map((d) => normalizeSwap(d.id, d.data())).sort((a, b) => sortableTime(b) - sortableTime(a));
       const role = normalizeRole(user?.role);
@@ -124,6 +135,16 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
         style: approved ? 'default' : 'destructive',
         onPress: async () => {
           try {
+            if (isDemoUser(user)) {
+              dispatchDemoAction({
+                type: 'advance_swap',
+                swapId: item.id,
+                decision: approved ? 'approve' : 'reject',
+              });
+              Alert.alert(approved ? 'Approved' : 'Rejected', 'The request status was updated. Both employees can track it from Shift Swap Inbox.');
+              await loadSwaps(true);
+              return;
+            }
             await finalizeSwapDecision(item.id, decision, verificationStatus);
 
             Alert.alert(approved ? 'Approved' : 'Rejected', 'The request status was updated. Both employees can track it from Shift Swap Inbox.');

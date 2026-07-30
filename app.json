@@ -20,7 +20,7 @@
       "supportsTablet": true,
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "NSCameraUsageDescription": "DutySync uses the camera to scan respiratory equipment asset tags.",
+        "NSCameraUsageDescription": "DutySync uses the camera to scan respiratory equipment identifiers and educational attendance QR codes.",
         "UIBackgroundModes": [
           "remote-notification"
         ]

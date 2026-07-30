@@ -1,0 +1,3 @@
+mismatchType,normalizedEmployeeId,employeeName,excelCode,firestoreCode,excelArea,firestoreArea,excelShift,firestoreShift,excelSource,firestoreSource,detail
+firestore_missing_from_excel,14657,FRANCIS D,,D21,,gc,,day,,rosterDailyCoverage/2026-07-14_gc,no unmatched counted Excel row for same employee/date
+production_classification_error,9959,AINNA I,NGC,NGC,gc,gc,night,day,Period 5-June 28th to August 8th (CC).xlsx Night!R16,rosterDailyCoverage/2026-07-14_cc,production classified day; workbook sheet and shift-total formula classify night

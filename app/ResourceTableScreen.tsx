@@ -23,6 +23,8 @@ import { colors, shadow } from './theme';
 import { EmptyBox, PremiumCard, roleKey, ui } from './DutySyncUI';
 import { ResourceTableConfig, getDefaultResource } from './resourceDefaults';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { isDemoUser } from './demoData';
+import { useAppSession } from './session/AppSessionContext';
 
 type DirectoryContact = {
   id: string;
@@ -47,10 +49,12 @@ const resourceSettingsId = (documentId: string) => `resource_${documentId}`;
 const TAP_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 } as const;
 
 export default function ResourceTableScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const session = useAppSession();
+  const user = session.currentUser || route?.params?.user || {};
   const documentId = route?.params?.documentId || 'rcaDirectory';
   const defaults = getDefaultResource(documentId);
   const canEditResource = RESOURCE_EDIT_ROLES.has(roleKey(user?.role));
+  const demo = isDemoUser(user);
   const [resource, setResource] = useState<ResourceTableConfig>(defaults);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -70,6 +74,13 @@ export default function ResourceTableScreen({ navigation, route }: any) {
   async function loadResource(forceRefresh = false) {
     try {
       setLoading(true);
+      if (demo) {
+        const localResource = demoResource(documentId, defaults);
+        setResource(localResource);
+        setDirectoryDraft(rowsToDirectory(localResource.rows));
+        setLeaveDraft(rowsToLeaveItems(localResource.rows));
+        return;
+      }
       const cacheKey = `${RESOURCE_CACHE_PREFIX}:${documentId}`;
       const cached = await AsyncStorage.getItem(cacheKey);
       if (cached && !forceRefresh && !canEditResource) {
@@ -197,7 +208,7 @@ export default function ResourceTableScreen({ navigation, route }: any) {
         {loading ? (
           <ActivityIndicator color={colors.coral} style={{ marginTop: 40 }} />
         ) : isAbout ? (
-          <AboutDetails title={resource.title} subtitle={resource.subtitle} rows={resource.rows} />
+          <AboutDetails title={resource.title} subtitle={resource.subtitle} rows={resource.rows} demo={demo} />
         ) : isDirectory ? (
           <>
             <View style={s.searchWrap}>
@@ -227,7 +238,7 @@ export default function ResourceTableScreen({ navigation, route }: any) {
                 onDelete={() => deleteDirectoryItem(contact.id)}
               />
             ) : (
-              <DirectoryCard key={contact.id} item={contact} />
+              <DirectoryCard key={contact.id} item={contact} demo={demo} />
             )) : <EmptyBox title="No contacts found" subtitle="Try another keyword or section." />}
 
             {editing && <OwnerActions saving={saving} onAdd={addDirectoryItem} onSave={saveResource} />}
@@ -278,7 +289,41 @@ export default function ResourceTableScreen({ navigation, route }: any) {
   }
 }
 
-function DirectoryCard({ item }: { item: DirectoryContact }) {
+function demoResource(documentId: string, defaults: ResourceTableConfig): ResourceTableConfig {
+  if (documentId === 'about') {
+    return {
+      ...defaults,
+      rows: [
+        ['Item', 'Details', 'Action'],
+        ['Environment', 'DutySync Demo', ''],
+        ['Contact', 'demo.support@example.invalid', 'email'],
+      ],
+    };
+  }
+  if (documentId === 'leaveCommunication') {
+    return {
+      ...defaults,
+      rows: [
+        ['Concern', 'Time', 'Staff Action'],
+        ['Area Clinical Concern', 'During working hours', 'Contact Demo Line Manager'],
+        ['Area Clinical Concern', 'After working hours', 'Contact Demo On-call'],
+        ['Emergency Leave', 'Any time', 'Contact Demo Shift Supervisor'],
+      ],
+    };
+  }
+  return {
+    ...defaults,
+    rows: [
+      ['Section', 'Contact Person', 'Extension No.', 'Pager', 'Mobile'],
+      ['Critical Care', 'Demo Critical Care Contact', '1001', '2001', '0000000001'],
+      ['General Care', 'Demo General Care Contact', '1002', '2002', '0000000002'],
+      ['Education', 'Demo Education Contact', '1003', '2003', '0000000003'],
+      ['Operations', 'Demo Operations Contact', '1004', '2004', '0000000004'],
+    ],
+  };
+}
+
+function DirectoryCard({ item, demo }: { item: DirectoryContact; demo: boolean }) {
   const hasDetails = !!item.extension || !!item.pager;
   return (
     <PremiumCard style={s.contactCard}>
@@ -296,7 +341,7 @@ function DirectoryCard({ item }: { item: DirectoryContact }) {
         </View>
       )}
       {!!item.mobile && (
-        <TouchableOpacity style={s.callBtn} onPress={() => Linking.openURL(`tel:${item.mobile}`)} activeOpacity={0.86} delayPressIn={0} hitSlop={TAP_HIT_SLOP}>
+        <TouchableOpacity style={s.callBtn} onPress={() => demo ? Alert.alert('Demo contact action') : Linking.openURL(`tel:${item.mobile}`)} activeOpacity={0.86} delayPressIn={0} hitSlop={TAP_HIT_SLOP}>
           <Ionicons name="call-outline" size={18} color="#fff" />
           <Text style={s.callText}>{formatPhone(item.mobile)}</Text>
         </TouchableOpacity>
@@ -318,7 +363,7 @@ function LeaveCard({ item }: { item: LeaveItem }) {
   );
 }
 
-function AboutDetails({ title, subtitle, rows }: { title: string; subtitle?: string; rows: string[][] }) {
+function AboutDetails({ title, subtitle, rows, demo }: { title: string; subtitle?: string; rows: string[][]; demo: boolean }) {
   const details = rows.slice(1).map((row, index) => ({
     id: `about_${index}`,
     label: String(row[0] || '').trim(),
@@ -360,7 +405,7 @@ function AboutDetails({ title, subtitle, rows }: { title: string; subtitle?: str
             </View>
           </View>
           {!!supportItem.value && (
-            <TouchableOpacity style={s.callBtn} onPress={() => Linking.openURL(`mailto:${supportItem.value}`)} activeOpacity={0.86} delayPressIn={0} hitSlop={TAP_HIT_SLOP}>
+            <TouchableOpacity style={s.callBtn} onPress={() => demo ? Alert.alert('Demo contact action') : Linking.openURL(`mailto:${supportItem.value}`)} activeOpacity={0.86} delayPressIn={0} hitSlop={TAP_HIT_SLOP}>
               <Ionicons name="mail-outline" size={18} color="#fff" />
               <Text style={s.callText}>{supportItem.value}</Text>
             </TouchableOpacity>

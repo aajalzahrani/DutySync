@@ -31,7 +31,9 @@ import { EmptyBox, PremiumCard, StatusBadge, formatDateTime, formatHumanDate, ui
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { makeTimelineEvent } from './requestTimeline';
 import { getDemoSwaps, isDemoUser } from './demoData';
+import { dispatchDemoAction } from './demo/demoStore';
 import DutySyncAdBanner from './DutySyncAdBanner';
+import { buildClientNotificationDocument } from './notifications/notificationDocument';
 
 type SwapRow = {
   id: string;
@@ -97,7 +99,7 @@ function isReceiver(item: SwapRow, employeeId: string) {
 }
 
 function isDoneStatus(status: string) {
-  return status === 'approved' || status === 'rejected_by_b' || status === 'rejected_by_supervisor';
+  return status === 'approved' || status === 'rejected' || status === 'cancelled' || status === 'rejected_by_b' || status === 'rejected_by_supervisor';
 }
 
 function matchesTab(item: SwapRow, tab: SwapTab, employeeId: string) {
@@ -118,15 +120,16 @@ function emptyCopy(tab: SwapTab) {
 
 async function addNotification(userId: string, data: any) {
   if (!userId) return;
-  await addDoc(collection(db, 'notifications'), {
-    userId,
-    employeeId: userId,
+  await addDoc(collection(db, 'notifications'), buildClientNotificationDocument({
+    recipientEmployeeId: userId,
     type: 'swap',
-    targetType: 'swap',
-    isRead: false,
+    title: String(data?.title || 'Swap Update'),
+    body: String(data?.message || data?.body || ''),
+    status: String(data?.status || ''),
+    swapId: String(data?.swapId || data?.requestId || data?.relatedId || data?.targetId || ''),
     createdAt: serverTimestamp(),
-    ...data,
-  });
+    extra: data,
+  }));
 }
 
 function todayIso() {
@@ -301,7 +304,9 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
 
   async function acceptSwap(item: SwapRow) {
     if (isDemoUser(user)) {
-      Alert.alert('Demo mode', 'This is sample data. Sign in with your account to take action.');
+      dispatchDemoAction({ type: 'advance_swap', swapId: item.id, decision: 'approve' });
+      Alert.alert('Sent to Operation', 'The swap is now pending Operation approval.');
+      await loadSwaps(true);
       return;
     }
     Alert.alert('Accept swap?', 'This will send the swap request to Operation for final approval.', [
@@ -350,7 +355,9 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
 
   async function rejectSwap(item: SwapRow) {
     if (isDemoUser(user)) {
-      Alert.alert('Demo mode', 'This is sample data. Sign in with your account to take action.');
+      dispatchDemoAction({ type: 'advance_swap', swapId: item.id, decision: 'reject' });
+      Alert.alert('Rejected', 'The request status was updated. The requester can track it from Shift Swap Inbox.');
+      await loadSwaps(true);
       return;
     }
     Alert.alert('Reject swap?', '', [

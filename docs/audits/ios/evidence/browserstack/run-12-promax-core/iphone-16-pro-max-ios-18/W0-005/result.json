@@ -1,0 +1,21 @@
+{
+  "testId": "W0-005",
+  "testName": "Version and build",
+  "runtimeIds": [
+    "IOS-RUNTIME-0024",
+    "IOS-RUNTIME-0033"
+  ],
+  "deviceModel": "iPhone 16 Pro Max",
+  "iosVersion": "18",
+  "easBuildId": "d6dc03ff-d32c-4234-bb20-8981786d511d",
+  "browserStackSessionId": "f8b96f94a75e1bd2ed248a34433d6df276c837c3",
+  "browserStackSessionLink": "https://automate.browserstack.com/dashboard/v2/sessions/f8b96f94a75e1bd2ed248a34433d6df276c837c3",
+  "timestamp": "2026-07-28T12:28:30.583Z",
+  "result": "PASS",
+  "durationMs": 979,
+  "retryAttempts": 0,
+  "screenshot": "passed.png",
+  "video": "https://automate.browserstack.com/dashboard/v2/sessions/f8b96f94a75e1bd2ed248a34433d6df276c837c3",
+  "error": "",
+  "reproduction": ""
+}
