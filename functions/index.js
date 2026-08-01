@@ -3,6 +3,7 @@ const functionsV1 = require('firebase-functions/v1');
 const { onRequest } = require('firebase-functions/v2/https');
 const crypto = require('crypto');
 const admin = require('firebase-admin');
+const { normalizeCallableInvocation } = require('./callableInvocation');
 const {
   importScheduleFromBase64,
   detectRosterType,
@@ -615,8 +616,8 @@ function mapSwapDecisionError(error) {
   return error;
 }
 
-exports.finalizeSwapDecision = functions.https.onCall(async (data, context) => {
-  const payload = data && data.data ? data.data : data || {};
+exports.finalizeSwapDecision = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   const swapId = String(payload.swapId || '').trim();
   const decision = String(payload.decision || '').trim();
   if (!swapId || !decision) {
@@ -642,8 +643,8 @@ exports.finalizeSwapDecision = functions.https.onCall(async (data, context) => {
   }
 });
 
-exports.registerNotificationDevice = functions.https.onCall(async (data, context) => {
-  const payload = data && data.data ? data.data : data || {};
+exports.registerNotificationDevice = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   const employee = await resolveAuthenticatedEmployee(context, payload);
   const eligibility = notificationEligibility(employee.data, new Date());
   if (!eligibility.eligible) {
@@ -663,8 +664,8 @@ exports.registerNotificationDevice = functions.https.onCall(async (data, context
   }
 });
 
-exports.setNotificationDeviceEnabled = functions.https.onCall(async (data, context) => {
-  const payload = data && data.data ? data.data : data || {};
+exports.setNotificationDeviceEnabled = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   const employee = await resolveAuthenticatedEmployee(context, payload);
   if (payload.enabled === true && !isEligibleNotificationRecipient(employee.data, new Date())) {
     throw new functions.https.HttpsError('permission-denied', 'This account is not eligible for notifications.');
@@ -684,8 +685,8 @@ exports.setNotificationDeviceEnabled = functions.https.onCall(async (data, conte
   }
 });
 
-exports.disableCurrentNotificationDevice = functions.https.onCall(async (data, context) => {
-  const payload = data && data.data ? data.data : data || {};
+exports.disableCurrentNotificationDevice = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   const employee = await resolveAuthenticatedEmployee(context, payload);
   try {
     return await updateOwnedDevice({
@@ -720,8 +721,8 @@ exports.syncNotificationDevicesOnEmployeeAccessChange = functionsV1.firestore
     return null;
   });
 
-exports.activateEmployeeAccount = functions.https.onCall(async (data, context) => {
-  const payload = data && data.data ? data.data : data || {};
+exports.activateEmployeeAccount = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
 
 const employeeIdInput = String(payload.employeeIdRaw || payload.employeeId || payload.employeeID || payload.id || '').trim();
 let employeeId = '';
@@ -789,8 +790,8 @@ const password = String(payload.password || payload.newPassword || '').trim();
   return { ok: true };
 });
 
-exports.resetEmployeeTemporaryPassword = functions.https.onCall(async (data, context) => {
-  const payload = data && data.data ? data.data : data || {};
+exports.resetEmployeeTemporaryPassword = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   const owner = await assertOwner(context, payload);
 
   const identifier = String(payload.employeeIdOrEmail || '').trim();
@@ -845,8 +846,8 @@ exports.resetEmployeeTemporaryPassword = functions.https.onCall(async (data, con
   return { ok: true };
 });
 
-exports.deleteEmployeeAccount = functions.https.onCall(async (data, context) => {
-  const payload = data && data.data ? data.data : data || {};
+exports.deleteEmployeeAccount = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   const owner = await assertOwner(context, payload);
   const employeeId = String(payload.employeeId || '').trim();
   if (!employeeId) {
@@ -941,8 +942,8 @@ exports.submitAccessRequest = functions.https.onCall(async (data) => {
   return { ok: true, requestId: requestRef.id };
 });
 
-exports.reviewAccessRequest = functions.https.onCall(async (data, context) => {
-  const payload = data && data.data ? data.data : data || {};
+exports.reviewAccessRequest = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   const owner = await assertOwner(context, payload);
 
   const requestId = String(payload.requestId || '').trim();
@@ -1151,8 +1152,8 @@ async function createNotificationForUserIfNotRecentDuplicate(userId, title, mess
   await createNotificationForUser(cleanUserId, title, message, data);
 }
 
-exports.markNotificationRead = functions.https.onCall(async (data, context) => {
-  const payload = data && data.data ? data.data : data || {};
+exports.markNotificationRead = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   const notificationId = String(payload.notificationId || payload.alertId || "").trim();
   if (!notificationId) {
     throw new functions.https.HttpsError("invalid-argument", "notificationId is required.");
@@ -1291,8 +1292,8 @@ async function loadBroadcastAudience(targetScope) {
   };
 }
 
-exports.previewBroadcastRecipients = functions.https.onCall(async (data, context) => {
-  const payload = data && data.data ? data.data : data || {};
+exports.previewBroadcastRecipients = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   await assertOwner(context, payload);
   const targetScope = normalizeBroadcastTargetScope(payload.targetScope || 'all');
   if (!targetScope) throw new functions.https.HttpsError('invalid-argument', 'Invalid broadcast target.');
@@ -1335,8 +1336,8 @@ async function refreshNotificationSummaryCount(summaryId) {
   return unread.size;
 }
 
-exports.sendBroadcastNotification = functions.https.onCall(async (data, context) => {
-  const payload = data && data.data ? data.data : data || {};
+exports.sendBroadcastNotification = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   const owner = await assertOwner(context, payload);
 
   const title = String(payload.title || "").trim();
@@ -1464,8 +1465,8 @@ async function cleanupScheduleSyncFailureAlertsForUser(userId, limitInput = 200)
   return { ok: true, cleaned, unreadCount: unreadSnap.size };
 }
 
-exports.clearScheduleSyncFailureAlerts = functions.https.onCall(async (data, context) => {
-  const payload = data && data.data ? data.data : data || {};
+exports.clearScheduleSyncFailureAlerts = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   const owner = await assertOwner(context, payload);
   const userId = String(owner.data.employeeId || owner.id || "").trim();
   if (!userId) {
@@ -3154,8 +3155,8 @@ async function processOneDriveQueueJob(jobRef, jobData) {
   }
 }
 
-exports.requestOneDriveScheduleSync = functions.https.onCall(async (data, context) => {
-  const payload = data && data.data ? data.data : data || {};
+exports.requestOneDriveScheduleSync = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   const owner = await assertOwner(context, payload);
   const employeeId = String(payload.requestedByEmployeeId || owner.data.employeeId || owner.id || "").trim();
   const requestedByName = String(payload.requestedByName || owner.data.fullName || owner.data.employeeName || owner.data.name || employeeId || "").trim();

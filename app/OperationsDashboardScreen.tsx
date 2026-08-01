@@ -65,6 +65,8 @@ import {
 import type { DashboardContext, DashboardLoadToken } from './dashboard/dashboardTypes';
 import { createClinicMidnightScheduler, type ClinicMidnightScheduler } from './dashboard/clinicMidnightRollover';
 import OnDutySupervisorsCard from './dashboard/supervisors/OnDutySupervisorsCard';
+import { dataLoadErrorMessage } from './dataLoading/dataLoadingCore';
+import { startPerformancePhase } from './performance/performanceLogger';
 import {
   buildEducationCalendarContext,
   selectEducationCoverageForDate,
@@ -166,6 +168,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   const refreshCooldownMs = isOwnerUser ? OWNER_REFRESH_TTL : TWO_HOURS;
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [summary, setSummary] = useState<any>(null);
   const [coverage, setCoverage] = useState<any>(null);
   const [onCallWeek, setOnCallWeek] = useState<any[]>([]);
@@ -441,12 +444,25 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       if (!isCurrentRequest()) return false;
       lastValidSummaryRef.current = { contextKey, summary: nextSummary };
       setSummary(nextSummary);
+      setLoadError('');
       return true;
+    };
+    const loadPerformance = startPerformancePhase('dashboard', force ? 'forced-load' : 'initial-load');
+    let loadPerformanceSettled = false;
+    let corePerformance: ReturnType<typeof startPerformancePhase> | null = null;
+    let corePerformanceSettled = false;
+    let enrichmentPerformance: ReturnType<typeof startPerformancePhase> | null = null;
+    let enrichmentPerformanceSettled = false;
+    const markLoadSuccess = (source: string) => {
+      if (loadPerformanceSettled) return;
+      loadPerformanceSettled = true;
+      loadPerformance.success({ source });
     };
 
     try {
       if (demo) {
         if (isCurrentRequest()) loadDemoDashboard(loadContext);
+        markLoadSuccess('demo');
         return;
       }
       const [cachedSummary, cachedCoverage, cachedOnCall] = await Promise.all([
@@ -467,6 +483,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         if (isCurrentRequest()) setCoverage(cachedCoverage || fallbackCoverageSettings());
         if (isCurrentRequest()) setOnCallWeek(Array.isArray(cachedOnCall) ? cachedOnCall : []);
         if (isCurrentRequest()) setLoading(false);
+        markLoadSuccess('cache');
       } else {
         if (isCurrentRequest()) setLoading(true);
       }
@@ -491,10 +508,13 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         };
         commitValidSummary(nextCachedSummary);
         if (isCurrentRequest()) await writeCachedJson(DASHBOARD_SUMMARY_CACHE_KEY, nextCachedSummary);
+        markLoadSuccess('cache');
         return;
       }
 
-      const scheduleStatus = await loadScheduleStatus();
+      const scheduleStatusPromise = loadScheduleStatus();
+      let scheduleStatus = usableCachedSummary?.scheduleStatus || fallbackSummary(loadContext).scheduleStatus;
+      if (usableCachedSummary) scheduleStatus = await scheduleStatusPromise;
       const currentRosterUploadId = String(scheduleStatus?.rosterUploadId || '').trim();
       const cachedRosterUploadId = String(usableCachedSummary?.scheduleStatus?.rosterUploadId || '').trim();
       const cachedTodayDate = String(usableCachedSummary?.todayCoverage?.date || '').trim();
@@ -543,17 +563,67 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
             writeDashboardMeta(user, { lastServerRefreshAt: nextSummary.lastRefreshAt }),
           ]);
         }
+        markLoadSuccess('light-refresh');
         return;
       }
 
-      const [summarySnap, coverageSnap, rosterCoverage, nextOnCall] = await Promise.all([
-        getDoc(doc(db, 'summaries', 'dashboard_current')),
-        getDoc(doc(db, 'settings', 'coverage')),
-        loadDashboardRosterCoverage(loadContext),
-        loadOnCallForwardWeek(loadContext),
-      ]);
+      corePerformance = startPerformancePhase('dashboard', 'core-coverage');
+      const coverageDates = dashboardRosterCoverageDates(loadContext);
+      const coreCoverageDates = uniqueStrings([slotsForLoad.current.date, slotsForLoad.next.date]);
+      const remainingCoverageDates = coverageDates.filter((date) => !coreCoverageDates.includes(date));
+      const summaryPromise = getDoc(doc(db, 'summaries', 'dashboard_current'));
+      const coverageSettingsPromise = getDoc(doc(db, 'settings', 'coverage'));
+      const onCallPromise = loadOnCallForwardWeek(loadContext);
+      const coreCoverageDocsPromise = loadCoverageDocsByDates(coreCoverageDates);
+      const remainingCoverageDocsPromise = loadCoverageDocsByDates(remainingCoverageDates);
+      const coreCoverageDocs = await coreCoverageDocsPromise;
+      const coreRosterCoverage = selectDashboardRosterCoverage(loadContext, coreCoverageDocs, coreCoverageDates);
+      const { weeklyCoverage: coreWeeklyCoverage, current: coreTodayCoverage, next: coreNextCoverage } = coreRosterCoverage;
+      const baseSummary = {
+        ...fallbackSummary(loadContext),
+        ...(usableCachedSummary && typeof usableCachedSummary === 'object' ? usableCachedSummary : {}),
+      };
+      const coreSummary = {
+        ...baseSummary,
+        todayCoverage: coreTodayCoverage,
+        nextCoverage: coreNextCoverage,
+        weeklyCoverage: coreWeeklyCoverage,
+        requestsSnapshot: normalizeRequestsSnapshot(baseSummary.requestsSnapshot),
+        scheduleStatus,
+        coverageSource: 'rosterDailyCoverage',
+        lastRefreshAt: loadContext.capturedAtIso,
+        refreshMode: 'core',
+      };
+      const hasDisplayedValidSummary = lastValidSummaryRef.current?.contextKey === contextKey;
+      const coreCommitted = !hasDisplayedValidSummary && commitValidSummary(coreSummary);
+      if (coreCommitted) {
+        setCoverage(cachedCoverage || fallbackCoverageSettings());
+        setLoading(false);
+      }
+      corePerformance.success({ coverageDocuments: coreCoverageDates.length * COVERAGE_TYPES.length });
+      corePerformanceSettled = true;
+      if (coreCommitted) markLoadSuccess('server-core');
 
+      enrichmentPerformance = startPerformancePhase('dashboard', 'background-enrichment');
+      const [summarySnap, coverageSnap, remainingCoverageDocs, nextOnCall, resolvedScheduleStatus] = await Promise.all([
+        summaryPromise,
+        coverageSettingsPromise,
+        remainingCoverageDocsPromise,
+        onCallPromise,
+        scheduleStatusPromise,
+      ]);
+      scheduleStatus = resolvedScheduleStatus;
+      const rosterCoverage = selectDashboardRosterCoverage(
+        loadContext,
+        { ...coreCoverageDocs, ...remainingCoverageDocs },
+        coverageDates,
+      );
       const { weeklyCoverage, current: baseTodayCoverage, next: baseNextCoverage } = rosterCoverage;
+      const nextCoverageSettings = normalizeCoverageSettings(coverageSnap.exists() ? coverageSnap.data() : null);
+      const enrichedBaseSummary = {
+        ...baseSummary,
+        ...(summarySnap.exists() ? summarySnap.data() : {}),
+      };
       const eventDates = uniqueStrings([baseTodayCoverage.date, baseNextCoverage.date, ...weeklyCoverage.map((day) => day.date)]);
       const [loadStatsSnapshot, eventImpactsByDate] = await Promise.all([
         authoritativeLoadStatsPromise || loadDashboardLoadStats([slotsForLoad.current, slotsForLoad.next], loadStatsRefreshOptions),
@@ -563,13 +633,8 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       const adjustedWeeklyCoverage = weeklyCoverage.map((day) => applyEventImpactsToCoverageDay(day, eventImpactsByDate[day.date] || []));
       const todayCoverage = applyEventImpactsToCoverageDay(baseTodayCoverage, eventImpactsByDate[baseTodayCoverage.date] || []);
       const nextCoverage = applyEventImpactsToCoverageDay(baseNextCoverage, eventImpactsByDate[baseNextCoverage.date] || []);
-      const baseSummary = {
-        ...fallbackSummary(loadContext),
-        ...(usableCachedSummary && typeof usableCachedSummary === 'object' ? usableCachedSummary : {}),
-        ...(summarySnap.exists() ? summarySnap.data() : {}),
-      };
       const nextSummary = {
-        ...baseSummary,
+        ...enrichedBaseSummary,
         todayCoverage,
         nextCoverage,
         weeklyCoverage: adjustedWeeklyCoverage,
@@ -581,7 +646,6 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         coverageSource: 'rosterDailyCoverage',
         lastRefreshAt: loadContext.capturedAtIso,
       };
-      const nextCoverageSettings = normalizeCoverageSettings(coverageSnap.exists() ? coverageSnap.data() : null);
 
       const committed = commitValidSummary(nextSummary);
       if (committed) {
@@ -597,7 +661,16 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
           writeDashboardMeta(user, { lastServerRefreshAt: nextSummary.lastRefreshAt }),
         ]);
       }
+      enrichmentPerformance.success();
+      enrichmentPerformanceSettled = true;
+      markLoadSuccess('server');
     } catch (error) {
+      if (corePerformance && !corePerformanceSettled) corePerformance.failure(error);
+      if (enrichmentPerformance && !enrichmentPerformanceSettled) enrichmentPerformance.failure(error);
+      if (!loadPerformanceSettled) {
+        loadPerformanceSettled = true;
+        loadPerformance.failure(error);
+      }
       console.log('Dashboard load error:', error);
       const authoritativeLoadStatsSnapshot = authoritativeLoadStatsPromise
         ? await authoritativeLoadStatsPromise
@@ -620,12 +693,16 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         commitValidSummary(fallbackValidSummary);
         if (isCurrentRequest()) setLoading(false);
       } else if (isCurrentRequest()) {
-        setLoading(true);
+        setLoadError(dataLoadErrorMessage(error, 'Dashboard data is temporarily unavailable.'));
+        setLoading(false);
       }
       if (cachedCoverage && isCurrentRequest()) setCoverage(cachedCoverage);
       if (Array.isArray(cachedOnCall) && isCurrentRequest()) setOnCallWeek(cachedOnCall);
     } finally {
       if (isCurrentRequest() && lastValidSummaryRef.current?.contextKey === contextKey) setLoading(false);
+      if (!loadPerformanceSettled && lastValidSummaryRef.current?.contextKey === contextKey) {
+        markLoadSuccess('preserved-cache');
+      }
     }
   }
 
@@ -782,6 +859,15 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         <AppHeader title="Dashboard" subtitle="Operations Overview" user={user} navigation={navigation} backFallback={APP_HOME_FALLBACK} showBack={route?.name === 'Dashboard'} />
         {loading ? (
           <ActivityIndicator color={colors.coral} style={{ marginTop: 60 }} />
+        ) : !summary && loadError ? (
+          <PremiumCard style={s.dashboardErrorCard}>
+            <Ionicons name="cloud-offline-outline" size={30} color={colors.coral} />
+            <Text style={s.dashboardErrorTitle}>Dashboard unavailable</Text>
+            <Text style={s.dashboardErrorText}>{loadError}</Text>
+            <TouchableOpacity style={s.dashboardRetryButton} onPress={() => void loadDashboard(true, true)}>
+              <Text style={s.dashboardRetryText}>Retry</Text>
+            </TouchableOpacity>
+          </PremiumCard>
         ) : (
           <>
             <View style={s.liveCard}>
@@ -983,12 +1069,18 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   );
 }
 
-async function loadDashboardRosterCoverage(context: DashboardContext) {
+function dashboardRosterCoverageDates(context: DashboardContext) {
   const slots = operationalSlotsFromDashboardContext(context);
   const startDate = parseIsoDateLocal(slots.current.date);
-  const dates = Array.from({ length: 7 }, (_, index) => toIsoDate(addDays(startDate, index)));
-  const docsByDate = await loadCoverageDocsByDates(uniqueStrings([...dates, slots.current.date, slots.next.date]));
+  return uniqueStrings([
+    ...Array.from({ length: 7 }, (_, index) => toIsoDate(addDays(startDate, index))),
+    slots.current.date,
+    slots.next.date,
+  ]);
+}
 
+function selectDashboardRosterCoverage(context: DashboardContext, docsByDate: Record<string, any[]>, dates: string[]) {
+  const slots = operationalSlotsFromDashboardContext(context);
   const weeklyCoverage = dates.map((date) => {
     const docs = docsByDate[date] || COVERAGE_TYPES.map((type) => ({ rosterType: type }));
     return selectCoverageDayFromDocuments({ date, docs, currentSlot: slots.current });
@@ -4404,5 +4496,10 @@ const s = StyleSheet.create({
   trainerConfirmButton: { flex: 1, minHeight: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
   trainerConfirmCancel: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder },
   trainerConfirmPrimary: { backgroundColor: colors.navy, borderWidth: 1, borderColor: colors.navy },
+  dashboardErrorCard: { alignItems: 'center', marginTop: 24, paddingVertical: 24 },
+  dashboardErrorTitle: { color: colors.text, fontSize: 18, fontWeight: '900', marginTop: 12 },
+  dashboardErrorText: { color: colors.mutedText, fontSize: 13, fontWeight: '700', lineHeight: 19, textAlign: 'center', marginTop: 6 },
+  dashboardRetryButton: { minWidth: 120, minHeight: 46, borderRadius: 16, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', marginTop: 16 },
+  dashboardRetryText: { color: '#FFFFFF', fontSize: 14, fontWeight: '900' },
 
 });

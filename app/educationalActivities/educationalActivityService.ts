@@ -30,6 +30,7 @@ import {
   EducationalSessionOperationsPage,
 } from './educationalActivityTypes';
 import { PublishedEducationalActivityChanges } from './educationalActivityPublishedEdit';
+import { startPerformancePhase } from '../performance/performanceLogger';
 export {
   educationalDateMillis as toMillis,
   formatEducationalDate,
@@ -141,13 +142,13 @@ async function singleFlight<T>(
   force = false,
   cacheResult = true,
 ): Promise<T> {
+  const active = inFlight.get(key);
+  if (active) return active;
   if (!force) {
     if (cacheResult) {
       const cached = readCache<T>(key);
       if (cached) return cached;
     }
-    const active = inFlight.get(key);
-    if (active) return active;
   }
   const requestEpoch = cacheEpoch;
   const promise = loader().then((value) => {
@@ -168,6 +169,36 @@ export function clearEducationalActivitiesCache() {
   inFlight.clear();
 }
 
+function availableEducationalCacheKey(
+  user: any,
+  options: {
+    home?: boolean;
+    cursor?: EducationalAvailableCursor | null;
+    excludedActivityIds?: string[];
+  } = {},
+) {
+  const identityKey = educationalUserCacheKey(user);
+  const audienceKeys = buildEducationalAudienceKeys(user);
+  const cursorKey = options.cursor
+    ? `${options.cursor.cursorStartsAtMillis}:${options.cursor.cursorId}`
+    : 'first';
+  const excludedKey = (options.excludedActivityIds || []).join(',');
+  return `available:${identityKey}:${audienceKeys.sort().join(',')}:${options.home ? 'home' : 'list'}:${cursorKey}:${excludedKey}`;
+}
+
+export function peekEducationalActivitiesCache(user: any) {
+  const identityKey = educationalUserCacheKey(user);
+  const available = readCache<EducationalAvailablePage>(availableEducationalCacheKey(user))
+    || readCache<EducationalAvailablePage>(availableEducationalCacheKey(user, { home: true }));
+  return {
+    available: available || null,
+    bookings: identityKey ? readCache<EducationalBooking[]>(`bookings:${identityKey}`) : null,
+    speakerActivities: identityKey
+      ? readCache<EducationalActivity[]>(`speaker:${identityKey}`)
+      : null,
+  };
+}
+
 export async function loadAvailableEducationalSessions(
   user: any,
   options: {
@@ -178,14 +209,8 @@ export async function loadAvailableEducationalSessions(
   } = {},
 ): Promise<EducationalAvailablePage> {
   if (isEducationalDemoUser(user)) return loadDemoAvailableEducationalSessions();
-  const identityKey = educationalUserCacheKey(user);
-  const audienceKeys = buildEducationalAudienceKeys(user);
   const max = options.home ? 10 : AVAILABLE_LIMIT;
-  const cursorKey = options.cursor
-    ? `${options.cursor.cursorStartsAtMillis}:${options.cursor.cursorId}`
-    : 'first';
-  const excludedKey = (options.excludedActivityIds || []).join(',');
-  const key = `available:${identityKey}:${audienceKeys.sort().join(',')}:${options.home ? 'home' : 'list'}:${cursorKey}:${excludedKey}`;
+  const key = availableEducationalCacheKey(user, options);
   return singleFlight(key, async () => {
     const callableName = 'loadAvailableEducationalSessions';
     const result = requireEducationalResponseObject(callableName, await callEducational(callableName, {
@@ -311,15 +336,19 @@ export async function loadEducationalSessionOperations(
 
 async function callEducational<T = any>(name: string, payload: Record<string, any>): Promise<T> {
   const callable = httpsCallable(cloudFunctions, name);
+  const performance = startPerformancePhase('educational-activities', `callable-${name}`);
   try {
-    return await invokeAuthenticatedEducationalCallable({
+    const result = await invokeAuthenticatedEducationalCallable({
       auth,
       invoke: async () => {
         const response: any = await callable(payload);
         return response?.data as T;
       },
     });
+    performance.success();
+    return result;
   } catch (error) {
+    performance.failure(error);
     if (typeof __DEV__ !== 'undefined' && __DEV__) {
       console.warn('educational_callable_failed', {
         callableName: name,

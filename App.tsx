@@ -27,6 +27,7 @@ import { NotificationProvider, useNotificationCenter } from './app/notifications
 import { NotificationResponseCoordinator } from './app/notifications/NotificationResponseCoordinator';
 import { setForegroundNotificationContext } from './app/notifications/foregroundNotificationPolicy';
 import { UpdateManagerProvider } from './app/updates/UpdateManagerProvider';
+import { startPerformancePhase } from './app/performance/performanceLogger';
 
 import LoginScreen              from './app/LoginScreen';
 import ActivateAccountScreen    from './app/ActivateAccountScreen';
@@ -514,6 +515,7 @@ function DutySyncApp() {
     let mounted = true;
 
     async function boot() {
+      const bootPerformance = startPerformancePhase('app', 'startup');
       try {
         const [stored, onboarded] = await Promise.all([
           AsyncStorage.getItem('currentUser'),
@@ -540,8 +542,10 @@ function DutySyncApp() {
             setInitialUser(null);
             setInitialSessionStatus('signed_out');
           } else {
+            const revalidationPerformance = startPerformancePhase('app', 'cached-user-revalidation');
             try {
               const { user: refreshedUser, revoked } = await revalidateCachedUser(parsedUser);
+              revalidationPerformance.success({ revoked });
               if (!mounted) return;
 
               if (revoked || !refreshedUser) {
@@ -555,6 +559,7 @@ function DutySyncApp() {
                 setInitialSessionStatus('verified');
               }
             } catch (error) {
+              revalidationPerformance.failure(error);
               console.log('Cached user revalidation warning:', error);
               if (mounted) {
                 setInitialUser(parsedUser);
@@ -568,15 +573,22 @@ function DutySyncApp() {
         }
 
         if (parsedUser && !isDemoUser(parsedUser)) {
+          const forceUpdatePerformance = startPerformancePhase('app', 'force-update-check');
           try {
             const updateState = await loadForceUpdateState();
+            forceUpdatePerformance.success({ required: updateState?.required === true });
             if (mounted && updateState?.required) {
               setForceUpdateState(updateState);
             }
           } catch (error) {
+            forceUpdatePerformance.failure(error);
             console.log('Force update check error:', error);
           }
         }
+        bootPerformance.success();
+      } catch (error) {
+        bootPerformance.failure(error);
+        console.log('App startup error:', error);
       } finally {
         if (mounted) setBooting(false);
       }

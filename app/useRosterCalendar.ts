@@ -21,6 +21,7 @@ import {
   toIsoDate,
 } from './useRoster';
 import { loadPublishedSchedulingCalendar, mergePublishedScheduleCalendar } from './schedulingPublishedCalendar';
+import { startPerformancePhase } from './performance/performanceLogger';
 
 const ROSTER_TYPES: RosterType[] = ['admin', 'cc', 'gc', 'ambulatory'];
 const CACHE_PREFIX = 'dutysync:roster-calendar:v1';
@@ -319,6 +320,8 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
   }, [visibleMonth]);
 
   const loadCalendar = useCallback(async () => {
+    const performance = startPerformancePhase('roster-calendar', 'load');
+    let performanceSettled = false;
     const loadSequence = ++loadSequenceRef.current;
     unsubscribersRef.current.forEach((unsub) => unsub?.());
     unsubscribersRef.current = [];
@@ -326,6 +329,8 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
     if (!normalizedId) {
       setItems([]);
       setLoading(false);
+      performance.success({ source: 'no-identity' });
+      performanceSettled = true;
       return;
     }
 
@@ -333,6 +338,8 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
       setItems(getDemoRosterItems().filter((item) => item.date >= range.startIso && item.date <= range.endIso));
       setFromCache(false);
       setLoading(false);
+      performance.success({ source: 'demo' });
+      performanceSettled = true;
       return;
     }
 
@@ -442,10 +449,15 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
         },
         (error) => console.log('useRosterCalendar booking listener error:', error),
       ));
+      performance.success({ directDocuments: refs.length });
+      performanceSettled = true;
     } catch (error) {
+      performance.failure(error);
+      performanceSettled = true;
       console.log('useRosterCalendar error:', error);
       if (loadSequence === loadSequenceRef.current && !mountedItems.length) setItems([]);
     } finally {
+      if (!performanceSettled) performance.success();
       if (loadSequence === loadSequenceRef.current) setLoading(false);
     }
   }, [normalizedId, range.end, range.endIso, range.start, range.startIso, schedulingEmployeeId, visibleMonth]);

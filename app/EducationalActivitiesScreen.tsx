@@ -8,6 +8,7 @@ import {
   loadAvailableEducationalSessions,
   loadMyEducationalBookings,
   loadSpeakerEducationalActivities,
+  peekEducationalActivitiesCache,
 } from './educationalActivities/educationalActivityService';
 import {
   groupAvailableEducationalSessions,
@@ -30,39 +31,55 @@ import {
   EducationalTabs,
   educationalStyles,
 } from './educationalActivities/EducationalActivitiesUI';
+import { startPerformancePhase } from './performance/performanceLogger';
 
 type LoadState = 'idle' | 'loading' | 'refreshing' | 'success' | 'empty' | 'error';
 
 export default function EducationalActivitiesScreen({ navigation, route }: any) {
   const session = useAppSession();
   const user = session.currentUser || route?.params?.user || {};
+  const initialCacheRef = useRef<ReturnType<typeof peekEducationalActivitiesCache> | null>(null);
+  if (!initialCacheRef.current) initialCacheRef.current = peekEducationalActivitiesCache(user);
+  const initialCache = initialCacheRef.current;
   const [activeTab, setActiveTab] = useState('available');
-  const [available, setAvailable] = useState<EducationalSession[]>([]);
-  const availableRef = useRef<EducationalSession[]>([]);
-  const [availableCursor, setAvailableCursor] = useState<EducationalAvailableCursor | null>(null);
+  const [available, setAvailable] = useState<EducationalSession[]>(initialCache.available?.sessions || []);
+  const availableRef = useRef<EducationalSession[]>(initialCache.available?.sessions || []);
+  const [availableCursor, setAvailableCursor] = useState<EducationalAvailableCursor | null>(initialCache.available?.nextCursor || null);
   const [loadingMoreAvailable, setLoadingMoreAvailable] = useState(false);
-  const [bookings, setBookings] = useState<EducationalBooking[]>([]);
-  const bookingsRef = useRef<EducationalBooking[]>([]);
+  const [bookings, setBookings] = useState<EducationalBooking[]>(initialCache.bookings || []);
+  const bookingsRef = useRef<EducationalBooking[]>(initialCache.bookings || []);
   const [bookingsLoaded, setBookingsLoaded] = useState(false);
-  const [speakerActivities, setSpeakerActivities] = useState<EducationalActivity[]>([]);
-  const speakerActivitiesRef = useRef<EducationalActivity[]>([]);
-  const [availableState, setAvailableState] = useState<LoadState>('loading');
-  const [bookingsState, setBookingsState] = useState<LoadState>('idle');
-  const [speakerState, setSpeakerState] = useState<LoadState>('loading');
+  const [speakerActivities, setSpeakerActivities] = useState<EducationalActivity[]>(initialCache.speakerActivities || []);
+  const speakerActivitiesRef = useRef<EducationalActivity[]>(initialCache.speakerActivities || []);
+  const [availableState, setAvailableState] = useState<LoadState>(availableRef.current.length ? 'success' : 'loading');
+  const [bookingsState, setBookingsState] = useState<LoadState>(bookingsRef.current.length ? 'success' : 'idle');
+  const [speakerState, setSpeakerState] = useState<LoadState>(speakerActivitiesRef.current.length ? 'success' : 'loading');
   const [refreshing, setRefreshing] = useState(false);
   const [availableError, setAvailableError] = useState('');
   const [bookingsError, setBookingsError] = useState('');
   const [speakerError, setSpeakerError] = useState('');
+  const mountedRef = useRef(true);
+  const loadSequenceRef = useRef(0);
+  const bookingsSequenceRef = useRef(0);
+  const loadInFlightRef = useRef<Promise<void> | null>(null);
+  const lastLoadStartedAtRef = useRef(0);
 
   const load = useCallback(async (force = false) => {
+    const requestSequence = ++loadSequenceRef.current;
+    const isCurrent = () => mountedRef.current && requestSequence === loadSequenceRef.current;
+    const performance = startPerformancePhase('educational-activities', force ? 'refresh' : 'initial-load');
     setAvailableError('');
     setSpeakerError('');
-    if (!availableRef.current.length) setAvailableState(force ? 'refreshing' : 'loading');
-    if (!speakerActivitiesRef.current.length) setSpeakerState(force ? 'refreshing' : 'loading');
+    if (!availableRef.current.length) setAvailableState('loading');
+    if (!speakerActivitiesRef.current.length) setSpeakerState('loading');
     const [availableResult, speakerResult] = await Promise.allSettled([
       loadAvailableEducationalSessions(user, { force }),
       loadSpeakerEducationalActivities(user, force),
     ]);
+    if (!isCurrent()) {
+      performance.failure({ code: 'stale-response' });
+      return;
+    }
     if (availableResult.status === 'fulfilled') {
       const nextAvailablePage = availableResult.value;
       availableRef.current = nextAvailablePage.sessions;
@@ -84,18 +101,29 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
     }
     if (bookingsLoaded) {
       setBookingsError('');
-      setBookingsState(bookingsRef.current.length ? 'refreshing' : 'loading');
+      if (!bookingsRef.current.length) setBookingsState('loading');
       try {
         const nextBookings = await loadMyEducationalBookings(user, force);
+        if (!isCurrent()) return;
         bookingsRef.current = nextBookings;
         setBookings(nextBookings);
         setBookingsState(nextBookings.length ? 'success' : 'empty');
       } catch (loadError: any) {
+        if (!isCurrent()) return;
         setBookingsError(loadError?.message || 'Bookings are unavailable.');
         setBookingsState(bookingsRef.current.length ? 'success' : 'error');
       }
     }
-    setRefreshing(false);
+    if (isCurrent()) {
+      setRefreshing(false);
+      const failedResult = availableResult.status === 'rejected'
+        ? availableResult
+        : speakerResult.status === 'rejected'
+          ? speakerResult
+          : null;
+      if (failedResult) performance.failure(failedResult.reason);
+      else performance.success({ available: availableRef.current.length, speaker: speakerActivitiesRef.current.length });
+    }
   }, [
     bookingsLoaded,
     user?.authUid,
@@ -105,6 +133,19 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
     user?.employeeIdNormalized,
     user?.role,
   ]);
+
+  const requestLoad = useCallback((force = false) => {
+    const now = Date.now();
+    if (loadInFlightRef.current) return loadInFlightRef.current;
+    if (!force && now - lastLoadStartedAtRef.current < 15 * 1000) return Promise.resolve();
+    lastLoadStartedAtRef.current = now;
+    const promise = load(force);
+    loadInFlightRef.current = promise;
+    void promise.finally(() => {
+      if (loadInFlightRef.current === promise) loadInFlightRef.current = null;
+    });
+    return promise;
+  }, [load]);
 
   const loadMoreAvailable = useCallback(async () => {
     if (!availableCursor || loadingMoreAvailable) return;
@@ -128,10 +169,16 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
   }, [available, availableCursor, loadingMoreAvailable, user?.employeeId, user?.employeeIdNormalized, user?.role]);
 
   useEffect(() => {
-    void load();
-    const unsubscribe = navigation.addListener('focus', () => { void load(); });
-    return unsubscribe;
-  }, [load, navigation]);
+    mountedRef.current = true;
+    void requestLoad();
+    const unsubscribe = navigation.addListener('focus', () => { void requestLoad(); });
+    return () => {
+      mountedRef.current = false;
+      loadSequenceRef.current += 1;
+      bookingsSequenceRef.current += 1;
+      unsubscribe();
+    };
+  }, [navigation, requestLoad]);
 
   const tabs = useMemo(() => [
     { key: 'available', label: 'Available' },
@@ -144,16 +191,22 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
     if (!['bookings', 'completed'].includes(activeTab) || bookingsLoaded) return;
     setBookingsLoaded(true);
     setBookingsError('');
-    setBookingsState('loading');
+    if (!bookingsRef.current.length) setBookingsState('loading');
+    const requestSequence = ++bookingsSequenceRef.current;
+    const performance = startPerformancePhase('educational-activities', 'bookings-load');
     loadMyEducationalBookings(user)
       .then((items) => {
+        if (!mountedRef.current || requestSequence !== bookingsSequenceRef.current) return;
         bookingsRef.current = items;
         setBookings(items);
         setBookingsState(items.length ? 'success' : 'empty');
+        performance.success({ bookings: items.length });
       })
       .catch((loadError) => {
+        if (!mountedRef.current || requestSequence !== bookingsSequenceRef.current) return;
+        performance.failure(loadError);
         setBookingsError(loadError?.message || 'Bookings are unavailable.');
-        setBookingsState('error');
+        setBookingsState(bookingsRef.current.length ? 'success' : 'error');
       });
   }, [activeTab, bookingsLoaded, user?.employeeId, user?.employeeIdNormalized]);
 
@@ -185,7 +238,7 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
     <SafeAreaView style={educationalStyles.screen} edges={['top', 'bottom']}>
       <ScrollView
         contentContainerStyle={educationalStyles.scroll}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(true); }} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void requestLoad(true); }} />}
       >
         <AppHeader
           title="Educational Activities"
@@ -200,7 +253,7 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
             {availableState === 'loading' || availableState === 'refreshing'
               ? <EducationalLoading />
               : availableState === 'error'
-                ? <EducationalErrorState message={availableError} onRetry={() => void load(true)} />
+                ? <EducationalErrorState message={availableError} onRetry={() => void requestLoad(true)} />
                 : availableState === 'empty'
                   ? <EducationalEmpty title="No available activities" />
                   : (
@@ -241,7 +294,7 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
               speakerState === 'loading' || speakerState === 'refreshing'
                 ? <EducationalLoading />
                 : speakerState === 'error'
-                  ? <EducationalErrorState message={speakerError} onRetry={() => void load(true)} />
+                  ? <EducationalErrorState message={speakerError} onRetry={() => void requestLoad(true)} />
                   : (
                     <>
                 <Text style={educationalStyles.sectionTitle}>Upcoming and Active</Text>

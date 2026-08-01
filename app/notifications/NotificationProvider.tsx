@@ -10,6 +10,8 @@ import { evaluateEffectiveEmployeeAccess } from '../employeeAccess';
 import { loadNotificationReadBatch } from '../firestoreReadPolicy';
 import { shouldShowUserAlert } from '../notificationVisibility';
 import { useAppSession } from '../session/AppSessionContext';
+import { dataLoadErrorMessage } from '../dataLoading/dataLoadingCore';
+import { startPerformancePhase } from '../performance/performanceLogger';
 import {
   hasSeenNotificationPermissionExplanation,
   markNotificationPermissionExplanationSeen,
@@ -146,6 +148,13 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
   const promptInFlightRef = useRef(false);
 
   const cacheKey = `${CACHE_PREFIX}:${authUid || employeeId || 'signed-out'}`;
+  const identitySourceKey = [
+    authUid,
+    currentUser?.employeeDocumentId || currentUser?.employeeDocId || currentUser?.documentId || currentUser?.id || '',
+    currentUser?.employeeIdExact || currentUser?.employeeIdRaw || currentUser?.staffProfile?.employeeId || currentUser?.employeeId || '',
+    employeeId,
+    isDemo ? 'demo' : 'production',
+  ].join('|');
 
   useEffect(() => {
     let active = true;
@@ -159,6 +168,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       return () => { active = false; };
     }
     setNotificationIdentity(null);
+    const performance = startPerformancePhase('notifications', 'identity-safety-check');
     void getDocs(query(
       collection(db, 'employees'),
       where('employeeIdNormalized', '==', employeeId),
@@ -180,11 +190,16 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         legacyUnique: activeExactIds.size === 1
           && activeExactIds.has(base.employeeIdExact),
       });
-    }).catch(() => {
+      performance.success({ matches: snapshot.size });
+    }).catch((identityError) => {
+      performance.failure(identityError);
       if (active) setNotificationIdentity({ ...base, legacyUnique: false });
     });
     return () => { active = false; };
-  }, [authUid, currentUser, employeeId, isDemo]);
+  // The stable identity key prevents a session refresh with unchanged identity
+  // from tearing down and recreating the notification listener.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [identitySourceKey]);
 
   const publish = useCallback((canonical = canonicalRowsRef.current, legacy = legacyRowsRef.current) => {
     const merged = mergeNotifications(canonical, legacy).slice(0, pageLimit);
@@ -206,6 +221,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       return;
     }
     setError('');
+    const performance = startPerformancePhase('notifications', 'explicit-refresh');
     try {
       const loadRows = (docs: any[]) => docs
         .filter((docSnap) => notificationMatchesIdentity(docSnap.data(), notificationIdentity))
@@ -240,9 +256,11 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       }
       legacyRowsRef.current = loadRows([...legacyUser.docs, ...legacyEmployee.docs]);
       if (canonicalReadyRef.current) publish();
+      performance.success({ canonical: canonicalRowsRef.current.length, legacy: legacyRowsRef.current.length });
     } catch (refreshError) {
+      performance.failure(refreshError);
       console.log('Notification refresh error:', refreshError);
-      setError('Could not refresh notifications. Pull to retry.');
+      setError(dataLoadErrorMessage(refreshError, 'Could not refresh notifications. Pull to retry.'));
     }
   }, [demoMode.activeUser.employeeId, demoMode.state.notifications, employeeId, isDemo, notificationIdentity, pageLimit, publish]);
 
@@ -287,11 +305,24 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       return;
     }
     setLoading(true);
+    let active = true;
+    const performance = startPerformancePhase('notifications', 'cache-read');
     AsyncStorage.getItem(cacheKey).then((raw) => {
-      if (!raw) return;
+      if (!active) return;
+      if (!raw) {
+        performance.success({ hit: false });
+        return;
+      }
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed?.rows)) setNotifications(parsed.rows.map((item: any) => normalizeNotification(item.id, item)));
-    }).catch(() => null);
+      if (Array.isArray(parsed?.rows)) {
+        setNotifications(parsed.rows.map((item: any) => normalizeNotification(item.id, item)));
+        setLoading(false);
+      }
+      performance.success({ hit: Array.isArray(parsed?.rows) });
+    }).catch((cacheError) => {
+      performance.failure(cacheError);
+    });
+    return () => { active = false; };
   // Reset only when the account changes. Depending on publish would reset
   // pagination whenever pageLimit changes.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -299,6 +330,8 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
 
   useEffect(() => {
     if (!employeeId || !notificationIdentity || isDemo || Platform.OS === 'web') return;
+    const performance = startPerformancePhase('notifications', 'canonical-listener-initial');
+    let initialSettled = false;
     const liveQuery = buildCanonicalNotificationQuery(db, notificationIdentity, pageLimit);
     const unsubscribe = onSnapshot(liveQuery, (snapshot) => {
       canonicalRowsRef.current = snapshot.docs
@@ -306,9 +339,17 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         .map((docSnap) => normalizeNotification(docSnap.id, docSnap.data()));
       canonicalReadyRef.current = true;
       publish();
+      if (!initialSettled) {
+        initialSettled = true;
+        performance.success({ rows: snapshot.size });
+      }
     }, (listenerError) => {
+      if (!initialSettled) {
+        initialSettled = true;
+        performance.failure(listenerError);
+      }
       console.log('Notification listener error:', listenerError);
-      setError('Notifications are temporarily unavailable.');
+      setError(dataLoadErrorMessage(listenerError, 'Notifications are temporarily unavailable.'));
       setLoading(false);
     });
     void refresh({ includeCanonical: false });

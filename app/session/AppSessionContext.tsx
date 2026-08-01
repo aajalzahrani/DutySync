@@ -19,6 +19,7 @@ import {
   clearNotificationAccountState,
   disableCurrentNotificationDeviceForLogout,
 } from '../notifications/deviceRegistration';
+import { startPerformancePhase } from '../performance/performanceLogger';
 
 export type SessionVerificationStatus = 'loading' | 'verified' | 'stale_offline' | 'signed_out' | 'blocked';
 
@@ -68,7 +69,8 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
   const [verificationStatus, setVerificationStatus] = useState<SessionVerificationStatus>(initialStatus || (initialUser ? 'verified' : 'signed_out'));
   const latestUserRef = useRef(currentUser);
   const refreshInFlightRef = useRef<Promise<any | null> | null>(null);
-  const lastForegroundRefreshRef = useRef(0);
+  const lastForegroundRefreshRef = useRef(initialStatus === 'verified' ? Date.now() : 0);
+  const initialAuthStateHandledRef = useRef(false);
 
   useEffect(() => { latestUserRef.current = currentUser; }, [currentUser]);
 
@@ -87,13 +89,16 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
   const refreshSession = useCallback(async () => {
     if (refreshInFlightRef.current) return refreshInFlightRef.current;
     const promise = (async () => {
+      const performance = startPerformancePhase('app-session', 'employee-revalidation');
       const cached = latestUserRef.current;
       if (cached && isDemoUser(cached)) {
         setVerificationStatus('verified');
+        performance.success({ source: 'demo' });
         return cached;
       }
       if (!auth.currentUser) {
         setVerificationStatus('signed_out');
+        performance.success({ source: 'signed-out' });
         return null;
       }
       setVerificationStatus((current) => current === 'verified' ? current : 'loading');
@@ -101,6 +106,7 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
         const latest = await loadEmployeeForSession(cached, auth.currentUser.uid);
         if (!latest) {
           setVerificationStatus('blocked');
+          performance.failure({ code: 'employee-not-found' });
           return null;
         }
         let employeeId = '';
@@ -108,6 +114,7 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
           employeeId = canonicalEmployeeId(latest.employeeIdNormalized || latest.employeeId || latest.id);
         } catch {
           setVerificationStatus('blocked');
+          performance.failure({ code: 'invalid-employee-id' });
           return null;
         }
         const effectiveAccess = evaluateEffectiveEmployeeAccess(latest);
@@ -134,8 +141,10 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
         setCurrentUser(merged);
         setVerificationStatus(effectiveAccess.allowed ? 'verified' : 'blocked');
         await AsyncStorage.setItem('currentUser', JSON.stringify(merged));
+        performance.success({ source: 'firestore', allowed: effectiveAccess.allowed });
         return merged;
       } catch (error) {
+        performance.failure(error);
         console.log('Session revalidation warning:', error);
         if (cached) setVerificationStatus('stale_offline');
         else setVerificationStatus('signed_out');
@@ -190,8 +199,16 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
       }
       return;
     }
+    if (!initialAuthStateHandledRef.current) {
+      initialAuthStateHandledRef.current = true;
+      const cachedAuthUid = String(latestUserRef.current?.authUid || '').trim();
+      if (initialStatus === 'verified' && cachedAuthUid && cachedAuthUid === authUser.uid) {
+        lastForegroundRefreshRef.current = Date.now();
+        return;
+      }
+    }
     void refreshSession();
-  }), [refreshSession]);
+  }), [initialStatus, refreshSession]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -29,6 +29,8 @@ import { EmptyBox, PremiumCard, StatusBadge, formatDateTime, formatHumanDate, ui
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { getDemoSwaps, isDemoUser } from './demoData';
 import { dispatchDemoAction } from './demo/demoStore';
+import { dataLoadErrorMessage } from './dataLoading/dataLoadingCore';
+import { startPerformancePhase } from './performance/performanceLogger';
 
 type SwapRow = {
   id: string;
@@ -46,6 +48,14 @@ type SwapRow = {
   updatedAt?: any;
   timeline?: any[];
 };
+
+type CachedSwapApprovals = {
+  swaps: SwapRow[];
+  approvalMode: 'operation' | 'on_call' | 'none';
+  onCallLabel: string;
+};
+
+const swapApprovalsCache = new Map<string, CachedSwapApprovals>();
 
 function normalizeSwap(id: string, raw: any): SwapRow {
   return {
@@ -78,20 +88,36 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
   const { verificationStatus } = useAppSession();
   const user = route?.params?.user || {};
   const focusSwapId = route?.params?.swapId || route?.params?.relatedId || '';
-  const [loading, setLoading] = useState(true);
+  const cacheKey = `${String(user?.authUid || user?.employeeDocumentId || user?.employeeId || user?.id || 'anonymous')}:${normalizeRole(user?.role)}`;
+  const cached = swapApprovalsCache.get(cacheKey) || null;
+  const [loading, setLoading] = useState(!cached);
   const [refreshing, setRefreshing] = useState(false);
-  const [swaps, setSwaps] = useState<SwapRow[]>([]);
-  const [approvalMode, setApprovalMode] = useState<'operation' | 'on_call' | 'none'>('none');
-  const [onCallLabel, setOnCallLabel] = useState('');
+  const [swaps, setSwaps] = useState<SwapRow[]>(cached?.swaps || []);
+  const [approvalMode, setApprovalMode] = useState<'operation' | 'on_call' | 'none'>(cached?.approvalMode || 'none');
+  const [onCallLabel, setOnCallLabel] = useState(cached?.onCallLabel || '');
+  const [loadError, setLoadError] = useState('');
+  const mountedRef = useRef(true);
+  const requestSequenceRef = useRef(0);
+  const inFlightRef = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
-    loadSwaps();
+    mountedRef.current = true;
+    void loadSwaps();
+    return () => {
+      mountedRef.current = false;
+      requestSequenceRef.current += 1;
+    };
   }, []);
 
   async function loadSwaps(isRefresh = false) {
+    if (inFlightRef.current) return inFlightRef.current;
+    const requestSequence = ++requestSequenceRef.current;
+    const performance = startPerformancePhase('swap-approvals', isRefresh ? 'refresh' : 'initial-load');
+    const promise = (async () => {
     try {
       if (isRefresh) setRefreshing(true);
-      else setLoading(true);
+      else if (!swaps.length) setLoading(true);
+      setLoadError('');
       if (isDemoUser(user)) {
         const list = getDemoSwaps()
           .filter((item) => item.status === 'pending_supervisor')
@@ -99,29 +125,49 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
         setApprovalMode('on_call');
         setOnCallLabel('Demo Line Manager');
         setSwaps(list);
+        performance.success({ rows: list.length, source: 'demo' });
         return;
       }
-      const snap = await getDocs(query(collection(db, 'swaps'), where('status', '==', 'pending_supervisor'), limit(50)));
-      const rawList = snap.docs.map((d) => normalizeSwap(d.id, d.data())).sort((a, b) => sortableTime(b) - sortableTime(a));
       const role = normalizeRole(user?.role);
       const operationMode = role === 'owner' || role === 'operation';
-      const onCallCheck = operationMode ? { allowed: false, label: '' } : await isCurrentOnCallUser(user);
+      const [snap, onCallCheck] = await Promise.all([
+        getDocs(query(collection(db, 'swaps'), where('status', '==', 'pending_supervisor'), limit(50))),
+        operationMode ? Promise.resolve({ allowed: false, label: '' }) : isCurrentOnCallUser(user),
+      ]);
+      if (!mountedRef.current || requestSequence !== requestSequenceRef.current) return;
+      const rawList = snap.docs.map((d) => normalizeSwap(d.id, d.data())).sort((a, b) => sortableTime(b) - sortableTime(a));
       const list = operationMode
         ? rawList
         : onCallCheck.allowed
           ? rawList.filter((item) => isOnCallEligibleSwap(item))
           : [];
 
-      setApprovalMode(operationMode ? 'operation' : onCallCheck.allowed ? 'on_call' : 'none');
-      setOnCallLabel(onCallCheck.label || '');
+      const nextApprovalMode = operationMode ? 'operation' : onCallCheck.allowed ? 'on_call' : 'none';
+      const nextOnCallLabel = onCallCheck.label || '';
+      setApprovalMode(nextApprovalMode);
+      setOnCallLabel(nextOnCallLabel);
       if (focusSwapId) list.sort((a, b) => (a.id === focusSwapId ? -1 : b.id === focusSwapId ? 1 : 0));
+      swapApprovalsCache.set(cacheKey, { swaps: list, approvalMode: nextApprovalMode, onCallLabel: nextOnCallLabel });
       setSwaps(list);
+      performance.success({ rows: list.length, mode: nextApprovalMode });
     } catch (error) {
+      performance.failure(error);
       console.log('Swap approvals load error:', error);
-      setSwaps([]);
+      if (mountedRef.current && requestSequence === requestSequenceRef.current) {
+        setLoadError(dataLoadErrorMessage(error, 'Swap approvals are temporarily unavailable.'));
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (mountedRef.current && requestSequence === requestSequenceRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+    })();
+    inFlightRef.current = promise;
+    try {
+      await promise;
+    } finally {
+      if (inFlightRef.current === promise) inFlightRef.current = null;
     }
   }
 
@@ -174,6 +220,8 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
             <Text style={s.sub}>{approvalMode === 'on_call' ? `On-call: ${onCallLabel || 'Today'}` : approvalMode === 'operation' ? 'Operation review' : 'No approval access for today'}</Text>
           </View>
         </View>
+
+        {!!loadError && <Text style={s.loadError}>{loadError}</Text>}
 
         {loading ? (
           <ActivityIndicator color={colors.coral} style={{ marginTop: 50 }} />
@@ -360,4 +408,5 @@ const s = StyleSheet.create({
   actions: { flexDirection: 'row', gap: 10, marginTop: 14 },
   primaryBtn: { flex: 1, borderRadius: 16, paddingVertical: 13, alignItems: 'center' },
   primaryText: { color: '#fff', fontSize: 14, fontWeight: '900' },
+  loadError: { color: colors.red, fontSize: 13, fontWeight: '800', lineHeight: 19, marginBottom: 12 },
 });

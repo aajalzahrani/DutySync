@@ -27,6 +27,7 @@ import {
   buildRosterUploadScope,
   loadCurrentRosterUploads,
 } from './currentRosterUploads';
+import { startPerformancePhase } from './performance/performanceLogger';
 
 export type RosterType = 'admin' | 'cc' | 'gc' | 'ambulatory';
 
@@ -669,18 +670,25 @@ export function useRoster(employeeId?: string) {
     let unsubscribers: Array<() => void> = [];
     let latestEvents: RosterEventImpact[] = [];
     let latestBookingImpacts: RosterEventImpact[] = [];
+    let hasCachedItems = false;
 
     async function loadRoster() {
+      const performance = startPerformancePhase('home-roster', 'load');
+      let performanceSettled = false;
       try {
         setLoading(true);
 
         if (!normalizedId) {
           if (mounted) setItems([]);
+          performance.success({ source: 'no-identity' });
+          performanceSettled = true;
           return;
         }
 
         if (isDemoUser(normalizedId)) {
           if (mounted) setItems(getDemoRosterItems());
+          performance.success({ source: 'demo' });
+          performanceSettled = true;
           return;
         }
 
@@ -704,6 +712,7 @@ export function useRoster(employeeId?: string) {
         const cached = await AsyncStorage.getItem(cacheKey);
         if (!mounted) return;
         if (cached && mounted) {
+          hasCachedItems = true;
           setItems(JSON.parse(cached));
           setLoading(false);
         }
@@ -795,10 +804,15 @@ export function useRoster(employeeId?: string) {
           },
           (error) => console.log('useRoster booking listener error:', error),
         ));
+        performance.success({ directDocuments: docRefs.length, fallbackRows: fallbackSnap.size });
+        performanceSettled = true;
       } catch (error) {
+        performance.failure(error);
+        performanceSettled = true;
         console.log('useRoster error:', error);
-        if (mounted) setItems([]);
+        if (mounted && !hasCachedItems) setItems([]);
       } finally {
+        if (!performanceSettled) performance.success();
         if (mounted) setLoading(false);
       }
     }

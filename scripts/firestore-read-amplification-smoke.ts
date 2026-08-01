@@ -666,9 +666,14 @@ async function main() {
     assert.doesNotMatch(source, /currentRosterUploads/);
   });
 
-  await test('Dashboard reuses one coverage document batch for weekly current and next views', () => {
+  await test('Dashboard stages one non-overlapping coverage read set for fast core and weekly enrichment', () => {
     const source = read('app/OperationsDashboardScreen.tsx');
-    assert.match(source, /loadDashboardRosterCoverage\(loadContext\)/);
+    assert.match(source, /const coverageDates = dashboardRosterCoverageDates\(loadContext\)/);
+    assert.match(source, /const coreCoverageDates = uniqueStrings\(\[slotsForLoad\.current\.date, slotsForLoad\.next\.date\]\)/);
+    assert.match(source, /const remainingCoverageDates = coverageDates\.filter\(\(date\) => !coreCoverageDates\.includes\(date\)\)/);
+    assert.match(source, /const coreCoverageDocsPromise = loadCoverageDocsByDates\(coreCoverageDates\)/);
+    assert.match(source, /const remainingCoverageDocsPromise = loadCoverageDocsByDates\(remainingCoverageDates\)/);
+    assert.match(source, /\{ \.\.\.coreCoverageDocs, \.\.\.remainingCoverageDocs \}/);
     assert.match(source, /const \{ weeklyCoverage, current: baseTodayCoverage, next: baseNextCoverage \} = rosterCoverage/);
     assert.doesNotMatch(source, /loadOperationalCoveragePair/);
     assert.match(source, /loadLiveRequestsSnapshot/);

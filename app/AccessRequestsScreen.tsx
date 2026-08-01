@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -18,6 +18,8 @@ import { auth, cloudFunctions, db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { EmptyBox, PremiumCard, StatusBadge, formatDateTime, roleKey, ui } from './DutySyncUI';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { dataLoadErrorMessage } from './dataLoading/dataLoadingCore';
+import { startPerformancePhase } from './performance/performanceLogger';
 
 const PRIMARY_OWNER_EMPLOYEE_ID = '7838';
 
@@ -33,6 +35,8 @@ type AccessRequestRow = {
   reviewedAt?: any;
   reviewedBy?: string;
 };
+
+const accessRequestsCache = new Map<string, AccessRequestRow[]>();
 
 function normalizeRequest(id: string, raw: any): AccessRequestRow {
   return {
@@ -50,34 +54,66 @@ function normalizeRequest(id: string, raw: any): AccessRequestRow {
 }
 
 export default function AccessRequestsScreen({ navigation, route }: any) {
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [requests, setRequests] = useState<AccessRequestRow[]>([]);
   const user = route?.params?.user || {};
   const isOwner = roleKey(user?.role) === 'owner';
   const isPrimaryOwner = normalizeEmployeeIdForSafety(user?.employeeId || user?.id) === PRIMARY_OWNER_EMPLOYEE_ID;
+  const cacheKey = String(user?.authUid || user?.employeeDocumentId || user?.employeeId || user?.id || 'owner');
+  const cachedRequests = accessRequestsCache.get(cacheKey) || null;
+  const [loading, setLoading] = useState(isOwner && !cachedRequests);
+  const [refreshing, setRefreshing] = useState(false);
+  const [requests, setRequests] = useState<AccessRequestRow[]>(cachedRequests || []);
+  const [loadError, setLoadError] = useState('');
+  const mountedRef = useRef(true);
+  const requestSequenceRef = useRef(0);
+  const inFlightRef = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
+    mountedRef.current = true;
     if (!isOwner) {
       setLoading(false);
       setRequests([]);
       return;
     }
-    loadRequests();
-  }, []);
+    void loadRequests();
+    return () => {
+      mountedRef.current = false;
+      requestSequenceRef.current += 1;
+    };
+  }, [isOwner]);
 
   async function loadRequests(isRefresh = false) {
+    if (inFlightRef.current) return inFlightRef.current;
+    const requestSequence = ++requestSequenceRef.current;
+    const performance = startPerformancePhase('access-requests', isRefresh ? 'refresh' : 'initial-load');
+    const promise = (async () => {
     try {
       if (isRefresh) setRefreshing(true);
-      else setLoading(true);
+      else if (!requests.length) setLoading(true);
+      setLoadError('');
       const snap = await getDocs(query(collection(db, 'accessRequests'), orderBy('createdAt', 'desc'), limit(100)));
-      setRequests(snap.docs.map((doc) => normalizeRequest(doc.id, doc.data())));
+      if (!mountedRef.current || requestSequence !== requestSequenceRef.current) return;
+      const nextRequests = snap.docs.map((doc) => normalizeRequest(doc.id, doc.data()));
+      accessRequestsCache.set(cacheKey, nextRequests);
+      setRequests(nextRequests);
+      performance.success({ rows: nextRequests.length });
     } catch (error) {
+      performance.failure(error);
       console.log('Access requests load error:', error);
-      setRequests([]);
+      if (mountedRef.current && requestSequence === requestSequenceRef.current) {
+        setLoadError(dataLoadErrorMessage(error, 'Access requests are temporarily unavailable.'));
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (mountedRef.current && requestSequence === requestSequenceRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+    })();
+    inFlightRef.current = promise;
+    try {
+      await promise;
+    } finally {
+      if (inFlightRef.current === promise) inFlightRef.current = null;
     }
   }
 
@@ -142,6 +178,8 @@ export default function AccessRequestsScreen({ navigation, route }: any) {
           <Text style={s.cardTitle}>Owner review</Text>
           <Text style={s.helper}>This is the approval queue for new access requests submitted from the login page.</Text>
         </PremiumCard>
+
+        {!!loadError && <Text style={s.loadError}>{loadError}</Text>}
 
         {!isOwner ? (
           <EmptyBox title="Not allowed" subtitle="Only the Owner can review access requests." />
@@ -239,4 +277,5 @@ const s = StyleSheet.create({
   actionText: { color: '#fff', fontSize: 14, fontWeight: '900' },
   reviewedBox: { backgroundColor: colors.sageSoft, borderRadius: 16, alignItems: 'center', justifyContent: 'center', minHeight: 48 },
   reviewedText: { color: colors.sage, fontWeight: '900' },
+  loadError: { color: colors.red, fontSize: 13, fontWeight: '800', lineHeight: 19, marginBottom: 12 },
 });

@@ -10,6 +10,7 @@ import { UserRole } from './theme';
 import { getCurrentRosterUploadKeys, loadCurrentRosterUploads } from './currentRosterUploads';
 import { getPeriodForDate } from './usePeriodCalculation';
 import { normalizeManagerReferenceFieldsForStorage } from './managerScopeCore';
+import { startPerformancePhase } from './performance/performanceLogger';
 
 export interface Employee {
   id: string;
@@ -101,12 +102,20 @@ function mergeEmployeeCandidates(rows: Array<Partial<Employee>>) {
 }
 
 export async function loadEmployeesOnce(activeOnly = true, maxResults = 500) {
+  const performance = startPerformancePhase('employees', 'one-time-load');
   const safeLimit = Math.min(Math.max(Number(maxResults) || 500, 1), 500);
   const q = activeOnly
     ? query(collection(db, 'employees'), where('isActive', '==', true), limit(safeLimit))
     : query(collection(db, 'employees'), limit(safeLimit));
-  const snap = await getDocs(q);
-  return sortEmployees(snap.docs.map(d => ({ id: d.id, ...d.data() } as Employee)));
+  try {
+    const snap = await getDocs(q);
+    const rows = sortEmployees(snap.docs.map(d => ({ id: d.id, ...d.data() } as Employee)));
+    performance.success({ rows: rows.length });
+    return rows;
+  } catch (error) {
+    performance.failure(error);
+    throw error;
+  }
 }
 
 export async function loadScheduleLookupEmployeesOnce(maxEmployeeResults = 500, maxRosterResultsPerYear = 1200) {
@@ -166,11 +175,23 @@ export function useEmployees(activeOnly = true, localRows?: Employee[]) {
     const q = activeOnly
       ? query(collection(db, 'employees'), where('isActive', '==', true))
       : query(collection(db, 'employees'));
+    const performance = startPerformancePhase('employees', 'listener-initial');
+    let initialSettled = false;
 
     const unsub = onSnapshot(q, snap => {
       setEmployees(sortEmployees(snap.docs.map(d => ({ id: d.id, ...d.data() } as Employee))));
       setLoading(false);
-    }, () => setLoading(false));
+      if (!initialSettled) {
+        initialSettled = true;
+        performance.success({ rows: snap.size });
+      }
+    }, (error) => {
+      setLoading(false);
+      if (!initialSettled) {
+        initialSettled = true;
+        performance.failure(error);
+      }
+    });
 
     return () => unsub();
   }, [activeOnly, localRows]);

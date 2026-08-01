@@ -39,6 +39,8 @@ import {
   isAccountDeletionAuthenticationError,
   requestPermanentAccountDeletion,
 } from './accountDeletionService';
+import { dataLoadErrorMessage } from './dataLoading/dataLoadingCore';
+import { startPerformancePhase } from './performance/performanceLogger';
 
 type GroupKey =
   | 'myProfile'
@@ -54,6 +56,15 @@ type GroupKey =
   | 'personnelFileControls';
 
 const TAP_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 } as const;
+
+type BroadcastPreview = {
+  eligibleCount: number;
+  excludedCount: number;
+  excludedReasons: Record<string, number>;
+};
+
+const broadcastPreviewCache = new Map<string, BroadcastPreview>();
+const broadcastPreviewInFlight = new Map<string, Promise<BroadcastPreview>>();
 
 function createBroadcastId() {
   return `broadcast_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
@@ -114,7 +125,10 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
   const [broadcastBody, setBroadcastBody] = useState('');
   const [broadcastTargetScope, setBroadcastTargetScope] = useState<'all' | 'supervisor' | 'line_manager' | 'operation'>('all');
   const [broadcastId, setBroadcastId] = useState(createBroadcastId);
-  const [broadcastPreview, setBroadcastPreview] = useState<{ eligibleCount: number; excludedCount: number; excludedReasons: Record<string, number> } | null>(null);
+  const broadcastPreviewAccountKey = String(user?.authUid || auth.currentUser?.uid || user?.employeeDocumentId || user?.employeeId || 'anonymous');
+  const initialBroadcastPreviewKey = `${broadcastPreviewAccountKey}:all`;
+  const [broadcastPreview, setBroadcastPreview] = useState<BroadcastPreview | null>(broadcastPreviewCache.get(initialBroadcastPreviewKey) || null);
+  const [broadcastPreviewVerified, setBroadcastPreviewVerified] = useState(false);
   const [loadingBroadcastPreview, setLoadingBroadcastPreview] = useState(false);
   const [broadcastPreviewError, setBroadcastPreviewError] = useState('');
   const [loadingPersonnelFileControls, setLoadingPersonnelFileControls] = useState(false);
@@ -163,17 +177,56 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
     if (groupKey !== 'broadcastNotification' || !ownerOnly || demo) return;
     let active = true;
     async function loadPreview() {
-      setLoadingBroadcastPreview(true);
+      const previewKey = `${broadcastPreviewAccountKey}:${broadcastTargetScope}`;
+      const cachedPreview = broadcastPreviewCache.get(previewKey) || null;
+      if (cachedPreview) setBroadcastPreview(cachedPreview);
+      setBroadcastPreviewVerified(false);
+      setLoadingBroadcastPreview(!cachedPreview);
       setBroadcastPreviewError('');
+      const performance = startPerformancePhase('broadcast-notification', 'recipient-preview');
       try {
-        const callable = httpsCallable(cloudFunctions, 'previewBroadcastRecipients');
-        const response: any = await callable({ targetScope: broadcastTargetScope });
-        if (active) setBroadcastPreview(response?.data || null);
+        let request = broadcastPreviewInFlight.get(previewKey);
+        if (!request) {
+          request = (async () => {
+            const currentAuthUser = auth.currentUser;
+            if (!currentAuthUser) {
+              const authError: any = new Error('Authentication is required.');
+              authError.code = 'unauthenticated';
+              throw authError;
+            }
+            const idToken = await currentAuthUser.getIdToken();
+            const callable = httpsCallable(cloudFunctions, 'previewBroadcastRecipients');
+            const response: any = await callable({ targetScope: broadcastTargetScope, idToken });
+            return response?.data as BroadcastPreview;
+          })();
+          broadcastPreviewInFlight.set(previewKey, request);
+          void request.finally(() => {
+            if (broadcastPreviewInFlight.get(previewKey) === request) {
+              broadcastPreviewInFlight.delete(previewKey);
+            }
+          }).catch(() => null);
+        }
+        const nextPreview = await request;
+        if (!nextPreview || typeof nextPreview.eligibleCount !== 'number') {
+          const responseError: any = new Error('Recipient preview response is invalid.');
+          responseError.code = 'invalid-response';
+          throw responseError;
+        }
+        broadcastPreviewCache.set(previewKey, nextPreview);
+        performance.success({ eligible: nextPreview.eligibleCount, excluded: nextPreview.excludedCount });
+        if (active) {
+          setBroadcastPreview(nextPreview);
+          setBroadcastPreviewVerified(true);
+        }
       } catch (error) {
+        performance.failure(error);
         console.log('Broadcast preview error:', error);
         if (active) {
-          setBroadcastPreview(null);
-          setBroadcastPreviewError('Recipient preview is unavailable. Sending is disabled until it can be verified.');
+          if (!cachedPreview) setBroadcastPreview(null);
+          setBroadcastPreviewError(dataLoadErrorMessage(
+            error,
+            'Recipient preview is unavailable. Sending is disabled until it can be verified.',
+          ));
         }
       } finally {
         if (active) setLoadingBroadcastPreview(false);
@@ -181,7 +234,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
     }
     void loadPreview();
     return () => { active = false; };
-  }, [broadcastTargetScope, demo, groupKey, ownerOnly]);
+  }, [broadcastPreviewAccountKey, broadcastTargetScope, demo, groupKey, ownerOnly]);
 
   const groupMeta = useMemo(() => {
     const map: Record<GroupKey, { title: string; subtitle: string }> = {
@@ -678,7 +731,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
               </View>
             ) : null}
             {!!broadcastPreviewError && <Text style={s.previewError}>{broadcastPreviewError}</Text>}
-            <TouchableOpacity style={[s.primaryBtn, (broadcasting || !broadcastPreview) && { opacity: 0.65 }]} onPress={sendBroadcast} disabled={broadcasting || !broadcastPreview} activeOpacity={0.88}>
+            <TouchableOpacity style={[s.primaryBtn, (broadcasting || !broadcastPreviewVerified) && { opacity: 0.65 }]} onPress={sendBroadcast} disabled={broadcasting || !broadcastPreviewVerified} activeOpacity={0.88}>
               {broadcasting ? <ActivityIndicator color="#fff" /> : <Text style={s.primaryBtnText}>Send to Selected Group</Text>}
             </TouchableOpacity>
           </PremiumCard>
