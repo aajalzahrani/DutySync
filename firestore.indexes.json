@@ -549,34 +549,6 @@
                                            "order":  "DESCENDING"
                                        }
                                    ]
-                    },
-                    {
-                        "collectionGroup":  "educationalActivityBookings",
-                        "queryScope":  "COLLECTION",
-                        "fields":  [
-                                       {
-                                           "fieldPath":  "sessionId",
-                                           "order":  "ASCENDING"
-                                       },
-                                       {
-                                           "fieldPath":  "__name__",
-                                           "order":  "ASCENDING"
-                                       }
-                                   ]
-                    },
-                    {
-                        "collectionGroup":  "educationalActivityBookings",
-                        "queryScope":  "COLLECTION",
-                        "fields":  [
-                                       {
-                                           "fieldPath":  "activityId",
-                                           "order":  "ASCENDING"
-                                       },
-                                       {
-                                           "fieldPath":  "__name__",
-                                           "order":  "ASCENDING"
-                                       }
-                                   ]
                     }
                 ],
     "fieldOverrides":  [

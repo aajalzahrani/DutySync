@@ -182,7 +182,7 @@ check(rules.includes('allow write: if false;'), 'Authoritative collection writes
 check(rules.includes("collectionId != 'educationalActivities'"), 'The existing authenticated fallback cannot override feature rules.');
 
 const educationalIndexes = indexes.indexes.filter((index: any) => String(index.collectionGroup).startsWith('educational'));
-check(educationalIndexes.length === 18, 'The eighteen required Educational Activities indexes are declared.');
+check(educationalIndexes.length === 16, 'The sixteen required Educational Activities composite indexes are declared.');
 check(educationalIndexes.some((index: any) =>
   index.collectionGroup === 'educationalActivities'
   && index.fields.some((field: any) => field.fieldPath === 'createdByAuthUid')
