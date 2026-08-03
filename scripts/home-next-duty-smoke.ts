@@ -184,7 +184,7 @@ test('unresolved orientee remains visible as training, never Rest day', () => {
 
 const useRosterSource = fs.readFileSync(path.join(ROOT, 'app/useRoster.ts'), 'utf8');
 const homeSource = fs.readFileSync(path.join(ROOT, 'app/HomeScreen.tsx'), 'utf8');
-const nextDutySource = useRosterSource.match(/export function getNextDuty[\s\S]*?\n}\n\nexport function getNearestLeaveOrOff/)?.[0] || '';
+const nextDutySource = useRosterSource.match(/export function getNextDuty[\s\S]*?\r?\n}\r?\n\r?\nexport function getNearestLeaveOrOff/)?.[0] || '';
 
 test('smoke exercises the selector used by the rendered Home card', () => {
   assert.match(useRosterSource, /const nextShift = getNextDuty\(timeline, todayShift, now\)/);
