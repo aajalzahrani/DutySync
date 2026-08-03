@@ -1,0 +1,359 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+
+import { colors } from '../theme';
+import { useAppSession } from '../session/AppSessionContext';
+import { APP_CONTROL_POLICY_CONFIRMATION, emptyPolicyDraft, modeLabel } from './appControlPolicy';
+import {
+  cachedAppControlSnapshot,
+  loadAppControl,
+  publishAdvertisement,
+  publishAppControlPolicy,
+  registerKnownAppRelease,
+  rollbackAppControlPolicy,
+  saveAdvertisementDraft,
+  saveAppControlDraft,
+  setAdvertisementStatus,
+  validateAppControlDraft,
+} from './appControlService';
+import type { AppControlAdvertisement, AppControlMode, AppControlPolicy, AppControlSnapshot } from './appControlTypes';
+
+type Tab = 'release' | 'advertisements' | 'history';
+type Feedback = { tone: 'success' | 'error' | 'warning'; message: string } | null;
+
+const modes: AppControlMode[] = ['off', 'recommended', 'mandatory_store', 'mandatory_ota', 'maintenance'];
+
+function numberOrNull(value: string) {
+  const clean = value.trim();
+  if (!clean) return null;
+  const parsed = Number(clean);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+function millisOrNull(value: string) {
+  const clean = value.trim();
+  if (!clean) return null;
+  const parsed = Date.parse(clean);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function dateInput(value: unknown) {
+  if (!value) return '';
+  const millis = typeof (value as any)?.toMillis === 'function' ? (value as any).toMillis() : Number(value);
+  if (!Number.isFinite(millis)) return '';
+  return new Date(millis).toISOString().slice(0, 16);
+}
+
+function errorMessage(error: any) {
+  return String(error?.message || error || 'Request failed.').replace(/^Firebase:\s*/i, '').replace(/\(functions\/[a-z-]+\)\.?/i, '').trim();
+}
+
+function Field({ label, value, onChangeText, placeholder, keyboardType }: { label: string; value: string; onChangeText: (value: string) => void; placeholder?: string; keyboardType?: 'default' | 'numeric' | 'url' }) {
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <TextInput accessibilityLabel={label} value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={colors.mutedText} keyboardType={keyboardType} autoCapitalize="none" style={styles.input} />
+    </View>
+  );
+}
+
+function Button({ title, icon, tone = 'primary', disabled, onPress }: { title: string; icon: any; tone?: 'primary' | 'secondary' | 'danger'; disabled?: boolean; onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress} style={[styles.button, tone === 'secondary' && styles.buttonSecondary, tone === 'danger' && styles.buttonDanger, disabled && styles.buttonDisabled]}>
+      <Ionicons name={icon} size={17} color={tone === 'secondary' ? colors.text : '#FFFFFF'} />
+      <Text style={[styles.buttonText, tone === 'secondary' && styles.buttonTextSecondary]}>{title}</Text>
+    </Pressable>
+  );
+}
+
+export default function AppControlScreen({ navigation }: any) {
+  const session = useAppSession();
+  const { width } = useWindowDimensions();
+  const accountKey = String(session.authUid || session.employeeId || 'owner');
+  const cached = cachedAppControlSnapshot(accountKey);
+  const [snapshot, setSnapshot] = useState<AppControlSnapshot | null>(cached);
+  const [draft, setDraft] = useState<AppControlPolicy>(cached?.draft || emptyPolicyDraft());
+  const [tab, setTab] = useState<Tab>('release');
+  const [initialLoading, setInitialLoading] = useState(!cached);
+  const [refreshing, setRefreshing] = useState(false);
+  const [busyAction, setBusyAction] = useState('');
+  const [feedback, setFeedback] = useState<Feedback>(null);
+  const [confirmation, setConfirmation] = useState('');
+  const [effectiveAt, setEffectiveAt] = useState(dateInput(draft.effectiveAt));
+  const [expiresAt, setExpiresAt] = useState(dateInput(draft.expiresAt));
+  const [releaseForm, setReleaseForm] = useState({ platform: 'android', applicationVersion: '', buildNumber: '', runtimeVersion: '', updateId: '' });
+  const [adDraft, setAdDraft] = useState<Partial<AppControlAdvertisement>>({
+    titleEn: '', titleAr: '', bodyEn: '', bodyAr: '', platforms: ['ios', 'android', 'web'], placements: ['home'], allowedRoles: [], priority: 0, dismissible: true, destinationUrl: null, imageUrl: null, revision: 0,
+  });
+
+  const authorized = session.verificationStatus === 'verified' && session.effectiveAccess?.allowed && session.canonicalRole === 'owner' && !session.isDemo;
+
+  const refresh = useCallback(async (force = false) => {
+    if (!authorized) return;
+    if (!snapshot) setInitialLoading(true);
+    else setRefreshing(true);
+    try {
+      const next = await loadAppControl(accountKey, force);
+      setSnapshot(next);
+      const nextDraft = next.draft || emptyPolicyDraft();
+      setDraft(nextDraft);
+      setEffectiveAt(dateInput(nextDraft.effectiveAt));
+      setExpiresAt(dateInput(nextDraft.expiresAt));
+      setFeedback(null);
+    } catch (error) {
+      setFeedback({ tone: 'error', message: errorMessage(error) });
+    } finally {
+      setInitialLoading(false);
+      setRefreshing(false);
+    }
+  }, [accountKey, authorized, snapshot]);
+
+  useEffect(() => { void refresh(false); }, [authorized]);
+
+  const updatePolicy = (patch: Partial<AppControlPolicy>) => setDraft((current) => ({ ...current, ...patch }));
+  const updateNative = (platform: 'ios' | 'android', patch: Record<string, unknown>) => setDraft((current) => ({ ...current, [platform]: { ...current[platform], ...patch } }));
+
+  async function runAction(key: string, action: () => Promise<unknown>, success: string) {
+    if (busyAction) return;
+    setBusyAction(key);
+    setFeedback(null);
+    try {
+      await action();
+      setFeedback({ tone: 'success', message: success });
+      await refresh(true);
+    } catch (error) {
+      setFeedback({ tone: 'error', message: errorMessage(error) });
+    } finally {
+      setBusyAction('');
+    }
+  }
+
+  async function saveDraft() {
+    const payload = { ...draft, effectiveAt: millisOrNull(effectiveAt), expiresAt: millisOrNull(expiresAt) };
+    await runAction('save-policy', () => saveAppControlDraft(payload), 'Draft saved.');
+  }
+
+  async function validateDraft() {
+    if (busyAction) return;
+    setBusyAction('validate-policy');
+    try {
+      const payload = { ...draft, effectiveAt: millisOrNull(effectiveAt), expiresAt: millisOrNull(expiresAt) };
+      const result = await validateAppControlDraft(payload);
+      if (!result.valid) setFeedback({ tone: 'error', message: result.errors.join(' ') });
+      else if (result.warnings.length) setFeedback({ tone: 'warning', message: result.warnings.join(' ') });
+      else setFeedback({ tone: 'success', message: 'Policy is valid.' });
+    } catch (error) {
+      setFeedback({ tone: 'error', message: errorMessage(error) });
+    } finally {
+      setBusyAction('');
+    }
+  }
+
+  if (!authorized) {
+    return (
+      <View style={styles.stateScreen}>
+        <Ionicons name="lock-closed-outline" size={30} color={colors.navy} />
+        <Text style={styles.stateTitle}>Access restricted</Text>
+        <Text style={styles.stateText}>App Control is available to the verified Owner.</Text>
+        {navigation?.canGoBack?.() ? <Button title="Go Back" icon="arrow-back" tone="secondary" onPress={() => navigation.goBack()} /> : null}
+      </View>
+    );
+  }
+
+  if (initialLoading && !snapshot) {
+    return <View style={styles.stateScreen}><ActivityIndicator color={colors.coral} /><Text style={styles.stateText}>Loading App Control</Text></View>;
+  }
+
+  const columns = width >= 980;
+  const runtimeRevision = Number(snapshot?.runtime?.revision || 0);
+
+  return (
+    <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <View style={styles.topRow}>
+        <View style={styles.titleBlock}>
+          <Text style={styles.kicker}>OWNER</Text>
+          <Text style={styles.title}>App Control</Text>
+          <Text style={styles.subtitle}>Release policy, maintenance, announcements, and history.</Text>
+        </View>
+        <Button title={refreshing ? 'Refreshing' : 'Refresh'} icon="refresh" tone="secondary" disabled={refreshing || !!busyAction} onPress={() => void refresh(true)} />
+      </View>
+
+      <View style={styles.tabs}>
+        {(['release', 'advertisements', 'history'] as Tab[]).map((item) => (
+          <Pressable key={item} accessibilityRole="tab" accessibilityState={{ selected: tab === item }} onPress={() => setTab(item)} style={[styles.tab, tab === item && styles.tabActive]}>
+            <Text style={[styles.tabText, tab === item && styles.tabTextActive]}>{item === 'advertisements' ? 'Announcements' : item[0].toUpperCase() + item.slice(1)}</Text>
+          </Pressable>
+        ))}
+      </View>
+
+      {feedback ? <View style={[styles.feedback, feedback.tone === 'error' && styles.feedbackError, feedback.tone === 'warning' && styles.feedbackWarning]}><Text style={styles.feedbackText}>{feedback.message}</Text></View> : null}
+
+      {tab === 'release' ? (
+        <View style={styles.sectionGap}>
+          <View style={styles.statusGrid}>
+            <View style={styles.statusCard}><Text style={styles.statusLabel}>PUBLISHED MODE</Text><Text style={styles.statusValue}>{snapshot?.runtime ? modeLabel(snapshot.runtime.mode) : 'Not configured'}</Text></View>
+            <View style={styles.statusCard}><Text style={styles.statusLabel}>PUBLISHED REVISION</Text><Text style={styles.statusValue}>{runtimeRevision || '—'}</Text></View>
+            <View style={styles.statusCard}><Text style={styles.statusLabel}>DRAFT REVISION</Text><Text style={styles.statusValue}>{draft.revision || 'New'}</Text></View>
+          </View>
+
+          <View style={styles.panel}>
+            <Text style={styles.panelTitle}>Policy Mode</Text>
+            <View style={styles.segmented}>
+              {modes.map((mode) => <Pressable key={mode} onPress={() => updatePolicy({ mode })} style={[styles.segment, draft.mode === mode && styles.segmentActive]}><Text style={[styles.segmentText, draft.mode === mode && styles.segmentTextActive]}>{modeLabel(mode)}</Text></Pressable>)}
+            </View>
+          </View>
+
+          <View style={[styles.columnRow, columns && styles.columnRowWide]}>
+            {(['ios', 'android'] as const).map((platform) => {
+              const value = draft[platform];
+              const buildKey = platform === 'ios' ? 'minimumBuildNumber' : 'minimumVersionCode';
+              return (
+                <View key={platform} style={[styles.panel, styles.column]}>
+                  <Text style={styles.panelTitle}>{platform === 'ios' ? 'iOS' : 'Android'}</Text>
+                  <Field label="Minimum App Version" value={value.minimumApplicationVersion || ''} onChangeText={(next) => updateNative(platform, { minimumApplicationVersion: next || null })} placeholder="1.28.84" />
+                  <Field label={platform === 'ios' ? 'Minimum Build Number' : 'Minimum Version Code'} value={String((value as any)[buildKey] ?? '')} onChangeText={(next) => updateNative(platform, { [buildKey]: numberOrNull(next) })} keyboardType="numeric" />
+                  <Field label="Store URL" value={value.storeUrl || ''} onChangeText={(next) => updateNative(platform, { storeUrl: next || null })} keyboardType="url" />
+                  <Field label="Required Runtime Version" value={value.requiredRuntimeVersion || ''} onChangeText={(next) => updateNative(platform, { requiredRuntimeVersion: next || null })} />
+                  <Field label="Required Update ID" value={value.requiredUpdateId || ''} onChangeText={(next) => updateNative(platform, { requiredUpdateId: next || null })} />
+                </View>
+              );
+            })}
+          </View>
+
+          <View style={[styles.columnRow, columns && styles.columnRowWide]}>
+            <View style={[styles.panel, styles.column]}>
+              <Text style={styles.panelTitle}>Message</Text>
+              <Field label="English" value={draft.message.en} onChangeText={(en) => updatePolicy({ message: { ...draft.message, en } })} />
+              <Field label="Arabic" value={draft.message.ar} onChangeText={(ar) => updatePolicy({ message: { ...draft.message, ar } })} />
+              <Field label="Effective At" value={effectiveAt} onChangeText={setEffectiveAt} placeholder="2026-08-03T14:00" />
+              <Field label="Expires At" value={expiresAt} onChangeText={setExpiresAt} placeholder="2026-08-04T14:00" />
+            </View>
+            <View style={[styles.panel, styles.column]}>
+              <Text style={styles.panelTitle}>Safety</Text>
+              <Field label="Grace Period Minutes" value={String(draft.gracePeriodMinutes || '')} onChangeText={(value) => updatePolicy({ gracePeriodMinutes: numberOrNull(value) || 0 })} keyboardType="numeric" />
+              <View style={styles.switchRow}><View><Text style={styles.switchTitle}>Allow Offline Grace</Text><Text style={styles.switchSub}>Use the configured grace period while offline.</Text></View><Switch value={draft.allowOfflineGrace} onValueChange={(allowOfflineGrace) => updatePolicy({ allowOfflineGrace })} /></View>
+              <View style={styles.switchRow}><View><Text style={styles.switchTitle}>Web Maintenance</Text><Text style={styles.switchSub}>Keep Owner recovery available.</Text></View><Switch value={draft.web.maintenanceEnabled} onValueChange={(maintenanceEnabled) => updatePolicy({ web: { ...draft.web, maintenanceEnabled } })} /></View>
+              <Field label="Publish Confirmation" value={confirmation} onChangeText={setConfirmation} placeholder={APP_CONTROL_POLICY_CONFIRMATION} />
+            </View>
+          </View>
+
+          <View style={styles.actionRow}>
+            <Button title="Save Draft" icon="save-outline" disabled={!!busyAction} onPress={() => void saveDraft()} />
+            <Button title="Validate" icon="checkmark-circle-outline" tone="secondary" disabled={!!busyAction} onPress={() => void validateDraft()} />
+            <Button title="Publish" icon="cloud-upload-outline" tone="danger" disabled={!!busyAction || !draft.revision} onPress={() => void runAction('publish-policy', () => publishAppControlPolicy(draft, confirmation), 'Policy published.')} />
+          </View>
+
+          <View style={styles.panel}>
+            <Text style={styles.panelTitle}>Known Release</Text>
+            <View style={styles.inlineFields}>
+              <Field label="Platform" value={releaseForm.platform} onChangeText={(platform) => setReleaseForm((current) => ({ ...current, platform }))} />
+              <Field label="App Version" value={releaseForm.applicationVersion} onChangeText={(applicationVersion) => setReleaseForm((current) => ({ ...current, applicationVersion }))} />
+              <Field label="Build" value={releaseForm.buildNumber} onChangeText={(buildNumber) => setReleaseForm((current) => ({ ...current, buildNumber }))} keyboardType="numeric" />
+              <Field label="Runtime Version" value={releaseForm.runtimeVersion} onChangeText={(runtimeVersion) => setReleaseForm((current) => ({ ...current, runtimeVersion }))} />
+            </View>
+            <Button title="Register Release" icon="add-circle-outline" tone="secondary" disabled={!!busyAction} onPress={() => void runAction('register-release', () => registerKnownAppRelease({ ...releaseForm, buildNumber: numberOrNull(releaseForm.buildNumber) }), 'Release registered.')} />
+          </View>
+        </View>
+      ) : null}
+
+      {tab === 'advertisements' ? (
+        <View style={styles.sectionGap}>
+          <View style={styles.panel}>
+            <Text style={styles.panelTitle}>{adDraft.id ? 'Edit Announcement' : 'New Announcement'}</Text>
+            <View style={[styles.columnRow, columns && styles.columnRowWide]}>
+              <View style={styles.column}><Field label="English Title" value={adDraft.titleEn || ''} onChangeText={(titleEn) => setAdDraft((current) => ({ ...current, titleEn }))} /><Field label="English Message" value={adDraft.bodyEn || ''} onChangeText={(bodyEn) => setAdDraft((current) => ({ ...current, bodyEn }))} /></View>
+              <View style={styles.column}><Field label="Arabic Title" value={adDraft.titleAr || ''} onChangeText={(titleAr) => setAdDraft((current) => ({ ...current, titleAr }))} /><Field label="Arabic Message" value={adDraft.bodyAr || ''} onChangeText={(bodyAr) => setAdDraft((current) => ({ ...current, bodyAr }))} /></View>
+            </View>
+            <Field label="Destination URL" value={adDraft.destinationUrl || ''} onChangeText={(destinationUrl) => setAdDraft((current) => ({ ...current, destinationUrl: destinationUrl || null }))} keyboardType="url" />
+            <Field label="Image URL" value={adDraft.imageUrl || ''} onChangeText={(imageUrl) => setAdDraft((current) => ({ ...current, imageUrl: imageUrl || null }))} keyboardType="url" />
+            <Field label="Placements" value={(adDraft.placements || []).join(', ')} onChangeText={(value) => setAdDraft((current) => ({ ...current, placements: value.split(',').map((item) => item.trim()).filter(Boolean) }))} placeholder="home, dashboard" />
+            <Field label="Roles" value={(adDraft.allowedRoles || []).join(', ')} onChangeText={(value) => setAdDraft((current) => ({ ...current, allowedRoles: value.split(',').map((item) => item.trim()).filter(Boolean) }))} placeholder="Leave empty for all roles" />
+            <View style={styles.actionRow}><Button title="Save Draft" icon="save-outline" disabled={!!busyAction} onPress={() => void runAction('save-ad', () => saveAdvertisementDraft(adDraft), 'Announcement draft saved.')} /></View>
+          </View>
+          {[...(snapshot?.advertisementDrafts || []), ...(snapshot?.advertisements || [])].map((advertisement) => (
+            <View key={`${advertisement.status}:${advertisement.id}`} style={styles.listRow}>
+              <View style={styles.listText}><Text style={styles.listTitle}>{advertisement.titleEn || advertisement.titleAr}</Text><Text style={styles.listMeta}>{advertisement.status} · Revision {advertisement.revision}</Text></View>
+              <View style={styles.rowActions}>
+                <Button title="Edit" icon="create-outline" tone="secondary" onPress={() => setAdDraft(advertisement)} />
+                {advertisement.status === 'draft' ? <Button title="Publish" icon="cloud-upload-outline" disabled={!!busyAction} onPress={() => void runAction('publish-ad', () => publishAdvertisement(advertisement), 'Announcement published.')} /> : null}
+                {advertisement.status === 'published' ? <Button title="Pause" icon="pause-outline" tone="secondary" disabled={!!busyAction} onPress={() => void runAction('pause-ad', () => setAdvertisementStatus('pause', advertisement), 'Announcement paused.')} /> : null}
+                {advertisement.status === 'paused' ? <Button title="Resume" icon="play-outline" tone="secondary" disabled={!!busyAction} onPress={() => void runAction('resume-ad', () => setAdvertisementStatus('resume', advertisement), 'Announcement resumed.')} /> : null}
+                {advertisement.status !== 'archived' && advertisement.status !== 'draft' ? <Button title="Archive" icon="archive-outline" tone="danger" disabled={!!busyAction} onPress={() => void runAction('archive-ad', () => setAdvertisementStatus('archive', advertisement), 'Announcement archived.')} /> : null}
+              </View>
+            </View>
+          ))}
+        </View>
+      ) : null}
+
+      {tab === 'history' ? (
+        <View style={styles.sectionGap}>
+          {(snapshot?.history || []).length ? snapshot!.history.map((item) => (
+            <View key={item.revision} style={styles.listRow}>
+              <View style={styles.listText}><Text style={styles.listTitle}>Revision {item.revision}</Text><Text style={styles.listMeta}>{modeLabel(item.mode)}</Text></View>
+              <Button title="Rollback" icon="return-up-back-outline" tone="danger" disabled={!!busyAction || item.revision === runtimeRevision} onPress={() => void runAction('rollback', () => rollbackAppControlPolicy(runtimeRevision, item.revision), `Restored revision ${item.revision}.`)} />
+            </View>
+          )) : <View style={styles.empty}><Text style={styles.emptyTitle}>No published history</Text></View>}
+        </View>
+      ) : null}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.cream },
+  content: { width: '100%', maxWidth: 1260, alignSelf: 'center', padding: 20, paddingBottom: 60 },
+  topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16 },
+  titleBlock: { flex: 1, minWidth: 0 },
+  kicker: { color: colors.coral, fontSize: 10, fontWeight: '900' },
+  title: { color: colors.text, fontSize: 25, fontWeight: '900', marginTop: 3 },
+  subtitle: { color: colors.mutedText, fontSize: 13, lineHeight: 19, marginTop: 4 },
+  tabs: { flexDirection: 'row', alignSelf: 'flex-start', gap: 4, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8, padding: 4, marginTop: 20 },
+  tab: { minHeight: 38, justifyContent: 'center', borderRadius: 6, paddingHorizontal: 14 },
+  tabActive: { backgroundColor: colors.navy },
+  tabText: { color: colors.mutedText, fontSize: 12, fontWeight: '800' },
+  tabTextActive: { color: '#FFFFFF' },
+  sectionGap: { gap: 14, marginTop: 16 },
+  statusGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  statusCard: { minWidth: 180, flexGrow: 1, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8, padding: 15 },
+  statusLabel: { color: colors.mutedText, fontSize: 9, fontWeight: '900' },
+  statusValue: { color: colors.text, fontSize: 16, fontWeight: '900', marginTop: 6 },
+  panel: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8, padding: 16, gap: 12 },
+  panelTitle: { color: colors.text, fontSize: 15, fontWeight: '900' },
+  segmented: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  segment: { minHeight: 38, justifyContent: 'center', backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 6, paddingHorizontal: 12 },
+  segmentActive: { backgroundColor: colors.coralSoft, borderColor: colors.coral },
+  segmentText: { color: colors.mutedText, fontSize: 11, fontWeight: '800' },
+  segmentTextActive: { color: colors.text },
+  columnRow: { gap: 14 },
+  columnRowWide: { flexDirection: 'row' },
+  column: { flex: 1, minWidth: 0 },
+  field: { flex: 1, minWidth: 150, gap: 5 },
+  label: { color: colors.mutedText, fontSize: 10, fontWeight: '900' },
+  input: { minHeight: 43, width: '100%', color: colors.text, fontSize: 13, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 6, paddingHorizontal: 11, outlineStyle: 'none' } as any,
+  inlineFields: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  switchRow: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, borderBottomWidth: 1, borderBottomColor: colors.lightBorder, paddingVertical: 6 },
+  switchTitle: { color: colors.text, fontSize: 12, fontWeight: '900' },
+  switchSub: { color: colors.mutedText, fontSize: 10, marginTop: 2 },
+  actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
+  button: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: colors.navy, borderRadius: 7, paddingHorizontal: 14 },
+  buttonSecondary: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder },
+  buttonDanger: { backgroundColor: '#B83C38' },
+  buttonDisabled: { opacity: 0.45 },
+  buttonText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
+  buttonTextSecondary: { color: colors.text },
+  feedback: { backgroundColor: '#E5F5ED', borderWidth: 1, borderColor: '#9CCDB4', borderRadius: 7, padding: 12, marginTop: 14 },
+  feedbackError: { backgroundColor: '#FDECEB', borderColor: '#E6AAA6' },
+  feedbackWarning: { backgroundColor: '#FFF4D6', borderColor: '#E7C868' },
+  feedbackText: { color: colors.text, fontSize: 12, fontWeight: '800', lineHeight: 18 },
+  listRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 12, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8, padding: 14 },
+  listText: { flex: 1, minWidth: 180 },
+  listTitle: { color: colors.text, fontSize: 13, fontWeight: '900' },
+  listMeta: { color: colors.mutedText, fontSize: 10, fontWeight: '700', marginTop: 3, textTransform: 'capitalize' },
+  rowActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  empty: { minHeight: 150, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8 },
+  emptyTitle: { color: colors.mutedText, fontSize: 13, fontWeight: '800' },
+  stateScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24, backgroundColor: colors.cream },
+  stateTitle: { color: colors.text, fontSize: 23, fontWeight: '900' },
+  stateText: { color: colors.mutedText, fontSize: 13, textAlign: 'center' },
+});

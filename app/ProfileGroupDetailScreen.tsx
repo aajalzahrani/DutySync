@@ -618,6 +618,13 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
         if (!ownerOnly) return <EmptyBox title="Access restricted" subtitle="This section is available to the Owner role only." />;
         return renderRowList([
           {
+            key: 'app-control',
+            title: 'App Control',
+            subtitle: 'Manage releases, maintenance, and announcements.',
+            icon: 'options-outline',
+            onPress: () => navigation.navigate('AppControl'),
+          },
+          {
             key: 'broadcast',
             title: 'Broadcast Notification',
             subtitle: 'Send one title and body to a selected employee group.',

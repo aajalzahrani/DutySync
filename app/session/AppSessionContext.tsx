@@ -20,6 +20,7 @@ import {
   disableCurrentNotificationDeviceForLogout,
 } from '../notifications/deviceRegistration';
 import { startPerformancePhase } from '../performance/performanceLogger';
+import { clearAppControlCache } from '../appControl/appControlService';
 
 export type SessionVerificationStatus = 'loading' | 'verified' | 'stale_offline' | 'signed_out' | 'blocked';
 
@@ -76,6 +77,9 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
 
   const setSessionUser = useCallback(async (user: any | null, status?: SessionVerificationStatus) => {
     const previousUser = latestUserRef.current;
+    const previousAccount = String(previousUser?.authUid || '').trim();
+    const nextAccount = String(user?.authUid || '').trim();
+    if (!user || (previousAccount && previousAccount !== nextAccount)) clearAppControlCache();
     latestUserRef.current = user;
     setCurrentUser(user);
     setVerificationStatus(status || (user ? 'verified' : 'signed_out'));

@@ -67,6 +67,7 @@ const {
   pushContentForNotification,
 } = require('./eventNotificationContract');
 const { createEducationalActivitiesFunctions } = require('./educationalActivities');
+const { createAppControlHandlers } = require('./appControl');
 
 admin.initializeApp();
 
@@ -84,8 +85,39 @@ const educationalActivityFunctions = createEducationalActivitiesFunctions({
   todayIsoRiyadh,
 });
 
+const appControlHandlers = createAppControlHandlers({
+  functions,
+  admin,
+  db,
+  normalizeRole,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+});
+
 Object.entries(educationalActivityFunctions).forEach(([name, handler]) => {
   exports[name] = handler;
+});
+
+const appControlCallableExports = {
+  loadAppControl: appControlHandlers.load,
+  saveAppControlDraft: appControlHandlers.savePolicyDraft,
+  validateAppControlDraft: appControlHandlers.validatePolicyDraft,
+  previewAppControlImpact: appControlHandlers.previewPolicyImpact,
+  publishAppControlPolicy: appControlHandlers.publishPolicy,
+  rollbackAppControlPolicy: appControlHandlers.rollbackPolicy,
+  registerKnownAppRelease: appControlHandlers.registerKnownRelease,
+  saveAdvertisementDraft: appControlHandlers.saveAdvertisementDraft,
+  publishAdvertisement: appControlHandlers.publishAdvertisement,
+  pauseAdvertisement: appControlHandlers.pauseAdvertisement,
+  resumeAdvertisement: appControlHandlers.resumeAdvertisement,
+  archiveAdvertisement: appControlHandlers.archiveAdvertisement,
+};
+
+Object.entries(appControlCallableExports).forEach(([name, handler]) => {
+  exports[name] = functions.https.onCall(async (requestOrData, responseOrContext) => {
+    const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+    return handler(payload, context);
+  });
 });
 
 function normalizeEmail(email) {

@@ -79,6 +79,7 @@ import { APP_HOME_FALLBACK, buildRootStackGestureOptions, goBackOrFallback } fro
 import { DemoModeProvider } from './app/demo/DemoModeContext';
 import PortalNotFoundScreen from './app/portal/PortalNotFoundScreen';
 import { portalLinking } from './app/portal/portalLinking';
+import AppControlScreen from './app/appControl/AppControlScreen';
 
 const Stack = createStackNavigator();
 const Tab   = createBottomTabNavigator();
@@ -702,6 +703,7 @@ function DutySyncApp() {
         <Stack.Screen name="IdealSettings" component={IdealSettingsScreen} />
         <Stack.Screen name="LoadStats" component={LoadStatsScreen} />
         <Stack.Screen name="AccessRequests" component={AccessRequestsScreen} />
+        <Stack.Screen name="AppControl" component={AppControlScreen} />
         <Stack.Screen name="OperationsPortal" component={OperationsPortalScreen} initialParams={initialDestination?.name === 'OperationsPortal' ? initialDestination.params : undefined} />
         <Stack.Screen name="Reports" component={ReportsScreen} />
         <Stack.Screen name="Calendar" component={CalendarScreen} />
