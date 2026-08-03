@@ -5,66 +5,17 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../../theme';
 import { normalizeRole } from '../../roles';
 import type { PortalModuleDefinition, PortalModuleKey } from '../portalModuleRegistry';
-
-const moduleScreens: Partial<Record<PortalModuleKey, React.LazyExoticComponent<React.ComponentType<any>>>> = {
-  dashboard: React.lazy(() => import('../../OperationsDashboardScreen')),
-  requests: React.lazy(() => import('../../RequestsScreen')),
-  bookings: React.lazy(() => import('../../BookingsScreen')),
-  swaps: React.lazy(() => import('../../SwapApprovalsScreen')),
-  staff: React.lazy(() => import('../../StaffDirectoryScreen')),
-  schedules: React.lazy(() => import('../../StaffScheduleLookupScreen')),
-  events: React.lazy(() => import('../../EventsScreen')),
-  education: React.lazy(() => import('../../EducationalActivityManagementScreen')),
-  alerts: React.lazy(() => import('../../AlertsScreen')),
-  access: React.lazy(() => import('../../AccessRequestsScreen')),
-  resources: React.lazy(() => import('../../RespiratoryEquipmentScreen')),
-  reports: React.lazy(() => import('../../ReportsScreen')),
-};
-
-type PortalAction = { title: string; route: string; icon: string; ownerOrOperation?: boolean; ownerOnly?: boolean };
-
-const moduleActions: Partial<Record<PortalModuleKey, readonly PortalAction[]>> = {
-  dashboard: [
-    { title: 'Load Stats', route: 'LoadStats', icon: 'stats-chart-outline' },
-    { title: 'Coverage Settings', route: 'IdealSettings', icon: 'options-outline', ownerOrOperation: true },
-  ],
-  requests: [
-    { title: 'Request Settings', route: 'RequestSettings', icon: 'settings-outline', ownerOrOperation: true },
-  ],
-  swaps: [
-    { title: 'Swap Inbox', route: 'SwapInbox', icon: 'mail-outline' },
-  ],
-  staff: [
-    { title: 'Employee Management', route: 'EmployeeManagement', icon: 'people-circle-outline', ownerOrOperation: true },
-    { title: 'Personnel Files', route: 'StaffPersonnelFileLookupScreen', icon: 'folder-open-outline' },
-    { title: 'Orientee Directory', route: 'OrienteeDirectory', icon: 'school-outline' },
-  ],
-  education: [
-    { title: 'Activities', route: 'EducationalActivities', icon: 'calendar-outline' },
-    { title: 'Create Activity', route: 'EducationalActivityEditor', icon: 'add-circle-outline', ownerOrOperation: true },
-  ],
-  access: [
-    { title: 'Password Reset', route: 'OwnerPasswordReset', icon: 'key-outline', ownerOnly: true },
-  ],
-  resources: [
-    { title: 'Equipment Settings', route: 'RespiratoryEquipmentAdmin', icon: 'settings-outline', ownerOrOperation: true },
-    { title: 'Helpful Tools', route: 'HelpfulTools', icon: 'construct-outline' },
-  ],
-};
+import { permittedPortalActions, portalModuleScreens } from './portalOperationalContracts';
 
 export default function PortalOperationalModule({ module, navigation, session }: {
   module: PortalModuleDefinition;
   navigation: any;
   session: any;
 }) {
-  const Screen = moduleScreens[module.key];
+  const Screen = portalModuleScreens[module.key];
   const user = session?.currentUser || null;
   const role = normalizeRole(session?.canonicalRole || user?.role);
-  const actions = (moduleActions[module.key] || []).filter((action) => {
-    if (action.ownerOnly) return role === 'owner';
-    if (action.ownerOrOperation) return role === 'owner' || role === 'operation';
-    return true;
-  });
+  const actions = permittedPortalActions(module.key, role);
 
   return (
     <View style={styles.content}>

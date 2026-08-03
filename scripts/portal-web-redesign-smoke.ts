@@ -19,6 +19,8 @@ const webLoginSource = read('app/LoginScreen.web.tsx');
 const loginControllerSource = read('app/auth/useLoginController.ts');
 const webAlertSource = read('app/AppAlert.web.tsx');
 const webAppControlSource = read('app/appControl/AppControlScreen.web.tsx');
+const webOperationalSource = read('app/portal/modules/PortalOperationalModule.web.tsx');
+const operationalContractsSource = read('app/portal/modules/portalOperationalContracts.tsx');
 
 let assertions = 0;
 function check(value: unknown, message: string) {
@@ -79,5 +81,14 @@ check(webAppControlSource.includes('requestSequence !== requestSequenceRef.curre
 check(webAppControlSource.includes('if (!snapshot) setInitialLoading(true); else setRefreshing(true);'), 'valid App Control content must remain visible while refreshing');
 check(!webAppControlSource.includes("from 'firebase/firestore'"), 'App Control presentation must add no direct Firestore operation');
 check(!webAppControlSource.includes("from 'firebase/functions'"), 'App Control presentation must not bypass the service callable boundary');
+check(webOperationalSource.includes("presentation: 'web'"), 'production module screens must receive web presentation context');
+check(webOperationalSource.includes('PortalModuleBoundary'), 'one failed module must not break the portal shell');
+check(webOperationalSource.includes('portalModuleScreens[module.key]'), 'web modules must use the canonical production screen registry');
+check(operationalContractsSource.includes("dashboard: React.lazy(() => import('../../OperationsDashboardScreen'))"), 'Dashboard must keep the production screen');
+check(operationalContractsSource.includes("requests: React.lazy(() => import('../../RequestsScreen'))"), 'Requests must keep the production screen');
+check(operationalContractsSource.includes("bookings: React.lazy(() => import('../../BookingsScreen'))"), 'Bookings must keep the production screen');
+check(operationalContractsSource.includes("swaps: React.lazy(() => import('../../SwapApprovalsScreen'))"), 'Swaps must keep the production screen');
+check(operationalContractsSource.includes("events: React.lazy(() => import('../../EventsScreen'))"), 'Events must keep the production screen');
+check(operationalContractsSource.includes("education: React.lazy(() => import('../../EducationalActivityManagementScreen'))"), 'Education must keep the production screen');
 
 console.log(`Portal web redesign smoke passed: ${assertions} assertions.`);

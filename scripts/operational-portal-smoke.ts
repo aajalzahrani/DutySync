@@ -37,6 +37,7 @@ const linkingSource = read('app/portal/portalLinking.ts');
 const webPortalSource = read('app/OperationsPortalScreen.web.tsx');
 const moduleCacheSource = read('app/portal/portalModuleComponentCache.ts');
 const operationalModuleSource = read('app/portal/modules/PortalOperationalModule.tsx');
+const operationalContractsSource = read('app/portal/modules/portalOperationalContracts.tsx');
 check(appSource.includes("import OperationsPortalScreen   from './app/OperationsPortalScreen';"), 'Native portal import remains unchanged.');
 check(appSource.includes("linking={Platform.OS === 'web' ? portalLinking : undefined}"), 'Browser linking is web-only.');
 check(linkingSource.includes("path: 'portal/:module?'"), 'Portal module URLs are deep-linkable.');
@@ -45,9 +46,9 @@ check(webPortalSource.includes('session.verificationStatus'), 'Rendered portal u
 check(!webPortalSource.includes('route?.params?.user'), 'Portal authorization does not trust route user data.');
 check(moduleCacheSource.includes('React.lazy(module.lazyLoader)'), 'Portal modules remain lazy-loaded through the stable cache.');
 check(webPortalSource.includes('portalComponentFor(module)'), 'Rendered portal resolves the cached lazy module component.');
-check(operationalModuleSource.includes("dashboard: React.lazy(() => import('../../OperationsDashboardScreen'))"), 'Dashboard portal route renders the production Dashboard screen.');
-check(operationalModuleSource.includes("requests: React.lazy(() => import('../../RequestsScreen'))"), 'Requests portal route renders the production Requests screen.');
-check(operationalModuleSource.includes("education: React.lazy(() => import('../../EducationalActivityManagementScreen'))"), 'Education portal route renders the production management screen.');
+check(operationalContractsSource.includes("dashboard: React.lazy(() => import('../../OperationsDashboardScreen'))"), 'Dashboard portal route renders the production Dashboard screen.');
+check(operationalContractsSource.includes("requests: React.lazy(() => import('../../RequestsScreen'))"), 'Requests portal route renders the production Requests screen.');
+check(operationalContractsSource.includes("education: React.lazy(() => import('../../EducationalActivityManagementScreen'))"), 'Education portal route renders the production management screen.');
 check(operationalModuleSource.includes('route={{ name: module.mobileRoute || module.key, params: { user, portal: true } }}'), 'Rendered modules receive the verified session user rather than route-supplied identity.');
 check(!operationalModuleSource.includes('action.replaceAll'), 'Portal UI does not expose implementation action identifiers.');
 
