@@ -2,7 +2,7 @@
 
 ## Scope
 
-This audit covers the single Root Stack and Bottom Tabs registered in `App.tsx`. It classifies all 54 registered route names. Native iOS child routes use the shared edge-swipe policy. Android child routes rely on the React Navigation stack and do not add a global BackHandler or custom full-screen pan. Demo uses the same `MainTabs`, screen registrations, and back policy as the production Line Manager path; there are no Demo-only routes.
+This audit covers the single Root Stack and Bottom Tabs registered in `App.tsx`. It classifies all 57 registered route names. Native iOS child routes use the shared edge-swipe policy. Android child routes rely on the React Navigation stack and do not add a global BackHandler or custom full-screen pan. Demo uses the same `MainTabs`, screen registrations, and back policy as the production Line Manager path; there are no Demo-only routes.
 
 Static source and contract tests confirm registration, options, cleanup, and fallback behavior. They do not replace a physical iOS edge-swipe or Android predictive-Back test.
 
@@ -31,6 +31,7 @@ The legitimate roots are `Login`, `MainTabs`, `HomeTab`, `RequestsTab`, `Booking
 | IdealSettings | `IdealSettingsScreen` | Root Stack | Guarded form | Yes | Same role gate | Enabled | beforeRemove | Yes | Approved |
 | LoadStats | `LoadStatsScreen` | Root Stack | Child | Yes | Same role gate | Enabled | Stack pop | No | Approved |
 | AccessRequests | `AccessRequestsScreen` | Root Stack | Child / deep link | Yes | Same role gate | Enabled | Stack pop | No | Approved |
+| AppControl | `AppControlScreen` | Root Stack | Child | Owner only | Not exposed as a Demo action | Enabled | Stack pop | No | Approved owner-only entry |
 | OperationsPortal | `OperationsPortalScreen` | Root Stack | Child | Yes | Same role gate | Enabled on native | Stack pop | No | Approved |
 | Reports | `ReportsScreen` | Root Stack | Child | Yes | Same role gate | Enabled | Stack pop | No | Approved |
 | Calendar | `CalendarScreen` | Root Stack | Child | Yes | Same component, Demo roster source | Enabled edge-only | Stack pop | No | Horizontal content preserved |
@@ -63,6 +64,7 @@ The legitimate roots are `Login`, `MainTabs`, `HomeTab`, `RequestsTab`, `Booking
 | SwapRequest | `SwapRequestScreen` | Root Stack | Guarded form | Yes | Same component, local Shift Swap | Enabled | beforeRemove | Yes | Approved |
 | SwapInbox | `SwapInboxScreen` | Root Stack | Child / deep link | Yes | Same component, local Shift Swap | Enabled | Stack pop | No | Approved |
 | SwapApprovals | `SwapApprovalsScreen` | Root Stack | Child / deep link | Yes | Same component, local Shift Swap | Enabled | Stack pop | No | Approved |
+| PortalNotFound | `PortalNotFoundScreen` | Root Stack | Deep-link fallback | Browser portal fallback | Same component | Enabled | Stack pop or replace with Operations Portal | No | Approved portal fallback |
 | HomeTab | `HomeScreen` | Bottom Tabs | Root | Yes | Same component | N/A | Tab root | No | Approved root |
 | RequestsTab | `RequestsScreen` | Bottom Tabs | Root | Yes | Same component | N/A | Tab root | No | Approved root |
 | BookingsTab | `BookingsScreen` | Bottom Tabs | Root | Yes | Same role gate and component | N/A | Tab root | No | Approved root |

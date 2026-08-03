@@ -16,6 +16,7 @@ RequestSettings,RequestSettingsScreen,Root Stack,Profile operation group,Form wi
 IdealSettings,IdealSettingsScreen,Root Stack,Profile operation group,Form with unsaved data,Accessible AppHeader back,Enabled through beforeRemove,Pop through beforeRemove,Yes,MainTabs/HomeTab,Corrected guarded form
 LoadStats,LoadStatsScreen,Root Stack,"Home/dashboard cards",Stack detail,Accessible AppHeader back,Enabled,Pop one route,No,MainTabs/HomeTab,Corrected
 AccessRequests,AccessRequestsScreen,Root Stack,"Owner profile; Alerts; notification",Deep-link/notification entry,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Corrected safe fallback
+AppControl,AppControlScreen,Root Stack,"Owner profile; Operations Portal",Stack detail,"Native stack gesture; guarded Go Back when access is restricted",Enabled,Pop one route,No,OperationsPortal,Approved owner-only entry
 OperationsPortal,OperationsPortalScreen,Root Stack,"management web destination; Profile operation group",Stack detail,Accessible custom back,Enabled on native,Pop one route,No,MainTabs/HomeTab,Corrected hybrid entry
 Reports,ReportsScreen,Root Stack,Profile operation group,Stack detail,Accessible AppHeader back,Enabled,Pop one route,No,MainTabs/HomeTab,Corrected
 Calendar,CalendarScreen,Root Stack,Home calendar action,Stack detail,Accessible custom back,"Enabled edge-only; horizontal calendar remains usable",Pop one route,No,MainTabs/HomeTab,Corrected horizontal-content contract
@@ -41,6 +42,7 @@ SchedulingOwnerWorkflow,MobileSchedulingUnavailableScreen,Root Stack,Legacy sche
 SwapRequest,SwapRequestScreen,Root Stack,"Requests tab; Swap Inbox",Form with unsaved data,Accessible custom back,Enabled through beforeRemove,Pop through beforeRemove,Yes,MainTabs/HomeTab,Corrected guarded form
 SwapInbox,SwapInboxScreen,Root Stack,"Home/Requests tab; Alerts; notification",Deep-link/notification entry,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Corrected safe fallback
 SwapApprovals,SwapApprovalsScreen,Root Stack,"Alerts; notification",Deep-link/notification entry,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Corrected safe fallback
+PortalNotFound,PortalNotFoundScreen,Root Stack,Unknown browser portal path,Deep-link fallback,"Native stack gesture; explicit Operations Dashboard replacement",Enabled,Pop or replace with Operations Portal,No,OperationsPortal,Approved portal fallback
 EducationalActivities,EducationalActivitiesScreen,Root Stack,"Home shortcut; direct navigation",Stack detail,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Approved
 EducationalActivityDetails,EducationalActivityDetailsScreen,Root Stack,"Educational Activities; mandatory notification; session reminder",Deep-link/notification entry,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Approved safe fallback
 EducationalActivityManagement,EducationalActivityManagementScreen,Root Stack,Profile Management Tools,Stack detail,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Approved

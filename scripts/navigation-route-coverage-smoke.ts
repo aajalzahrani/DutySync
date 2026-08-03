@@ -42,8 +42,8 @@ const tabsBlock = appSource.slice(tabsStart, appSource.indexOf('];', tabsStart) 
 const tabRoutes = Array.from(tabsBlock.matchAll(/\{\s*name:\s*'([^']+)'/g), (match) => match[1]);
 const registered = [...stackRoutes, ...tabRoutes];
 
-check(registered.length === 55, 'All 55 shared production routes are inventoried.');
-check(matrixRows.length === 55, 'Gesture matrix has one row per registered route.');
+check(registered.length === 57, 'All 57 shared production routes are inventoried.');
+check(matrixRows.length === 57, 'Gesture matrix has one row per registered route.');
 check(new Set(registered).size === registered.length, 'No registered route name is duplicated.');
 check(new Set(matrixRows.map((row) => row.route)).size === matrixRows.length, 'No matrix route is duplicated.');
 check([...registered].sort().join('|') === matrixRows.map((row) => row.route).sort().join('|'), 'Registered routes and matrix match.');

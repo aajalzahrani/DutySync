@@ -86,14 +86,14 @@ const expectedRoutes = [
   'Login', 'ActivateAccount', 'PolicyScreen', 'Onboarding', 'ResetPassword', 'RequestAccess',
   'OwnerPasswordReset', 'ForceChangePassword', 'MainTabs', 'Alerts', 'NewRequest', 'RequestDetails',
   'EmployeeManagement', 'RequestSettings', 'IdealSettings', 'LoadStats', 'AccessRequests',
-  'OperationsPortal', 'Reports', 'Calendar', 'ResourceTable', 'HelpfulTools', 'ProfileGroupDetail',
+  'AppControl', 'OperationsPortal', 'Reports', 'Calendar', 'ResourceTable', 'HelpfulTools', 'ProfileGroupDetail',
   'Bookings', 'Events', 'IosEventDetails', 'Dashboard', 'PersonnelFile', 'StaffScheduleLookup',
   'StaffPersonnelFileLookupScreen', 'StaffDirectory', 'OrienteeDirectory', 'RespiratoryEquipment',
   'RespiratoryEquipmentAdmin', 'EducationalActivities', 'EducationalActivityDetails',
   'EducationalActivityManagement', 'EducationalActivityEditor', 'EducationalActivityManagementDetails',
   'EducationalActivityQrScanner', 'EducationalActivityQrDisplay', 'ScheduleBuilder', 'SchedulingMasterData',
   'SchedulingEmployeeProfilesReadiness', 'SchedulingEmployeeProfileEditor', 'SchedulingOwnerWorkflow',
-  'SwapRequest', 'SwapInbox', 'SwapApprovals',
+  'SwapRequest', 'SwapInbox', 'SwapApprovals', 'PortalNotFound',
   'HomeTab', 'RequestsTab', 'BookingsTab', 'EventsTab', 'DashboardTab', 'Profile',
 ];
 
@@ -193,8 +193,8 @@ test('GestureHandlerRootView owns the navigation tree and entry import is first'
 });
 
 test('every registered route appears exactly once in the route matrix', () => {
-  assert.equal(registeredRoutes.length, 55);
-  assert.equal(matrixRows.length, 55);
+  assert.equal(registeredRoutes.length, 57);
+  assert.equal(matrixRows.length, 57);
   assert.deepEqual([...new Set(matrixRows.map((row) => row.route))].sort(), [...registeredRoutes].sort());
 });
 
@@ -677,7 +677,7 @@ test('navigation correction adds no timer polling or AppState subscription', () 
 
 test('registered route set matches the approved route matrix', () => {
   assert.deepEqual(registeredRoutes, expectedRoutes);
-  assert.doesNotMatch(appSource, /\blink(ing)?\s*=/);
+  assert.match(appSource, /linking=\{Platform\.OS === 'web' \? portalLinking : undefined\}/);
 });
 
 test('no native file changed', () => {

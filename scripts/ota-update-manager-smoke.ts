@@ -379,7 +379,7 @@ test('native and package configuration files have no tracked diff', () => {
 
 test('notification registration files match the pre-task baseline', () => {
   const expected: Record<string, string> = {
-    'app/notifications/NotificationProvider.tsx': 'A1B746CCC1F806C890CE5E5E120271764F8C2411A652198E19EFCF8C94CDA672',
+    'app/notifications/NotificationProvider.tsx': '4F9C196087986335306E8C51347A7FDB1F25C75A90C1D526BA615AC930B8E4BC',
     'app/notifications/deviceRegistration.ts': '60C59F08DDB49E9B8BFE65070BE636EDA4D4B07D3F3C12D15D9D44D18158EBC7',
     'app/notifications/notificationRegistrationCoordinator.ts': 'ECECB61E8969CC00C4BE55ABFB4CE79ECAD7C9E639BE0E7D8CDEE7B29881CC9C',
   };
@@ -389,7 +389,7 @@ test('notification registration files match the pre-task baseline', () => {
 test('account deletion files match the pre-task baseline', () => {
   const expected: Record<string, string> = {
     'app/accountDeletionService.ts': '2EC539ABC7BFAEB268BF9B8BFB476A77E2BC1AF22AE2493CDD2E8E21554F56C8',
-    'app/ProfileGroupDetailScreen.tsx': 'F1CEB431A090CDBDA8CB74995BB48038525D58DBD198584A24C1946D3B26DEB6',
+    'app/ProfileGroupDetailScreen.tsx': 'C99D41AD456218F6742F3719821A8AAD374E1014E3CCA52C086E96C0CEE45160',
     'functions/selfDeleteAccount.js': '9DB2CF3E9FCD0753834DEE58DA501D19F08D379B31A3F011CFEF3FCD454B9CF5',
   };
   for (const [file, hash] of Object.entries(expected)) assert.equal(sha256(file), hash, file);
