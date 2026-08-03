@@ -1,5 +1,6 @@
 // App.tsx
 import React, { useEffect, useState } from 'react';
+import WebIconFontGate from './app/WebIconFontGate';
 import { ActivityIndicator, Image, Linking, Platform, Text, TouchableOpacity, View } from 'react-native';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
@@ -754,9 +755,11 @@ function DutySyncApp() {
 
 export default function App() {
   return (
-    <UpdateManagerProvider>
-      <DutySyncApp />
-    </UpdateManagerProvider>
+    <WebIconFontGate>
+      <UpdateManagerProvider>
+        <DutySyncApp />
+      </UpdateManagerProvider>
+    </WebIconFontGate>
   );
 }
 
