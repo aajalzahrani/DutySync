@@ -18,6 +18,7 @@ const nativeLoginSource = read('app/LoginScreen.tsx');
 const webLoginSource = read('app/LoginScreen.web.tsx');
 const loginControllerSource = read('app/auth/useLoginController.ts');
 const webAlertSource = read('app/AppAlert.web.tsx');
+const webAppControlSource = read('app/appControl/AppControlScreen.web.tsx');
 
 let assertions = 0;
 function check(value: unknown, message: string) {
@@ -65,5 +66,18 @@ check(webAlertSource.includes("role: 'alertdialog'"), 'web alerts must expose al
 check(webAlertSource.includes("event.key === 'Escape'"), 'web alerts must handle Escape safely');
 check(webAlertSource.includes("event.key !== 'Tab'"), 'web alerts must trap keyboard focus');
 check(webAlertSource.includes('triggerRef.current?.focus?.()'), 'web alerts must return focus to the triggering control');
+check(webAppControlSource.includes("type Tab = 'overview' | 'release' | 'announcements' | 'known-releases' | 'history'"), 'App Control must expose the approved web sections');
+check(webAppControlSource.includes("from './appControlService'"), 'App Control web must use the production service contract');
+for (const action of ['loadAppControl', 'saveAppControlDraft', 'validateAppControlDraft', 'previewAppControlImpact', 'publishAppControlPolicy', 'rollbackAppControlPolicy', 'registerKnownAppRelease', 'saveAdvertisementDraft', 'publishAdvertisement', 'setAdvertisementStatus', 'rollbackAdvertisement']) {
+  check(webAppControlSource.includes(action), `App Control web must preserve ${action}.`);
+}
+for (const field of ['titleAr', 'titleEn', 'bodyAr', 'bodyEn', 'imageUrl', 'destinationUrl', 'platforms', 'placements', 'allowedRoles', 'priority', 'startsAt', 'endsAt', 'dismissible', 'maximumImpressions', 'revision']) {
+  check(webAppControlSource.includes(field), `Announcement field ${field} must remain mapped.`);
+}
+check(webAppControlSource.includes('APP_CONTROL_POLICY_CONFIRMATION'), 'publish confirmation contract must remain shared');
+check(webAppControlSource.includes('requestSequence !== requestSequenceRef.current'), 'stale App Control responses must be ignored');
+check(webAppControlSource.includes('if (!snapshot) setInitialLoading(true); else setRefreshing(true);'), 'valid App Control content must remain visible while refreshing');
+check(!webAppControlSource.includes("from 'firebase/firestore'"), 'App Control presentation must add no direct Firestore operation');
+check(!webAppControlSource.includes("from 'firebase/functions'"), 'App Control presentation must not bypass the service callable boundary');
 
 console.log(`Portal web redesign smoke passed: ${assertions} assertions.`);
