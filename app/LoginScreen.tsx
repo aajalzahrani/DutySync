@@ -82,13 +82,10 @@ export default function LoginScreen({ navigation }: any) {
   const [loading, setLoading] = useState(false);
 
   async function loadEmployeeByEmail(workEmail: string) {
-    const authUid = auth.currentUser?.uid;
-    if (!authUid) return null;
-    const snap = await getDocs(query(collection(db, 'employees'), where('authUid', '==', authUid), limit(2)));
-    if (snap.size !== 1) return null;
+    const snap = await getDocs(query(collection(db, 'employees'), where('email', '==', workEmail.trim().toLowerCase()), limit(1)));
+    if (snap.empty) return null;
     const employeeDoc = snap.docs[0];
-    const employee = { id: employeeDoc.id, ...employeeDoc.data() } as any;
-    return String(employee.email || '').trim().toLowerCase() === workEmail.trim().toLowerCase() ? employee : null;
+    return { id: employeeDoc.id, ...employeeDoc.data() } as any;
   }
 
   async function handleLogin() {
