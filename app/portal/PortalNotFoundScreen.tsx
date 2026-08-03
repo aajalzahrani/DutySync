@@ -1,17 +1,18 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors } from '../theme';
 
 export default function PortalNotFoundScreen({ navigation }: any) {
   return (
-    <View style={styles.screen}>
+    <SafeAreaView style={styles.screen}>
       <Text style={styles.code}>404</Text>
       <Text style={styles.title}>Page not found</Text>
       <Text style={styles.message}>The requested DutySync page is unavailable.</Text>
       <Pressable accessibilityRole="button" style={styles.button} onPress={() => navigation.replace('OperationsPortal', { module: 'dashboard' })}>
         <Text style={styles.buttonText}>Open Operations Dashboard</Text>
       </Pressable>
-    </View>
+    </SafeAreaView>
   );
 }
 

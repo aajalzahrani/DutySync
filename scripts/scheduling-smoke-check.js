@@ -264,7 +264,8 @@ if (!builderSource.includes("publishText !== 'ISSUE SCHEDULE'") || !builderServi
 }
 
 if (
-  !loginSource.includes("where('email', '==', workEmail.trim().toLowerCase())") ||
+  !loginSource.includes("where('authUid', '==', authUid)") ||
+  !loginSource.includes("String(employee.email || '').trim().toLowerCase() === workEmail.trim().toLowerCase()") ||
   !loginSource.includes("await setSessionUser(user, 'verified')")
 ) {
   throw new Error("Existing login-to-employee resolution changed.");

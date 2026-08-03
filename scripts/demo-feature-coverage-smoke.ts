@@ -33,6 +33,7 @@ const equipmentScreenSource = read('app/RespiratoryEquipmentScreen.tsx');
 const helpfulToolsSource = read('app/HelpfulToolsScreen.tsx');
 const alertsSource = read('app/AlertsScreen.tsx');
 const notificationProviderSource = read('app/notifications/NotificationProvider.tsx');
+const notificationRoutingSource = read('app/notifications/notificationRouting.ts');
 
 let assertions = 0;
 function check(value: unknown, message: string) {
@@ -116,7 +117,12 @@ async function run() {
   );
   check(helpfulToolsSource.indexOf('if (demo) {') < helpfulToolsSource.indexOf('await fetch('), 'Helpful Tools simulates currency conversion before external fetch.');
   check(notificationProviderSource.includes('activityId: string;') && notificationProviderSource.includes('sessionId: string;'), 'Notification provider preserves Educational target fields.');
-  check(alertsSource.includes("navigation.navigate('EducationalActivityDetails'"), 'Alerts opens the real Educational Activity details route.');
+  check(
+    alertsSource.includes('resolveNotificationRoute(item')
+      && alertsSource.includes('navigation.navigate(target.route, params)')
+      && notificationRoutingSource.includes("route: 'EducationalActivityDetails'"),
+    'Alerts opens the real Educational Activity details route through the canonical resolver.',
+  );
 
   const counts = selectDemoCounts(original, manager.employeeId);
   check(counts.pendingRequests === original.requests.filter((item) => item.status === 'Pending').length, 'Pending count matches request rows.');

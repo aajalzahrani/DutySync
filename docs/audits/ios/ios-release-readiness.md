@@ -4,25 +4,25 @@
 
 `NOT_READY_FOR_IPHONE_RELEASE`
 
-The normalized static inventory is complete, the two confirmed source defects are corrected statically, TypeScript passes, and Expo Doctor reports 18/18 checks. A signed internal Ad Hoc build was created for the registered test iPhone and its packaged configuration was inspected. Production approval is still blocked because no physical-iPhone acceptance execution or evidence has been supplied. No required runtime screenshots, VoiceOver evidence, Dynamic Type evidence, permission-dialog evidence, notification lifecycle evidence, or physical-device acceptance results exist.
+The normalized static inventory is complete, the three confirmed source defects are corrected statically, TypeScript passes, and Expo Doctor reports 18/18 checks. A signed internal Ad Hoc build was created for the registered test iPhone and its packaged configuration was inspected. Production approval is still blocked because no physical-iPhone acceptance execution or evidence has been supplied. No required runtime screenshots, VoiceOver evidence, Dynamic Type evidence, permission-dialog evidence, notification lifecycle evidence, or physical-device acceptance results exist.
 
 ## Coverage
 
 | Taxonomy | Unique | Source occurrences |
 | --- | ---: | ---: |
-| Registered navigation routes | 54 | 54 |
-| Reachable screen components | 49 | 56 |
+| Registered navigation routes | 57 | 57 |
+| Reachable screen components | 52 | 59 |
 | Source-only/unreachable screen components | 10 | 10 |
-| Unique screen source files | 56 | 66 inventory rows |
-| Native `Alert.alert` surfaces/call sites | 286 | 349 |
+| Unique screen source files | 59 | 69 inventory rows |
+| Native `Alert.alert` surfaces/call sites | 282 | 344 |
 | Custom modal/dialog/sheet/overlay surfaces | 36 | 39 |
-| Fields | 178 | 205 |
-| User actions | 551 | 625 |
-| iOS capabilities | 9 | 75 |
+| Fields | 183 | 210 |
+| User actions | 596 | 676 |
+| iOS capabilities | 9 | 98 |
 
-The 405 modal-related inventory rows comprise 349 native `Alert.alert` call sites, 17 DateTimePicker occurrences, and 39 custom modal/dialog/sheet/overlay occurrences. It is not a count of 405 custom modals.
+The 400 modal-related inventory rows comprise 344 native `Alert.alert` call sites, 17 DateTimePicker occurrences, and 39 custom modal/dialog/sheet/overlay occurrences. It is not a count of 400 custom modals.
 
-Inventory coverage is 100%. The canonical runtime plan still contains 1,376 rows and all 1,376 remain blocked. Runtime audit completion is not 100%; every item still requires the matching physical-device acceptance result.
+Inventory coverage is 100%. The canonical runtime plan still contains 1,453 rows and all 1,453 remain blocked. Runtime audit completion is not 100%; every item still requires the matching physical-device acceptance result.
 
 ## Confirmed Findings
 

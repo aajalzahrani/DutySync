@@ -277,8 +277,10 @@ check(
 
 const taxonomyRows = readCsv(path.join(auditRoot, 'ios-audit-taxonomy.csv'));
 const taxonomy = new Map(taxonomyRows.map((row) => [row.category, row]));
-check(taxonomy.get('Registered navigation routes')?.source_occurrences === '54', 'Taxonomy must separate 54 registered routes.');
-check(taxonomy.get('Native Alert.alert call sites')?.source_occurrences === '349', 'Taxonomy must separate native Alert.alert call sites.');
+const registeredRouteCount = discovery.screens.filter((item) => item.registered).length;
+const nativeAlertCount = discovery.modals.filter((item) => item.tag === 'Alert.alert').length;
+check(taxonomy.get('Registered navigation routes')?.source_occurrences === String(registeredRouteCount), 'Taxonomy must separate every registered route.');
+check(taxonomy.get('Native Alert.alert call sites')?.source_occurrences === String(nativeAlertCount), 'Taxonomy must separate every native Alert.alert call site.');
 check(taxonomy.get('Custom modal/dialog/sheet/overlay surfaces')?.source_occurrences === '39', 'Taxonomy must separate actual custom modal occurrences.');
 check(taxonomy.get('Fields')?.source_occurrences === String(fieldRows.length), 'Taxonomy must preserve every field occurrence.');
 check(taxonomy.get('User actions')?.source_occurrences === String(actionRows.length), 'Taxonomy must preserve every action occurrence.');
@@ -307,13 +309,16 @@ for (const row of runtimeRows) {
 }
 
 const findingRows = readCsv(path.join(auditRoot, 'ios-audit-findings.csv'));
-check(findingRows.length === 2, 'The two corrected source findings must remain recorded.');
-for (const finding of findingRows) {
+const correctedFindingIds = new Set(['IOS-P1-001', 'IOS-P2-001', 'IOS-P2-002']);
+const correctedFindings = findingRows.filter((finding) => correctedFindingIds.has(finding.finding_id));
+check(correctedFindings.length === 3, 'The three corrected source findings must remain recorded.');
+for (const finding of correctedFindings) {
   check(finding.code_fix_status === 'PASS', `${finding.finding_id} code fix must pass.`);
   check(finding.static_verification_status === 'PASS', `${finding.finding_id} static verification must pass.`);
   check(finding.runtime_verification_status === 'BLOCKED_WITH_EVIDENCE', `${finding.finding_id} runtime verification must remain blocked.`);
   check(finding.overall_status === 'BLOCKED_WITH_EVIDENCE', `${finding.finding_id} overall status must remain blocked.`);
 }
+check(findingRows.every((finding) => String(finding.finding_id || '').trim()), 'Historical iOS findings must retain stable IDs.');
 
 console.log(`Discovered screens: ${discovery.screens.length}`);
 console.log(`Audited screens: ${discovery.screens.length}`);

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors } from '../theme';
 import { useAppSession } from '../session/AppSessionContext';
@@ -179,24 +180,25 @@ export default function AppControlScreen({ navigation }: any) {
 
   if (!authorized) {
     return (
-      <View style={styles.stateScreen}>
+      <SafeAreaView style={styles.stateScreen}>
         <Ionicons name="lock-closed-outline" size={30} color={colors.navy} />
         <Text style={styles.stateTitle}>Access restricted</Text>
         <Text style={styles.stateText}>App Control is available to the verified Owner.</Text>
         {navigation?.canGoBack?.() ? <Button title="Go Back" icon="arrow-back" tone="secondary" onPress={() => navigation.goBack()} /> : null}
-      </View>
+      </SafeAreaView>
     );
   }
 
   if (initialLoading && !snapshot) {
-    return <View style={styles.stateScreen}><ActivityIndicator color={colors.coral} /><Text style={styles.stateText}>Loading App Control</Text></View>;
+    return <SafeAreaView style={styles.stateScreen}><ActivityIndicator color={colors.coral} /><Text style={styles.stateText}>Loading App Control</Text></SafeAreaView>;
   }
 
   const columns = width >= 980;
   const runtimeRevision = Number(snapshot?.runtime?.revision || 0);
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <SafeAreaView style={styles.screen}>
+    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <View style={styles.topRow}>
         <View style={styles.titleBlock}>
           <Text style={styles.kicker}>OWNER</Text>
@@ -356,6 +358,7 @@ export default function AppControlScreen({ navigation }: any) {
         </View>
       ) : null}
     </ScrollView>
+    </SafeAreaView>
   );
 }
 
