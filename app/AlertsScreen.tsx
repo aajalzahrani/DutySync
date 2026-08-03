@@ -37,6 +37,7 @@ function toneForAlert(item: AlertItem) {
 }
 
 export default function AlertsScreen({ navigation, route }: any) {
+  const isPortalPresentation = route?.params?.presentation === 'web';
   const session = useAppSession();
   const user = session.currentUser || {};
   const focusAlertId = route?.params?.alertId || route?.params?.notificationId || '';
@@ -119,20 +120,20 @@ export default function AlertsScreen({ navigation, route }: any) {
   }, [alerts, tab]);
 
   return (
-    <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
+    <SafeAreaView style={ui.screen} edges={isPortalPresentation ? [] : ['top', 'bottom']}>
       <ScrollView
         contentContainerStyle={ui.scroll}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refreshAlerts} />}
         showsVerticalScrollIndicator={false}
       >
-        <View style={s.header}>
+        {!isPortalPresentation && <View style={s.header}>
           <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} accessibilityRole="button" accessibilityLabel="Go back">
             <Ionicons name="arrow-back" size={22} color={colors.text} />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
             <Text style={s.title}>Alerts</Text>
           </View>
-        </View>
+        </View>}
 
         <View style={s.chips}>
           <TouchableOpacity style={[s.chip, tab === 'unread' && s.chipActive]} onPress={() => setTab('unread')}>

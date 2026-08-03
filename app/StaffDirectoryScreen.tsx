@@ -34,6 +34,7 @@ function formatIsoDateForDisplay(value: any) {
 
 export default function StaffDirectoryScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
+  const isPortalPresentation = route?.params?.presentation === 'web';
   const demoMode = useDemoMode();
   const demo = isDemoUser(user);
   const allowed = demo || canViewStaffDirectory(user?.role);
@@ -89,9 +90,9 @@ export default function StaffDirectoryScreen({ navigation, route }: any) {
   }
 
   return (
-    <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
+    <SafeAreaView style={ui.screen} edges={isPortalPresentation ? [] : ['top', 'bottom']}>
       <ScrollView contentContainerStyle={ui.scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false}>
-        <View style={s.headerRow}>
+        {!isPortalPresentation && <View style={s.headerRow}>
           <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.85} hitSlop={HIT_SLOP} accessibilityRole="button" accessibilityLabel="Go back">
             <Ionicons name="arrow-back" size={25} color={colors.text} />
           </TouchableOpacity>
@@ -103,7 +104,7 @@ export default function StaffDirectoryScreen({ navigation, route }: any) {
             </View>
             <Text style={s.subtitle}>Search staff contact and work profile details.</Text>
           </View>
-        </View>
+        </View>}
 
         {!allowed ? (
           <EmptyBox title="Access restricted" subtitle="This directory is available to authorized management roles." />

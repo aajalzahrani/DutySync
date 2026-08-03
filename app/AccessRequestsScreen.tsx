@@ -55,6 +55,7 @@ function normalizeRequest(id: string, raw: any): AccessRequestRow {
 
 export default function AccessRequestsScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
+  const isPortalPresentation = route?.params?.presentation === 'web';
   const isOwner = roleKey(user?.role) === 'owner';
   const isPrimaryOwner = normalizeEmployeeIdForSafety(user?.employeeId || user?.id) === PRIMARY_OWNER_EMPLOYEE_ID;
   const cacheKey = String(user?.authUid || user?.employeeDocumentId || user?.employeeId || user?.id || 'owner');
@@ -158,13 +159,13 @@ export default function AccessRequestsScreen({ navigation, route }: any) {
   }
 
   return (
-    <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
+    <SafeAreaView style={ui.screen} edges={isPortalPresentation ? [] : ['top', 'bottom']}>
       <ScrollView
         contentContainerStyle={ui.scroll}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => isOwner && loadRequests(true)} />}
         showsVerticalScrollIndicator={false}
       >
-        <View style={s.header}>
+        {!isPortalPresentation && <View style={s.header}>
           <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Go back">
             <Ionicons name="arrow-back" size={22} color={colors.text} />
           </TouchableOpacity>
@@ -172,7 +173,7 @@ export default function AccessRequestsScreen({ navigation, route }: any) {
             <Text style={s.title}>Access Requests</Text>
             <Text style={s.sub}>Approve or reject request access submissions.</Text>
           </View>
-        </View>
+        </View>}
 
         <PremiumCard>
           <Text style={s.cardTitle}>Owner review</Text>

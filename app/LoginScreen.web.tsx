@@ -9,11 +9,12 @@ import { portalTheme } from './portal/ui/portalTheme';
 export default function LoginScreen({ navigation }: any) {
   const { width } = useWindowDimensions();
   const compact = width < 860;
+  const narrow = width < 600;
   const { email, setEmail, password, setPassword, loading, passwordVisible, setPasswordVisible, handleLogin, handleDemo } = useLoginController(navigation);
   const version = `${Application.nativeApplicationVersion || '1.0.0'} (${Application.nativeBuildVersion || '1'})`;
 
   return (
-    <View style={styles.screen}>
+    <View style={[styles.screen, narrow && styles.screenNarrow]}>
       <View style={[styles.shell, compact && styles.shellCompact]}>
         {!compact ? (
           <View style={styles.identityPanel}>
@@ -29,7 +30,7 @@ export default function LoginScreen({ navigation }: any) {
           </View>
         ) : null}
 
-        <ScrollView contentContainerStyle={styles.formScroll} keyboardShouldPersistTaps="handled">
+        <ScrollView style={styles.formPane} contentContainerStyle={[styles.formScroll, narrow && styles.formScrollNarrow]} keyboardShouldPersistTaps="handled">
           <View style={styles.formWrap}>
             {compact ? <View style={styles.compactBrand}><View style={styles.compactMark}><Text style={styles.compactMarkText}>DS</Text></View><Text style={styles.compactBrandText}>DutySync</Text></View> : null}
             <Text style={styles.title}>Sign in</Text>
@@ -106,8 +107,9 @@ function TextLink({ label, onPress }: { label: string; onPress: () => void }) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, minHeight: '100vh' as any, backgroundColor: portalTheme.colors.canvas, padding: 24 },
+  screenNarrow: { padding: 12 },
   shell: { flex: 1, width: '100%', maxWidth: 1180, minHeight: 650, alignSelf: 'center', flexDirection: 'row', overflow: 'hidden', backgroundColor: portalTheme.colors.surface, borderWidth: 1, borderColor: portalTheme.colors.border, borderRadius: portalTheme.radius.lg, shadowColor: '#061B35', shadowOpacity: 0.12, shadowRadius: 28, shadowOffset: { width: 0, height: 14 } },
-  shellCompact: { maxWidth: 560, minHeight: 0 },
+  shellCompact: { maxWidth: 560, minHeight: 0, flexDirection: 'column' },
   identityPanel: { width: '48%', justifyContent: 'center', backgroundColor: portalTheme.colors.navy, padding: 52 },
   brandMark: { width: 52, height: 52, borderRadius: portalTheme.radius.md, alignItems: 'center', justifyContent: 'center', backgroundColor: portalTheme.colors.coral },
   brandMarkText: { color: '#FFFFFF', fontSize: 18, fontWeight: '900' },
@@ -118,7 +120,9 @@ const styles = StyleSheet.create({
   signal: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   signalIcon: { width: 34, height: 34, borderRadius: portalTheme.radius.md, alignItems: 'center', justifyContent: 'center', backgroundColor: portalTheme.colors.navyRaised },
   signalText: { color: '#D7DFEA', fontSize: 13, fontWeight: '700' },
+  formPane: { flex: 1, minWidth: 0 },
   formScroll: { flexGrow: 1, justifyContent: 'center', padding: 42 },
+  formScrollNarrow: { padding: 22 },
   formWrap: { width: '100%', maxWidth: 420, alignSelf: 'center' },
   compactBrand: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 28 },
   compactMark: { width: 38, height: 38, borderRadius: portalTheme.radius.md, alignItems: 'center', justifyContent: 'center', backgroundColor: portalTheme.colors.coral },

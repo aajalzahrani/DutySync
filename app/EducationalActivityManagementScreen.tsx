@@ -25,6 +25,7 @@ type LoadState = 'loading' | 'refreshing' | 'success' | 'empty' | 'error';
 export default function EducationalActivityManagementScreen({ navigation, route }: any) {
   const appSession = useAppSession();
   const user = appSession.currentUser || route?.params?.user || {};
+  const isPortalPresentation = route?.params?.presentation === 'web';
   const allowed = appSession.verificationStatus === 'verified'
     && canSeeEducationalManagementEntry(user?.role);
   const canCreate = canCreateEducationalDraft(user?.role);
@@ -87,12 +88,12 @@ export default function EducationalActivityManagementScreen({ navigation, route 
   }
 
   return (
-    <SafeAreaView style={educationalStyles.screen} edges={['top', 'bottom']}>
+    <SafeAreaView style={educationalStyles.screen} edges={isPortalPresentation ? [] : ['top', 'bottom']}>
       <ScrollView
         contentContainerStyle={educationalStyles.scroll}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(true); }} />}
       >
-        <AppHeader title="Educational Activities" subtitle="Management" user={user} navigation={navigation} showBack />
+        {!isPortalPresentation && <AppHeader title="Educational Activities" subtitle="Management" user={user} navigation={navigation} showBack />}
         {!allowed ? <EducationalEmpty title="Access restricted" /> : !canLoadManagement ? (
           <EducationalEmpty title="No management actions available" />
         ) : (

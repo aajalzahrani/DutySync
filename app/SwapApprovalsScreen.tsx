@@ -87,6 +87,7 @@ function sortableTime(item: SwapRow) {
 export default function SwapApprovalsScreen({ navigation, route }: any) {
   const { verificationStatus } = useAppSession();
   const user = route?.params?.user || {};
+  const isPortalPresentation = route?.params?.presentation === 'web';
   const focusSwapId = route?.params?.swapId || route?.params?.relatedId || '';
   const cacheKey = `${String(user?.authUid || user?.employeeDocumentId || user?.employeeId || user?.id || 'anonymous')}:${normalizeRole(user?.role)}`;
   const cached = swapApprovalsCache.get(cacheKey) || null;
@@ -205,13 +206,13 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
   }
 
   return (
-    <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
+    <SafeAreaView style={ui.screen} edges={isPortalPresentation ? [] : ['top', 'bottom']}>
       <ScrollView
         contentContainerStyle={ui.scroll}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadSwaps(true)} />}
         showsVerticalScrollIndicator={false}
       >
-        <View style={s.header}>
+        {!isPortalPresentation && <View style={s.header}>
           <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} accessibilityRole="button" accessibilityLabel="Go back">
             <Ionicons name="arrow-back" size={22} color={colors.text} />
           </TouchableOpacity>
@@ -219,7 +220,7 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
             <Text style={s.title}>Swap Approvals</Text>
             <Text style={s.sub}>{approvalMode === 'on_call' ? `On-call: ${onCallLabel || 'Today'}` : approvalMode === 'operation' ? 'Operation review' : 'No approval access for today'}</Text>
           </View>
-        </View>
+        </View>}
 
         {!!loadError && <Text style={s.loadError}>{loadError}</Text>}
 

@@ -196,6 +196,7 @@ const builderSource = fs.readFileSync(path.join(root, "app", "ScheduleBuilderScr
 const builderServiceSource = fs.readFileSync(path.join(root, "app", "scheduleBuilderService.ts"), "utf8");
 const mapperSmokeSource = fs.readFileSync(path.join(engineRoot, "staffDirectoryMapperSmokeTest.ts"), "utf8");
 const loginSource = fs.readFileSync(path.join(root, "app", "LoginScreen.tsx"), "utf8");
+const loginControllerSource = fs.readFileSync(path.join(root, "app", "auth", "useLoginController.ts"), "utf8");
 const calendarSource = fs.readFileSync(path.join(root, "app", "CalendarScreen.tsx"), "utf8");
 const rosterCalendarSource = fs.readFileSync(path.join(root, "app", "useRosterCalendar.ts"), "utf8");
 const publishedCalendarSource = fs.readFileSync(path.join(root, "app", "schedulingPublishedCalendar.ts"), "utf8");
@@ -264,9 +265,13 @@ if (!builderSource.includes("publishText !== 'ISSUE SCHEDULE'") || !builderServi
 }
 
 if (
-  !loginSource.includes("where('authUid', '==', authUid)") ||
-  !loginSource.includes("String(employee.email || '').trim().toLowerCase() === workEmail.trim().toLowerCase()") ||
-  !loginSource.includes("await setSessionUser(user, 'verified')")
+  !loginSource.includes("useLoginController(navigation)") ||
+  !loginControllerSource.includes("signInWithEmailAndPassword(auth, workEmail, password.trim())") ||
+  !loginControllerSource.includes("query(collection(db, 'employees'), where('email', '==', workEmail.trim().toLowerCase()), limit(1))") ||
+  !loginControllerSource.includes("canonicalEmployeeId(user.employeeId || user.employeeIdNormalized || user.id)") ||
+  !loginControllerSource.includes("user.employeeId = canonicalId") ||
+  !loginControllerSource.includes("user.employeeIdNormalized = canonicalId") ||
+  !loginControllerSource.includes("await setSessionUser(user, 'verified')")
 ) {
   throw new Error("Existing login-to-employee resolution changed.");
 }

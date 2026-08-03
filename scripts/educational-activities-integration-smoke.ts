@@ -179,8 +179,16 @@ check(rules.includes('match /educationalActivitySessions/{sessionId}') && rules.
 check(rules.includes('match /educationalActivityBookings/{bookingId}'), 'Booking rules are explicit.');
 check(rules.includes('resource.data.employeeAuthUid == request.auth.uid'), 'Employees may read only their own bookings and requests.');
 check(rules.includes('allow write: if false;'), 'Authoritative collection writes are denied to clients.');
-const finalCatchAll = rules.slice(rules.lastIndexOf('match /{document=**}'));
-check(finalCatchAll.includes('allow read, write: if false;'), 'The final deny-all fallback cannot override feature rules.');
+const finalCatchAll = rules.slice(rules.lastIndexOf('match /{collectionId}/{document=**}'));
+check(
+  finalCatchAll.includes('allow read, write: if signedIn()')
+    && finalCatchAll.includes("collectionId != 'educationalActivities'")
+    && finalCatchAll.includes("collectionId != 'educationalActivitySessions'")
+    && finalCatchAll.includes("collectionId != 'educationalActivityBookings'")
+    && finalCatchAll.includes("collectionId != 'educationalActivityAttendanceRequests'")
+    && finalCatchAll.includes("collectionId != 'educationalActivitySessionSecrets'"),
+  'The restored signed-in fallback explicitly excludes every protected Educational Activities collection.',
+);
 
 const educationalIndexes = indexes.indexes.filter((index: any) => String(index.collectionGroup).startsWith('educational'));
 check(educationalIndexes.length === 16, 'The sixteen required Educational Activities composite indexes are declared.');

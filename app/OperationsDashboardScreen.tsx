@@ -163,6 +163,7 @@ type DashboardLoadStatsRefreshOptions = Readonly<{
 
 export default function OperationsDashboardScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
+  const isPortalPresentation = route?.params?.presentation === 'web';
   const demo = isDemoUser(user);
   const isOwnerUser = roleKey(user?.role) === 'owner';
   const refreshCooldownMs = isOwnerUser ? OWNER_REFRESH_TTL : TWO_HOURS;
@@ -854,9 +855,9 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   }
 
   return (
-    <SafeAreaView style={ui.screen} edges={['top']}>
+    <SafeAreaView style={ui.screen} edges={isPortalPresentation ? [] : ['top']}>
       <ScrollView contentContainerStyle={ui.scroll} showsVerticalScrollIndicator={false}>
-        <AppHeader title="Dashboard" subtitle="Operations Overview" user={user} navigation={navigation} backFallback={APP_HOME_FALLBACK} showBack={route?.name === 'Dashboard'} />
+        {!isPortalPresentation && <AppHeader title="Dashboard" subtitle="Operations Overview" user={user} navigation={navigation} backFallback={APP_HOME_FALLBACK} showBack={route?.name === 'Dashboard'} />}
         {loading ? (
           <ActivityIndicator color={colors.coral} style={{ marginTop: 60 }} />
         ) : !summary && loadError ? (

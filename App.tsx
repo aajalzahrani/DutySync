@@ -343,6 +343,7 @@ function normalizeStoreUrl(value: any) {
 }
 
 async function loadForceUpdateState() {
+  if (Platform.OS === 'web') return null;
   const snap = await getDoc(doc(db, 'settings', 'appVersionControl'));
   if (!snap.exists()) return null;
 

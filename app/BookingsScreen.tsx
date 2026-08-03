@@ -54,6 +54,7 @@ const FILTERS = ['All', 'Confirmation Sent', 'Confirmed', 'Cancelled'];
 const VACATION_TYPES = BOOKING_LEAVE_TYPES;
 export default function BookingsScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
+  const isPortalPresentation = route?.params?.presentation === 'web';
   const currentRole = roleKey(user?.role);
   const focusBookingId = String(route?.params?.bookingId || '').trim();
   const canManageBookings = ['owner', 'operation', 'line_manager'].includes(currentRole);
@@ -353,10 +354,10 @@ export default function BookingsScreen({ navigation, route }: any) {
   }, [bookings, filter, periodFilter, requestPolicy, search]);
 
   return (
-    <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
+    <SafeAreaView style={ui.screen} edges={isPortalPresentation ? [] : ["top", "bottom"]}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 160 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <AppHeader title="Bookings" subtitle={personalBookingsOnly ? "Your vacation confirmations" : "Vacation confirmations"} user={user} navigation={navigation} backFallback={APP_HOME_FALLBACK} showBack={route?.name === 'Bookings'} />
+          {!isPortalPresentation && <AppHeader title="Bookings" subtitle={personalBookingsOnly ? "Your vacation confirmations" : "Vacation confirmations"} user={user} navigation={navigation} backFallback={APP_HOME_FALLBACK} showBack={route?.name === 'Bookings'} />}
 
           {canManageBookings && (
             <TouchableOpacity style={s.newBtn} onPress={() => setModalVisible(true)} activeOpacity={0.85}>

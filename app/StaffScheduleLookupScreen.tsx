@@ -27,6 +27,7 @@ const ALLOWED_ROLES = new Set(['line_manager', 'operation', 'owner']);
 
 export default function StaffScheduleLookupScreen({ navigation, route }: Props) {
   const user = route?.params?.user || {};
+  const isPortalPresentation = (route?.params as any)?.presentation === 'web';
   const currentRole = roleKey(user?.role);
   const demo = isDemoUser(user);
   const allowed = ALLOWED_ROLES.has(currentRole);
@@ -110,9 +111,9 @@ export default function StaffScheduleLookupScreen({ navigation, route }: Props) 
   }
 
   return (
-    <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
+    <SafeAreaView style={ui.screen} edges={isPortalPresentation ? [] : ["top", "bottom"]}>
       <ScrollView contentContainerStyle={ui.scroll} showsVerticalScrollIndicator={false}>
-        <View style={s.headerCard}>
+        {!isPortalPresentation && <View style={s.headerCard}>
           <TouchableOpacity
             style={s.headerBackButton}
             onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
@@ -129,7 +130,7 @@ export default function StaffScheduleLookupScreen({ navigation, route }: Props) 
             <Text style={s.title}>Staff Schedule Lookup</Text>
             <Text style={s.subtitle}>Search and view any employee's official schedule.</Text>
           </View>
-        </View>
+        </View>}
 
         <View style={s.searchCard}>
           <Text style={s.searchLabel}>Search employee</Text>

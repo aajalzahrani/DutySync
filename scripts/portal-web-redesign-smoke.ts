@@ -9,6 +9,7 @@ import { getPostLoginDestination, normalizeLoginEmail } from '../app/auth/loginR
 
 const root = path.resolve(__dirname, '..');
 const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
+const appSource = read('App.tsx');
 const portalSource = read('app/OperationsPortalScreen.web.tsx');
 const adSource = read('app/DutySyncAdBanner.web.tsx');
 const resourcesSource = read('app/portal/modules/PortalResourcesLanding.tsx');
@@ -21,6 +22,19 @@ const webAlertSource = read('app/AppAlert.web.tsx');
 const webAppControlSource = read('app/appControl/AppControlScreen.web.tsx');
 const webOperationalSource = read('app/portal/modules/PortalOperationalModule.web.tsx');
 const operationalContractsSource = read('app/portal/modules/portalOperationalContracts.tsx');
+const portalScreenSources = [
+  'app/OperationsDashboardScreen.tsx',
+  'app/RequestsScreen.tsx',
+  'app/BookingsScreen.tsx',
+  'app/SwapApprovalsScreen.tsx',
+  'app/StaffDirectoryScreen.tsx',
+  'app/StaffScheduleLookupScreen.tsx',
+  'app/EventsScreen.tsx',
+  'app/EducationalActivityManagementScreen.tsx',
+  'app/AlertsScreen.tsx',
+  'app/AccessRequestsScreen.tsx',
+  'app/ReportsScreen.tsx',
+].map((file) => ({ file, source: read(file) }));
 
 let assertions = 0;
 function check(value: unknown, message: string) {
@@ -51,6 +65,9 @@ check(resourcesSource.includes("route: 'HelpfulTools'"), 'Resources must expose 
 check(!adSource.includes('fetchAdsEnabledFromFirebase'), 'web Ad boundary must not add the native ad toggle read');
 check(!adSource.includes('Ads appear on supported mobile builds only'), 'web must not show unsupported native-ad technical copy');
 check(adSource.includes('InternalAnnouncementBanner'), 'eligible internal announcements remain available on web');
+const legacyForceUpdateSource = appSource.slice(appSource.indexOf('async function loadForceUpdateState()'), appSource.indexOf('async function findLatestCachedEmployee'));
+check(legacyForceUpdateSource.indexOf("if (Platform.OS === 'web') return null;") >= 0, 'legacy native force-update gate must skip web');
+check(legacyForceUpdateSource.indexOf("if (Platform.OS === 'web') return null;") < legacyForceUpdateSource.indexOf("getDoc(doc(db, 'settings', 'appVersionControl'))"), 'web must skip the legacy force-update Firestore read');
 check(portalSource.includes('globalThis.localStorage'), 'sidebar preference may persist as non-sensitive UI state');
 check(!portalSource.includes('localStorage?.setItem(\'role'), 'role authority must never persist in localStorage');
 check(normalizeLoginEmail('employee') === 'employee@kfmc.med.sa', 'username normalization must preserve the approved work-email contract');
@@ -61,6 +78,9 @@ check(getPostLoginDestination({ role: 'employee' }, 'web').name === 'MainTabs', 
 check(getPostLoginDestination({ role: 'owner' }, 'ios').name === 'MainTabs', 'native role routing must remain unchanged');
 check(nativeLoginSource.includes('useLoginController(navigation)'), 'native presentation must use the shared login controller');
 check(webLoginSource.includes('useLoginController(navigation)'), 'web presentation must use the shared login controller');
+check(webLoginSource.includes("shellCompact: { maxWidth: 560, minHeight: 0, flexDirection: 'column' }"), 'compact login must use a full-width column instead of a shrinkable row');
+check(webLoginSource.includes('formPane: { flex: 1, minWidth: 0 }'), 'compact login form pane must retain the available narrow width');
+check(webLoginSource.includes('screenNarrow: { padding: 12 }'), '390px login must retain safe margins without excessive compression');
 check(!webLoginSource.includes("collection(db, 'employees')"), 'web presentation must not duplicate the employee query');
 check((loginControllerSource.match(/collection\(db, 'employees'\)/g) || []).length === 1, 'the shared login controller must retain one bounded employee query');
 check(loginControllerSource.includes("limit(1)"), 'login employee resolution remains bounded');
@@ -90,5 +110,10 @@ check(operationalContractsSource.includes("bookings: React.lazy(() => import('..
 check(operationalContractsSource.includes("swaps: React.lazy(() => import('../../SwapApprovalsScreen'))"), 'Swaps must keep the production screen');
 check(operationalContractsSource.includes("events: React.lazy(() => import('../../EventsScreen'))"), 'Events must keep the production screen');
 check(operationalContractsSource.includes("education: React.lazy(() => import('../../EducationalActivityManagementScreen'))"), 'Education must keep the production screen');
+for (const { file, source } of portalScreenSources) {
+  check(source.includes("route?.params?.presentation === 'web'") || source.includes("(route?.params as any)?.presentation === 'web'"), `${file} must recognize portal-only presentation.`);
+  check(source.includes('isPortalPresentation ? [] :'), `${file} must remove mobile Safe Area edges only inside the portal.`);
+  check(source.includes('!isPortalPresentation &&'), `${file} must suppress its duplicate mobile header only inside the portal.`);
+}
 
 console.log(`Portal web redesign smoke passed: ${assertions} assertions.`);

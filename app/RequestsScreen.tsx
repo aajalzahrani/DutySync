@@ -69,6 +69,7 @@ type SwapApprovalRow = {
 export default function RequestsScreen({ navigation, route }: any) {
   const { verificationStatus } = useAppSession();
   const user = route?.params?.user || {};
+  const isPortalPresentation = route?.params?.presentation === 'web';
   const requestRoleKey = String(user?.role || 'employee').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
   const normalizedRole = roleKey(user?.role);
   const sessionAllowsManagement = isDemoUser(user) || verificationStatus === 'verified';
@@ -325,10 +326,10 @@ export default function RequestsScreen({ navigation, route }: any) {
   }, [requests, filter, search]);
 
   return (
-    <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
+    <SafeAreaView style={ui.screen} edges={isPortalPresentation ? [] : ["top", "bottom"]}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 150 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <AppHeader title="Requests" subtitle="Track and manage requests" user={user} />
+          {!isPortalPresentation && <AppHeader title="Requests" subtitle="Track and manage requests" user={user} />}
 
           {management && (
             <View style={s.searchWrap}>

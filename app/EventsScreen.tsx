@@ -136,6 +136,7 @@ const HIT_SLOP_8 = { top: 8, bottom: 8, left: 8, right: 8 };
 export default function EventsScreen({ navigation, route }: any) {
   const session = useAppSession();
   const user = route?.params?.user || session.currentUser || {};
+  const isPortalPresentation = route?.params?.presentation === 'web';
   const currentRole = roleKey(user?.role);
   const demo = isDemoUser(user);
   const canOpenEvents = demo || ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
@@ -782,7 +783,7 @@ export default function EventsScreen({ navigation, route }: any) {
       : `No Events overlap ${eventDateRangeLabel(range)}.`;
 
   return (
-    <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
+    <SafeAreaView style={ui.screen} edges={isPortalPresentation ? [] : ['top', 'bottom']}>
       <FlatList
         data={isSectionLoading || sectionError || !canOpenEvents ? [] : sectionRows}
         keyExtractor={(item) => item.id}
@@ -803,14 +804,14 @@ export default function EventsScreen({ navigation, route }: any) {
         removeClippedSubviews={Platform.OS === 'android'}
         ListHeaderComponent={(
           <>
-            <AppHeader
+            {!isPortalPresentation && <AppHeader
               title="Shift Events"
               subtitle={canOpenEvents ? 'Operational Event workflow' : requestedEventId ? 'Event notification' : 'Not available for this role'}
               user={user}
               navigation={navigation}
               backFallback={APP_HOME_FALLBACK}
               showBack={route?.name === 'Events'}
-            />
+            />}
 
             {!canOpenEvents && !requestedEventId ? (
               <EmptyBox title="Not available" subtitle="Events are available for supervisors, line managers, Operation, and Owner." />
