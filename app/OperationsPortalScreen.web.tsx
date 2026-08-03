@@ -1,6 +1,6 @@
 import React, { Suspense, memo, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { useAppSession } from './session/AppSessionContext';
 import { hasPortalCapability, resolvePortalAccess } from './portal/portalCapabilities';
@@ -41,6 +41,31 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [search, setSearch] = useState('');
+  // dutysync-portal-clean-user-query
+  useEffect(() => {
+    const webLocation = globalThis.location;
+    const webHistory = globalThis.history;
+
+    if (!webLocation || !webHistory) return;
+
+    const url = new URL(webLocation.href);
+
+    if (!url.searchParams.has('user')) return;
+
+    url.searchParams.delete('user');
+
+    const cleanUrl =
+      url.pathname +
+      (url.search ? url.search : '') +
+      (url.hash ? url.hash : '');
+
+    webHistory.replaceState(
+      webHistory.state,
+      '',
+      cleanUrl,
+    );
+  }, []);
+
   const access = useMemo(() => resolvePortalAccess(session.canonicalRole), [session.canonicalRole]);
   const authorizedModules = useMemo(
     () => PORTAL_MODULES.filter((module) => hasPortalCapability(access, module.capability)),

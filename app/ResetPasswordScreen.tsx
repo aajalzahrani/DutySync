@@ -12,7 +12,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { sendPasswordResetEmail } from 'firebase/auth';
 import { colors, shadow } from './theme';
 import { PremiumCard, ui } from './DutySyncUI';

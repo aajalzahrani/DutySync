@@ -15,7 +15,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 
@@ -573,7 +573,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                 title: 'Operational Portal',
                 subtitle: 'Open the desktop-style operational workspace.',
                 icon: 'desktop-outline',
-                onPress: () => navigation.navigate('OperationsPortal', { user }),
+                onPress: () => navigation.navigate('OperationsPortal', { module: 'dashboard' }),
               },
               {
                 key: 'upload-schedule',

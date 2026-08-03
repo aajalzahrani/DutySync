@@ -12,7 +12,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { updatePassword } from 'firebase/auth';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 
@@ -32,7 +32,7 @@ export default function ForceChangePasswordScreen({ navigation, route }: any) {
   function getPostPasswordDestination(nextUser: any) {
     const role = String(nextUser?.role || '').trim().toLowerCase();
     if (Platform.OS === 'web' && ['owner', 'operation'].includes(role)) {
-      return { name: 'OperationsPortal', params: { user: nextUser } };
+      return { name: 'OperationsPortal', params: { module: 'dashboard' } };
     }
     return { name: 'MainTabs', params: { user: nextUser, screen: 'HomeTab' } };
   }

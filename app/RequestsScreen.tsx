@@ -12,7 +12,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { addDoc, collection, doc, getDocs, limit, onSnapshot, query, updateDoc, where, Timestamp, orderBy } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';

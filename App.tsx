@@ -1,11 +1,10 @@
 // App.tsx
 import React, { useEffect, useState } from 'react';
-import WebIconFontGate from './app/WebIconFontGate';
 import { ActivityIndicator, Image, Linking, Platform, Text, TouchableOpacity, View } from 'react-native';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StatusBar } from 'expo-status-bar';
@@ -92,7 +91,7 @@ function PolicyScreenWrapper({ navigation, route }: any) {
   return <PrivacyPolicyScreen user={user} requireAccept={requireAccept} onAccept={async (acceptedUser: any) => {
     const nextUser = acceptedUser || user;
     if (Platform.OS === 'web' && isManagementRole(nextUser?.role)) {
-      navigation.replace('OperationsPortal', { user: nextUser });
+      navigation.replace('OperationsPortal', { module: 'dashboard' });
       return;
     }
     navigation.replace('MainTabs', { user: nextUser, screen: 'HomeTab' });
@@ -220,7 +219,7 @@ function MainTabs({ route, navigation }: any) {
 
 function getPostLoginRoute(user: any) {
   if (Platform.OS === 'web' && isManagementRole(user?.role)) {
-    return { name: 'OperationsPortal', params: { user } };
+    return { name: 'OperationsPortal', params: { module: 'dashboard' } };
   }
   return { name: 'MainTabs', params: { user, screen: 'HomeTab' } };
 }
@@ -755,11 +754,9 @@ function DutySyncApp() {
 
 export default function App() {
   return (
-    <WebIconFontGate>
-      <UpdateManagerProvider>
-        <DutySyncApp />
-      </UpdateManagerProvider>
-    </WebIconFontGate>
+    <UpdateManagerProvider>
+      <DutySyncApp />
+    </UpdateManagerProvider>
   );
 }
 

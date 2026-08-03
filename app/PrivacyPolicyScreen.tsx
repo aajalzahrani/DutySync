@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
@@ -21,7 +21,7 @@ export default function PrivacyPolicyScreen({ navigation, route, user: propUser,
   function getPostPolicyDestination(nextUser: any) {
     const role = String(nextUser?.role || '').trim().toLowerCase();
     if (Platform.OS === 'web' && ['owner', 'operation'].includes(role)) {
-      return { name: 'OperationsPortal', params: { user: nextUser } };
+      return { name: 'OperationsPortal', params: { module: 'dashboard' } };
     }
     return { name: 'MainTabs', params: { user: nextUser, screen: 'HomeTab' } };
   }
