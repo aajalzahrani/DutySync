@@ -49,18 +49,12 @@ async function loadEmployeeForSession(cachedUser: any, authUid: string) {
       return { id: match.id, ...(match.data() as any) };
     }
   }
+  const cachedAuthUid = String(cachedUser?.authUid || '').trim();
+  if (cachedAuthUid && cachedAuthUid !== authUid) return null;
   const directIds = Array.from(new Set([cachedUser?.id, cachedUser?.employeeIdNormalized, cachedUser?.employeeId].map((value) => String(value || '').trim()).filter(Boolean)));
   for (const id of directIds) {
     const snap = await getDoc(doc(db, 'employees', id));
     if (snap.exists()) return { id: snap.id, ...(snap.data() as any) };
-  }
-  const email = String(cachedUser?.email || '').trim().toLowerCase();
-  if (email) {
-    const byEmail = await getDocs(query(collection(db, 'employees'), where('email', '==', email), limit(1)));
-    if (!byEmail.empty) {
-      const match = byEmail.docs[0];
-      return { id: match.id, ...(match.data() as any) };
-    }
   }
   return null;
 }
@@ -150,9 +144,17 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
       } catch (error) {
         performance.failure(error);
         console.log('Session revalidation warning:', error);
-        if (cached) setVerificationStatus('stale_offline');
-        else setVerificationStatus('signed_out');
-        return cached || null;
+        const authenticatedUid = String(auth.currentUser?.uid || '').trim();
+        const cachedAuthUid = String(cached?.authUid || '').trim();
+        const sameAccount = Boolean(cached && authenticatedUid && cachedAuthUid === authenticatedUid);
+        if (sameAccount) {
+          setVerificationStatus('stale_offline');
+          return cached;
+        }
+        latestUserRef.current = null;
+        setCurrentUser(null);
+        setVerificationStatus(authenticatedUid ? 'blocked' : 'signed_out');
+        return null;
       }
     })().finally(() => { refreshInFlightRef.current = null; });
     refreshInFlightRef.current = promise;

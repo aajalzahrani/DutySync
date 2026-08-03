@@ -33,10 +33,13 @@ export default function ActivateAccountScreen({ navigation }: any) {
   const [loading, setLoading] = useState(false);
 
   async function loadEmployeeByEmail(workEmail: string) {
-    const snap = await getDocs(query(collection(db, 'employees'), where('email', '==', workEmail.trim().toLowerCase()), limit(1)));
-    if (snap.empty) return null;
+    const authUid = auth.currentUser?.uid;
+    if (!authUid) return null;
+    const snap = await getDocs(query(collection(db, 'employees'), where('authUid', '==', authUid), limit(2)));
+    if (snap.size !== 1) return null;
     const d = snap.docs[0];
-    return { id: d.id, ...d.data() } as any;
+    const employee = { id: d.id, ...d.data() } as any;
+    return String(employee.email || '').trim().toLowerCase() === workEmail.trim().toLowerCase() ? employee : null;
   }
 
   async function activateAccount() {
