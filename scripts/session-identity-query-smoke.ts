@@ -6,6 +6,7 @@ const root = path.resolve(__dirname, '..');
 const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
 const activate = read('app/ActivateAccountScreen.tsx');
 const login = read('app/LoginScreen.tsx');
+const loginController = read('app/auth/useLoginController.ts');
 const session = read('app/session/AppSessionContext.tsx');
 
 let assertions = 0;
@@ -14,13 +15,18 @@ function check(value: unknown, message: string) {
   assertions += 1;
 }
 
-for (const [name, source] of [['Activate Account', activate], ['Login', login]] as const) {
-  check(source.includes("where('authUid', '==', authUid)"), `${name} resolves the employee through the authenticated Firebase UID.`);
-  check(source.includes('auth.currentUser?.uid'), `${name} requires a current Firebase Auth user before the employee query.`);
-  check(source.includes('limit(2)'), `${name} detects duplicate UID-linked employee documents.`);
-  check(source.includes("String(employee.email || '').trim().toLowerCase()"), `${name} verifies that the resolved employee email matches the submitted email.`);
-  check(!source.includes("where('email', '==', workEmail"), `${name} does not use an email-only employee query.`);
-}
+check(activate.includes("where('authUid', '==', authUid)"), 'Activate Account resolves the employee through the authenticated Firebase UID.');
+check(activate.includes('auth.currentUser?.uid'), 'Activate Account requires a current Firebase Auth user before the employee query.');
+check(activate.includes('limit(2)'), 'Activate Account detects duplicate UID-linked employee documents.');
+check(activate.includes("String(employee.email || '').trim().toLowerCase()"), 'Activate Account verifies the resolved employee email.');
+check(!activate.includes("where('email', '==', workEmail"), 'Activate Account does not use an email-only employee query.');
+
+check(login.includes('useLoginController(navigation)'), 'Login presentation uses the shared production controller.');
+check(loginController.includes('signInWithEmailAndPassword(auth, workEmail'), 'Login authenticates before employee resolution.');
+check(loginController.includes("where('email', '==', workEmail.trim().toLowerCase())"), 'Login preserves the approved production email resolution.');
+check(loginController.includes('limit(1)'), 'Login employee resolution remains bounded to one document.');
+check(loginController.includes('canonicalEmployeeId(user.employeeId || user.employeeIdNormalized || user.id)'), 'Login preserves canonical employee identity normalization.');
+check(loginController.includes('evaluateEffectiveEmployeeAccess(user)'), 'Login preserves dynamic access validation.');
 
 check(session.includes("where('authUid', '==', authUid)"), 'Cached-session revalidation uses the authenticated Firebase UID.');
 check(!session.includes("where('email', '==', email)"), 'Cached-session revalidation has no email-only fallback query.');

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { PORTAL_MODULES, portalModuleByKey } from '../app/portal/portalModuleRegistry';
 import { portalComponentCacheSize, portalComponentFor } from '../app/portal/portalModuleComponentCache';
 import { portalViewportForWidth } from '../app/portal/ui/portalTheme';
+import { getPostLoginDestination, normalizeLoginEmail } from '../app/auth/loginRouting';
 
 const root = path.resolve(__dirname, '..');
 const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -13,6 +14,10 @@ const adSource = read('app/DutySyncAdBanner.web.tsx');
 const resourcesSource = read('app/portal/modules/PortalResourcesLanding.tsx');
 const registrySource = read('app/portal/portalModuleRegistry.ts');
 const presentationSource = read('app/portal/PortalPresentationContext.tsx');
+const nativeLoginSource = read('app/LoginScreen.tsx');
+const webLoginSource = read('app/LoginScreen.web.tsx');
+const loginControllerSource = read('app/auth/useLoginController.ts');
+const webAlertSource = read('app/AppAlert.web.tsx');
 
 let assertions = 0;
 function check(value: unknown, message: string) {
@@ -45,5 +50,20 @@ check(!adSource.includes('Ads appear on supported mobile builds only'), 'web mus
 check(adSource.includes('InternalAnnouncementBanner'), 'eligible internal announcements remain available on web');
 check(portalSource.includes('globalThis.localStorage'), 'sidebar preference may persist as non-sensitive UI state');
 check(!portalSource.includes('localStorage?.setItem(\'role'), 'role authority must never persist in localStorage');
+check(normalizeLoginEmail('employee') === 'employee@kfmc.med.sa', 'username normalization must preserve the approved work-email contract');
+check(getPostLoginDestination({ role: 'owner' }, 'web').name === 'OperationsPortal', 'Owner must enter the web portal');
+check(getPostLoginDestination({ role: 'operation' }, 'web').name === 'OperationsPortal', 'Operation must enter the web portal');
+check(getPostLoginDestination({ role: 'line_manager' }, 'web').name === 'OperationsPortal', 'Line Manager must enter the web portal');
+check(getPostLoginDestination({ role: 'employee' }, 'web').name === 'MainTabs', 'other roles must preserve their existing destination');
+check(getPostLoginDestination({ role: 'owner' }, 'ios').name === 'MainTabs', 'native role routing must remain unchanged');
+check(nativeLoginSource.includes('useLoginController(navigation)'), 'native presentation must use the shared login controller');
+check(webLoginSource.includes('useLoginController(navigation)'), 'web presentation must use the shared login controller');
+check(!webLoginSource.includes("collection(db, 'employees')"), 'web presentation must not duplicate the employee query');
+check((loginControllerSource.match(/collection\(db, 'employees'\)/g) || []).length === 1, 'the shared login controller must retain one bounded employee query');
+check(loginControllerSource.includes("limit(1)"), 'login employee resolution remains bounded');
+check(webAlertSource.includes("role: 'alertdialog'"), 'web alerts must expose alertdialog semantics');
+check(webAlertSource.includes("event.key === 'Escape'"), 'web alerts must handle Escape safely');
+check(webAlertSource.includes("event.key !== 'Tab'"), 'web alerts must trap keyboard focus');
+check(webAlertSource.includes('triggerRef.current?.focus?.()'), 'web alerts must return focus to the triggering control');
 
 console.log(`Portal web redesign smoke passed: ${assertions} assertions.`);
