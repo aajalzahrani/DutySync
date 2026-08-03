@@ -35,6 +35,7 @@ check(portalModuleByKey('unknown') === null, 'Unknown module keys are controlled
 const appSource = read('App.tsx');
 const linkingSource = read('app/portal/portalLinking.ts');
 const webPortalSource = read('app/OperationsPortalScreen.web.tsx');
+const operationalModuleSource = read('app/portal/modules/PortalOperationalModule.tsx');
 check(appSource.includes("import OperationsPortalScreen   from './app/OperationsPortalScreen';"), 'Native portal import remains unchanged.');
 check(appSource.includes("linking={Platform.OS === 'web' ? portalLinking : undefined}"), 'Browser linking is web-only.');
 check(linkingSource.includes("path: 'portal/:module?'"), 'Portal module URLs are deep-linkable.');
@@ -42,5 +43,10 @@ check(linkingSource.includes("PortalNotFound: '*'"), 'Unknown browser paths have
 check(webPortalSource.includes('session.verificationStatus'), 'Rendered portal uses verified session state.');
 check(!webPortalSource.includes('route?.params?.user'), 'Portal authorization does not trust route user data.');
 check(webPortalSource.includes('React.lazy(activeModule.lazyLoader)'), 'Portal modules are lazy-loaded.');
+check(operationalModuleSource.includes("dashboard: React.lazy(() => import('../../OperationsDashboardScreen'))"), 'Dashboard portal route renders the production Dashboard screen.');
+check(operationalModuleSource.includes("requests: React.lazy(() => import('../../RequestsScreen'))"), 'Requests portal route renders the production Requests screen.');
+check(operationalModuleSource.includes("education: React.lazy(() => import('../../EducationalActivityManagementScreen'))"), 'Education portal route renders the production management screen.');
+check(operationalModuleSource.includes('route={{ name: module.mobileRoute || module.key, params: { user, portal: true } }}'), 'Rendered modules receive the verified session user rather than route-supplied identity.');
+check(!operationalModuleSource.includes('action.replaceAll'), 'Portal UI does not expose implementation action identifiers.');
 
 console.log(`Operational portal smoke passed: ${assertions} assertions.`);

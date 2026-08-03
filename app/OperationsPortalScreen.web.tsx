@@ -105,11 +105,13 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
             {!narrow ? <Text style={styles.signOutText}>Sign Out</Text> : null}
           </Pressable>
         </View>
-        <ScrollView style={styles.pageScroll} contentContainerStyle={styles.pageContent}>
+        <View style={styles.pageScroll}>
+          <View style={styles.pageContent}>
           <Suspense fallback={<View style={styles.moduleLoading}><ActivityIndicator color={colors.coral} /><Text style={styles.moduleLoadingText}>Loading module</Text></View>}>
             <ModuleComponent module={activeModule} navigation={navigation} session={session} />
           </Suspense>
-        </ScrollView>
+          </View>
+        </View>
       </View>
       {narrow && drawerOpen ? <Pressable accessibilityLabel="Close navigation" style={styles.backdrop} onPress={() => setDrawerOpen(false)} /> : null}
     </View>
@@ -145,8 +147,8 @@ const styles = StyleSheet.create({
   iconButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 7, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: '#FFFFFF', marginLeft: 'auto' },
   signOutButton: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: 7, borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 12 },
   signOutText: { color: colors.text, fontSize: 12, fontWeight: '800' },
-  pageScroll: { flex: 1 },
-  pageContent: { width: '100%', maxWidth: 1320, alignSelf: 'center', padding: 24, paddingBottom: 48 },
+  pageScroll: { flex: 1, minHeight: 0 },
+  pageContent: { flex: 1, minHeight: 0, width: '100%', maxWidth: 1440, alignSelf: 'center', padding: 18 },
   moduleLoading: { minHeight: 240, alignItems: 'center', justifyContent: 'center', gap: 10 },
   moduleLoadingText: { color: colors.mutedText, fontSize: 13, fontWeight: '700' },
   stateScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: colors.cream },

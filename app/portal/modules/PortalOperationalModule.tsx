@@ -1,55 +1,120 @@
-import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { Suspense } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors } from '../../theme';
-import type { PortalModuleDefinition } from '../portalModuleRegistry';
 
-export default function PortalOperationalModule({ module, navigation }: { module: PortalModuleDefinition; navigation: any }) {
+import { colors } from '../../theme';
+import { normalizeRole } from '../../roles';
+import type { PortalModuleDefinition, PortalModuleKey } from '../portalModuleRegistry';
+
+const moduleScreens: Partial<Record<PortalModuleKey, React.LazyExoticComponent<React.ComponentType<any>>>> = {
+  dashboard: React.lazy(() => import('../../OperationsDashboardScreen')),
+  requests: React.lazy(() => import('../../RequestsScreen')),
+  bookings: React.lazy(() => import('../../BookingsScreen')),
+  swaps: React.lazy(() => import('../../SwapApprovalsScreen')),
+  staff: React.lazy(() => import('../../StaffDirectoryScreen')),
+  schedules: React.lazy(() => import('../../StaffScheduleLookupScreen')),
+  events: React.lazy(() => import('../../EventsScreen')),
+  education: React.lazy(() => import('../../EducationalActivityManagementScreen')),
+  alerts: React.lazy(() => import('../../AlertsScreen')),
+  access: React.lazy(() => import('../../AccessRequestsScreen')),
+  resources: React.lazy(() => import('../../RespiratoryEquipmentScreen')),
+  reports: React.lazy(() => import('../../ReportsScreen')),
+};
+
+type PortalAction = { title: string; route: string; icon: string; ownerOrOperation?: boolean; ownerOnly?: boolean };
+
+const moduleActions: Partial<Record<PortalModuleKey, readonly PortalAction[]>> = {
+  dashboard: [
+    { title: 'Load Stats', route: 'LoadStats', icon: 'stats-chart-outline' },
+    { title: 'Coverage Settings', route: 'IdealSettings', icon: 'options-outline', ownerOrOperation: true },
+  ],
+  requests: [
+    { title: 'Request Settings', route: 'RequestSettings', icon: 'settings-outline', ownerOrOperation: true },
+  ],
+  swaps: [
+    { title: 'Swap Inbox', route: 'SwapInbox', icon: 'mail-outline' },
+  ],
+  staff: [
+    { title: 'Employee Management', route: 'EmployeeManagement', icon: 'people-circle-outline', ownerOrOperation: true },
+    { title: 'Personnel Files', route: 'StaffPersonnelFileLookupScreen', icon: 'folder-open-outline' },
+    { title: 'Orientee Directory', route: 'OrienteeDirectory', icon: 'school-outline' },
+  ],
+  education: [
+    { title: 'Activities', route: 'EducationalActivities', icon: 'calendar-outline' },
+    { title: 'Create Activity', route: 'EducationalActivityEditor', icon: 'add-circle-outline', ownerOrOperation: true },
+  ],
+  access: [
+    { title: 'Password Reset', route: 'OwnerPasswordReset', icon: 'key-outline', ownerOnly: true },
+  ],
+  resources: [
+    { title: 'Equipment Settings', route: 'RespiratoryEquipmentAdmin', icon: 'settings-outline', ownerOrOperation: true },
+    { title: 'Helpful Tools', route: 'HelpfulTools', icon: 'construct-outline' },
+  ],
+};
+
+export default function PortalOperationalModule({ module, navigation, session }: {
+  module: PortalModuleDefinition;
+  navigation: any;
+  session: any;
+}) {
+  const Screen = moduleScreens[module.key];
+  const user = session?.currentUser || null;
+  const role = normalizeRole(session?.canonicalRole || user?.role);
+  const actions = (moduleActions[module.key] || []).filter((action) => {
+    if (action.ownerOnly) return role === 'owner';
+    if (action.ownerOrOperation) return role === 'owner' || role === 'operation';
+    return true;
+  });
+
   return (
     <View style={styles.content}>
-      <View style={styles.headerRow}>
-        <View style={styles.icon}><Ionicons name={module.icon as any} size={22} color={colors.navy} /></View>
-        <View style={styles.headerText}>
-          <Text style={styles.title}>{module.title}</Text>
+      <View style={styles.moduleBar}>
+        <View style={styles.moduleIdentity}>
+          <View style={styles.icon}><Ionicons name={module.icon as any} size={21} color={colors.navy} /></View>
           <Text style={styles.description}>{module.description}</Text>
         </View>
-      </View>
-      <View style={styles.panel}>
-        <Text style={styles.panelTitle}>Available actions</Text>
-        <View style={styles.actionList}>
-          {module.permittedActions.map((action) => (
-            <View key={action} style={styles.actionChip}>
-              <Text style={styles.actionText}>{action.replaceAll('_', ' ')}</Text>
-            </View>
-          ))}
-        </View>
-        {module.mobileRoute ? (
-          <Pressable
-            accessibilityRole="button"
-            style={styles.primaryButton}
-            onPress={() => navigation.navigate(module.mobileRoute)}
-          >
-            <Text style={styles.primaryButtonText}>Open {module.title}</Text>
-            <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
-          </Pressable>
+        {actions.length ? (
+          <View style={styles.actions}>
+            {actions.map((action) => (
+              <Pressable
+                key={action.route}
+                accessibilityRole="button"
+                style={styles.actionButton}
+                onPress={() => navigation.navigate(action.route, { user })}
+              >
+                <Ionicons name={action.icon as any} size={17} color={colors.text} />
+                <Text style={styles.actionText}>{action.title}</Text>
+              </Pressable>
+            ))}
+          </View>
         ) : null}
       </View>
+
+      {Screen ? (
+        <View style={styles.screenHost}>
+          <Suspense fallback={<View style={styles.loading}><ActivityIndicator color={colors.coral} /><Text style={styles.loadingText}>Loading {module.title}</Text></View>}>
+            <Screen navigation={navigation} route={{ name: module.mobileRoute || module.key, params: { user, portal: true } }} />
+          </Suspense>
+        </View>
+      ) : (
+        <View style={styles.unavailable}><Text style={styles.unavailableText}>This module is unavailable.</Text></View>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { width: '100%', gap: 20 },
-  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  icon: { width: 44, height: 44, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coralSoft },
-  headerText: { flex: 1 },
-  title: { color: colors.text, fontSize: 24, fontWeight: '900' },
-  description: { color: colors.mutedText, fontSize: 14, lineHeight: 20, marginTop: 4 },
-  panel: { width: '100%', backgroundColor: '#FFFFFF', borderRadius: 8, borderWidth: 1, borderColor: colors.lightBorder, padding: 20 },
-  panelTitle: { color: colors.text, fontSize: 15, fontWeight: '900' },
-  actionList: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
-  actionChip: { minHeight: 30, justifyContent: 'center', backgroundColor: colors.cream2, borderRadius: 6, paddingHorizontal: 10, borderWidth: 1, borderColor: colors.lightBorder },
-  actionText: { color: colors.mutedText, fontSize: 12, fontWeight: '800', textTransform: 'capitalize' },
-  primaryButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, alignSelf: 'flex-start', backgroundColor: colors.navy, borderRadius: 8, paddingHorizontal: 18, marginTop: 20 },
-  primaryButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '900' },
+  content: { flex: 1, width: '100%', minHeight: 0, gap: 12 },
+  moduleBar: { minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 },
+  moduleIdentity: { minWidth: 220, flex: 1, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  icon: { width: 38, height: 38, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coralSoft },
+  description: { flex: 1, color: colors.mutedText, fontSize: 12, lineHeight: 18, fontWeight: '700' },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 7 },
+  actionButton: { minHeight: 39, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 7, paddingHorizontal: 11 },
+  actionText: { color: colors.text, fontSize: 11, fontWeight: '900' },
+  screenHost: { flex: 1, minHeight: 560, overflow: 'hidden', backgroundColor: colors.cream },
+  loading: { flex: 1, minHeight: 260, alignItems: 'center', justifyContent: 'center', gap: 10 },
+  loadingText: { color: colors.mutedText, fontSize: 12, fontWeight: '800' },
+  unavailable: { minHeight: 220, alignItems: 'center', justifyContent: 'center' },
+  unavailableText: { color: colors.mutedText, fontSize: 13, fontWeight: '800' },
 });
