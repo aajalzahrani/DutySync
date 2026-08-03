@@ -4,7 +4,7 @@ const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
 const backend = require(path.join(ROOT, 'functions', 'educationalActivities.js'));
-const source = fs.readFileSync(path.join(ROOT, 'functions', 'educationalActivities.js'), 'utf8');
+const source = fs.readFileSync(path.join(ROOT, 'functions', 'educationalActivities.js'), 'utf8').replace(/\r\n/g, '\n');
 let assertions = 0;
 
 function check(value, message) {

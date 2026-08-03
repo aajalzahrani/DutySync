@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(__dirname, '..');
-const backend = fs.readFileSync(path.join(root, 'functions', 'educationalActivities.js'), 'utf8');
+const backend = fs.readFileSync(path.join(root, 'functions', 'educationalActivities.js'), 'utf8').replace(/\r\n/g, '\n');
 const service = fs.readFileSync(
   path.join(root, 'app', 'educationalActivities', 'educationalActivityService.ts'),
   'utf8',
