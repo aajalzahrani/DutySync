@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -8,9 +8,11 @@ import { APP_CONTROL_POLICY_CONFIRMATION, emptyPolicyDraft, modeLabel } from './
 import {
   cachedAppControlSnapshot,
   loadAppControl,
+  previewAppControlImpact,
   publishAdvertisement,
   publishAppControlPolicy,
   registerKnownAppRelease,
+  rollbackAdvertisement,
   rollbackAppControlPolicy,
   saveAdvertisementDraft,
   saveAppControlDraft,
@@ -84,17 +86,20 @@ export default function AppControlScreen({ navigation }: any) {
   const [expiresAt, setExpiresAt] = useState(dateInput(draft.expiresAt));
   const [releaseForm, setReleaseForm] = useState({ platform: 'android', applicationVersion: '', buildNumber: '', runtimeVersion: '', updateId: '' });
   const [adDraft, setAdDraft] = useState<Partial<AppControlAdvertisement>>({
-    titleEn: '', titleAr: '', bodyEn: '', bodyAr: '', platforms: ['ios', 'android', 'web'], placements: ['home'], allowedRoles: [], priority: 0, dismissible: true, destinationUrl: null, imageUrl: null, revision: 0,
+    type: 'announcement', titleEn: '', titleAr: '', bodyEn: '', bodyAr: '', platforms: ['ios', 'android', 'web'], placements: ['dashboard'], allowedRoles: [], priority: 0, startsAt: null, endsAt: null, dismissible: true, maximumImpressions: null, destinationUrl: null, imageUrl: null, revision: 0,
   });
+  const requestSequenceRef = useRef(0);
 
   const authorized = session.verificationStatus === 'verified' && session.effectiveAccess?.allowed && session.canonicalRole === 'owner' && !session.isDemo;
 
   const refresh = useCallback(async (force = false) => {
     if (!authorized) return;
+    const requestSequence = ++requestSequenceRef.current;
     if (!snapshot) setInitialLoading(true);
     else setRefreshing(true);
     try {
       const next = await loadAppControl(accountKey, force);
+      if (requestSequence !== requestSequenceRef.current) return;
       setSnapshot(next);
       const nextDraft = next.draft || emptyPolicyDraft();
       setDraft(nextDraft);
@@ -102,14 +107,20 @@ export default function AppControlScreen({ navigation }: any) {
       setExpiresAt(dateInput(nextDraft.expiresAt));
       setFeedback(null);
     } catch (error) {
+      if (requestSequence !== requestSequenceRef.current) return;
       setFeedback({ tone: 'error', message: errorMessage(error) });
     } finally {
-      setInitialLoading(false);
-      setRefreshing(false);
+      if (requestSequence === requestSequenceRef.current) {
+        setInitialLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [accountKey, authorized, snapshot]);
 
-  useEffect(() => { void refresh(false); }, [authorized]);
+  useEffect(() => {
+    requestSequenceRef.current += 1;
+    if (authorized) void refresh(false);
+  }, [accountKey, authorized]);
 
   const updatePolicy = (patch: Partial<AppControlPolicy>) => setDraft((current) => ({ ...current, ...patch }));
   const updateNative = (platform: 'ios' | 'android', patch: Record<string, unknown>) => setDraft((current) => ({ ...current, [platform]: { ...current[platform], ...patch } }));
@@ -143,6 +154,22 @@ export default function AppControlScreen({ navigation }: any) {
       if (!result.valid) setFeedback({ tone: 'error', message: result.errors.join(' ') });
       else if (result.warnings.length) setFeedback({ tone: 'warning', message: result.warnings.join(' ') });
       else setFeedback({ tone: 'success', message: 'Policy is valid.' });
+    } catch (error) {
+      setFeedback({ tone: 'error', message: errorMessage(error) });
+    } finally {
+      setBusyAction('');
+    }
+  }
+
+  async function previewDraft() {
+    if (busyAction) return;
+    setBusyAction('preview-policy');
+    try {
+      const payload = { ...draft, effectiveAt: millisOrNull(effectiveAt), expiresAt: millisOrNull(expiresAt) };
+      const result = await previewAppControlImpact(payload);
+      if (!result.valid) setFeedback({ tone: 'error', message: result.errors.join(' ') });
+      else if (result.warnings.length) setFeedback({ tone: 'warning', message: result.warnings.join(' ') });
+      else setFeedback({ tone: 'success', message: 'No release conflicts found.' });
     } catch (error) {
       setFeedback({ tone: 'error', message: errorMessage(error) });
     } finally {
@@ -193,7 +220,7 @@ export default function AppControlScreen({ navigation }: any) {
         <View style={styles.sectionGap}>
           <View style={styles.statusGrid}>
             <View style={styles.statusCard}><Text style={styles.statusLabel}>PUBLISHED MODE</Text><Text style={styles.statusValue}>{snapshot?.runtime ? modeLabel(snapshot.runtime.mode) : 'Not configured'}</Text></View>
-            <View style={styles.statusCard}><Text style={styles.statusLabel}>PUBLISHED REVISION</Text><Text style={styles.statusValue}>{runtimeRevision || '—'}</Text></View>
+            <View style={styles.statusCard}><Text style={styles.statusLabel}>PUBLISHED REVISION</Text><Text style={styles.statusValue}>{runtimeRevision || '-'}</Text></View>
             <View style={styles.statusCard}><Text style={styles.statusLabel}>DRAFT REVISION</Text><Text style={styles.statusValue}>{draft.revision || 'New'}</Text></View>
           </View>
 
@@ -241,6 +268,7 @@ export default function AppControlScreen({ navigation }: any) {
           <View style={styles.actionRow}>
             <Button title="Save Draft" icon="save-outline" disabled={!!busyAction} onPress={() => void saveDraft()} />
             <Button title="Validate" icon="checkmark-circle-outline" tone="secondary" disabled={!!busyAction} onPress={() => void validateDraft()} />
+            <Button title="Preview Impact" icon="eye-outline" tone="secondary" disabled={!!busyAction} onPress={() => void previewDraft()} />
             <Button title="Publish" icon="cloud-upload-outline" tone="danger" disabled={!!busyAction || !draft.revision} onPress={() => void runAction('publish-policy', () => publishAppControlPolicy(draft, confirmation), 'Policy published.')} />
           </View>
 
@@ -251,6 +279,7 @@ export default function AppControlScreen({ navigation }: any) {
               <Field label="App Version" value={releaseForm.applicationVersion} onChangeText={(applicationVersion) => setReleaseForm((current) => ({ ...current, applicationVersion }))} />
               <Field label="Build" value={releaseForm.buildNumber} onChangeText={(buildNumber) => setReleaseForm((current) => ({ ...current, buildNumber }))} keyboardType="numeric" />
               <Field label="Runtime Version" value={releaseForm.runtimeVersion} onChangeText={(runtimeVersion) => setReleaseForm((current) => ({ ...current, runtimeVersion }))} />
+              <Field label="Update ID" value={releaseForm.updateId} onChangeText={(updateId) => setReleaseForm((current) => ({ ...current, updateId }))} />
             </View>
             <Button title="Register Release" icon="add-circle-outline" tone="secondary" disabled={!!busyAction} onPress={() => void runAction('register-release', () => registerKnownAppRelease({ ...releaseForm, buildNumber: numberOrNull(releaseForm.buildNumber) }), 'Release registered.')} />
           </View>
@@ -265,15 +294,31 @@ export default function AppControlScreen({ navigation }: any) {
               <View style={styles.column}><Field label="English Title" value={adDraft.titleEn || ''} onChangeText={(titleEn) => setAdDraft((current) => ({ ...current, titleEn }))} /><Field label="English Message" value={adDraft.bodyEn || ''} onChangeText={(bodyEn) => setAdDraft((current) => ({ ...current, bodyEn }))} /></View>
               <View style={styles.column}><Field label="Arabic Title" value={adDraft.titleAr || ''} onChangeText={(titleAr) => setAdDraft((current) => ({ ...current, titleAr }))} /><Field label="Arabic Message" value={adDraft.bodyAr || ''} onChangeText={(bodyAr) => setAdDraft((current) => ({ ...current, bodyAr }))} /></View>
             </View>
+            <View style={styles.inlineFields}>
+              <Field label="Type" value={adDraft.type || ''} onChangeText={(type) => setAdDraft((current) => ({ ...current, type }))} placeholder="announcement" />
+              <Field label="Platforms" value={(adDraft.platforms || []).join(', ')} onChangeText={(value) => setAdDraft((current) => ({ ...current, platforms: value.split(',').map((item) => item.trim().toLowerCase()).filter(Boolean) }))} placeholder="ios, android, web" />
+              <Field label="Priority" value={String(adDraft.priority ?? '')} onChangeText={(value) => setAdDraft((current) => ({ ...current, priority: numberOrNull(value) || 0 }))} keyboardType="numeric" />
+            </View>
             <Field label="Destination URL" value={adDraft.destinationUrl || ''} onChangeText={(destinationUrl) => setAdDraft((current) => ({ ...current, destinationUrl: destinationUrl || null }))} keyboardType="url" />
             <Field label="Image URL" value={adDraft.imageUrl || ''} onChangeText={(imageUrl) => setAdDraft((current) => ({ ...current, imageUrl: imageUrl || null }))} keyboardType="url" />
-            <Field label="Placements" value={(adDraft.placements || []).join(', ')} onChangeText={(value) => setAdDraft((current) => ({ ...current, placements: value.split(',').map((item) => item.trim()).filter(Boolean) }))} placeholder="home, dashboard" />
+            <Field label="Placements" value={(adDraft.placements || []).join(', ')} onChangeText={(value) => setAdDraft((current) => ({ ...current, placements: value.split(',').map((item) => item.trim()).filter(Boolean) }))} placeholder="dashboard, requestsMain" />
             <Field label="Roles" value={(adDraft.allowedRoles || []).join(', ')} onChangeText={(value) => setAdDraft((current) => ({ ...current, allowedRoles: value.split(',').map((item) => item.trim()).filter(Boolean) }))} placeholder="Leave empty for all roles" />
+            <View style={styles.inlineFields}>
+              <Field label="Starts At" value={dateInput(adDraft.startsAt)} onChangeText={(value) => setAdDraft((current) => ({ ...current, startsAt: millisOrNull(value) }))} placeholder="2026-08-03T14:00" />
+              <Field label="Ends At" value={dateInput(adDraft.endsAt)} onChangeText={(value) => setAdDraft((current) => ({ ...current, endsAt: millisOrNull(value) }))} placeholder="2026-08-04T14:00" />
+              <Field label="Maximum Impressions" value={String(adDraft.maximumImpressions ?? '')} onChangeText={(value) => setAdDraft((current) => ({ ...current, maximumImpressions: numberOrNull(value) }))} keyboardType="numeric" />
+            </View>
+            <View style={styles.switchRow}><View><Text style={styles.switchTitle}>Dismissible</Text></View><Switch value={adDraft.dismissible !== false} onValueChange={(dismissible) => setAdDraft((current) => ({ ...current, dismissible }))} /></View>
+            <View style={styles.adPreview}>
+              <Text style={styles.statusLabel}>PREVIEW</Text>
+              <Text style={styles.listTitle}>{adDraft.titleEn || adDraft.titleAr || 'Announcement title'}</Text>
+              <Text style={styles.previewBody}>{adDraft.bodyEn || adDraft.bodyAr || 'Announcement message'}</Text>
+            </View>
             <View style={styles.actionRow}><Button title="Save Draft" icon="save-outline" disabled={!!busyAction} onPress={() => void runAction('save-ad', () => saveAdvertisementDraft(adDraft), 'Announcement draft saved.')} /></View>
           </View>
           {[...(snapshot?.advertisementDrafts || []), ...(snapshot?.advertisements || [])].map((advertisement) => (
             <View key={`${advertisement.status}:${advertisement.id}`} style={styles.listRow}>
-              <View style={styles.listText}><Text style={styles.listTitle}>{advertisement.titleEn || advertisement.titleAr}</Text><Text style={styles.listMeta}>{advertisement.status} · Revision {advertisement.revision}</Text></View>
+              <View style={styles.listText}><Text style={styles.listTitle}>{advertisement.titleEn || advertisement.titleAr}</Text><Text style={styles.listMeta}>{advertisement.status} - Revision {advertisement.revision}</Text></View>
               <View style={styles.rowActions}>
                 <Button title="Edit" icon="create-outline" tone="secondary" onPress={() => setAdDraft(advertisement)} />
                 {advertisement.status === 'draft' ? <Button title="Publish" icon="cloud-upload-outline" disabled={!!busyAction} onPress={() => void runAction('publish-ad', () => publishAdvertisement(advertisement), 'Announcement published.')} /> : null}
@@ -283,6 +328,20 @@ export default function AppControlScreen({ navigation }: any) {
               </View>
             </View>
           ))}
+          {(snapshot?.advertisementHistory || []).length ? (
+            <View style={styles.panel}>
+              <Text style={styles.panelTitle}>Published History</Text>
+              {snapshot!.advertisementHistory.map((historical) => {
+                const current = (snapshot?.advertisements || []).find((item) => item.id === historical.id);
+                return (
+                  <View key={`${historical.id}:${historical.revision}`} style={styles.historyRow}>
+                    <View style={styles.listText}><Text style={styles.listTitle}>{historical.titleEn || historical.titleAr}</Text><Text style={styles.listMeta}>Revision {historical.revision}</Text></View>
+                    {current && current.revision !== historical.revision ? <Button title="Rollback" icon="return-up-back-outline" tone="danger" disabled={!!busyAction} onPress={() => void runAction('rollback-ad', () => rollbackAdvertisement(current, historical.revision), `Restored announcement revision ${historical.revision}.`)} /> : null}
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
         </View>
       ) : null}
 
@@ -353,6 +412,9 @@ const styles = StyleSheet.create({
   rowActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
   empty: { minHeight: 150, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8 },
   emptyTitle: { color: colors.mutedText, fontSize: 13, fontWeight: '800' },
+  adPreview: { borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: colors.cream2, borderRadius: 7, padding: 12, gap: 5 },
+  previewBody: { color: colors.mutedText, fontSize: 11, lineHeight: 17 },
+  historyRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10, borderTopWidth: 1, borderTopColor: colors.lightBorder, paddingTop: 10 },
   stateScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24, backgroundColor: colors.cream },
   stateTitle: { color: colors.text, fontSize: 23, fontWeight: '900' },
   stateText: { color: colors.mutedText, fontSize: 13, textAlign: 'center' },

@@ -77,7 +77,7 @@ for (const callable of [
   'loadAppControl', 'saveAppControlDraft', 'validateAppControlDraft', 'previewAppControlImpact',
   'publishAppControlPolicy', 'rollbackAppControlPolicy', 'registerKnownAppRelease',
   'saveAdvertisementDraft', 'publishAdvertisement', 'pauseAdvertisement',
-  'resumeAdvertisement', 'archiveAdvertisement',
+  'resumeAdvertisement', 'archiveAdvertisement', 'rollbackAdvertisement',
 ]) {
   check(indexSource.includes(callable), `${callable} is exported through the existing Functions runtime.`);
 }

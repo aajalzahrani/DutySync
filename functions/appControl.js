@@ -5,6 +5,7 @@ const PLATFORMS = new Set(["ios", "android", "web"]);
 const AD_STATUSES = new Set(["draft", "published", "paused", "archived"]);
 const POLICY_CONFIRMATION = "PUBLISH MANDATORY POLICY";
 const MAX_HISTORY = 50;
+const MAX_ROUTED_ADVERTISEMENTS = 20;
 
 function text(value, max = 500) {
   return String(value ?? "").trim().slice(0, max);
@@ -179,6 +180,35 @@ function normalizeAdvertisement(input, existingId) {
   };
 }
 
+function normalizeAdvertisementRouting(value) {
+  const result = {};
+  if (!value || typeof value !== "object") return result;
+  Object.entries(value).forEach(([rawRole, rawIds]) => {
+    const role = text(rawRole, 40).toLowerCase();
+    if (!role || !Array.isArray(rawIds)) return;
+    const ids = Array.from(new Set(rawIds.map((id) => text(id, 120)).filter(Boolean))).slice(0, MAX_ROUTED_ADVERTISEMENTS);
+    if (ids.length) result[role] = ids;
+  });
+  return result;
+}
+
+function updateAdvertisementRouting(value, advertisementId, advertisement) {
+  const routing = normalizeAdvertisementRouting(value);
+  Object.keys(routing).forEach((role) => {
+    const remaining = routing[role].filter((id) => id !== advertisementId);
+    if (remaining.length) routing[role] = remaining;
+    else delete routing[role];
+  });
+  if (advertisement?.status !== "published") return routing;
+  const roles = Array.isArray(advertisement.allowedRoles) && advertisement.allowedRoles.length
+    ? advertisement.allowedRoles.map((role) => text(role, 40).toLowerCase()).filter(Boolean)
+    : ["all"];
+  Array.from(new Set(roles)).forEach((role) => {
+    routing[role] = [...(routing[role] || []), advertisementId].slice(-MAX_ROUTED_ADVERTISEMENTS);
+  });
+  return routing;
+}
+
 function safeActor(actor) {
   return {
     uid: actor.callerUid,
@@ -235,12 +265,13 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
 
   async function load(payload, context) {
     const actor = await assertOwner(context);
-    const [runtime, draft, history, adDrafts, ads, knownReleases] = await Promise.all([
+    const [runtime, draft, history, adDrafts, ads, advertisementHistory, knownReleases] = await Promise.all([
       db.collection("appControlRuntime").doc("current").get(),
       db.collection("appControlDrafts").doc("releasePolicy").get(),
       db.collection("appControlPolicyHistory").orderBy("revision", "desc").limit(MAX_HISTORY).get(),
       db.collection("appControlAdvertisementDrafts").orderBy("updatedAt", "desc").limit(50).get(),
       db.collection("appControlAdvertisements").orderBy("priority", "desc").limit(50).get(),
+      db.collection("appControlAdvertisementHistory").orderBy("createdAt", "desc").limit(100).get(),
       loadKnownReleases(),
     ]);
     return {
@@ -251,6 +282,7 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
       history: history.docs.map((document) => ({ id: document.id, ...document.data() })),
       advertisementDrafts: adDrafts.docs.map((document) => ({ id: document.id, ...document.data() })),
       advertisements: ads.docs.map((document) => ({ id: document.id, ...document.data() })),
+      advertisementHistory: advertisementHistory.docs.map((document) => ({ id: document.id, ...document.data() })),
       knownReleases,
     };
   }
@@ -303,7 +335,17 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
       }
       const previous = runtimeSnapshot.exists ? runtimeSnapshot.data() : null;
       const revision = Number(previous?.revision || 0) + 1;
-      const published = { ...policy, status: "published", revision, publishedAt: serverTimestamp(), publishedBy: safeActor(actor), updatedAt: serverTimestamp(), updatedBy: safeActor(actor) };
+      const published = {
+        ...policy,
+        status: "published",
+        revision,
+        advertisementIdsByRole: normalizeAdvertisementRouting(previous?.advertisementIdsByRole),
+        advertisementRoutingRevision: Number(previous?.advertisementRoutingRevision || 0),
+        publishedAt: serverTimestamp(),
+        publishedBy: safeActor(actor),
+        updatedAt: serverTimestamp(),
+        updatedBy: safeActor(actor),
+      };
       transaction.set(runtimeRef, published, { merge: false });
       transaction.create(db.collection("appControlPolicyHistory").doc(String(revision).padStart(8, "0")), { ...published, snapshotRevision: revision, createdAt: serverTimestamp() });
       transaction.set(draftRef, { ...draft, basePublishedRevision: revision, updatedAt: serverTimestamp() }, { merge: false });
@@ -325,7 +367,18 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
       if (Number(previous?.revision || 0) !== expectedRevision) throw new functions.https.HttpsError("aborted", "The published policy changed. Reload and try again.");
       const revision = expectedRevision + 1;
       const historical = historySnapshot.data() || {};
-      const restored = { ...normalizePolicyDraft(historical), status: "published", revision, rolledBackFromRevision: targetRevision, publishedAt: serverTimestamp(), publishedBy: safeActor(actor), updatedAt: serverTimestamp(), updatedBy: safeActor(actor) };
+      const restored = {
+        ...normalizePolicyDraft(historical),
+        status: "published",
+        revision,
+        advertisementIdsByRole: normalizeAdvertisementRouting(previous?.advertisementIdsByRole),
+        advertisementRoutingRevision: Number(previous?.advertisementRoutingRevision || 0),
+        rolledBackFromRevision: targetRevision,
+        publishedAt: serverTimestamp(),
+        publishedBy: safeActor(actor),
+        updatedAt: serverTimestamp(),
+        updatedBy: safeActor(actor),
+      };
       transaction.set(runtimeRef, restored, { merge: false });
       transaction.create(db.collection("appControlPolicyHistory").doc(String(revision).padStart(8, "0")), { ...restored, snapshotRevision: revision, createdAt: serverTimestamp() });
       await writeAudit(transaction, actor, "rollback_policy", expectedRevision, revision, previous, restored);
@@ -378,7 +431,8 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
     return db.runTransaction(async (transaction) => {
       const draftRef = db.collection("appControlAdvertisementDrafts").doc(advertisementId);
       const publishedRef = db.collection("appControlAdvertisements").doc(advertisementId);
-      const [draftSnapshot, publishedSnapshot] = await Promise.all([transaction.get(draftRef), transaction.get(publishedRef)]);
+      const runtimeRef = db.collection("appControlRuntime").doc("current");
+      const [draftSnapshot, publishedSnapshot, runtimeSnapshot] = await Promise.all([transaction.get(draftRef), transaction.get(publishedRef), transaction.get(runtimeRef)]);
       if (!draftSnapshot.exists) throw new functions.https.HttpsError("not-found", "Advertisement draft not found.");
       const draft = draftSnapshot.data() || {};
       if (Number(draft.revision || 0) !== expectedRevision) throw new functions.https.HttpsError("aborted", "The advertisement changed. Reload and try again.");
@@ -387,6 +441,12 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
       const published = { ...normalizeAdvertisement(draft, advertisementId), id: advertisementId, status: "published", revision, publishedAt: serverTimestamp(), publishedBy: safeActor(actor), updatedAt: serverTimestamp() };
       transaction.set(publishedRef, published, { merge: false });
       transaction.create(db.collection("appControlAdvertisementHistory").doc(`${advertisementId}_${String(revision).padStart(8, "0")}`), { ...published, createdAt: serverTimestamp() });
+      const runtime = runtimeSnapshot.exists ? runtimeSnapshot.data() || {} : {};
+      transaction.set(runtimeRef, {
+        advertisementIdsByRole: updateAdvertisementRouting(runtime.advertisementIdsByRole, advertisementId, published),
+        advertisementRoutingRevision: Number(runtime.advertisementRoutingRevision || 0) + 1,
+        advertisementRoutingUpdatedAt: serverTimestamp(),
+      }, { merge: true });
       await writeAudit(transaction, actor, "publish_advertisement", Number(previous?.revision || 0), revision, previous, published);
       return { ok: true, advertisementId, revision };
     }).catch((error) => { throw mapError(error, functions); });
@@ -399,7 +459,8 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
     const expectedRevision = finiteInteger(payload?.expectedRevision, "expected_revision") || 0;
     return db.runTransaction(async (transaction) => {
       const ref = db.collection("appControlAdvertisements").doc(advertisementId);
-      const snapshot = await transaction.get(ref);
+      const runtimeRef = db.collection("appControlRuntime").doc("current");
+      const [snapshot, runtimeSnapshot] = await Promise.all([transaction.get(ref), transaction.get(runtimeRef)]);
       if (!snapshot.exists) throw new functions.https.HttpsError("not-found", "Advertisement not found.");
       const previous = snapshot.data() || {};
       if (Number(previous.revision || 0) !== expectedRevision) throw new functions.https.HttpsError("aborted", "The advertisement changed. Reload and try again.");
@@ -407,8 +468,57 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
       const next = { ...previous, status, revision, updatedAt: serverTimestamp(), updatedBy: safeActor(actor) };
       transaction.set(ref, next, { merge: false });
       transaction.create(db.collection("appControlAdvertisementHistory").doc(`${advertisementId}_${String(revision).padStart(8, "0")}`), { ...next, createdAt: serverTimestamp() });
+      const runtime = runtimeSnapshot.exists ? runtimeSnapshot.data() || {} : {};
+      transaction.set(runtimeRef, {
+        advertisementIdsByRole: updateAdvertisementRouting(runtime.advertisementIdsByRole, advertisementId, next),
+        advertisementRoutingRevision: Number(runtime.advertisementRoutingRevision || 0) + 1,
+        advertisementRoutingUpdatedAt: serverTimestamp(),
+      }, { merge: true });
       await writeAudit(transaction, actor, `${status}_advertisement`, expectedRevision, revision, previous, next);
       return { ok: true, advertisementId, revision, status };
+    }).catch((error) => { throw mapError(error, functions); });
+  }
+
+  async function rollbackAdvertisement(payload, context) {
+    const actor = await assertOwner(context);
+    const advertisementId = text(payload?.advertisementId, 120);
+    const expectedRevision = finiteInteger(payload?.expectedRevision, "expected_revision", 1);
+    const targetRevision = finiteInteger(payload?.targetRevision, "target_revision", 1);
+    if (!advertisementId || !expectedRevision || !targetRevision) throw new functions.https.HttpsError("invalid-argument", "Advertisement and revisions are required.");
+    return db.runTransaction(async (transaction) => {
+      const publishedRef = db.collection("appControlAdvertisements").doc(advertisementId);
+      const historyRef = db.collection("appControlAdvertisementHistory").doc(`${advertisementId}_${String(targetRevision).padStart(8, "0")}`);
+      const runtimeRef = db.collection("appControlRuntime").doc("current");
+      const [publishedSnapshot, historySnapshot, runtimeSnapshot] = await Promise.all([
+        transaction.get(publishedRef),
+        transaction.get(historyRef),
+        transaction.get(runtimeRef),
+      ]);
+      if (!publishedSnapshot.exists || !historySnapshot.exists) throw new functions.https.HttpsError("not-found", "Advertisement revision not found.");
+      const previous = publishedSnapshot.data() || {};
+      if (Number(previous.revision || 0) !== expectedRevision) throw new functions.https.HttpsError("aborted", "The advertisement changed. Reload and try again.");
+      const revision = expectedRevision + 1;
+      const restored = {
+        ...normalizeAdvertisement(historySnapshot.data() || {}, advertisementId),
+        id: advertisementId,
+        status: "published",
+        revision,
+        rolledBackFromRevision: targetRevision,
+        publishedAt: serverTimestamp(),
+        publishedBy: safeActor(actor),
+        updatedAt: serverTimestamp(),
+        updatedBy: safeActor(actor),
+      };
+      transaction.set(publishedRef, restored, { merge: false });
+      transaction.create(db.collection("appControlAdvertisementHistory").doc(`${advertisementId}_${String(revision).padStart(8, "0")}`), { ...restored, createdAt: serverTimestamp() });
+      const runtime = runtimeSnapshot.exists ? runtimeSnapshot.data() || {} : {};
+      transaction.set(runtimeRef, {
+        advertisementIdsByRole: updateAdvertisementRouting(runtime.advertisementIdsByRole, advertisementId, restored),
+        advertisementRoutingRevision: Number(runtime.advertisementRoutingRevision || 0) + 1,
+        advertisementRoutingUpdatedAt: serverTimestamp(),
+      }, { merge: true });
+      await writeAudit(transaction, actor, "rollback_advertisement", expectedRevision, revision, previous, restored);
+      return { ok: true, advertisementId, revision };
     }).catch((error) => { throw mapError(error, functions); });
   }
 
@@ -425,6 +535,7 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
     pauseAdvertisement: (payload, context) => setAdvertisementStatus(payload, context, "paused"),
     resumeAdvertisement: (payload, context) => setAdvertisementStatus(payload, context, "published"),
     archiveAdvertisement: (payload, context) => setAdvertisementStatus(payload, context, "archived"),
+    rollbackAdvertisement,
   };
 }
 
@@ -434,5 +545,7 @@ module.exports = {
   normalizePolicyDraft,
   validatePolicy,
   normalizeAdvertisement,
+  normalizeAdvertisementRouting,
+  updateAdvertisementRouting,
   createAppControlHandlers,
 };

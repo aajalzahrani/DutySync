@@ -1,11 +1,15 @@
-import { doc, getDoc, getDocFromCache } from 'firebase/firestore';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { doc, getDocFromCache, getDocFromServer } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 
 import { cloudFunctions, db } from '../firebaseConfig';
+import { normalizePublishedAppControlPolicy } from './appControlRuntimeCore';
 import type { AppControlAdvertisement, AppControlPolicy, AppControlSnapshot, PolicyValidation } from './appControlTypes';
 
 const snapshotCache = new Map<string, AppControlSnapshot>();
+const advertisementCache = new Map<string, AppControlAdvertisement[]>();
 const inFlight = new Map<string, Promise<any>>();
+const APP_CONTROL_RUNTIME_CACHE_PREFIX = 'dutysync:app-control-runtime:v1';
 
 function singleFlight<T>(key: string, loader: () => Promise<T>) {
   const current = inFlight.get(key) as Promise<T> | undefined;
@@ -37,6 +41,7 @@ export async function loadAppControl(accountKey: string, force = false) {
       history: data.history || [],
       advertisementDrafts: data.advertisementDrafts || [],
       advertisements: data.advertisements || [],
+      advertisementHistory: data.advertisementHistory || [],
       knownReleases: data.knownReleases || [],
     };
     snapshotCache.set(accountKey, snapshot);
@@ -45,16 +50,101 @@ export async function loadAppControl(accountKey: string, force = false) {
 }
 
 export function clearAppControlCache(accountKey?: string) {
-  if (accountKey) snapshotCache.delete(accountKey);
-  else snapshotCache.clear();
+  if (accountKey) {
+    snapshotCache.delete(accountKey);
+    for (const key of advertisementCache.keys()) {
+      if (key.startsWith(`${accountKey}:`)) advertisementCache.delete(key);
+    }
+  } else {
+    snapshotCache.clear();
+    advertisementCache.clear();
+  }
 }
 
-export async function loadPublishedAppControlPolicy() {
+function runtimeCacheKey(accountKey: string) {
+  return `${APP_CONTROL_RUNTIME_CACHE_PREFIX}:${String(accountKey || '').trim()}`;
+}
+
+export type CachedAppControlPolicy = Readonly<{
+  policy: AppControlPolicy;
+  cachedAt: number;
+}>;
+
+function parseCachedPolicy(raw: string | null): CachedAppControlPolicy | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as Record<string, unknown>;
+    const policy = normalizePublishedAppControlPolicy(value.policy);
+    const cachedAt = Number(value.cachedAt);
+    if (!policy || !Number.isFinite(cachedAt) || cachedAt <= 0) return null;
+    return { policy, cachedAt };
+  } catch {
+    return null;
+  }
+}
+
+export async function loadCachedPublishedAppControlPolicy(accountKey: string) {
+  const stored = parseCachedPolicy(await AsyncStorage.getItem(runtimeCacheKey(accountKey)).catch(() => null));
+  if (stored) return stored;
+
   const reference = doc(db, 'appControlRuntime', 'current');
   const cached = await getDocFromCache(reference).catch(() => null);
-  if (cached?.exists()) return cached.data() as AppControlPolicy;
-  const snapshot = await getDoc(reference);
-  return snapshot.exists() ? snapshot.data() as AppControlPolicy : null;
+  const policy = cached?.exists() ? normalizePublishedAppControlPolicy(cached.data()) : null;
+  return policy ? { policy, cachedAt: Date.now() } : null;
+}
+
+export async function persistPublishedAppControlPolicy(accountKey: string, policy: AppControlPolicy) {
+  const normalized = normalizePublishedAppControlPolicy(policy);
+  if (!normalized) return null;
+  const cached: CachedAppControlPolicy = { policy: normalized, cachedAt: Date.now() };
+  await AsyncStorage.setItem(runtimeCacheKey(accountKey), JSON.stringify(cached)).catch(() => null);
+  return cached;
+}
+
+export async function clearPublishedAppControlPolicyCache(accountKey: string) {
+  clearAppControlCache(accountKey);
+  await AsyncStorage.removeItem(runtimeCacheKey(accountKey)).catch(() => null);
+}
+
+export async function loadPublishedAppControlPolicy(accountKey: string) {
+  return singleFlight(`runtime:${accountKey}`, async () => {
+    const reference = doc(db, 'appControlRuntime', 'current');
+    const snapshot = await getDocFromServer(reference);
+    const policy = snapshot.exists() ? normalizePublishedAppControlPolicy(snapshot.data()) : null;
+    if (!policy) {
+      await clearPublishedAppControlPolicyCache(accountKey);
+      return null;
+    }
+    await persistPublishedAppControlPolicy(accountKey, policy);
+    return policy;
+  });
+}
+
+export async function loadPublishedRuntimeAdvertisements(input: Readonly<{
+  accountKey: string;
+  role: string;
+  platform: string;
+  routingRevision: number;
+  advertisementIds: readonly string[];
+}>) {
+  const ids = Array.from(new Set(input.advertisementIds.map((id) => String(id || '').trim()).filter(Boolean))).slice(0, 20);
+  if (!ids.length) return [];
+  const key = `${input.accountKey}:${input.role}:${input.platform}:${input.routingRevision}:${ids.join(',')}`;
+  const cached = advertisementCache.get(key);
+  if (cached) return cached;
+  return singleFlight(`ads:${key}`, async () => {
+    const rows = (await Promise.all(ids.map(async (id) => {
+      try {
+        const snapshot = await getDocFromServer(doc(db, 'appControlAdvertisements', id));
+        if (!snapshot.exists()) return null;
+        return { id: snapshot.id, ...snapshot.data() } as AppControlAdvertisement;
+      } catch {
+        return null;
+      }
+    }))).filter((row): row is AppControlAdvertisement => !!row);
+    advertisementCache.set(key, rows);
+    return rows;
+  });
 }
 
 export async function saveAppControlDraft(draft: AppControlPolicy) {
@@ -63,6 +153,10 @@ export async function saveAppControlDraft(draft: AppControlPolicy) {
 
 export async function validateAppControlDraft(draft: AppControlPolicy) {
   return call<PolicyValidation & { ok: boolean }>('validateAppControlDraft', { draft });
+}
+
+export async function previewAppControlImpact(draft: AppControlPolicy) {
+  return call<PolicyValidation & { ok: boolean }>('previewAppControlImpact', { draft });
 }
 
 export async function publishAppControlPolicy(draft: AppControlPolicy, confirmation: string) {
@@ -100,5 +194,13 @@ export async function setAdvertisementStatus(action: 'pause' | 'resume' | 'archi
   return call<{ ok: boolean; advertisementId: string; revision: number; status: string }>(callable, {
     advertisementId: advertisement.id,
     expectedRevision: advertisement.revision,
+  });
+}
+
+export async function rollbackAdvertisement(advertisement: AppControlAdvertisement, targetRevision: number) {
+  return call<{ ok: boolean; advertisementId: string; revision: number }>('rollbackAdvertisement', {
+    advertisementId: advertisement.id,
+    expectedRevision: advertisement.revision,
+    targetRevision,
   });
 }

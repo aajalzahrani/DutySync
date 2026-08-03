@@ -80,6 +80,7 @@ import { DemoModeProvider } from './app/demo/DemoModeContext';
 import PortalNotFoundScreen from './app/portal/PortalNotFoundScreen';
 import { portalLinking } from './app/portal/portalLinking';
 import AppControlScreen from './app/appControl/AppControlScreen';
+import { AppControlRuntimeProvider } from './app/appControl/AppControlRuntimeProvider';
 
 const Stack = createStackNavigator();
 const Tab   = createBottomTabNavigator();
@@ -661,6 +662,7 @@ function DutySyncApp() {
     <SafeAreaProvider>
     <StatusBar style="dark" translucent={false} backgroundColor={colors.cream} />
     <AppSessionProvider initialUser={initialUser} initialStatus={initialSessionStatus}>
+    <AppControlRuntimeProvider>
     <DemoModeProvider>
     <NotificationProvider>
     <AppAlertProvider>
@@ -742,6 +744,7 @@ function DutySyncApp() {
     </AppAlertProvider>
     </NotificationProvider>
     </DemoModeProvider>
+    </AppControlRuntimeProvider>
     </AppSessionProvider>
     </SafeAreaProvider>
     </GestureHandlerRootView>

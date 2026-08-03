@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { BannerAd, BannerAdSize } from 'react-native-google-mobile-ads';
 import { ADS_CONFIG, fetchAdsEnabledFromFirebase, getCachedAdsEnabled } from './adConfig';
+import InternalAnnouncementBanner from './appControl/InternalAnnouncementBanner';
 import { colors } from './theme';
 
 type AdPlacement =
@@ -47,20 +48,21 @@ export default function DutySyncAdBanner({
   const unitId = Platform.OS === 'ios' ? ADS_CONFIG.iosBannerUnitId : ADS_CONFIG.androidBannerUnitId;
   const compact = placement === 'dashboardModal' || placement === 'coverageSettings';
 
-  if (adsEnabled !== true || !unitId) {
-    return null;
-  }
-
   return (
-    <View style={[s.wrap, compact && s.compactWrap]}>
-      <Text style={s.badge}>Sponsored</Text>
-      <BannerAd
-        unitId={unitId}
-        size={compact ? (BannerAdSize.BANNER || BannerAdSize.ANCHORED_ADAPTIVE_BANNER) : BannerAdSize.ANCHORED_ADAPTIVE_BANNER}
-        requestOptions={{ requestNonPersonalizedAdsOnly: false }}
-        onAdFailedToLoad={(error: any) => console.log(`Ad failed (${placement})`, error?.message || error)}
-      />
-    </View>
+    <>
+      <InternalAnnouncementBanner placement={placement} />
+      {adsEnabled === true && unitId ? (
+        <View style={[s.wrap, compact && s.compactWrap]}>
+          <Text style={s.badge}>Sponsored</Text>
+          <BannerAd
+            unitId={unitId}
+            size={compact ? (BannerAdSize.BANNER || BannerAdSize.ANCHORED_ADAPTIVE_BANNER) : BannerAdSize.ANCHORED_ADAPTIVE_BANNER}
+            requestOptions={{ requestNonPersonalizedAdsOnly: false }}
+            onAdFailedToLoad={(error: any) => console.log(`Ad failed (${placement})`, error?.message || error)}
+          />
+        </View>
+      ) : null}
+    </>
   );
 }
 

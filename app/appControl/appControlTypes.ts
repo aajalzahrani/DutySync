@@ -27,6 +27,8 @@ export type AppControlPolicy = {
   revision: number;
   basePublishedRevision?: number;
   requiredConfirmation?: string;
+  advertisementIdsByRole?: Record<string, string[]>;
+  advertisementRoutingRevision?: number;
 };
 
 export type AppControlAdvertisement = {
@@ -56,6 +58,7 @@ export type AppControlSnapshot = {
   history: AppControlPolicy[];
   advertisementDrafts: AppControlAdvertisement[];
   advertisements: AppControlAdvertisement[];
+  advertisementHistory: AppControlAdvertisement[];
   knownReleases: Array<Record<string, any>>;
 };
 

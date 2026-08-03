@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { ADS_CONFIG, fetchAdsEnabledFromFirebase, getCachedAdsEnabled } from './adConfig';
+import InternalAnnouncementBanner from './appControl/InternalAnnouncementBanner';
 import { colors } from './theme';
 
 type AdPlacement =
@@ -45,19 +46,16 @@ export default function DutySyncAdBanner({
   const adsEnabled = useFirebaseAdsEnabled();
   const compact = placement === 'dashboardModal' || placement === 'coverageSettings';
 
-  if (adsEnabled !== true) {
-    return null;
-  }
-
-  if (Platform.OS !== 'web') {
-    return null;
-  }
-
   return (
-    <View style={[s.placeholder, compact && s.compactPlaceholder]}>
-      <Text style={s.badge}>Sponsored</Text>
-      <Text style={s.title}>Ads appear on supported mobile builds only</Text>
-    </View>
+    <>
+      <InternalAnnouncementBanner placement={placement} />
+      {adsEnabled === true && Platform.OS === 'web' ? (
+        <View style={[s.placeholder, compact && s.compactPlaceholder]}>
+          <Text style={s.badge}>Sponsored</Text>
+          <Text style={s.title}>Ads appear on supported mobile builds only</Text>
+        </View>
+      ) : null}
+    </>
   );
 }
 

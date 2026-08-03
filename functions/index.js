@@ -125,6 +125,7 @@ const appControlCallableExports = {
   pauseAdvertisement: appControlHandlers.pauseAdvertisement,
   resumeAdvertisement: appControlHandlers.resumeAdvertisement,
   archiveAdvertisement: appControlHandlers.archiveAdvertisement,
+  rollbackAdvertisement: appControlHandlers.rollbackAdvertisement,
 };
 
 Object.entries(appControlCallableExports).forEach(([name, handler]) => {
