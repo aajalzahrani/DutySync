@@ -77,6 +77,8 @@ import EducationalActivityQrScannerScreen from './app/EducationalActivityQrScann
 import EducationalActivityQrDisplayScreen from './app/EducationalActivityQrDisplayScreen';
 import { APP_HOME_FALLBACK, buildRootStackGestureOptions, goBackOrFallback } from './app/navigation/navigationBackPolicy';
 import { DemoModeProvider } from './app/demo/DemoModeContext';
+import PortalNotFoundScreen from './app/portal/PortalNotFoundScreen';
+import { portalLinking } from './app/portal/portalLinking';
 
 const Stack = createStackNavigator();
 const Tab   = createBottomTabNavigator();
@@ -663,6 +665,7 @@ function DutySyncApp() {
     <AppAlertProvider>
     <NavigationContainer
       ref={navigationRef}
+      linking={Platform.OS === 'web' ? portalLinking : undefined}
       onReady={() => {
         const route = navigationRef.getCurrentRoute();
         setForegroundNotificationContext(route?.name || '', route?.params as any);
@@ -731,6 +734,7 @@ function DutySyncApp() {
         <Stack.Screen name="SwapRequest" component={SwapRequestScreen} />
         <Stack.Screen name="SwapInbox" component={SwapInboxScreen} />
         <Stack.Screen name="SwapApprovals" component={SwapApprovalsScreen} />
+        <Stack.Screen name="PortalNotFound" component={PortalNotFoundScreen} />
       </Stack.Navigator>
     </NavigationContainer>
     </AppAlertProvider>
