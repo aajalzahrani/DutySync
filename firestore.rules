@@ -5,6 +5,380 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function principalExists() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/employeeAccessPrincipals/$(request.auth.uid));
+    }
+
+    function principal() {
+      return get(/databases/$(database)/documents/employeeAccessPrincipals/$(request.auth.uid)).data;
+    }
+
+    function activeAccount() {
+      let hasPrincipal = principalExists();
+      let access = hasPrincipal ? principal() : {};
+      return hasPrincipal
+        && access.schemaVersion == 1
+        && access.uid == request.auth.uid
+        && access.isActive == true
+        && access.accessApproved == true
+        && access.manuallyDisabled == false
+        && (
+          (access.sourceAccessRequired == false && access.legacyAccessAllowed == true)
+          || (access.sourceAccessRequired == true && access.sourceRecordEligible == true)
+        )
+        && (access.accessStartsAt == null || request.time >= access.accessStartsAt)
+        && (access.accessEndsAt == null || request.time < access.accessEndsAt);
+    }
+
+    function hasRole(role) {
+      return activeAccount() && principal().role == role;
+    }
+
+    function isOwner() {
+      return hasRole('owner');
+    }
+
+    function isOperation() {
+      return hasRole('operation');
+    }
+
+    function isLineManager() {
+      return hasRole('line_manager');
+    }
+
+    function isSupervisor() {
+      return hasRole('supervisor');
+    }
+
+    function isOwnerOrOperation() {
+      return isOwner() || isOperation();
+    }
+
+    function isManagement() {
+      return isOwnerOrOperation() || isLineManager();
+    }
+
+    function isDashboardRole() {
+      return isManagement() || isSupervisor();
+    }
+
+    function canUpdateRespiratoryEquipment() {
+      return activeAccount() && principal().role in ['owner', 'operation', 'line_manager', 'supervisor', 'employee'];
+    }
+
+    function dataEmployeeId(data) {
+      return ('employeeIdNormalized' in data && data.employeeIdNormalized != '')
+        ? data.employeeIdNormalized
+        : (('employeeId' in data && data.employeeId != '')
+          ? data.employeeId
+          : (('userId' in data && data.userId != '') ? data.userId : ''));
+    }
+
+    function isOwnEmployeeId(employeeId) {
+      return employeeId != '' && employeeId == principal().employeeId;
+    }
+
+    function ownsData(data) {
+      return isOwnEmployeeId(dataEmployeeId(data))
+        || ('authUid' in data && data.authUid == request.auth.uid)
+        || ('employeeAuthUid' in data && data.employeeAuthUid == request.auth.uid);
+    }
+
+    function managesEmployeeId(employeeId) {
+      return isLineManager()
+        && employeeId != ''
+        && exists(/databases/$(database)/documents/employeeAccessScopes/$(employeeId))
+        && get(/databases/$(database)/documents/employeeAccessScopes/$(employeeId)).data.managerIds.hasAny([principal().employeeId]);
+    }
+
+    function managesData(data) {
+      return managesEmployeeId(dataEmployeeId(data));
+    }
+
+    function notificationBelongsToCaller(data) {
+      return activeAccount() && (
+        ('recipientAuthUid' in data && data.recipientAuthUid == request.auth.uid)
+        || ('authUid' in data && data.authUid == request.auth.uid)
+        || ('recipientEmployeeId' in data && isOwnEmployeeId(data.recipientEmployeeId))
+        || ('employeeId' in data && isOwnEmployeeId(data.employeeId))
+        || ('userId' in data && isOwnEmployeeId(data.userId))
+      );
+    }
+
+    function swapBelongsToCaller(data) {
+      return (
+        ('fromUserId' in data && isOwnEmployeeId(data.fromUserId))
+        || ('toUserId' in data && isOwnEmployeeId(data.toUserId))
+      );
+    }
+
+    function swapIsManaged(data) {
+      return isLineManager() && (
+        ('fromUserId' in data && managesEmployeeId(data.fromUserId))
+        || ('toUserId' in data && managesEmployeeId(data.toUserId))
+      );
+    }
+
+    function employeeRole(data) {
+      return ('role' in data) ? data.role : 'employee';
+    }
+
+    function operationMayManageEmployee() {
+      return isOperation()
+        && employeeRole(resource.data) != 'owner'
+        && employeeRole(request.resource.data) != 'owner'
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['authUid']);
+    }
+
+    function ownEmployeeProfileUpdate() {
+      return activeAccount()
+        && resource.data.authUid == request.auth.uid
+        && request.resource.data.authUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'policyAccepted', 'policyAcceptedAt', 'policyVersion',
+          'mustChangePassword', 'passwordChangedAt',
+          'leaveBalances', 'updatedAt'
+        ]);
+    }
+
+    match /employeeAccessPrincipals/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow create, update, delete: if false;
+    }
+
+    match /employeeAccessScopes/{employeeId} {
+      allow read: if activeAccount() && (isOwnerOrOperation() || isOwnEmployeeId(employeeId) || managesEmployeeId(employeeId));
+      allow create, update, delete: if false;
+    }
+
+    match /employees/{employeeDocumentId} {
+      allow read: if (signedIn() && 'authUid' in resource.data && resource.data.authUid == request.auth.uid) || activeAccount();
+      allow create: if isOwner() || (isOperation() && employeeRole(request.resource.data) != 'owner' && !('authUid' in request.resource.data));
+      allow update: if isOwner() || operationMayManageEmployee() || ownEmployeeProfileUpdate();
+      allow delete: if isOwner() || (isOperation() && employeeRole(resource.data) != 'owner');
+    }
+
+    match /requests/{requestId} {
+      allow read: if activeAccount() && (ownsData(resource.data) || isOwnerOrOperation() || managesData(resource.data));
+      allow create: if activeAccount() && ownsData(request.resource.data) && request.resource.data.status == 'Pending';
+      allow update: if isOwnerOrOperation()
+        && dataEmployeeId(request.resource.data) == dataEmployeeId(resource.data)
+        && request.resource.data.status in ['Approved', 'Rejected']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'decisionBy', 'decisionDate', 'updatedAt', 'timeline']);
+      allow delete: if isOwner();
+    }
+
+    match /bookings/{bookingId} {
+      allow read: if activeAccount() && (ownsData(resource.data) || isOwnerOrOperation() || managesData(resource.data));
+      allow create: if isOwnerOrOperation() || (isLineManager() && managesData(request.resource.data));
+      allow update: if isOwnerOrOperation() || (isLineManager() && managesData(resource.data) && dataEmployeeId(request.resource.data) == dataEmployeeId(resource.data));
+      allow delete: if isOwner();
+    }
+
+    match /swaps/{swapId} {
+      allow read: if activeAccount() && (swapBelongsToCaller(resource.data) || isOwnerOrOperation() || isSupervisor() || swapIsManaged(resource.data));
+      allow create: if activeAccount()
+        && isOwnEmployeeId(request.resource.data.fromUserId)
+        && request.resource.data.status == 'pending_b';
+      allow update: if activeAccount() && swapBelongsToCaller(resource.data)
+        && request.resource.data.fromUserId == resource.data.fromUserId
+        && request.resource.data.toUserId == resource.data.toUserId
+        && request.resource.data.status in ['pending_supervisor', 'rejected_by_b', 'cancelled'];
+      allow delete: if false;
+    }
+
+    match /shiftEvents/{eventId} {
+      allow read: if activeAccount() && (ownsData(resource.data) || isOwnerOrOperation() || isSupervisor() || managesData(resource.data));
+      allow create: if isOwnerOrOperation()
+        || isSupervisor()
+        || (isLineManager() && managesData(request.resource.data));
+      allow update: if isOwnerOrOperation()
+        || (isLineManager() && managesData(resource.data) && dataEmployeeId(request.resource.data) == dataEmployeeId(resource.data));
+      allow delete: if isOwner();
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if notificationBelongsToCaller(resource.data);
+      allow create: if activeAccount();
+      allow update: if notificationBelongsToCaller(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'read', 'readAt', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /notificationSummaries/{summaryId} {
+      allow read: if activeAccount() && (summaryId == request.auth.uid || ownsData(resource.data));
+      allow write: if false;
+    }
+
+    match /notificationDevices/{deviceId} {
+      allow read, write: if false;
+    }
+
+    match /pushDeliveryReceipts/{receiptId} {
+      allow read, write: if false;
+    }
+
+    match /broadcasts/{broadcastId} {
+      allow read, write: if false;
+    }
+
+    match /accessRequests/{requestId} {
+      allow read: if isOwner();
+      allow write: if false;
+    }
+
+    match /employeeRosters/{rosterId} {
+      allow read: if activeAccount() && (ownsData(resource.data) || isOwnerOrOperation() || isSupervisor() || managesData(resource.data));
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /rosterDailyCoverage/{coverageId} {
+      allow read: if activeAccount();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /rosterUploads/{uploadId} {
+      allow read: if activeAccount();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /rosterUploadDailyLimits/{limitId} {
+      allow read, write: if isOwnerOrOperation();
+    }
+
+    match /swapAvailabilityIndex/{entryId} {
+      allow read: if activeAccount();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /onCallDaily/{dateId} {
+      allow read: if activeAccount();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /shiftStaffAdjustments/{adjustmentId} {
+      allow read: if activeAccount();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /orienteeManualAssignments/{assignmentId} {
+      allow read: if activeAccount();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /orienteeDirectory/{orienteeId} {
+      allow read: if activeAccount();
+      allow write: if false;
+    }
+
+    match /personnelFiles/{employeeId} {
+      allow read: if activeAccount() && (isOwnEmployeeId(employeeId) || isOwnerOrOperation() || managesEmployeeId(employeeId));
+      allow write: if false;
+    }
+
+    match /personnelFileSyncRuns/{runId} {
+      allow read: if isOwnerOrOperation();
+      allow write: if false;
+    }
+
+    match /summaries/{summaryId} {
+      allow read: if isDashboardRole();
+      allow write: if false;
+    }
+
+    match /loadStatsShifts/{shiftId} {
+      allow read, write: if isDashboardRole();
+    }
+
+    match /officialScheduleExports/{exportId} {
+      allow read, create: if isOwnerOrOperation();
+      allow update, delete: if isOwner();
+    }
+
+    match /settings/{settingId} {
+      allow read: if activeAccount();
+      allow write: if isOwner() || (isOperation() && settingId != 'personnelFile');
+    }
+
+    match /systemSettings/{settingId} {
+      allow read: if activeAccount();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /config/{configId} {
+      allow read: if activeAccount();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /appSettings/{settingId} {
+      allow read: if activeAccount();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /resources/{resourceId} {
+      allow read: if activeAccount();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /auditLogs/{auditId} {
+      allow read: if isOwnerOrOperation();
+      allow create: if activeAccount();
+      allow update, delete: if false;
+    }
+
+    match /oneDriveScheduleSyncEvents/{eventId} {
+      allow read: if isOwnerOrOperation();
+      allow write: if false;
+    }
+
+    match /oneDriveScheduleSyncQueue/{queueId} {
+      allow read: if isOwnerOrOperation();
+      allow write: if false;
+    }
+
+    match /oneDriveScheduleSyncRequests/{requestId} {
+      allow read: if isOwnerOrOperation();
+      allow write: if false;
+    }
+
+    match /respiratoryDevices/{deviceId} {
+      allow read: if activeAccount();
+      allow create, update: if canUpdateRespiratoryEquipment();
+      allow delete: if isOwnerOrOperation();
+    }
+
+    match /respiratoryDeviceLogs/{logId} {
+      allow read: if activeAccount();
+      allow create: if canUpdateRespiratoryEquipment();
+      allow update, delete: if false;
+    }
+
+    match /respiratoryEquipmentDeviceTypes/{itemId} {
+      allow read: if activeAccount();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /respiratoryEquipmentStatuses/{itemId} {
+      allow read: if activeAccount();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /respiratoryEquipmentLocations/{itemId} {
+      allow read: if activeAccount();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /respiratoryEquipmentSoiledRooms/{itemId} {
+      allow read: if activeAccount();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /respiratoryEquipmentStores/{itemId} {
+      allow read: if activeAccount();
+      allow write: if isOwnerOrOperation();
+    }
+
     match /educationalActivities/{activityId} {
       allow read, write: if false;
 
@@ -38,12 +412,12 @@ service cloud.firestore {
     }
 
     match /educationalActivityBookings/{bookingId} {
-      allow read: if signedIn() && resource.data.employeeAuthUid == request.auth.uid;
+      allow read: if activeAccount() && resource.data.employeeAuthUid == request.auth.uid;
       allow write: if false;
     }
 
     match /educationalActivityAttendanceRequests/{requestId} {
-      allow read: if signedIn() && resource.data.employeeAuthUid == request.auth.uid;
+      allow read: if activeAccount() && resource.data.employeeAuthUid == request.auth.uid;
       allow write: if false;
     }
 
@@ -51,13 +425,165 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    match /{collectionId}/{document=**} {
-      allow read, write: if signedIn()
-        && collectionId != 'educationalActivities'
-        && collectionId != 'educationalActivitySessions'
-        && collectionId != 'educationalActivityBookings'
-        && collectionId != 'educationalActivityAttendanceRequests'
-        && collectionId != 'educationalActivitySessionSecrets';
+    match /employeeSchedulingProfiles/{employeeId} {
+      allow read: if activeAccount() && (isOwnEmployeeId(employeeId) || isManagement());
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /schedulingRuleSets/{documentId} {
+      allow read: if isManagement();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /schedulingCodeCatalog/{documentId} {
+      allow read: if isManagement();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /schedulingGroups/{documentId} {
+      allow read: if isManagement();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /schedulingWorkingAreas/{documentId} {
+      allow read: if isManagement();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /schedulingDemandPlans/{documentId} {
+      allow read: if isManagement();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /schedulingAvailabilityBlocks/{documentId} {
+      allow read: if isManagement();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /schedulingEmployeeExceptions/{documentId} {
+      allow read: if isManagement();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /schedulingCodeExceptions/{documentId} {
+      allow read: if isManagement();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /schedulingPeriodOverrides/{documentId} {
+      allow read: if isManagement();
+      allow write: if isOwnerOrOperation();
+    }
+
+    match /schedulingDrafts/{draftId} {
+      allow read, write: if isOwnerOrOperation();
+
+      match /audit/{auditId} {
+        allow read: if isOwnerOrOperation();
+        allow create: if isOwnerOrOperation();
+        allow update, delete: if false;
+      }
+    }
+
+    match /scheduleVersions/{versionId} {
+      allow read: if activeAccount();
+      allow write: if isOwner();
+
+      match /employees/{employeeId} {
+        allow read: if activeAccount() && (isOwnEmployeeId(employeeId) || isDashboardRole() || managesEmployeeId(employeeId));
+        allow write: if isOwner();
+      }
+    }
+
+    match /scheduleActivePeriods/{periodId} {
+      allow read: if activeAccount();
+      allow write: if isOwner();
+    }
+
+    match /schedulingRollbackSnapshots/{snapshotId} {
+      allow read, write: if isOwner();
+    }
+
+    match /schedulingPublishes/{publishId} {
+      allow read: if isOwnerOrOperation();
+      allow create: if isOwner();
+      allow update, delete: if false;
+    }
+
+    match /appControlRuntime/{documentId} {
+      allow read: if activeAccount();
+      allow create, update, delete: if false;
+    }
+
+    match /appControlAdvertisements/{advertisementId} {
+      allow read: if activeAccount()
+        && resource.data.status == 'published'
+        && (resource.data.allowedRoles.size() == 0 || resource.data.allowedRoles.hasAny([principal().role]));
+      allow create, update, delete: if false;
+    }
+
+    match /appControlDrafts/{documentId} {
+      allow read, write: if false;
+    }
+
+    match /appControlPolicyHistory/{documentId} {
+      allow read, write: if false;
+    }
+
+    match /appControlKnownReleases/{documentId} {
+      allow read, write: if false;
+    }
+
+    match /appControlAdvertisementDrafts/{documentId} {
+      allow read, write: if false;
+    }
+
+    match /appControlAdvertisementHistory/{documentId} {
+      allow read, write: if false;
+    }
+
+    match /appControlAuditLogs/{documentId} {
+      allow read, write: if false;
+    }
+
+    match /schedulingV1_profiles/{documentId} {
+      allow read, write: if false;
+    }
+
+    match /schedulingV1_groups/{documentId} {
+      allow read, write: if false;
+    }
+
+    match /schedulingV1_codeRules/{documentId} {
+      allow read, write: if false;
+    }
+
+    match /schedulingV1_assignments/{documentId} {
+      allow read, write: if false;
+    }
+
+    match /schedulingV1_drafts/{documentId} {
+      allow read, write: if false;
+    }
+
+    match /schedulingV1_summaries/{documentId} {
+      allow read, write: if false;
+    }
+
+    match /schedulingV1_courseRequests/{documentId} {
+      allow read, write: if false;
+    }
+
+    match /schedulingV1_periodOverrides/{documentId} {
+      allow read, write: if false;
+    }
+
+    match /schedulingV1_manualPlanningDrafts/{documentId} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

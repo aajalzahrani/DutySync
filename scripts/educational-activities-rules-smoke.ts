@@ -82,6 +82,20 @@ async function main() {
     await adminDb.collection('educationalActivityAttendanceRequests').doc('own-request').update({
       employeeAuthUid: credential.user.uid,
     });
+    await adminDb.collection('employeeAccessPrincipals').doc(credential.user.uid).set({
+      schemaVersion: 1,
+      uid: credential.user.uid,
+      employeeId: 'EDUCATION1',
+      role: 'employee',
+      isActive: true,
+      accessApproved: true,
+      manuallyDisabled: false,
+      legacyAccessAllowed: true,
+      sourceAccessRequired: false,
+      sourceRecordEligible: false,
+      accessStartsAt: null,
+      accessEndsAt: null,
+    });
 
     await expectDenied(getDoc(doc(clientDb, 'educationalActivities', 'activity')), 'Activities must not be client-readable.');
     await expectDenied(getDoc(doc(clientDb, 'educationalActivitySessions', 'session')), 'Sessions must not be client-readable.');
