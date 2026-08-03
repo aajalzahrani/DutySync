@@ -68,6 +68,10 @@ const {
 } = require('./eventNotificationContract');
 const { createEducationalActivitiesFunctions } = require('./educationalActivities');
 const { createAppControlHandlers } = require('./appControl');
+const {
+  createAccessPrincipalHandlers,
+  syncAccessPrincipalForEmployee,
+} = require('./accessPrincipal');
 
 admin.initializeApp();
 
@@ -89,6 +93,16 @@ const appControlHandlers = createAppControlHandlers({
   functions,
   admin,
   db,
+  normalizeRole,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+});
+
+const accessPrincipalHandlers = createAccessPrincipalHandlers({
+  functions,
+  admin,
+  db,
+  canonicalEmployeeId,
   normalizeRole,
   evaluateEmployeeAccess,
   todayIsoRiyadh,
@@ -119,6 +133,15 @@ Object.entries(appControlCallableExports).forEach(([name, handler]) => {
     return handler(payload, context);
   });
 });
+
+exports.backfillEmployeeAccessPrincipals = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return accessPrincipalHandlers.backfill(payload, context);
+});
+
+exports.syncEmployeeAccessPrincipalOnWrite = functionsV1.firestore
+  .document('employees/{employeeDocId}')
+  .onWrite((change) => accessPrincipalHandlers.onEmployeeWrite(change));
 
 function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase();
@@ -819,6 +842,16 @@ const password = String(payload.password || payload.newPassword || '').trim();
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   }, { merge: true });
 
+  await syncAccessPrincipalForEmployee({
+    db,
+    admin,
+    employeeDocumentId: employee.id,
+    employee: { ...employee.data, authUid: userRecord.uid, accountStatus: 'activated' },
+    previousAuthUid: employee.data.authUid,
+    canonicalEmployeeId,
+    normalizeRole,
+  });
+
   return { ok: true };
 });
 
@@ -874,6 +907,16 @@ exports.resetEmployeeTemporaryPassword = functions.https.onCall(async (requestOr
     passwordResetByUid: owner.callerUid,
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   }, { merge: true });
+
+  await syncAccessPrincipalForEmployee({
+    db,
+    admin,
+    employeeDocumentId: employee.id,
+    employee: { ...employee.data, authUid: uid, accountStatus: 'activated' },
+    previousAuthUid: employee.data.authUid,
+    canonicalEmployeeId,
+    normalizeRole,
+  });
 
   return { ok: true };
 });
