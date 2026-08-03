@@ -1,5 +1,15 @@
 {
   "projects": {
     "default": "staff-request-app"
-  }
+  },
+  "targets": {
+    "staff-request-app": {
+      "hosting": {
+        "dutysync": [
+          "dutysync-4f49e"
+        ]
+      }
+    }
+  },
+  "etags": {}
 }

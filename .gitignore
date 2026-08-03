@@ -75,3 +75,4 @@ functions/scripts/
 audit-input-*/
 audit-output/
 *.backup-*
+.portal-web-dist/
