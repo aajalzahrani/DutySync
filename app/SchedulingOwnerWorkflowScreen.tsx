@@ -1,4 +1,4 @@
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from './icons/DutySyncIonicons';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,

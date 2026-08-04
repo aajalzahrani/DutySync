@@ -1,6 +1,6 @@
 import React, { Component, Suspense } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '../../icons/DutySyncIonicons';
 
 import { normalizeRole } from '../../roles';
 import type { PortalModuleDefinition } from '../portalModuleRegistry';

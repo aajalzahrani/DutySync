@@ -1,7 +1,7 @@
 import React from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from './icons/DutySyncIonicons';
 import { colors, shadow } from './theme';
 import { FieldRow, PremiumCard, StatusBadge, formatDateTime, formatHumanDate, ui } from './DutySyncUI';
 import { getPeriodForDate } from './usePeriodCalculation';

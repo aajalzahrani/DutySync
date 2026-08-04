@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Linking, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from './icons/DutySyncIonicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppHeader, FieldRow } from './DutySyncUI';

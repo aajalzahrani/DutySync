@@ -1,7 +1,7 @@
 import * as Application from 'expo-application';
 import React from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from './icons/DutySyncIonicons';
 
 import { useLoginController } from './auth/useLoginController';
 import { portalTheme } from './portal/ui/portalTheme';

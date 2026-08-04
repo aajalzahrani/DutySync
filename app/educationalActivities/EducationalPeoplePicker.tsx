@@ -9,7 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '../icons/DutySyncIonicons';
 
 import { loadEmployeesOnce, Employee } from '../useEmployees';
 import { colors } from '../theme';

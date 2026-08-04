@@ -8,7 +8,7 @@ import {
   ViewStyle,
   TextStyle,
 } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from './icons/DutySyncIonicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { colors, radius, shadow } from './theme';
 import { canUseDashboard as roleCanUseDashboard, isManagementRole as roleIsManagementRole, roleKey as sharedRoleKey } from './roles';

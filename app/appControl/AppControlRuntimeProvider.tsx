@@ -3,7 +3,7 @@ import * as Application from 'expo-application';
 import * as Updates from 'expo-updates';
 import React, { createContext, type PropsWithChildren, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '../icons/DutySyncIonicons';
 
 import { useAppSession } from '../session/AppSessionContext';
 import { colors } from '../theme';

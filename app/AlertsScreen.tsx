@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from './icons/DutySyncIonicons';
 import { colors, shadow } from './theme';
 import { EmptyBox, FieldRow, PremiumCard, formatDateTime, roleKey, ui } from './DutySyncUI';
 import { useAppSession } from './session/AppSessionContext';

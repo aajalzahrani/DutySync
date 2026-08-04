@@ -1,6 +1,6 @@
 import React, { Suspense, memo, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from './icons/DutySyncIonicons';
 
 import { useAppSession } from './session/AppSessionContext';
 import { hasPortalCapability, resolvePortalAccess } from './portal/portalCapabilities';

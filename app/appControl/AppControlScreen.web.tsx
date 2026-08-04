@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '../icons/DutySyncIonicons';
 
 import { useAppSession } from '../session/AppSessionContext';
 import { PortalButton, PortalCard, PortalEmptyState, PortalField, PortalPage, PortalStatusBadge, PortalToolbar } from '../portal/ui/PortalPrimitives';

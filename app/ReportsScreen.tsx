@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { collection, getDocs, limit, query } from 'firebase/firestore';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from './icons/DutySyncIonicons';
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { AppHeader, EmptyBox, PremiumCard, StatusBadge, formatHumanDate, ui } from './DutySyncUI';

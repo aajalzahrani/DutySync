@@ -3,7 +3,7 @@ import * as Application from 'expo-application';
 import React, { useMemo } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from './icons/DutySyncIonicons';
 
 import { AppHeader, PremiumCard, getInitials, roleKey, ui } from './DutySyncUI';
 import { colors, shadow } from './theme';
