@@ -67,6 +67,7 @@ import { createClinicMidnightScheduler, type ClinicMidnightScheduler } from './d
 import OnDutySupervisorsCard from './dashboard/supervisors/OnDutySupervisorsCard';
 import { dataLoadErrorMessage } from './dataLoading/dataLoadingCore';
 import { startPerformancePhase } from './performance/performanceLogger';
+import { usePortalPresentation } from './portal/PortalPresentationContext';
 import {
   buildEducationCalendarContext,
   selectEducationCoverageForDate,
@@ -163,7 +164,8 @@ type DashboardLoadStatsRefreshOptions = Readonly<{
 
 export default function OperationsDashboardScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
-  const isPortalPresentation = route?.params?.presentation === 'web';
+  const portalPresentation = usePortalPresentation();
+  const isPortalPresentation = route?.params?.presentation === 'web' || portalPresentation?.isPortalWeb === true;
   const demo = isDemoUser(user);
   const isOwnerUser = roleKey(user?.role) === 'owner';
   const refreshCooldownMs = isOwnerUser ? OWNER_REFRESH_TTL : TWO_HOURS;
@@ -855,8 +857,8 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   }
 
   return (
-    <SafeAreaView style={ui.screen} edges={isPortalPresentation ? [] : ['top']}>
-      <ScrollView contentContainerStyle={ui.scroll} showsVerticalScrollIndicator={false}>
+    <SafeAreaView style={[ui.screen, isPortalPresentation && s.portalScreen]} edges={isPortalPresentation ? [] : ['top']}>
+      <ScrollView contentContainerStyle={[ui.scroll, isPortalPresentation && s.portalScroll]} showsVerticalScrollIndicator={false}>
         {!isPortalPresentation && <AppHeader title="Dashboard" subtitle="Operations Overview" user={user} navigation={navigation} backFallback={APP_HOME_FALLBACK} showBack={route?.name === 'Dashboard'} />}
         {loading ? (
           <ActivityIndicator color={colors.coral} style={{ marginTop: 60 }} />
@@ -871,6 +873,34 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
           </PremiumCard>
         ) : (
           <>
+            {isPortalPresentation ? (
+              <View style={s.portalHero}>
+                <View style={s.portalHeroTop}>
+                  <View style={s.portalHeroTitleRow}>
+                    <View style={s.portalHeroMark}><Ionicons name="pulse-outline" size={20} color={colors.coral} /></View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.portalKicker}>LIVE OPERATIONS</Text>
+                      <Text style={s.portalHeroTitle}>Operational overview</Text>
+                      <Text style={s.portalHeroSubtitle}>{formatShortDate(today.date)} · {activeShift} shift</Text>
+                    </View>
+                  </View>
+                  <TouchableOpacity style={[s.portalRefreshButton, !canRefresh && s.refreshOrbDisabled]} onPress={refreshData} disabled={refreshing || !canRefresh} hitSlop={HIT_SLOP_10}>
+                    {refreshing ? <ActivityIndicator color="#fff" /> : <Ionicons name="refresh" size={18} color="#fff" />}
+                    <Text style={s.portalRefreshText}>{refreshing ? 'Refreshing' : 'Refresh'}</Text>
+                  </TouchableOpacity>
+                </View>
+                <View style={s.portalMetricGrid}>
+                  <PortalDashboardMetric icon="sunny-outline" label="Day staff" value={dayMetricCoverage.dayShift} tone="warm" />
+                  <PortalDashboardMetric icon="moon-outline" label="Night staff" value={nightMetricCoverage.nightShift} tone="navy" />
+                  <PortalDashboardMetric icon={currentCoverageShift === 'night' ? 'moon-outline' : 'sunny-outline'} label="Current shift" value={activeShift} tone="coral" />
+                  <PortalDashboardMetric icon="people-outline" label="Active total" value={totalActive} tone="success" />
+                </View>
+                <View style={s.portalHeroFooter}>
+                  <Ionicons name="time-outline" size={15} color={colors.mutedText} />
+                  <Text style={s.portalHeroFooterText}>Last refresh: {lastRefreshDate ? formatDateTime(lastRefreshDate) : 'Not available'}{nextRefresh ? ` · Next ${formatTime(nextRefresh)}` : ' · Refresh ready'}</Text>
+                </View>
+              </View>
+            ) : (
             <View style={s.liveCard}>
               <View style={s.liveTop}>
                 <View>
@@ -903,8 +933,10 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
               </View>
             </View>
 
+            )}
+
             <SectionHeader icon="pulse-outline" title="Coverage" subtitle="Active shift appears first" />
-            <PremiumCard style={s.sectionCard}>
+            <PremiumCard style={[s.sectionCard, isPortalPresentation && s.portalSectionCard]}>
               {shiftCoverageBlocks.map((block, index) => (
                 <React.Fragment key={block.key}>
                   {index > 0 && <Divider />}
@@ -936,7 +968,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
             />
 
             <SectionHeader icon="analytics-outline" title="Weekly View" subtitle="7 days forward" />
-            <PremiumCard style={s.sectionCard}>
+            <PremiumCard style={[s.sectionCard, isPortalPresentation && s.portalSectionCard]}>
               <View style={s.weekHeader}>
                 <View>
                 </View>
@@ -966,7 +998,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
             />
 
             <SectionHeader icon="school-outline" title="Education" subtitle="Educator coverage" />
-            <PremiumCard style={s.sectionCard}>
+            <PremiumCard style={[s.sectionCard, isPortalPresentation && s.portalSectionCard]}>
               <View style={s.educationRow}>
                 <ClinicTile
                   icon="school-outline"
@@ -992,7 +1024,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
             </PremiumCard>
 
             <SectionHeader icon="call-outline" title="On-call This Week" subtitle="7 days forward" />
-            <PremiumCard style={s.sectionCard}>
+            <PremiumCard style={[s.sectionCard, isPortalPresentation && s.portalSectionCard]}>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.onCallRail}>
                 {onCallWeek.length ? onCallWeek.map((item) => <OnCallChip key={item.date} item={item} />) : (
                   <Text style={s.emptyText}>Upload Admin-On Call schedule to show this week's on-call.</Text>
@@ -1001,7 +1033,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
             </PremiumCard>
 
             <SectionHeader icon="swap-horizontal-outline" title="Requests" subtitle="Request and swap movement" />
-            <PremiumCard style={s.sectionCard}>
+            <PremiumCard style={[s.sectionCard, isPortalPresentation && s.portalSectionCard]}>
               <View style={s.requestGrid}>
                 <RequestStat title="Pending" value={data.requestsSnapshot?.pending ?? 0} color={colors.amber} />
                 <RequestStat title="Approved" value={data.requestsSnapshot?.approved ?? 0} color={colors.sage} />
@@ -1012,7 +1044,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
             </PremiumCard>
 
             <SectionHeader icon="cloud-done-outline" title="Schedule Status" subtitle="Latest imported schedule data" />
-            <PremiumCard style={s.sectionCard}>
+            <PremiumCard style={[s.sectionCard, isPortalPresentation && s.portalSectionCard]}>
               <FieldRow label="Last Upload" value={data.scheduleStatus?.lastUpload || 'Not available'} />
               <FieldRow label="Uploaded By" value={data.scheduleStatus?.uploadedBy || 'Not available'} />
               <FieldRow label="Covered Period" value={data.scheduleStatus?.coveredPeriod || 'Not available'} />
@@ -1026,7 +1058,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
             {canExportOfficialSchedule && (
               <>
                 <SectionHeader icon="document-text-outline" title="Official Schedule Export" subtitle="PDF package with signatures" />
-                <TouchableOpacity style={s.exportCard} onPress={() => setOfficialExportVisible(true)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+                <TouchableOpacity style={[s.exportCard, isPortalPresentation && s.portalExportCard]} onPress={() => setOfficialExportVisible(true)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
                   <View style={s.exportIcon}>
                     <Ionicons name="document-text-outline" size={24} color={colors.coral} />
                   </View>
@@ -1736,12 +1768,14 @@ async function loadOnCallForwardWeek(context: DashboardContext) {
 }
 
 function SectionHeader({ icon, title, subtitle }: any) {
+  const portal = usePortalPresentation();
+  const compact = portal?.density === 'compact';
   return (
-    <View style={s.sectionHeader}>
-      <View style={s.sectionIcon}><Ionicons name={icon} size={20} color={colors.coral} /></View>
+    <View style={[s.sectionHeader, compact && s.portalSectionHeader]}>
+      <View style={[s.sectionIcon, compact && s.portalSectionIcon]}><Ionicons name={icon} size={compact ? 17 : 20} color={colors.coral} /></View>
       <View style={{ flex: 1 }}>
-        <Text style={s.sectionTitle}>{title}</Text>
-        <Text style={s.sectionSub}>{subtitle}</Text>
+        <Text style={[s.sectionTitle, compact && s.portalSectionTitle]}>{title}</Text>
+        <Text style={[s.sectionSub, compact && s.portalSectionSub]}>{subtitle}</Text>
       </View>
     </View>
   );
@@ -1757,17 +1791,39 @@ function HeroMetric({ icon, label, value }: any) {
   );
 }
 
+function PortalDashboardMetric({ icon, label, value, tone }: any) {
+  const toneStyle = tone === 'warm'
+    ? s.portalMetricWarm
+    : tone === 'navy'
+      ? s.portalMetricNavy
+      : tone === 'success'
+        ? s.portalMetricSuccess
+        : s.portalMetricCoral;
+  const iconColor = tone === 'navy' ? colors.navy : tone === 'success' ? colors.sage : colors.coral;
+  return (
+    <View style={[s.portalMetricCard, toneStyle]}>
+      <View style={s.portalMetricTop}>
+        <View style={s.portalMetricIcon}><Ionicons name={icon} size={18} color={iconColor} /></View>
+        <Text style={s.portalMetricLabel}>{label}</Text>
+      </View>
+      <Text numberOfLines={1} style={s.portalMetricValue}>{value}</Text>
+    </View>
+  );
+}
+
 function CoverageShiftBlock({ title, subtitle, total, items, onTilePress }: any) {
+  const portal = usePortalPresentation();
+  const compact = portal?.density === 'compact';
   return (
     <View>
       <View style={s.coverageBlockHead}>
         <View style={{ flex: 1 }}>
-          <Text style={s.cardTitle}>{title}</Text>
-          <Text style={s.cardSub}>{subtitle}</Text>
+          <Text style={[s.cardTitle, compact && s.portalCardTitle]}>{title}</Text>
+          <Text style={[s.cardSub, compact && s.portalCardSub]}>{subtitle}</Text>
         </View>
-        <Text style={s.coverageTotal}>{total}</Text>
+        <Text style={[s.coverageTotal, compact && s.portalCoverageTotal]}>{total}</Text>
       </View>
-      <View style={s.coverageGrid}>
+      <View style={[s.coverageGrid, compact && s.portalCoverageGrid]}>
         {items.map((item: any) => <CoverageTile key={`${item.title}-${item.shift}`} {...item} onPress={() => onTilePress?.(item)} />)}
       </View>
     </View>
@@ -1776,6 +1832,8 @@ function CoverageShiftBlock({ title, subtitle, total, items, onTilePress }: any)
 
 function CoverageTile({ title, value, ideal, icon, staff, needByHours, finalNeed, loadStatsStatus, onPress }: any) {
   const { width: screenWidth } = useWindowDimensions();
+  const portal = usePortalPresentation();
+  const portalCompact = portal?.density === 'compact';
   const compact = screenWidth < 340;
   const numericValue = safeNumber(value);
   const numericIdeal = Math.max(0, safeNumber(ideal));
@@ -1787,13 +1845,13 @@ function CoverageTile({ title, value, ideal, icon, staff, needByHours, finalNeed
   const finalNeedValue = Number.isFinite(Number(finalNeed)) ? Number(finalNeed) : numericIdeal;
   const need = finalNeedValue - numericValue;
   return (
-    <TouchableOpacity style={[s.coverageTile, compact && s.compactCoverageTile]} onPress={onPress} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+    <TouchableOpacity style={[s.coverageTile, portalCompact && s.portalCoverageTile, compact && s.compactCoverageTile]} onPress={onPress} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
       <View style={s.tileTop}>
-        <View style={s.tileIcon}><Ionicons name={icon} size={22} color={statusColor} /></View>
+        <View style={[s.tileIcon, portalCompact && s.portalTileIcon]}><Ionicons name={icon} size={portalCompact ? 18 : 22} color={statusColor} /></View>
         <Text style={[s.tilePct, { color: statusColor }]}>{pct}%</Text>
       </View>
       <View style={s.valueLine}>
-        <Text style={s.tileValue}>{numericValue}</Text>
+        <Text style={[s.tileValue, portalCompact && s.portalTileValue]}>{numericValue}</Text>
         <Text style={s.tileIdeal}>/{numericIdeal}</Text>
       </View>
       <Text style={s.tileTitle}>{title}</Text>
@@ -3347,13 +3405,15 @@ function CoverageStaffModal({
 }
 
 function WeeklyBar({ item, maxValue }: { item: CoverageDay; maxValue: number }) {
+  const portal = usePortalPresentation();
+  const compact = portal?.density === 'compact';
   const dayShift = safeNumber(item.dayShift);
   const nightShift = safeNumber(item.nightShift);
   const scaleBase = Math.max(1, maxValue);
   const dayPct = Math.max(4, Math.round((dayShift / scaleBase) * 100));
   const nightPct = Math.max(4, Math.round((nightShift / scaleBase) * 100));
   return (
-    <View style={s.weekItem}>
+    <View style={[s.weekItem, compact && s.portalWeekItem]}>
       <Text style={s.weekDate}>{formatTinyDate(item.date)}</Text>
       <View style={s.weekMetricRow}>
         <Text style={s.weekMetricLabel}>Day</Text>
@@ -3375,6 +3435,8 @@ function WeeklyBar({ item, maxValue }: { item: CoverageDay; maxValue: number }) 
 }
 
 function ClinicsDayCard({ title, date, item, settings, onTilePress }: any) {
+  const portal = usePortalPresentation();
+  const compact = portal?.density === 'compact';
   const clinicDay = item || fallbackCoverageDay(date || '1970-01-01', 'DAY');
   const tiles = [
     makeDetailTileItem('PFT', 'pft', 'clinic', clinicDay.activePftClinic || 0, getClinicIdealCount(settings, 'pft'), 'fitness-outline', clinicDay),
@@ -3383,7 +3445,7 @@ function ClinicsDayCard({ title, date, item, settings, onTilePress }: any) {
     makeDetailTileItem('AMB', 'ambulatory', 'clinic', clinicDay.activeAmbulatoryClinic || 0, getClinicIdealCount(settings, 'ambulatory'), 'briefcase-outline', clinicDay),
   ];
   return (
-    <PremiumCard style={s.sectionCard}>
+    <PremiumCard style={[s.sectionCard, compact && s.portalSectionCard]}>
       <View style={s.coverageBlockHead}>
         <View style={{ flex: 1 }}>
           <Text style={s.cardTitle}>{title}</Text>
@@ -3411,6 +3473,8 @@ function ClinicsDayCard({ title, date, item, settings, onTilePress }: any) {
 
 function ClinicTile({ icon, title, label, value, ideal, wide, onPress, staffCount, orienteeCount }: any) {
   const { width: screenWidth } = useWindowDimensions();
+  const portal = usePortalPresentation();
+  const portalCompact = portal?.density === 'compact';
   const compact = screenWidth < 360;
   const numericValue = safeNumber(value);
   const numericIdeal = Math.max(0, safeNumber(ideal));
@@ -3418,13 +3482,13 @@ function ClinicTile({ icon, title, label, value, ideal, wide, onPress, staffCoun
   const good = numericIdeal > 0 ? numericValue >= numericIdeal : numericValue > 0;
   const color = good ? colors.sage : colors.coral;
   return (
-    <TouchableOpacity style={[s.clinicTile, compact && s.compactClinicTile]} onPress={onPress} activeOpacity={0.88} disabled={!onPress} hitSlop={onPress ? HIT_SLOP_8 : undefined}>
+    <TouchableOpacity style={[s.clinicTile, portalCompact && s.portalClinicTile, compact && s.compactClinicTile]} onPress={onPress} activeOpacity={0.88} disabled={!onPress} hitSlop={onPress ? HIT_SLOP_8 : undefined}>
       <View style={s.clinicTop}>
-        <View style={s.tileIcon}><Ionicons name={icon} size={21} color={color} /></View>
+        <View style={[s.tileIcon, portalCompact && s.portalTileIcon]}><Ionicons name={icon} size={portalCompact ? 18 : 21} color={color} /></View>
         <Text style={[s.tilePct, { color }]}>{pct}%</Text>
       </View>
       <View style={s.valueLine}>
-        <Text style={s.tileValue}>{numericValue}</Text>
+        <Text style={[s.tileValue, portalCompact && s.portalTileValue]}>{numericValue}</Text>
         <Text style={s.tileIdeal}>/{numericIdeal}</Text>
       </View>
       <Text style={s.tileTitle} numberOfLines={1}>{title}</Text>
@@ -3445,9 +3509,11 @@ function ClinicTile({ icon, title, label, value, ideal, wide, onPress, staffCoun
 }
 
 function OnCallChip({ item }: any) {
+  const portal = usePortalPresentation();
+  const compact = portal?.density === 'compact';
   const name = formatOnCallName(item.onCallName || item.name || item.code || '');
   return (
-    <View style={s.onCallChip}>
+    <View style={[s.onCallChip, compact && s.portalOnCallChip]}>
       <Text style={s.onCallDate}>{formatTinyDate(item.date)}</Text>
       <Text style={[s.onCallName, name.length > 18 && s.onCallNameCompact]} numberOfLines={2}>
         {name || 'Not assigned'}
@@ -3476,10 +3542,12 @@ function formatOnCallName(value: any) {
 }
 
 function RequestStat({ title, value, color }: any) {
+  const portal = usePortalPresentation();
+  const compact = portal?.density === 'compact';
   return (
-    <View style={s.requestStat}>
+    <View style={[s.requestStat, compact && s.portalRequestStat]}>
       <View style={[s.requestDot, { backgroundColor: color }]} />
-      <Text style={s.requestValue}>{value}</Text>
+      <Text style={[s.requestValue, compact && s.portalRequestValue]}>{value}</Text>
       <Text style={s.requestTitle}>{title}</Text>
     </View>
   );
@@ -4497,6 +4565,59 @@ const s = StyleSheet.create({
   trainerConfirmButton: { flex: 1, minHeight: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
   trainerConfirmCancel: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder },
   trainerConfirmPrimary: { backgroundColor: colors.navy, borderWidth: 1, borderColor: colors.navy },
+  portalScreen: { backgroundColor: '#F2F5F9' },
+  portalScroll: { paddingHorizontal: 0, paddingTop: 0, paddingBottom: 28 },
+  portalHero: {
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 16,
+    marginBottom: 14,
+    shadowColor: '#061B35',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.07,
+    shadowRadius: 22,
+    elevation: 2,
+  },
+  portalHeroTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 14 },
+  portalHeroTitleRow: { minWidth: 260, flex: 1, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  portalHeroMark: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coralSoft, borderWidth: 1, borderColor: '#F8D7D1' },
+  portalKicker: { color: colors.coral, fontSize: 9, lineHeight: 13, fontWeight: '900' },
+  portalHeroTitle: { color: colors.text, fontSize: 21, lineHeight: 26, fontWeight: '900', marginTop: 1 },
+  portalHeroSubtitle: { color: colors.mutedText, fontSize: 12, lineHeight: 17, fontWeight: '700', marginTop: 1 },
+  portalRefreshButton: { minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: 11, backgroundColor: colors.navy, paddingHorizontal: 13 },
+  portalRefreshText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
+  portalMetricGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14 },
+  portalMetricCard: { minWidth: 150, flexBasis: 190, flexGrow: 1, minHeight: 84, borderRadius: 14, borderWidth: 1, padding: 12, justifyContent: 'space-between' },
+  portalMetricWarm: { backgroundColor: '#FFF9ED', borderColor: '#F4DFC0' },
+  portalMetricNavy: { backgroundColor: '#F0F4F9', borderColor: '#D8E1EC' },
+  portalMetricCoral: { backgroundColor: '#FFF2EF', borderColor: '#F6D2CC' },
+  portalMetricSuccess: { backgroundColor: '#EEF8F2', borderColor: '#CFE8D9' },
+  portalMetricTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  portalMetricIcon: { width: 30, height: 30, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.74)' },
+  portalMetricLabel: { color: colors.mutedText, fontSize: 11, fontWeight: '900' },
+  portalMetricValue: { color: colors.text, fontSize: 24, lineHeight: 28, fontWeight: '900', marginTop: 8 },
+  portalHeroFooter: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12, paddingTop: 11, borderTopWidth: 1, borderTopColor: '#E8EDF3' },
+  portalHeroFooterText: { flex: 1, color: colors.mutedText, fontSize: 11, lineHeight: 16, fontWeight: '700' },
+  portalSectionHeader: { gap: 9, marginTop: 4, marginBottom: 8 },
+  portalSectionIcon: { width: 34, height: 34, borderRadius: 10 },
+  portalSectionTitle: { fontSize: 18, lineHeight: 23 },
+  portalSectionSub: { fontSize: 11, lineHeight: 16, marginTop: 1 },
+  portalSectionCard: { borderRadius: 14, padding: 14, marginBottom: 12, shadowOpacity: 0.05, shadowRadius: 16 },
+  portalCardTitle: { fontSize: 15, lineHeight: 20 },
+  portalCardSub: { fontSize: 11, lineHeight: 16, marginTop: 2 },
+  portalCoverageTotal: { fontSize: 22 },
+  portalCoverageGrid: { rowGap: 8, columnGap: 8, marginTop: 11 },
+  portalCoverageTile: { width: '23.8%', minWidth: 150, minHeight: 104, borderRadius: 13, padding: 9, shadowOpacity: 0.04, shadowRadius: 12 },
+  portalClinicTile: { width: '23.8%', minWidth: 150, minHeight: 112, borderRadius: 13, padding: 9, shadowOpacity: 0.04, shadowRadius: 12 },
+  portalTileIcon: { width: 32, height: 32, borderRadius: 10 },
+  portalTileValue: { fontSize: 21, lineHeight: 24 },
+  portalWeekItem: { width: 108, minHeight: 112, borderRadius: 13, paddingVertical: 10, paddingHorizontal: 9, shadowOpacity: 0.04, shadowRadius: 12 },
+  portalOnCallChip: { width: 112, minHeight: 76, borderRadius: 13, padding: 10 },
+  portalRequestStat: { width: '23.8%', minWidth: 132, minHeight: 72, borderRadius: 13, padding: 11 },
+  portalRequestValue: { fontSize: 24, marginTop: 6 },
+  portalExportCard: { minHeight: 76, borderRadius: 14, padding: 12, marginBottom: 12, shadowOpacity: 0.05, shadowRadius: 16 },
   dashboardErrorCard: { alignItems: 'center', marginTop: 24, paddingVertical: 24 },
   dashboardErrorTitle: { color: colors.text, fontSize: 18, fontWeight: '900', marginTop: 12 },
   dashboardErrorText: { color: colors.mutedText, fontSize: 13, fontWeight: '700', lineHeight: 19, textAlign: 'center', marginTop: 6 },

@@ -50,14 +50,23 @@ export default function PortalOperationalModule({ module, navigation, session }:
 }
 
 const styles = StyleSheet.create({
-  content: { flex: 1, minHeight: 0, width: '100%', gap: 12 },
-  moduleToolbar: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 },
+  content: { flex: 1, minHeight: 0, width: '100%', gap: 10 },
+  moduleToolbar: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 },
   moduleIdentity: { minWidth: 240, flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  icon: { width: 36, height: 36, borderRadius: portalTheme.radius.md, alignItems: 'center', justifyContent: 'center', backgroundColor: portalTheme.colors.coralSoft },
+  icon: { width: 34, height: 34, borderRadius: portalTheme.radius.md, alignItems: 'center', justifyContent: 'center', backgroundColor: portalTheme.colors.coralSoft, borderWidth: 1, borderColor: '#F7D5CF' },
   description: { flex: 1, color: portalTheme.colors.muted, fontSize: 12, lineHeight: 18, fontWeight: '600' },
   actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 7 },
-  screenHost: { flex: 1, minHeight: 580, overflow: 'hidden', backgroundColor: portalTheme.colors.surface, borderWidth: 1, borderColor: portalTheme.colors.border, borderRadius: portalTheme.radius.md },
-  dashboardHost: { backgroundColor: portalTheme.colors.canvas },
-  loading: { minHeight: 280, alignItems: 'center', justifyContent: 'center', gap: 10 },
+  screenHost: {
+    flex: 1,
+    minHeight: 560,
+    overflow: 'hidden',
+    backgroundColor: portalTheme.colors.surface,
+    borderWidth: 1,
+    borderColor: portalTheme.colors.border,
+    borderRadius: portalTheme.radius.lg,
+    ...portalTheme.shadows.card,
+  },
+  dashboardHost: { backgroundColor: portalTheme.colors.canvas, borderColor: 'transparent', shadowOpacity: 0, elevation: 0 },
+  loading: { minHeight: 260, alignItems: 'center', justifyContent: 'center', gap: 10 },
   loadingText: { color: portalTheme.colors.muted, fontSize: 12, fontWeight: '800' },
 });
