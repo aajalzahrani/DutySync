@@ -881,7 +881,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
                     <View style={{ flex: 1 }}>
                       <Text style={s.portalKicker}>LIVE OPERATIONS</Text>
                       <Text style={s.portalHeroTitle}>Operational overview</Text>
-                      <Text style={s.portalHeroSubtitle}>{formatShortDate(today.date)} · {activeShift} shift</Text>
+                      <Text style={s.portalHeroSubtitle}>{formatShortDate(today.date)} Â· {activeShift} shift</Text>
                     </View>
                   </View>
                   <TouchableOpacity style={[s.portalRefreshButton, !canRefresh && s.refreshOrbDisabled]} onPress={refreshData} disabled={refreshing || !canRefresh} hitSlop={HIT_SLOP_10}>
@@ -897,7 +897,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
                 </View>
                 <View style={s.portalHeroFooter}>
                   <Ionicons name="time-outline" size={15} color={colors.mutedText} />
-                  <Text style={s.portalHeroFooterText}>Last refresh: {lastRefreshDate ? formatDateTime(lastRefreshDate) : 'Not available'}{nextRefresh ? ` · Next ${formatTime(nextRefresh)}` : ' · Refresh ready'}</Text>
+                  <Text style={s.portalHeroFooterText}>Last refresh: {lastRefreshDate ? formatDateTime(lastRefreshDate) : 'Not available'}{nextRefresh ? ` Â· Next ${formatTime(nextRefresh)}` : ' Â· Refresh ready'}</Text>
                 </View>
               </View>
             ) : (
@@ -936,7 +936,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
             )}
 
             <SectionHeader icon="pulse-outline" title="Coverage" subtitle="Active shift appears first" />
-            <PremiumCard style={[s.sectionCard, isPortalPresentation && s.portalSectionCard]}>
+            <PremiumCard style={StyleSheet.flatten([s.sectionCard, isPortalPresentation && s.portalSectionCard])}>
               {shiftCoverageBlocks.map((block, index) => (
                 <React.Fragment key={block.key}>
                   {index > 0 && <Divider />}
@@ -968,7 +968,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
             />
 
             <SectionHeader icon="analytics-outline" title="Weekly View" subtitle="7 days forward" />
-            <PremiumCard style={[s.sectionCard, isPortalPresentation && s.portalSectionCard]}>
+            <PremiumCard style={StyleSheet.flatten([s.sectionCard, isPortalPresentation && s.portalSectionCard])}>
               <View style={s.weekHeader}>
                 <View>
                 </View>
@@ -998,7 +998,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
             />
 
             <SectionHeader icon="school-outline" title="Education" subtitle="Educator coverage" />
-            <PremiumCard style={[s.sectionCard, isPortalPresentation && s.portalSectionCard]}>
+            <PremiumCard style={StyleSheet.flatten([s.sectionCard, isPortalPresentation && s.portalSectionCard])}>
               <View style={s.educationRow}>
                 <ClinicTile
                   icon="school-outline"
@@ -1024,7 +1024,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
             </PremiumCard>
 
             <SectionHeader icon="call-outline" title="On-call This Week" subtitle="7 days forward" />
-            <PremiumCard style={[s.sectionCard, isPortalPresentation && s.portalSectionCard]}>
+            <PremiumCard style={StyleSheet.flatten([s.sectionCard, isPortalPresentation && s.portalSectionCard])}>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.onCallRail}>
                 {onCallWeek.length ? onCallWeek.map((item) => <OnCallChip key={item.date} item={item} />) : (
                   <Text style={s.emptyText}>Upload Admin-On Call schedule to show this week's on-call.</Text>
@@ -1033,7 +1033,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
             </PremiumCard>
 
             <SectionHeader icon="swap-horizontal-outline" title="Requests" subtitle="Request and swap movement" />
-            <PremiumCard style={[s.sectionCard, isPortalPresentation && s.portalSectionCard]}>
+            <PremiumCard style={StyleSheet.flatten([s.sectionCard, isPortalPresentation && s.portalSectionCard])}>
               <View style={s.requestGrid}>
                 <RequestStat title="Pending" value={data.requestsSnapshot?.pending ?? 0} color={colors.amber} />
                 <RequestStat title="Approved" value={data.requestsSnapshot?.approved ?? 0} color={colors.sage} />
@@ -1044,7 +1044,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
             </PremiumCard>
 
             <SectionHeader icon="cloud-done-outline" title="Schedule Status" subtitle="Latest imported schedule data" />
-            <PremiumCard style={[s.sectionCard, isPortalPresentation && s.portalSectionCard]}>
+            <PremiumCard style={StyleSheet.flatten([s.sectionCard, isPortalPresentation && s.portalSectionCard])}>
               <FieldRow label="Last Upload" value={data.scheduleStatus?.lastUpload || 'Not available'} />
               <FieldRow label="Uploaded By" value={data.scheduleStatus?.uploadedBy || 'Not available'} />
               <FieldRow label="Covered Period" value={data.scheduleStatus?.coveredPeriod || 'Not available'} />
@@ -3138,7 +3138,7 @@ function CoverageStaffModal({
                   <View style={s.orienteePickerHeader}>
                     <Text style={s.orienteePickerLabel}>Trainee</Text>
                     <Text style={s.orienteePickerName}>{assignOrientee.orienteeName}</Text>
-                    <Text style={s.orienteePickerMeta}>{assignOrientee.orienteeCode} · {assignOrientee.targetAreaLabel} {assignOrientee.targetShiftLabel}</Text>
+                    <Text style={s.orienteePickerMeta}>{assignOrientee.orienteeCode} Â· {assignOrientee.targetAreaLabel} {assignOrientee.targetShiftLabel}</Text>
                   </View>
                   {pendingOrienteeAssignment ? (
                     <View style={s.trainerConfirmBox}>
@@ -3445,7 +3445,7 @@ function ClinicsDayCard({ title, date, item, settings, onTilePress }: any) {
     makeDetailTileItem('AMB', 'ambulatory', 'clinic', clinicDay.activeAmbulatoryClinic || 0, getClinicIdealCount(settings, 'ambulatory'), 'briefcase-outline', clinicDay),
   ];
   return (
-    <PremiumCard style={[s.sectionCard, compact && s.portalSectionCard]}>
+    <PremiumCard style={StyleSheet.flatten([s.sectionCard, compact && s.portalSectionCard])}>
       <View style={s.coverageBlockHead}>
         <View style={{ flex: 1 }}>
           <Text style={s.cardTitle}>{title}</Text>
