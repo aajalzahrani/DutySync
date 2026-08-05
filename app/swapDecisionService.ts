@@ -31,6 +31,37 @@ function requireAuthenticatedUser() {
   if (!auth.currentUser) {
     throw new Error('Authentication is required. Please sign out and sign in again.');
   }
+  return auth.currentUser;
+}
+
+function isRetryableAuthenticationError(error: any) {
+  const code = String(error?.code || '').toLowerCase();
+  const message = String(error?.message || error || '').toLowerCase();
+  return code.includes('unauthenticated')
+    || code.includes('user-token-expired')
+    || code.includes('id-token-expired')
+    || message.includes('authentication context expired')
+    || message.includes('auth context expired')
+    || message.includes('user token expired')
+    || message.includes('id token expired');
+}
+
+async function callOwnerSettings<T>(name: string, payload: Record<string, unknown>) {
+  const callable = httpsCallable(cloudFunctions, name);
+
+  const invoke = async (forceRefresh: boolean) => {
+    const currentUser = requireAuthenticatedUser();
+    const idToken = await currentUser.getIdToken(forceRefresh);
+    const response = await callable({ ...payload, idToken });
+    return response.data as T;
+  };
+
+  try {
+    return await invoke(false);
+  } catch (error) {
+    if (!isRetryableAuthenticationError(error)) throw error;
+    return invoke(true);
+  }
 }
 
 export async function createSwapRequest(input: CreateSwapRequestInput) {
@@ -71,10 +102,8 @@ export async function finalizeSwapDecision(
 }
 
 export async function getSwapAutoApprovalSettings() {
-  requireAuthenticatedUser();
-  const callable = httpsCallable(cloudFunctions, 'getSwapAutoApprovalSettings');
-  const response = await callable({});
-  return (response.data as any)?.settings as SwapAutoApprovalSettings;
+  const response = await callOwnerSettings<any>('getSwapAutoApprovalSettings', {});
+  return response?.settings as SwapAutoApprovalSettings;
 }
 
 export async function setSwapAutoApprovalEnabled(
@@ -84,8 +113,6 @@ export async function setSwapAutoApprovalEnabled(
   if (verificationStatus !== 'verified') {
     throw new Error('Your account must be revalidated online before changing Auto Approval.');
   }
-  requireAuthenticatedUser();
-  const callable = httpsCallable(cloudFunctions, 'setSwapAutoApprovalEnabled');
-  const response = await callable({ enabled });
-  return (response.data as any)?.settings as SwapAutoApprovalSettings;
+  const response = await callOwnerSettings<any>('setSwapAutoApprovalEnabled', { enabled });
+  return response?.settings as SwapAutoApprovalSettings;
 }

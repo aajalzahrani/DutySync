@@ -48,6 +48,10 @@ import {
   selectTrustedHomeRosterUploadId,
 } from './homeRosterUploadPolicy';
 import { loadAvailableEducationalSessions } from './educationalActivities/educationalActivityService';
+import {
+  getSwapAutoApprovalSettings,
+  type SwapAutoApprovalSettings,
+} from './swapDecisionService';
 
 const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS = 15 * 1000;
 
@@ -85,6 +89,7 @@ export default function HomeScreen({ navigation, route }: any) {
   const { loading, todayShift, nextShift, nextOff, nextVacation } = useRoster(employeeId);
   const currentRole = roleKey(user?.role);
   const isOrientee = currentRole === 'orientee';
+  const isOwner = currentRole === 'owner' && !isDemoUser(user);
   const { unreadCount } = useNotificationCenter();
 
   const [recentRequests, setRecentRequests] = useState<RecentRequest[]>([]);
@@ -99,6 +104,9 @@ export default function HomeScreen({ navigation, route }: any) {
   const [loadingPersonnelFile, setLoadingPersonnelFile] = useState(false);
   const [educationalAvailableCount, setEducationalAvailableCount] = useState<number | null>(null);
   const [loadingEducationalActivities, setLoadingEducationalActivities] = useState(false);
+  const [ownerAutoApproval, setOwnerAutoApproval] = useState<SwapAutoApprovalSettings | null>(null);
+  const [loadingOwnerAutoApproval, setLoadingOwnerAutoApproval] = useState(isOwner);
+  const [ownerAutoApprovalError, setOwnerAutoApprovalError] = useState('');
   const homeRefreshRef = useRef<{ key: string; startedAt: number; promise: Promise<void> | null } | null>(null);
   const homeRosterLinkRequestRef = useRef(0);
   const homeRosterLinkLoadRef = useRef<{ key: string; startedAt: number; promise: Promise<void> | null } | null>(null);
@@ -127,6 +135,9 @@ export default function HomeScreen({ navigation, route }: any) {
         showLoadStatsCard && !loading ? loadLoadStatsContext() : Promise.resolve(),
         loadPersonnelFileCard(),
         loadEducationalActivitiesCount(false),
+        isOwner && session.verificationStatus === 'verified'
+          ? loadOwnerAutoApprovalStatus()
+          : Promise.resolve(),
       ]).then(() => undefined);
       homeRefreshRef.current = { key: refreshKey, startedAt: now, promise };
       try {
@@ -146,7 +157,7 @@ export default function HomeScreen({ navigation, route }: any) {
       unsubscribe?.();
       appSub.remove();
     };
-  }, [employeeId, navigation, showLoadStatsCard, isOrientee, loading, todayShift?.date, todayShift?.rosterType, todayShift?.shiftCode, todayShift?.uploadKey, nextShift?.uploadKey]);
+  }, [employeeId, navigation, showLoadStatsCard, isOrientee, isOwner, session.verificationStatus, loading, todayShift?.date, todayShift?.rosterType, todayShift?.shiftCode, todayShift?.uploadKey, nextShift?.uploadKey]);
 
   useEffect(() => {
     void loadHomeRosterLink();
@@ -164,6 +175,24 @@ export default function HomeScreen({ navigation, route }: any) {
       appSub.remove();
     };
   }, [employeeId, isOrientee, navigation, todayShift?.date, todayShift?.shiftCode, todayShift?.rosterType, todayShift?.uploadKey, todayShift?.scheduleSortTime]);
+
+  async function loadOwnerAutoApprovalStatus() {
+    if (!isOwner || session.verificationStatus !== 'verified') {
+      setLoadingOwnerAutoApproval(false);
+      return;
+    }
+    try {
+      setLoadingOwnerAutoApproval(true);
+      setOwnerAutoApprovalError('');
+      const settings = await getSwapAutoApprovalSettings();
+      setOwnerAutoApproval(settings);
+    } catch (error: any) {
+      console.log('Home Owner Auto Approval status error:', error);
+      setOwnerAutoApprovalError(error?.message || 'Status unavailable');
+    } finally {
+      setLoadingOwnerAutoApproval(false);
+    }
+  }
 
   async function loadLoadStatsContext() {
     const baseGroup = inferHomeLoadGroup(user, todayShift, nextShift);
@@ -416,6 +445,52 @@ export default function HomeScreen({ navigation, route }: any) {
           unreadCount={unreadCount}
           onBell={() => navigation.navigate('Alerts', { user })}
         />
+
+        {isOwner && (
+          <TouchableOpacity
+            activeOpacity={0.88}
+            onPress={() => navigation.navigate('SwapApprovals', { user })}
+            style={[
+              s.ownerControlCard,
+              ownerAutoApproval?.autoApprovalEnabled === true && s.ownerControlCardOn,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Open Swap Auto Approval owner control"
+          >
+            <View style={s.ownerControlIcon}>
+              <Ionicons name="flash-outline" size={24} color={colors.coral} />
+            </View>
+            <View style={s.ownerControlCopy}>
+              <Text style={s.ownerControlKicker}>OWNER CONTROL</Text>
+              <Text style={s.ownerControlTitle}>Swap Auto Approval</Text>
+              <Text style={s.ownerControlSub}>
+                {ownerAutoApprovalError
+                  ? 'Status unavailable - open the control to retry'
+                  : 'Smart Swaps only - 12-hour cutoff'}
+              </Text>
+            </View>
+            <View style={s.ownerControlTrailing}>
+              <View style={[
+                s.ownerControlStatus,
+                ownerAutoApproval?.autoApprovalEnabled === true
+                  ? s.ownerControlStatusOn
+                  : s.ownerControlStatusOff,
+              ]}>
+                {loadingOwnerAutoApproval ? (
+                  <ActivityIndicator size="small" color={colors.coral} />
+                ) : (
+                  <Text style={[
+                    s.ownerControlStatusText,
+                    ownerAutoApproval?.autoApprovalEnabled === true && s.ownerControlStatusTextOn,
+                  ]}>
+                    {ownerAutoApproval?.autoApprovalEnabled === true ? 'ON' : 'OFF'}
+                  </Text>
+                )}
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={colors.mutedText} />
+            </View>
+          </TouchableOpacity>
+        )}
 
         {loading || (isOrientee && loadingHomeRosterLink) ? (
           <View style={s.loader}><ActivityIndicator color={colors.coral} /></View>
@@ -771,6 +846,19 @@ function chooseNearestOffLeave(nextVacation?: RosterItem | null, nextOff?: Roste
 
 const s = StyleSheet.create({
   scrollContent: { paddingBottom: 138 },
+  ownerControlCard: { flexDirection: 'row', alignItems: 'center', gap: 13, backgroundColor: '#fff', borderRadius: 24, borderWidth: 1, borderColor: '#FFD8D2', padding: 16, marginBottom: 14, ...shadow.soft },
+  ownerControlCardOn: { borderColor: '#A6DEC2', backgroundColor: '#F7FCF9' },
+  ownerControlIcon: { width: 48, height: 48, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coralSoft },
+  ownerControlCopy: { flex: 1, minWidth: 0 },
+  ownerControlKicker: { color: colors.coral, fontSize: 10, fontWeight: '900', letterSpacing: 1.1 },
+  ownerControlTitle: { color: colors.text, fontSize: 17, fontWeight: '900', marginTop: 2 },
+  ownerControlSub: { color: colors.mutedText, fontSize: 12, fontWeight: '700', lineHeight: 17, marginTop: 3 },
+  ownerControlTrailing: { alignItems: 'center', flexDirection: 'row', gap: 8 },
+  ownerControlStatus: { minWidth: 46, height: 30, borderRadius: 999, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  ownerControlStatusOff: { backgroundColor: colors.redSoft },
+  ownerControlStatusOn: { backgroundColor: colors.sageSoft },
+  ownerControlStatusText: { color: colors.red, fontSize: 12, fontWeight: '900' },
+  ownerControlStatusTextOn: { color: colors.sage },
   loader: { paddingVertical: 80 },
   loaderSmall: { paddingVertical: 22 },
   grid2: { flexDirection: 'row', gap: 12, marginBottom: 2 },
