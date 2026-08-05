@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { RosterType, normalizeEmployeeId } from './useRoster';
@@ -29,7 +29,7 @@ export type SwapCandidate = {
 };
 
 const ROSTER_TYPES: RosterType[] = ['cc', 'gc', 'ambulatory', 'admin'];
-const CACHE_PREFIX = 'dutysync:swap-suggestions:v4';
+const CACHE_PREFIX = 'dutysync:swap-suggestions:v5';
 const VALIDATION_RADIUS_DAYS = 6;
 const SUPERVISOR_SHIFT_CODES = new Set(['NS', 'PN', 'AN', 'DS', 'AD', 'PD']);
 
@@ -249,6 +249,8 @@ export function useSwapSuggestions(date: string, shiftType: string, employeeId: 
   const [candidates, setCandidates] = useState<SwapCandidate[]>([]);
   const [loading, setLoading] = useState(false);
   const [fromCache, setFromCache] = useState(false);
+  const lastScheduleChangeSignalRef = useRef('');
+  const scheduleChangeSignalInitializedRef = useRef(false);
 
   const loadSuggestions = useCallback(async () => {
     if (!date) {
@@ -330,6 +332,32 @@ export function useSwapSuggestions(date: string, shiftType: string, employeeId: 
   useEffect(() => {
     loadSuggestions();
   }, [loadSuggestions]);
+
+  useEffect(() => {
+    if (demo) return undefined;
+    return onSnapshot(
+      doc(db, 'systemSignals', 'scheduleChanges'),
+      snapshot => {
+        const isInitialSnapshot = !scheduleChangeSignalInitializedRef.current;
+        scheduleChangeSignalInitializedRef.current = true;
+        if (!snapshot.exists()) return;
+        const data: any = snapshot.data() || {};
+        const timestamp = data.updatedAt?.toMillis?.()
+          || Number(data.updatedAt?.seconds || 0) * 1000
+          || String(data.updatedAtIso || '');
+        const signalKey = `${String(data.swapId || '')}:${String(timestamp || '')}`;
+        if (!signalKey || signalKey === ':') return;
+        if (isInitialSnapshot) {
+          lastScheduleChangeSignalRef.current = signalKey;
+          return;
+        }
+        if (lastScheduleChangeSignalRef.current === signalKey) return;
+        lastScheduleChangeSignalRef.current = signalKey;
+        void loadSuggestions();
+      },
+      error => console.log('Swap suggestions schedule change listener error:', error),
+    );
+  }, [demo, loadSuggestions]);
 
   return { candidates, loading, fromCache, refresh: loadSuggestions };
 }

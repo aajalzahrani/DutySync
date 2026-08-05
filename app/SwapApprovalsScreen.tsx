@@ -5,6 +5,7 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TouchableOpacity,
   View,
@@ -17,13 +18,19 @@ import {
   getDoc,
   getDocs,
   limit,
+  orderBy,
   query,
   where,
 } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { useAppSession } from './session/AppSessionContext';
-import { finalizeSwapDecision } from './swapDecisionService';
+import {
+  finalizeSwapDecision,
+  getSwapAutoApprovalSettings,
+  setSwapAutoApprovalEnabled,
+  type SwapAutoApprovalSettings,
+} from './swapDecisionService';
 import { colors, shadow } from './theme';
 import { EmptyBox, PremiumCard, StatusBadge, formatDateTime, formatHumanDate, ui } from './DutySyncUI';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
@@ -47,10 +54,16 @@ type SwapRow = {
   createdAt?: any;
   updatedAt?: any;
   timeline?: any[];
+  autoApproved?: boolean;
+  decisionBy?: string;
+  decisionByRole?: string;
+  derivedScheduleSyncStatus?: string;
+  orienteeReviewCount?: number;
 };
 
 type CachedSwapApprovals = {
   swaps: SwapRow[];
+  history: SwapRow[];
   approvalMode: 'operation' | 'on_call' | 'none';
   onCallLabel: string;
 };
@@ -73,6 +86,11 @@ function normalizeSwap(id: string, raw: any): SwapRow {
     createdAt: raw?.createdAt || null,
     updatedAt: raw?.updatedAt || null,
     timeline: Array.isArray(raw?.timeline) ? raw.timeline : [],
+    autoApproved: raw?.autoApproved === true,
+    decisionBy: String(raw?.decisionBy || raw?.operationDecisionBy || ''),
+    decisionByRole: String(raw?.decisionByRole || ''),
+    derivedScheduleSyncStatus: String(raw?.derivedScheduleSyncStatus || ''),
+    orienteeReviewCount: Number(raw?.orienteeReviewCount || 0),
   };
 }
 
@@ -89,14 +107,21 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
   const user = route?.params?.user || {};
   const isPortalPresentation = route?.params?.presentation === 'web';
   const focusSwapId = route?.params?.swapId || route?.params?.relatedId || '';
-  const cacheKey = `${String(user?.authUid || user?.employeeDocumentId || user?.employeeId || user?.id || 'anonymous')}:${normalizeRole(user?.role)}`;
+  const role = normalizeRole(user?.role);
+  const isOwner = role === 'owner';
+  const cacheKey = `${String(user?.authUid || user?.employeeDocumentId || user?.employeeId || user?.id || 'anonymous')}:${role}`;
   const cached = swapApprovalsCache.get(cacheKey) || null;
   const [loading, setLoading] = useState(!cached);
   const [refreshing, setRefreshing] = useState(false);
   const [swaps, setSwaps] = useState<SwapRow[]>(cached?.swaps || []);
+  const [history, setHistory] = useState<SwapRow[]>(cached?.history || []);
   const [approvalMode, setApprovalMode] = useState<'operation' | 'on_call' | 'none'>(cached?.approvalMode || 'none');
   const [onCallLabel, setOnCallLabel] = useState(cached?.onCallLabel || '');
   const [loadError, setLoadError] = useState('');
+  const [autoApprovalSettings, setAutoApprovalSettings] = useState<SwapAutoApprovalSettings | null>(null);
+  const [autoApprovalLoading, setAutoApprovalLoading] = useState(isOwner);
+  const [autoApprovalSaving, setAutoApprovalSaving] = useState(false);
+  const [autoApprovalError, setAutoApprovalError] = useState('');
   const mountedRef = useRef(true);
   const requestSequenceRef = useRef(0);
   const inFlightRef = useRef<Promise<void> | null>(null);
@@ -104,6 +129,7 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
   useEffect(() => {
     mountedRef.current = true;
     void loadSwaps();
+    if (isOwner && !isDemoUser(user)) void loadAutoApprovalSettings();
     return () => {
       mountedRef.current = false;
       requestSequenceRef.current += 1;
@@ -120,19 +146,23 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
       else if (!swaps.length) setLoading(true);
       setLoadError('');
       if (isDemoUser(user)) {
-        const list = getDemoSwaps()
-          .filter((item) => item.status === 'pending_supervisor')
-          .map((item) => normalizeSwap(item.id, item));
+        const demoSwaps = getDemoSwaps().map((item) => normalizeSwap(item.id, item));
+        const list = demoSwaps.filter((item) => item.status === 'pending_supervisor');
+        const recent = demoSwaps.filter((item) => item.status !== 'pending_supervisor' && item.status !== 'pending_b');
         setApprovalMode('on_call');
         setOnCallLabel('Demo Line Manager');
         setSwaps(list);
-        performance.success({ rows: list.length, source: 'demo' });
+        setHistory(recent);
+        performance.success({ rows: list.length, historyRows: recent.length, source: 'demo' });
         return;
       }
-      const role = normalizeRole(user?.role);
       const operationMode = role === 'owner' || role === 'operation';
-      const [snap, onCallCheck] = await Promise.all([
+      const historyStatuses = ['approved', 'rejected_by_supervisor', 'rejected_by_b', 'closed_shift_started'];
+      const [snap, historySnap, onCallCheck] = await Promise.all([
         getDocs(query(collection(db, 'swaps'), where('status', '==', 'pending_supervisor'), limit(50))),
+        operationMode
+          ? getDocs(query(collection(db, 'swaps'), orderBy('updatedAt', 'desc'), limit(100)))
+          : Promise.resolve(null),
         operationMode ? Promise.resolve({ allowed: false, label: '' }) : isCurrentOnCallUser(user),
       ]);
       if (!mountedRef.current || requestSequence !== requestSequenceRef.current) return;
@@ -143,14 +173,25 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
           ? rawList.filter((item) => isOnCallEligibleSwap(item))
           : [];
 
+      const recent = historySnap
+        ? historySnap.docs
+          .map((d) => normalizeSwap(d.id, d.data()))
+          .filter((item) => historyStatuses.includes(item.status))
+          .sort((a, b) => sortableTime(b) - sortableTime(a))
+          .slice(0, 50)
+        : [];
       const nextApprovalMode = operationMode ? 'operation' : onCallCheck.allowed ? 'on_call' : 'none';
       const nextOnCallLabel = onCallCheck.label || '';
       setApprovalMode(nextApprovalMode);
       setOnCallLabel(nextOnCallLabel);
-      if (focusSwapId) list.sort((a, b) => (a.id === focusSwapId ? -1 : b.id === focusSwapId ? 1 : 0));
-      swapApprovalsCache.set(cacheKey, { swaps: list, approvalMode: nextApprovalMode, onCallLabel: nextOnCallLabel });
+      if (focusSwapId) {
+        list.sort((a, b) => (a.id === focusSwapId ? -1 : b.id === focusSwapId ? 1 : 0));
+        recent.sort((a, b) => (a.id === focusSwapId ? -1 : b.id === focusSwapId ? 1 : 0));
+      }
+      swapApprovalsCache.set(cacheKey, { swaps: list, history: recent, approvalMode: nextApprovalMode, onCallLabel: nextOnCallLabel });
       setSwaps(list);
-      performance.success({ rows: list.length, mode: nextApprovalMode });
+      setHistory(recent);
+      performance.success({ rows: list.length, historyRows: recent.length, mode: nextApprovalMode });
     } catch (error) {
       performance.failure(error);
       console.log('Swap approvals load error:', error);
@@ -170,6 +211,48 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
     } finally {
       if (inFlightRef.current === promise) inFlightRef.current = null;
     }
+  }
+
+  async function loadAutoApprovalSettings() {
+    if (!isOwner || isDemoUser(user)) return;
+    try {
+      setAutoApprovalLoading(true);
+      setAutoApprovalError('');
+      const settings = await getSwapAutoApprovalSettings();
+      if (mountedRef.current) setAutoApprovalSettings(settings);
+    } catch (error: any) {
+      console.log('Swap Auto Approval settings load error:', error);
+      if (mountedRef.current) setAutoApprovalError(error?.message || 'Could not load Auto Approval settings.');
+    } finally {
+      if (mountedRef.current) setAutoApprovalLoading(false);
+    }
+  }
+
+  function requestAutoApprovalChange(enabled: boolean) {
+    const title = enabled ? 'Turn on Auto Approval?' : 'Turn off Auto Approval?';
+    const message = enabled
+      ? 'Eligible Smart Swaps will be approved automatically until 12 hours before the earliest shift.'
+      : 'Accepted swaps will be sent to Operation for manual approval.';
+    Alert.alert(title, message, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: enabled ? 'Turn On' : 'Turn Off',
+        style: enabled ? 'default' : 'destructive',
+        onPress: async () => {
+          try {
+            setAutoApprovalSaving(true);
+            setAutoApprovalError('');
+            const settings = await setSwapAutoApprovalEnabled(enabled, verificationStatus);
+            if (mountedRef.current) setAutoApprovalSettings(settings);
+          } catch (error: any) {
+            console.log('Swap Auto Approval settings update error:', error);
+            Alert.alert('Error', error?.message || 'Could not update Auto Approval.');
+          } finally {
+            if (mountedRef.current) setAutoApprovalSaving(false);
+          }
+        },
+      },
+    ]);
   }
 
   async function decide(item: SwapRow, decision: 'approved' | 'rejected_by_supervisor') {
@@ -192,9 +275,12 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
               await loadSwaps(true);
               return;
             }
-            await finalizeSwapDecision(item.id, decision, verificationStatus);
-
-            Alert.alert(approved ? 'Approved' : 'Rejected', 'The request status was updated. Both employees can track it from Shift Swap Inbox.');
+            const result = await finalizeSwapDecision(item.id, decision, verificationStatus);
+            if ((result as any)?.swap?.status === 'closed_shift_started') {
+              Alert.alert('Swap closed', 'The earliest shift has started, so this swap was closed automatically.');
+            } else {
+              Alert.alert(approved ? 'Approved' : 'Rejected', 'The request status was updated. Both employees can track it from Shift Swap Inbox.');
+            }
             loadSwaps(true);
           } catch (error: any) {
             console.log('Swap decision error:', error);
@@ -209,7 +295,7 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
     <SafeAreaView style={ui.screen} edges={isPortalPresentation ? [] : ['top', 'bottom']}>
       <ScrollView
         contentContainerStyle={ui.scroll}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadSwaps(true)} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { void loadSwaps(true); if (isOwner && !isDemoUser(user)) void loadAutoApprovalSettings(); }} />}
         showsVerticalScrollIndicator={false}
       >
         {!isPortalPresentation && <View style={s.header}>
@@ -222,6 +308,44 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
           </View>
         </View>}
 
+        {isOwner && !isDemoUser(user) && (
+          <PremiumCard style={s.autoApprovalCard}>
+            <View style={s.autoApprovalRow}>
+              <View style={s.autoApprovalIcon}>
+                <Ionicons name="flash-outline" size={22} color={colors.coral} />
+              </View>
+              <View style={s.autoApprovalCopy}>
+                <Text style={s.autoApprovalTitle}>Swap Auto Approval</Text>
+                <Text style={s.autoApprovalStatus}>
+                  {autoApprovalSettings?.autoApprovalEnabled ? 'ON' : 'OFF'}
+                </Text>
+              </View>
+              {autoApprovalLoading || autoApprovalSaving ? (
+                <ActivityIndicator color={colors.coral} />
+              ) : (
+                <Switch
+                  value={autoApprovalSettings?.autoApprovalEnabled === true}
+                  onValueChange={requestAutoApprovalChange}
+                  disabled={!autoApprovalSettings}
+                  accessibilityRole="switch"
+                  accessibilityLabel="Swap Auto Approval"
+                />
+              )}
+            </View>
+            <Text style={s.autoApprovalRule}>
+              Smart Swaps only. Auto approval stops 12 hours before the earliest shift. Same-date swaps are blocked, and any open request closes automatically when the earliest shift starts.
+            </Text>
+            {!!autoApprovalSettings?.updatedByName && (
+              <Text style={s.autoApprovalMeta}>Last changed by {autoApprovalSettings.updatedByName}</Text>
+            )}
+            {!!autoApprovalError && (
+              <TouchableOpacity onPress={() => loadAutoApprovalSettings()} accessibilityRole="button">
+                <Text style={s.autoApprovalError}>{autoApprovalError} Tap to retry.</Text>
+              </TouchableOpacity>
+            )}
+          </PremiumCard>
+        )}
+
         {!!loadError && <Text style={s.loadError}>{loadError}</Text>}
 
         {loading ? (
@@ -229,7 +353,9 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
         ) : swaps.length === 0 ? (
           <EmptyBox title="No pending swap approvals" subtitle={approvalMode === 'on_call' ? 'Only accepted swaps for today, tomorrow, or weekend/Sunday coverage appear here.' : 'Accepted swaps will appear here for Operation review.'} />
         ) : (
-          swaps.map((item) => (
+          <>
+            <Text style={s.sectionTitle}>Pending approval</Text>
+            {swaps.map((item) => (
             <PremiumCard key={item.id} style={focusSwapId === item.id ? s.focusedCard : undefined}>
               <View style={s.cardHead}>
                 <View style={s.iconBox}>
@@ -261,11 +387,70 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
                 </TouchableOpacity>
               </View>
             </PremiumCard>
-          ))
+            ))}
+          </>
+        )}
+
+        {approvalMode === 'operation' && history.length > 0 && (
+          <View style={s.historySection}>
+            <View style={s.historyHeader}>
+              <View>
+                <Text style={s.sectionTitle}>Recent swap history</Text>
+                <Text style={s.historySubtitle}>Auto approvals, manual decisions, employee rejections, and timed closures.</Text>
+              </View>
+              <Text style={s.historyCount}>{history.length}</Text>
+            </View>
+            {history.map((item) => (
+              <PremiumCard key={`history_${item.id}`} style={focusSwapId === item.id ? s.focusedCard : undefined}>
+                <View style={s.cardHead}>
+                  <View style={[s.iconBox, s.historyIconBox]}>
+                    <Ionicons name={item.status === 'approved' ? 'checkmark-circle-outline' : item.status === 'closed_shift_started' ? 'time-outline' : 'close-circle-outline'} size={22} color={item.status === 'approved' ? colors.sage : colors.coral} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.cardTitle}>{item.fromUserName}  {item.toUserName}</Text>
+                    <Text style={s.cardSub}>{historyMethodLabel(item)}  {formatDateTime(item.updatedAt || item.createdAt)}</Text>
+                  </View>
+                  <View style={[s.historyBadge, item.status === 'approved' ? s.historyBadgeApproved : s.historyBadgeClosed]}>
+                    <Text style={s.historyBadgeText}>{historyStatusLabel(item.status)}</Text>
+                  </View>
+                </View>
+                <View style={s.historyDetails}>
+                  <Text style={s.historyDetailText}>{item.yourShiftType}  {formatHumanDate(item.yourShiftDate)}</Text>
+                  <Ionicons name="swap-horizontal-outline" size={16} color={colors.mutedText} />
+                  <Text style={s.historyDetailText}>{item.colleagueShiftType}  {formatHumanDate(item.colleagueShiftDate)}</Text>
+                </View>
+                {item.status === 'approved' && (
+                  <View style={s.historyMetaRow}>
+                    <Text style={s.historyMetaText}>Dashboard sync: {item.derivedScheduleSyncStatus === 'completed' ? 'Completed' : 'Not recorded'}</Text>
+                    {Number(item.orienteeReviewCount || 0) > 0 && (
+                      <Text style={s.historyReviewText}>{item.orienteeReviewCount} orientee review</Text>
+                    )}
+                  </View>
+                )}
+              </PremiumCard>
+            ))}
+          </View>
         )}
       </ScrollView>
     </SafeAreaView>
   );
+}
+
+function historyStatusLabel(status: string) {
+  if (status === 'approved') return 'Approved';
+  if (status === 'rejected_by_supervisor') return 'Rejected by Operation';
+  if (status === 'rejected_by_b') return 'Rejected by Employee';
+  if (status === 'closed_shift_started') return 'Closed - Shift Started';
+  return status || 'Updated';
+}
+
+function historyMethodLabel(item: SwapRow) {
+  if (item.autoApproved) return 'Auto approved';
+  if (item.status === 'approved') return item.decisionBy ? `Approved by ${item.decisionBy}` : 'Manually approved';
+  if (item.status === 'rejected_by_supervisor') return item.decisionBy ? `Rejected by ${item.decisionBy}` : 'Rejected by Operation';
+  if (item.status === 'rejected_by_b') return 'Rejected by receiving employee';
+  if (item.status === 'closed_shift_started') return 'Closed automatically';
+  return 'Updated';
 }
 
 function normalizeRole(value: any) {
@@ -391,6 +576,15 @@ const s = StyleSheet.create({
   backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
   title: { color: colors.text, fontSize: 26, fontWeight: '900' },
   sub: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 2 },
+  autoApprovalCard: { marginBottom: 14 },
+  autoApprovalRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  autoApprovalIcon: { width: 44, height: 44, borderRadius: 16, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
+  autoApprovalCopy: { flex: 1 },
+  autoApprovalTitle: { color: colors.text, fontSize: 16, fontWeight: '900' },
+  autoApprovalStatus: { color: colors.mutedText, fontSize: 12, fontWeight: '900', marginTop: 3 },
+  autoApprovalRule: { color: colors.mutedText, fontSize: 12, fontWeight: '700', lineHeight: 18, marginTop: 12 },
+  autoApprovalMeta: { color: colors.mutedText, fontSize: 11, fontWeight: '800', marginTop: 8 },
+  autoApprovalError: { color: colors.red, fontSize: 12, fontWeight: '800', lineHeight: 18, marginTop: 8 },
   focusedCard: { borderColor: colors.coral, borderWidth: 2 },
   cardHead: { flexDirection: 'row', gap: 12, alignItems: 'center' },
   iconBox: { width: 46, height: 46, borderRadius: 18, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
@@ -410,4 +604,19 @@ const s = StyleSheet.create({
   primaryBtn: { flex: 1, borderRadius: 16, paddingVertical: 13, alignItems: 'center' },
   primaryText: { color: '#fff', fontSize: 14, fontWeight: '900' },
   loadError: { color: colors.red, fontSize: 13, fontWeight: '800', lineHeight: 19, marginBottom: 12 },
+  sectionTitle: { color: colors.text, fontSize: 16, fontWeight: '900', marginBottom: 10 },
+  historySection: { marginTop: 20 },
+  historyHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 4 },
+  historySubtitle: { color: colors.mutedText, fontSize: 12, fontWeight: '700', lineHeight: 17, marginTop: -5, marginBottom: 10 },
+  historyCount: { minWidth: 30, height: 30, borderRadius: 15, backgroundColor: colors.coralSoft, color: colors.coral, textAlign: 'center', textAlignVertical: 'center', fontWeight: '900', paddingTop: 5 },
+  historyIconBox: { backgroundColor: colors.cream2 },
+  historyBadge: { maxWidth: 130, borderRadius: 12, paddingHorizontal: 9, paddingVertical: 6 },
+  historyBadgeApproved: { backgroundColor: 'rgba(82,140,120,0.14)' },
+  historyBadgeClosed: { backgroundColor: colors.coralSoft },
+  historyBadgeText: { color: colors.text, fontSize: 10, fontWeight: '900', textAlign: 'center' },
+  historyDetails: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, backgroundColor: 'rgba(16,33,61,0.035)', borderRadius: 16, padding: 12, marginTop: 12 },
+  historyDetailText: { color: colors.text, fontSize: 12, fontWeight: '800' },
+  historyMetaRow: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginTop: 10 },
+  historyMetaText: { color: colors.mutedText, fontSize: 11, fontWeight: '800' },
+  historyReviewText: { color: colors.coral, fontSize: 11, fontWeight: '900' },
 });

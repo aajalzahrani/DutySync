@@ -9,7 +9,7 @@ const {
 } = require("../functions/swapDecision");
 
 const ROOT = path.resolve(__dirname, "..");
-const NOW = new Date("2026-07-14T09:00:00.000Z");
+const NOW = new Date("2026-07-13T00:00:00.000Z");
 
 function clone(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
@@ -131,6 +131,8 @@ class FakeFirestore {
       getAll: async (...refs) => refs.map((ref) => new FakeDocumentSnapshot(ref, this._data.get(ref.path))),
       update: (ref, data) => operations.push({ type: "update", ref, data }),
       create: (ref, data) => operations.push({ type: "create", ref, data }),
+      set: (ref, data, options = {}) => operations.push({ type: "set", ref, data, options }),
+      delete: (ref) => operations.push({ type: "delete", ref }),
     };
     const result = await handler(tx);
     if (operations.some((operation) => operation.type === "update" && operation.ref.path === this.failUpdatePath)) {
@@ -142,8 +144,16 @@ class FakeFirestore {
     const nextData = new Map(this._data);
     const commitNumber = this.commitCount + 1;
     operations.forEach((operation) => {
-      if (operation.type === "update") nextData.set(operation.ref.path, applyUpdate(nextData.get(operation.ref.path), operation.data, commitNumber));
-      else nextData.set(operation.ref.path, resolveFieldValue(operation.data, { __committedServerTimestamp: commitNumber }));
+      if (operation.type === "delete") {
+        nextData.delete(operation.ref.path);
+      } else if (operation.type === "update") {
+        nextData.set(operation.ref.path, applyUpdate(nextData.get(operation.ref.path), operation.data, commitNumber));
+      } else if (operation.type === "set") {
+        const base = operation.options?.merge ? nextData.get(operation.ref.path) : {};
+        nextData.set(operation.ref.path, applyUpdate(base, operation.data, commitNumber));
+      } else {
+        nextData.set(operation.ref.path, resolveFieldValue(operation.data, { __committedServerTimestamp: commitNumber }));
+      }
     });
     this._data = nextData;
     if (operations.length) this.commitCount = commitNumber;
@@ -170,6 +180,58 @@ const fakeAdmin = {
   },
 };
 
+function coverageMember(employeeId, employeeName, shiftCode, shift, date) {
+  return {
+    employeeId,
+    employeeIdNormalized: employeeId.replace(/^0+/, ""),
+    employeeName,
+    rosterType: "cc",
+    sourceRosterType: "cc",
+    area: "cc",
+    category: "cc",
+    shift,
+    shiftCode,
+    date,
+  };
+}
+
+function coverageSummary(date, dayMember = null, nightMember = null) {
+  return {
+    date,
+    rosterType: "cc",
+    ccDay: dayMember ? 1 : 0,
+    ccNight: nightMember ? 1 : 0,
+    gcDay: 0,
+    gcNight: 0,
+    erDay: 0,
+    erNight: 0,
+    activePftClinic: 0,
+    activePrClinic: 0,
+    activeBronchoscopyClinic: 0,
+    activeAmbulatoryClinic: 0,
+    racdCoordinator: 0,
+    educator9D: 0,
+    ccttBronchDay: 0,
+    ccttBronchNight: 0,
+    respiratoryAssistanceDay: 0,
+    operationRoomRotation: 0,
+    outOfService: 0,
+    supervisorDay: 0,
+    supervisorNight: 0,
+    adminDay: 0,
+    shortDay: 0,
+    educationShift: 0,
+    other: 0,
+    vacation: 0,
+    off: 1,
+    totalRows: 2,
+    onDutyStaffDay: dayMember ? [dayMember] : [],
+    onDutyStaffNight: nightMember ? [nightMember] : [],
+    coverageStaff: [dayMember, nightMember].filter(Boolean),
+    orienteeStaff: [],
+  };
+}
+
 function baseSeed(overrides = {}) {
   return {
     "swaps/swap-1": {
@@ -183,15 +245,73 @@ function baseSeed(overrides = {}) {
       timeline: [],
       ...(overrides.swap || {}),
     },
-    "employeeRosters/from-roster": {
+    "employees/1306": {
+      employeeId: "001306",
       employeeIdNormalized: "1306",
-      shifts: { "2026-07-14": { code: "D1", shift: "Day", hours: 12 } },
+      fullName: "Requester One",
+      role: "employee",
+      isActive: true,
+    },
+    "employees/2407": {
+      employeeId: "002407",
+      employeeIdNormalized: "2407",
+      fullName: "Receiver Two",
+      role: "employee",
+      isActive: true,
+    },
+    "employeeRosters/from-roster": {
+      employeeId: "001306",
+      employeeIdNormalized: "1306",
+      employeeName: "Requester One",
+      rosterType: "cc",
+      shifts: {
+        "2026-07-14": { code: "D1", codeKey: "D1", type: "Day", shift: "Day", hours: 12 },
+        "2026-07-15": { code: "OFF", codeKey: "OFF", type: "Off" },
+      },
       ...(overrides.fromRoster || {}),
     },
     "employeeRosters/to-roster": {
+      employeeId: "002407",
       employeeIdNormalized: "2407",
-      shifts: { "2026-07-15": { code: "N2", shift: "Night", hours: 12 } },
+      employeeName: "Receiver Two",
+      rosterType: "cc",
+      shifts: {
+        "2026-07-14": { code: "OFF", codeKey: "OFF", type: "Off" },
+        "2026-07-15": { code: "N2", codeKey: "N2", type: "Night", shift: "Night", hours: 12 },
+      },
       ...(overrides.toRoster || {}),
+    },
+    "rosterDailyCoverage/2026-07-14_cc": coverageSummary(
+      "2026-07-14",
+      coverageMember("001306", "Requester One", "D1", "day", "2026-07-14"),
+      null,
+    ),
+    "rosterDailyCoverage/2026-07-15_cc": coverageSummary(
+      "2026-07-15",
+      null,
+      coverageMember("002407", "Receiver Two", "N2", "night", "2026-07-15"),
+    ),
+    "swapAvailabilityIndex/2026-07-14_cc_context": {
+      id: "2026-07-14_cc_context", date: "2026-07-14", rosterType: "cc", hash: "seed", employees: [
+        { employeeId: "001306", employeeIdNormalized: "1306", employeeName: "Requester One", rosterType: "cc", shiftCode: "D1", shiftLabel: "D1", shift: "day", isWorking: true, prevWork: false, nextWork: false, workRunLength: 1, workRunPosition: 1, hasSupervisorShift: false },
+        { employeeId: "002407", employeeIdNormalized: "2407", employeeName: "Receiver Two", rosterType: "cc", shiftCode: "OFF", shiftLabel: "OFF", shift: null, isWorking: false, prevWork: false, nextWork: true, workRunLength: 0, workRunPosition: 0, hasSupervisorShift: false },
+      ],
+    },
+    "swapAvailabilityIndex/2026-07-15_cc_context": {
+      id: "2026-07-15_cc_context", date: "2026-07-15", rosterType: "cc", hash: "seed", employees: [
+        { employeeId: "001306", employeeIdNormalized: "1306", employeeName: "Requester One", rosterType: "cc", shiftCode: "OFF", shiftLabel: "OFF", shift: null, isWorking: false, prevWork: true, nextWork: false, workRunLength: 0, workRunPosition: 0, hasSupervisorShift: false },
+        { employeeId: "002407", employeeIdNormalized: "2407", employeeName: "Receiver Two", rosterType: "cc", shiftCode: "N2", shiftLabel: "N2", shift: "night", isWorking: true, prevWork: false, nextWork: false, workRunLength: 1, workRunPosition: 1, hasSupervisorShift: false },
+      ],
+    },
+    "swapAvailabilityIndex/2026-07-14_cc_day": {
+      id: "2026-07-14_cc_day", date: "2026-07-14", rosterType: "cc", shift: "day", hash: "seed", candidates: [
+        { employeeId: "001306", employeeIdNormalized: "1306", employeeName: "Requester One", rosterType: "cc", sourceRosterType: "cc", area: "cc", shiftCode: "D1", shiftLabel: "D1", date: "2026-07-14", shift: "day", prevWork: false, nextWork: false, workRunLength: 1, workRunPosition: 1, isMiddleOfWorkRun: false, hasSupervisorShift: false },
+      ],
+    },
+    "swapAvailabilityIndex/2026-07-15_cc_night": {
+      id: "2026-07-15_cc_night", date: "2026-07-15", rosterType: "cc", shift: "night", hash: "seed", candidates: [
+        { employeeId: "002407", employeeIdNormalized: "2407", employeeName: "Receiver Two", rosterType: "cc", sourceRosterType: "cc", area: "cc", shiftCode: "N2", shiftLabel: "N2", date: "2026-07-15", shift: "night", prevWork: false, nextWork: false, workRunLength: 1, workRunPosition: 1, isMiddleOfWorkRun: false, hasSupervisorShift: false },
+      ],
     },
     ...(overrides.extra || {}),
   };
@@ -236,6 +356,13 @@ test("SwapApprovalsScreen approval output is preserved", async () => {
   assert.equal(swap.operationDecision, "Approved");
   assert.equal(swap.timeline[0].step, "operation_approved");
   assert.equal(swap.timeline[0].label, "Operation Approved");
+  assert.equal(swap.derivedScheduleSyncStatus, "completed");
+  assert.equal(db.read("systemSignals/scheduleChanges").swapId, "swap-1");
+  assert.deepEqual(db.read("rosterDailyCoverage/2026-07-14_cc").onDutyStaffDay.map((member) => member.employeeIdNormalized), ["2407"]);
+  assert.deepEqual(db.read("rosterDailyCoverage/2026-07-15_cc").onDutyStaffNight.map((member) => member.employeeIdNormalized), ["1306"]);
+  assert.equal(swap.availabilitySyncStatus, "completed");
+  assert.deepEqual(db.read("swapAvailabilityIndex/2026-07-14_cc_day").candidates.map((member) => member.employeeIdNormalized), ["2407"]);
+  assert.deepEqual(db.read("swapAvailabilityIndex/2026-07-15_cc_night").candidates.map((member) => member.employeeIdNormalized), ["1306"]);
 });
 
 test("SwapApprovalsScreen rejection output is preserved", async () => {
@@ -333,6 +460,15 @@ test("two roster updates succeed together", async () => {
   assert.deepEqual(paths, ["employeeRosters/from-roster", "employeeRosters/to-roster"]);
 });
 
+test("missing dashboard coverage blocks manual approval with zero writes", async () => {
+  const seed = baseSeed();
+  delete seed["rosterDailyCoverage/2026-07-15_cc"];
+  const db = new FakeFirestore(seed);
+  await assert.rejects(() => decide(db), (error) => expectErrorCode(error, "failed-precondition"));
+  assert.equal(db.commitCount, 0);
+  assert.equal(db.read("swaps/swap-1").status, "pending_supervisor");
+});
+
 test("roster-read or validation failure causes zero writes", async () => {
   const seed = baseSeed();
   delete seed["employeeRosters/to-roster"];
@@ -352,13 +488,18 @@ test("swap update failure causes zero roster changes", async () => {
   assert.deepEqual(db.read("employeeRosters/to-roster"), beforeTo);
 });
 
-test("approved roster result matches existing swapSchedule behavior", async () => {
+test("approved roster result exchanges work and rest assignments on both dates", async () => {
   const db = new FakeFirestore(baseSeed());
   await decide(db);
-  const from = db.read("employeeRosters/from-roster").shifts["2026-07-14"];
-  const to = db.read("employeeRosters/to-roster").shifts["2026-07-15"];
-  assert.deepEqual(from, { code: "N2", shift: "Night", hours: 12, originalShift: { code: "D1", shift: "Day", hours: 12 }, swapId: "swap-1", swappedWith: "002407", scheduleUpdatedBy: "Decision Maker", scheduleUpdatedAt: NOW.toISOString() });
-  assert.deepEqual(to, { code: "D1", shift: "Day", hours: 12, originalShift: { code: "N2", shift: "Night", hours: 12 }, swapId: "swap-1", swappedWith: "001306", scheduleUpdatedBy: "Decision Maker", scheduleUpdatedAt: NOW.toISOString() });
+  const from = db.read("employeeRosters/from-roster").shifts;
+  const to = db.read("employeeRosters/to-roster").shifts;
+  assert.equal(from["2026-07-14"].code, "OFF");
+  assert.equal(from["2026-07-15"].code, "N2");
+  assert.equal(to["2026-07-14"].code, "D1");
+  assert.equal(to["2026-07-15"].code, "OFF");
+  assert.equal(from["2026-07-15"].swapId, "swap-1");
+  assert.equal(to["2026-07-14"].swapId, "swap-1");
+  assert.equal(db.read("swaps/swap-1").scheduleMutationVersion, 3);
 });
 
 test("rejection follows existing no-roster-mutation behavior", async () => {
@@ -408,7 +549,7 @@ test("operationDecisionAt equals supervisorDecisionAt", async () => {
 
 test("On-call fields exactly follow canonical conditions", async () => {
   const onCallActor = actor("employee", { employeeId: "9001", employeeIdNormalized: "9001", fullName: "Current On Call" });
-  const db = new FakeFirestore(baseSeed({ extra: { "onCallDaily/2026-07-14": { onCallName: "Current On Call" } } }));
+  const db = new FakeFirestore(baseSeed({ extra: { "onCallDaily/2026-07-13": { onCallName: "Current On Call" } } }));
   await decide(db, "approved", onCallActor);
   const swap = db.read("swaps/swap-1");
   assert.equal(swap.onCallName, "Current On Call");

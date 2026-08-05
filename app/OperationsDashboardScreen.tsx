@@ -197,6 +197,8 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
 
   const mobileSchedulingDisabledNotice = route?.params?.mobileSchedulingDisabledNotice as MobileSchedulingDisabledNotice | undefined;
   const shownMobileSchedulingNoticeRef = useRef<string | null>(null);
+  const lastScheduleChangeSignalRef = useRef<string>('');
+  const scheduleChangeSignalInitializedRef = useRef(false);
 
   useEffect(() => {
     const noticeId = String(mobileSchedulingDisabledNotice?.id || '').trim();
@@ -258,6 +260,32 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     }, TWO_HOURS);
     return () => clearInterval(timer);
   }, [navigation, demo, user?.employeeId, user?.id, user?.email, user?.role]);
+
+  useEffect(() => {
+    if (demo) return undefined;
+    return onSnapshot(
+      doc(db, 'systemSignals', 'scheduleChanges'),
+      snapshot => {
+        const isInitialSnapshot = !scheduleChangeSignalInitializedRef.current;
+        scheduleChangeSignalInitializedRef.current = true;
+        if (!snapshot.exists()) return;
+        const data = snapshot.data() || {};
+        const timestamp = data.updatedAt?.toMillis?.()
+          || Number(data.updatedAt?.seconds || 0) * 1000
+          || String(data.updatedAtIso || '');
+        const signalKey = `${String(data.swapId || '')}:${String(timestamp || '')}`;
+        if (!signalKey || signalKey === ':') return;
+        if (isInitialSnapshot) {
+          lastScheduleChangeSignalRef.current = signalKey;
+          return;
+        }
+        if (lastScheduleChangeSignalRef.current === signalKey) return;
+        lastScheduleChangeSignalRef.current = signalKey;
+        void loadDashboard(true, true);
+      },
+      error => console.log('Dashboard schedule change listener error:', error),
+    );
+  }, [demo, user?.employeeId, user?.id, user?.email, user?.role]);
 
   const liveEventDatesKey = useMemo(() => {
     const dates = uniqueStrings([

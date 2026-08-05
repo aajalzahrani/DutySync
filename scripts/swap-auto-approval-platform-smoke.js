@@ -1,0 +1,102 @@
+"use strict";
+
+const assert = require("assert");
+const fs = require("fs");
+const path = require("path");
+const ts = require("typescript");
+
+const ROOT = path.resolve(__dirname, "..");
+
+function read(relativePath) {
+  const fullPath = path.join(ROOT, relativePath);
+  assert(fs.existsSync(fullPath), `Missing required file: ${relativePath}`);
+  return fs.readFileSync(fullPath, "utf8");
+}
+
+function assertIncludes(source, token, label) {
+  assert(source.includes(token), `${label} is missing: ${token}`);
+}
+
+function parseTypeScript(relativePath) {
+  const source = read(relativePath);
+  const result = ts.transpileModule(source, {
+    fileName: relativePath,
+    reportDiagnostics: true,
+    compilerOptions: {
+      jsx: ts.JsxEmit.ReactJSX,
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+    },
+  });
+  const errors = (result.diagnostics || []).filter((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error);
+  assert.equal(errors.length, 0, `${relativePath} syntax diagnostics: ${errors.map((item) => ts.flattenDiagnosticMessageText(item.messageText, " ")).join(" | ")}`);
+}
+
+function run() {
+  const tsFiles = [
+    "app/OperationsDashboardScreen.tsx",
+    "app/SwapApprovalsScreen.tsx",
+    "app/SwapInboxScreen.tsx",
+    "app/SwapRequestScreen.tsx",
+    "app/swapDecisionService.ts",
+    "app/useSwapSuggestions.ts",
+    "app/useSwaps.ts",
+  ];
+  tsFiles.forEach(parseTypeScript);
+
+  const request = read("app/SwapRequestScreen.tsx");
+  const inbox = read("app/SwapInboxScreen.tsx");
+  const approvals = read("app/SwapApprovalsScreen.tsx");
+  const dashboard = read("app/OperationsDashboardScreen.tsx");
+  const suggestions = read("app/useSwapSuggestions.ts");
+  const service = read("app/swapDecisionService.ts");
+  const portalContracts = read("app/portal/modules/portalOperationalContracts.tsx");
+  const portalWeb = read("app/portal/modules/PortalOperationalModule.web.tsx");
+  const functionsIndex = read("functions/index.js");
+  const derived = read("functions/swapDerivedScheduleSync.js");
+
+  assertIncludes(request, "createSwapRequest({", "Swap request callable integration");
+  assert(!request.includes("addDoc(collection(db, 'swaps'"), "SwapRequestScreen must not write swaps directly");
+  assertIncludes(inbox, "respondToSwap(item.id, 'accept')", "Swap response callable integration");
+  assert(!inbox.includes("updateDoc(doc(db, 'swaps'"), "SwapInboxScreen must not write swaps directly");
+  assertIncludes(service, "getSwapAutoApprovalSettings", "Owner settings callable");
+  assertIncludes(approvals, "Recent swap history", "Operation history");
+  assertIncludes(approvals, "Swap Auto Approval", "Owner Auto Approval control");
+  assertIncludes(approvals, "presentation === 'web'", "Web presentation support");
+  assertIncludes(approvals, "orderBy('updatedAt', 'desc')", "Recent operation history ordering");
+  assertIncludes(approvals, "historyStatuses.includes(item.status)", "Operation history status filtering");
+
+  assertIncludes(portalContracts, "SwapApprovalsScreen", "Portal swaps screen mapping");
+  assertIncludes(portalContracts, "swaps", "Portal swaps capability");
+  assertIncludes(portalWeb, "presentation: 'web'", "Portal web presentation parameter");
+
+  assertIncludes(dashboard, "doc(db, 'systemSignals', 'scheduleChanges')", "Dashboard live refresh signal");
+  assertIncludes(dashboard, "loadDashboard(true, true)", "Dashboard forced refresh after swap");
+  assertIncludes(dashboard, "scheduleChangeSignalInitializedRef", "Dashboard first schedule signal handling");
+  assertIncludes(suggestions, "dutysync:swap-suggestions:v5", "Smart Suggestions cache version");
+  assertIncludes(suggestions, "doc(db, 'systemSignals', 'scheduleChanges')", "Smart Suggestions live refresh signal");
+  assertIncludes(suggestions, "scheduleChangeSignalInitializedRef", "Smart Suggestions first schedule signal handling");
+
+  [
+    "exports.createSwapRequest",
+    "exports.respondToSwap",
+    "exports.finalizeSwapDecision",
+    "exports.getSwapAutoApprovalSettings",
+    "exports.setSwapAutoApprovalEnabled",
+    "exports.closeStartedSwapRequests",
+  ].forEach((token) => assertIncludes(functionsIndex, token, "Functions export"));
+  assertIncludes(functionsIndex, "every 5 minutes", "Started-shift closure schedule");
+  assertIncludes(read("functions/swapDecision.js"), "swapOpenDeadlines", "Due-only scheduled closure queue");
+  assertIncludes(read("functions/swapAutoApproval.js"), "SWAP_AUTO_APPROVAL_CONFIG_VERSION", "Explicit OFF-by-default settings version gate");
+
+  assertIncludes(derived, "prepareSwapAvailabilityPlan", "Smart Suggestions derived synchronization");
+  assertIncludes(derived, "prepareOrienteeReviewPlan", "Orientee reconciliation");
+  assertIncludes(derived, "coverageDocumentIdsForValidation", "Dashboard coverage synchronization");
+  assertIncludes(derived, "systemSignals", "Dashboard and Smart Suggestions signal");
+
+
+  console.log("PASS: mobile and web swap auto approval platform smoke");
+}
+
+run();
