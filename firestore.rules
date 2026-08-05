@@ -51,24 +51,8 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    match /swaps/{swapId} {
-      allow read: if signedIn();
-      allow write: if false;
-    }
-
-    match /systemSettings/{settingId} {
-      allow read: if signedIn();
-      allow write: if signedIn() && settingId != 'swapAutoApproval';
-    }
-
-    match /systemSettings/{settingId}/{subcollection}/{document=**} {
-      allow read, write: if signedIn();
-    }
-
     match /{collectionId}/{document=**} {
       allow read, write: if signedIn()
-        && collectionId != 'swaps'
-        && collectionId != 'systemSettings'
         && collectionId != 'educationalActivities'
         && collectionId != 'educationalActivitySessions'
         && collectionId != 'educationalActivityBookings'

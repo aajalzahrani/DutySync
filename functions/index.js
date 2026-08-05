@@ -48,15 +48,8 @@ const {
 const { buildCanonicalNotificationFields } = require('./notificationContract');
 const {
   SwapDecisionError,
-  closeStartedSwapRequests,
-  createSwapRequestTransaction,
   finalizeSwapDecisionTransaction,
-  respondToSwapTransaction,
 } = require('./swapDecision');
-const {
-  DEFAULT_SWAP_AUTO_APPROVAL_SETTINGS,
-  normalizeSwapAutoApprovalSettings,
-} = require('./swapAutoApproval');
 const { createSelfDeleteAccountHandler } = require('./selfDeleteAccount');
 const {
   buildOneDriveContentBaselinePatch,
@@ -680,122 +673,6 @@ function mapSwapDecisionError(error) {
   return error;
 }
 
-const SWAP_AUTO_APPROVAL_SETTINGS_REF = db.collection('systemSettings').doc('swapAutoApproval');
-
-function assertOwnerForSwapSettings(employee) {
-  const role = normalizeRole(employee?.data?.role);
-  if (role !== 'owner') {
-    throw new functions.https.HttpsError('permission-denied', 'Only Owner can manage Swap Auto Approval.');
-  }
-}
-
-function swapAutoApprovalSettingsResponse(raw = {}) {
-  const normalized = normalizeSwapAutoApprovalSettings(raw);
-  return {
-    ...normalized,
-    smartSwapsOnly: true,
-    allowSameDaySwap: false,
-    minimumLeadHours: 12,
-    closeAtShiftStart: true,
-    updatedAt: raw.updatedAt?.toDate ? raw.updatedAt.toDate().toISOString() : null,
-    updatedByEmployeeId: String(raw.updatedByEmployeeId || ''),
-    updatedByName: String(raw.updatedByName || ''),
-  };
-}
-
-exports.getSwapAutoApprovalSettings = functions.https.onCall(async (requestOrData, responseOrContext) => {
-  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
-  const employee = await resolveAuthenticatedEmployee(context, payload);
-  assertOwnerForSwapSettings(employee);
-  const snapshot = await SWAP_AUTO_APPROVAL_SETTINGS_REF.get();
-  return {
-    ok: true,
-    settings: swapAutoApprovalSettingsResponse(snapshot.exists ? snapshot.data() || {} : DEFAULT_SWAP_AUTO_APPROVAL_SETTINGS),
-  };
-});
-
-exports.setSwapAutoApprovalEnabled = functions.https.onCall(async (requestOrData, responseOrContext) => {
-  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
-  if (typeof payload.enabled !== 'boolean') {
-    throw new functions.https.HttpsError('invalid-argument', 'enabled must be true or false.');
-  }
-  const employee = await resolveAuthenticatedEmployee(context, payload);
-  assertOwnerForSwapSettings(employee);
-  const access = evaluateEmployeeAccess(employee.data, todayIsoRiyadh());
-  if (!access.allowed) {
-    throw new functions.https.HttpsError('permission-denied', 'This account cannot perform management actions.');
-  }
-
-  const snapshot = await SWAP_AUTO_APPROVAL_SETTINGS_REF.get();
-  const current = normalizeSwapAutoApprovalSettings(snapshot.exists ? snapshot.data() || {} : {});
-  const settings = {
-    ...current,
-    autoApprovalEnabled: payload.enabled,
-    smartSwapsOnly: true,
-    allowSameDaySwap: false,
-    minimumLeadHours: 12,
-    closeAtShiftStart: true,
-  };
-  const updatedByEmployeeId = String(employee.data?.employeeId || employee.data?.employeeIdNormalized || employee.id || '').trim();
-  const updatedByName = String(employee.data?.fullName || employee.data?.employeeName || employee.data?.name || updatedByEmployeeId).trim();
-  await SWAP_AUTO_APPROVAL_SETTINGS_REF.set({
-    ...settings,
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    updatedByEmployeeId,
-    updatedByName,
-    updatedByAuthUid: String(employee.callerUid || ''),
-  }, { merge: true });
-
-  return {
-    ok: true,
-    settings: { ...settings, updatedAt: new Date().toISOString(), updatedByEmployeeId, updatedByName },
-  };
-});
-
-exports.createSwapRequest = functions.https.onCall(async (requestOrData, responseOrContext) => {
-  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
-  const toUserId = String(payload.toUserId || '').trim();
-  const yourShiftDate = String(payload.yourShiftDate || '').trim();
-  const colleagueShiftDate = String(payload.colleagueShiftDate || '').trim();
-  if (!toUserId || !yourShiftDate || !colleagueShiftDate) {
-    throw new functions.https.HttpsError('invalid-argument', 'toUserId, yourShiftDate, and colleagueShiftDate are required.');
-  }
-
-  const employee = await resolveAuthenticatedEmployee(context, payload);
-  try {
-    return await createSwapRequestTransaction({
-      db,
-      admin,
-      actor: employee,
-      payload,
-    });
-  } catch (error) {
-    throw mapSwapDecisionError(error);
-  }
-});
-
-exports.respondToSwap = functions.https.onCall(async (requestOrData, responseOrContext) => {
-  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
-  const swapId = String(payload.swapId || '').trim();
-  const response = String(payload.response || '').trim();
-  if (!swapId || !response) {
-    throw new functions.https.HttpsError('invalid-argument', 'swapId and response are required.');
-  }
-
-  const employee = await resolveAuthenticatedEmployee(context, payload);
-  try {
-    return await respondToSwapTransaction({
-      db,
-      admin,
-      actor: employee,
-      swapId,
-      response,
-    });
-  } catch (error) {
-    throw mapSwapDecisionError(error);
-  }
-});
-
 exports.finalizeSwapDecision = functions.https.onCall(async (requestOrData, responseOrContext) => {
   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   const swapId = String(payload.swapId || '').trim();
@@ -822,15 +699,6 @@ exports.finalizeSwapDecision = functions.https.onCall(async (requestOrData, resp
     throw mapSwapDecisionError(error);
   }
 });
-
-exports.closeStartedSwapRequests = functionsV1.pubsub
-  .schedule('every 5 minutes')
-  .timeZone('Asia/Riyadh')
-  .onRun(async () => {
-    const result = await closeStartedSwapRequests({ db, admin, now: new Date() });
-    console.log('Closed started swap requests:', result);
-    return null;
-  });
 
 exports.registerNotificationDevice = functions.https.onCall(async (requestOrData, responseOrContext) => {
   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);

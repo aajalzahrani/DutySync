@@ -9,7 +9,7 @@ const {
 } = require("../functions/swapDecision");
 
 const ROOT = path.resolve(__dirname, "..");
-const NOW = new Date("2026-07-13T00:00:00.000Z");
+const NOW = new Date("2026-07-14T09:00:00.000Z");
 
 function clone(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
@@ -183,34 +183,14 @@ function baseSeed(overrides = {}) {
       timeline: [],
       ...(overrides.swap || {}),
     },
-    "employees/1306": {
-      employeeId: "001306",
-      employeeIdNormalized: "1306",
-      fullName: "Requester One",
-      role: "employee",
-      isActive: true,
-    },
-    "employees/2407": {
-      employeeId: "002407",
-      employeeIdNormalized: "2407",
-      fullName: "Receiver Two",
-      role: "employee",
-      isActive: true,
-    },
     "employeeRosters/from-roster": {
       employeeIdNormalized: "1306",
-      shifts: {
-        "2026-07-14": { code: "D1", codeKey: "D1", type: "Day", shift: "Day", hours: 12 },
-        "2026-07-15": { code: "OFF", codeKey: "OFF", type: "Off" },
-      },
+      shifts: { "2026-07-14": { code: "D1", shift: "Day", hours: 12 } },
       ...(overrides.fromRoster || {}),
     },
     "employeeRosters/to-roster": {
       employeeIdNormalized: "2407",
-      shifts: {
-        "2026-07-14": { code: "OFF", codeKey: "OFF", type: "Off" },
-        "2026-07-15": { code: "N2", codeKey: "N2", type: "Night", shift: "Night", hours: 12 },
-      },
+      shifts: { "2026-07-15": { code: "N2", shift: "Night", hours: 12 } },
       ...(overrides.toRoster || {}),
     },
     ...(overrides.extra || {}),
@@ -372,18 +352,13 @@ test("swap update failure causes zero roster changes", async () => {
   assert.deepEqual(db.read("employeeRosters/to-roster"), beforeTo);
 });
 
-test("approved roster result exchanges work and rest assignments on both dates", async () => {
+test("approved roster result matches existing swapSchedule behavior", async () => {
   const db = new FakeFirestore(baseSeed());
   await decide(db);
-  const from = db.read("employeeRosters/from-roster").shifts;
-  const to = db.read("employeeRosters/to-roster").shifts;
-  assert.equal(from["2026-07-14"].code, "OFF");
-  assert.equal(from["2026-07-15"].code, "N2");
-  assert.equal(to["2026-07-14"].code, "D1");
-  assert.equal(to["2026-07-15"].code, "OFF");
-  assert.equal(from["2026-07-15"].swapId, "swap-1");
-  assert.equal(to["2026-07-14"].swapId, "swap-1");
-  assert.equal(db.read("swaps/swap-1").scheduleMutationVersion, 3);
+  const from = db.read("employeeRosters/from-roster").shifts["2026-07-14"];
+  const to = db.read("employeeRosters/to-roster").shifts["2026-07-15"];
+  assert.deepEqual(from, { code: "N2", shift: "Night", hours: 12, originalShift: { code: "D1", shift: "Day", hours: 12 }, swapId: "swap-1", swappedWith: "002407", scheduleUpdatedBy: "Decision Maker", scheduleUpdatedAt: NOW.toISOString() });
+  assert.deepEqual(to, { code: "D1", shift: "Day", hours: 12, originalShift: { code: "N2", shift: "Night", hours: 12 }, swapId: "swap-1", swappedWith: "001306", scheduleUpdatedBy: "Decision Maker", scheduleUpdatedAt: NOW.toISOString() });
 });
 
 test("rejection follows existing no-roster-mutation behavior", async () => {
@@ -433,7 +408,7 @@ test("operationDecisionAt equals supervisorDecisionAt", async () => {
 
 test("On-call fields exactly follow canonical conditions", async () => {
   const onCallActor = actor("employee", { employeeId: "9001", employeeIdNormalized: "9001", fullName: "Current On Call" });
-  const db = new FakeFirestore(baseSeed({ extra: { "onCallDaily/2026-07-13": { onCallName: "Current On Call" } } }));
+  const db = new FakeFirestore(baseSeed({ extra: { "onCallDaily/2026-07-14": { onCallName: "Current On Call" } } }));
   await decide(db, "approved", onCallActor);
   const swap = db.read("swaps/swap-1");
   assert.equal(swap.onCallName, "Current On Call");
