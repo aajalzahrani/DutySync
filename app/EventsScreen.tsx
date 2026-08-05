@@ -462,9 +462,12 @@ export default function EventsScreen({ navigation, route }: any) {
           ? dedupeEvents([...previous.events, ...(rangeResult.events as ShiftEvent[])])
           : rangeResult.events as ShiftEvent[],
       };
-      if (requestIdentity !== sessionIdentityRef.current) return;
+      if (
+        requestIdentity !== sessionIdentityRef.current ||
+        sequence !== rangeLoadSequenceRef.current ||
+        latestRangeKeyRef.current !== key
+      ) return;
       sessionCacheRef.current.setRange(entry);
-      if (sequence !== rangeLoadSequenceRef.current || latestRangeKeyRef.current !== key) return;
       commitRangeEntry(entry, targetRange, key);
     } catch {
       if (sequence !== rangeLoadSequenceRef.current || latestRangeKeyRef.current !== key) return;
@@ -639,20 +642,38 @@ export default function EventsScreen({ navigation, route }: any) {
         managedEmployeeIds,
       });
       recordEventDiagnostic('Firebase call resolved', '', decision);
-      if (!screenMountedRef.current) {
-        recordEventDiagnostic('UI state skipped because unmounted', '', decision);
-        return;
-      }
-      const patchLocal = (rows: ShiftEvent[]) => rows.map((row) => row.id === item.id ? { ...row, ...result.patch } as ShiftEvent : row);
-      sessionCacheRef.current.patchEvent(item.id, result.patch as Partial<ShiftEvent>);
-      const updatedEvent = { ...item, ...result.patch } as ShiftEvent;
+
+      // A range or pending query may have started before this transaction.
+      // Invalidate those responses and their single-flight keys before committing
+      // the authoritative result so an older query cannot overwrite or be reused
+      // by a new load after the Event decision.
+      sessionCacheRef.current.invalidateInFlight();
+      rangeLoadSequenceRef.current += 1;
+      pendingLoadSequenceRef.current += 1;
+
+      const updatedEvent = result.event as ShiftEvent;
+      const patchLocal = (rows: ShiftEvent[]) => rows.map((row) =>
+        row.id === item.id ? { ...row, ...updatedEvent } as ShiftEvent : row);
+
+      // Keep the session cache authoritative even when the screen is detached
+      // while a platform-specific Event details view is open.
+      sessionCacheRef.current.patchEvent(item.id, updatedEvent);
       if (!isActionableEvent(updatedEvent as any, currentRole)) {
         sessionCacheRef.current.removePendingEvent(item.id);
       }
+
+      if (!screenMountedRef.current) {
+        recordEventDiagnostic('UI state skipped because unmounted', 'cache reconciled', decision);
+        return;
+      }
+
+      setLoading(false);
+      setPendingLoading(false);
+      setLoadingMore(false);
       setRangeEvents(patchLocal);
       setTodayCache((current) => ({ ...current, events: patchLocal(current.events) }));
       setPendingEvents((rows) => patchLocal(rows).filter((event) => isActionableEvent(event as any, currentRole)));
-      setSelectedEvent((current) => current?.id === item.id ? { ...current, ...result.patch } as ShiftEvent : current);
+      setSelectedEvent((current) => current?.id === item.id ? updatedEvent : current);
       updateEventDetailsRoute(item.id, {
         event: updatedEvent,
         canReview: !demo && isActionableEvent(updatedEvent as any, currentRole),

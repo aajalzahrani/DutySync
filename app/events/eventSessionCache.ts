@@ -207,6 +207,9 @@ export function createEventSessionCache(options: CacheOptions = {}) {
       inFlight.set(key, promise);
       return promise;
     },
+    invalidateInFlight() {
+      inFlight.clear();
+    },
     clear() {
       ranges.clear();
       pending.clear();

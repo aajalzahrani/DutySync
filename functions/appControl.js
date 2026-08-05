@@ -107,6 +107,80 @@ function normalizePolicyDraft(input) {
   };
 }
 
+function safeNonNegativeInteger(value) {
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0;
+}
+
+function normalizeLegacyVersionControl(value) {
+  const raw = value && typeof value === "object" ? value : {};
+  return {
+    forceUpdate: raw.forceUpdate === true,
+    minimumIosBuildNumber: safeNonNegativeInteger(raw.minimumIosBuildNumber),
+    minimumAndroidVersionCode: safeNonNegativeInteger(raw.minimumAndroidVersionCode),
+    iosStoreUrl: nullableText(raw.iosStoreUrl, 1000),
+    androidStoreUrl: nullableText(raw.androidStoreUrl, 1000),
+    message: text(raw.message, 600),
+    latestVersionName: text(raw.latestVersionName, 80),
+    appControlRevision: safeNonNegativeInteger(raw.appControlRevision),
+    managedByAppControl: raw.managedByAppControl === true,
+    updatedAt: raw.updatedAt || null,
+  };
+}
+
+function legacyPolicyFromVersionControl(value, status = "published") {
+  const legacy = normalizeLegacyVersionControl(value);
+  const native = {
+    minimumApplicationVersion: null,
+    latestApplicationVersion: legacy.latestVersionName || null,
+    requiredRuntimeVersion: null,
+    requiredUpdateId: null,
+  };
+  return {
+    schemaVersion: 1,
+    status,
+    mode: legacy.forceUpdate ? "mandatory_store" : "off",
+    ios: {
+      ...native,
+      minimumBuildNumber: legacy.minimumIosBuildNumber || null,
+      latestBuildNumber: null,
+      storeUrl: legacy.iosStoreUrl,
+    },
+    android: {
+      ...native,
+      minimumVersionCode: legacy.minimumAndroidVersionCode || null,
+      latestVersionCode: null,
+      storeUrl: legacy.androidStoreUrl,
+    },
+    web: { minimumPortalRevision: null, maintenanceEnabled: false },
+    message: { en: legacy.message, ar: "" },
+    effectiveAt: null,
+    expiresAt: null,
+    gracePeriodMinutes: 0,
+    allowOfflineGrace: false,
+    revision: 0,
+  };
+}
+
+function legacyVersionControlFromPolicy(policy, revision, updatedAt) {
+  const latestVersionName = text(
+    policy?.ios?.latestApplicationVersion || policy?.android?.latestApplicationVersion,
+    80,
+  );
+  return {
+    forceUpdate: policy?.mode === "mandatory_store",
+    minimumIosBuildNumber: safeNonNegativeInteger(policy?.ios?.minimumBuildNumber),
+    minimumAndroidVersionCode: safeNonNegativeInteger(policy?.android?.minimumVersionCode),
+    iosStoreUrl: nullableText(policy?.ios?.storeUrl, 1000),
+    androidStoreUrl: nullableText(policy?.android?.storeUrl, 1000),
+    message: text(policy?.message?.en || policy?.message?.ar, 600),
+    latestVersionName,
+    appControlRevision: safeNonNegativeInteger(revision),
+    managedByAppControl: true,
+    updatedAt,
+  };
+}
+
 function validatePolicy(policy, knownReleases = []) {
   const errors = [];
   const warnings = [];
@@ -293,7 +367,7 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
 
   async function load(payload, context) {
     const actor = await assertOwner(context, payload);
-    const [runtime, draft, history, adDrafts, ads, advertisementHistory, knownReleases] = await Promise.all([
+    const [runtime, draft, history, adDrafts, ads, advertisementHistory, knownReleases, legacyVersionControl] = await Promise.all([
       db.collection("appControlRuntime").doc("current").get(),
       db.collection("appControlDrafts").doc("releasePolicy").get(),
       db.collection("appControlPolicyHistory").orderBy("revision", "desc").limit(MAX_HISTORY).get(),
@@ -301,12 +375,32 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
       db.collection("appControlAdvertisements").orderBy("priority", "desc").limit(50).get(),
       db.collection("appControlAdvertisementHistory").orderBy("createdAt", "desc").limit(100).get(),
       loadKnownReleases(),
+      db.collection("settings").doc("appVersionControl").get(),
     ]);
+    const legacy = legacyVersionControl.exists
+      ? normalizeLegacyVersionControl(legacyVersionControl.data() || {})
+      : null;
+    const runtimeData = runtime.exists
+      ? { id: runtime.id, ...runtime.data() }
+      : legacy
+        ? legacyPolicyFromVersionControl(legacy, "published")
+        : null;
+    const draftData = draft.exists
+      ? { id: draft.id, ...draft.data() }
+      : legacy
+        ? legacyPolicyFromVersionControl(legacy, "draft")
+        : null;
     return {
       ok: true,
       actor: safeActor(actor),
-      runtime: runtime.exists ? { id: runtime.id, ...runtime.data() } : null,
-      draft: draft.exists ? { id: draft.id, ...draft.data() } : null,
+      runtime: runtimeData,
+      draft: draftData,
+      runtimeSource: runtime.exists
+        ? "appControlRuntime/current"
+        : legacy
+          ? "settings/appVersionControl"
+          : "none",
+      legacyVersionControl: legacy,
       history: history.docs.map((document) => ({ id: document.id, ...document.data() })),
       advertisementDrafts: adDrafts.docs.map((document) => ({ id: document.id, ...document.data() })),
       advertisements: ads.docs.map((document) => ({ id: document.id, ...document.data() })),
@@ -351,6 +445,7 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
     return db.runTransaction(async (transaction) => {
       const draftRef = db.collection("appControlDrafts").doc("releasePolicy");
       const runtimeRef = db.collection("appControlRuntime").doc("current");
+      const legacyRef = db.collection("settings").doc("appVersionControl");
       const [draftSnapshot, runtimeSnapshot] = await Promise.all([transaction.get(draftRef), transaction.get(runtimeRef)]);
       if (!draftSnapshot.exists) throw new functions.https.HttpsError("failed-precondition", "Save a draft first.");
       const draft = draftSnapshot.data() || {};
@@ -375,6 +470,7 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
         updatedBy: safeActor(actor),
       };
       transaction.set(runtimeRef, published, { merge: false });
+      transaction.set(legacyRef, legacyVersionControlFromPolicy(published, revision, serverTimestamp()), { merge: true });
       transaction.create(db.collection("appControlPolicyHistory").doc(String(revision).padStart(8, "0")), { ...published, snapshotRevision: revision, createdAt: serverTimestamp() });
       transaction.set(draftRef, { ...draft, basePublishedRevision: revision, updatedAt: serverTimestamp() }, { merge: false });
       await writeAudit(transaction, actor, "publish_policy", Number(previous?.revision || 0), revision, previous, published);
@@ -389,6 +485,7 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
     return db.runTransaction(async (transaction) => {
       const runtimeRef = db.collection("appControlRuntime").doc("current");
       const historyRef = db.collection("appControlPolicyHistory").doc(String(targetRevision).padStart(8, "0"));
+      const legacyRef = db.collection("settings").doc("appVersionControl");
       const [runtimeSnapshot, historySnapshot] = await Promise.all([transaction.get(runtimeRef), transaction.get(historyRef)]);
       if (!historySnapshot.exists) throw new functions.https.HttpsError("not-found", "Policy revision not found.");
       const previous = runtimeSnapshot.exists ? runtimeSnapshot.data() : null;
@@ -408,6 +505,7 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
         updatedBy: safeActor(actor),
       };
       transaction.set(runtimeRef, restored, { merge: false });
+      transaction.set(legacyRef, legacyVersionControlFromPolicy(restored, revision, serverTimestamp()), { merge: true });
       transaction.create(db.collection("appControlPolicyHistory").doc(String(revision).padStart(8, "0")), { ...restored, snapshotRevision: revision, createdAt: serverTimestamp() });
       await writeAudit(transaction, actor, "rollback_policy", expectedRevision, revision, previous, restored);
       return { ok: true, revision };

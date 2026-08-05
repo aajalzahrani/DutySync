@@ -52,9 +52,24 @@ export type AppControlAdvertisement = {
   revision: number;
 };
 
+export type LegacyAppVersionControl = {
+  forceUpdate: boolean;
+  minimumIosBuildNumber: number;
+  minimumAndroidVersionCode: number;
+  iosStoreUrl: string | null;
+  androidStoreUrl: string | null;
+  message: string;
+  latestVersionName: string;
+  appControlRevision: number;
+  managedByAppControl: boolean;
+  updatedAt?: unknown;
+};
+
 export type AppControlSnapshot = {
   runtime: AppControlPolicy | null;
   draft: AppControlPolicy | null;
+  runtimeSource?: 'appControlRuntime/current' | 'settings/appVersionControl' | 'none';
+  legacyVersionControl?: LegacyAppVersionControl | null;
   history: AppControlPolicy[];
   advertisementDrafts: AppControlAdvertisement[];
   advertisements: AppControlAdvertisement[];

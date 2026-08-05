@@ -40,6 +40,8 @@ export async function loadAppControl(accountKey: string, force = false) {
     const snapshot: AppControlSnapshot = {
       runtime: data.runtime || null,
       draft: data.draft || null,
+      runtimeSource: data.runtimeSource || 'none',
+      legacyVersionControl: data.legacyVersionControl || null,
       history: data.history || [],
       advertisementDrafts: data.advertisementDrafts || [],
       advertisements: data.advertisements || [],

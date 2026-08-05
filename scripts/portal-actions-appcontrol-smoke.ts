@@ -19,6 +19,7 @@ const eventModal = read('app/events/components/EventDetailsModal.tsx');
 const appControlScreen = read('app/appControl/AppControlScreen.web.tsx');
 const appControlService = read('app/appControl/appControlService.ts');
 const appControlBackend = read('functions/appControl.js');
+const eventSessionCache = read('app/events/eventSessionCache.ts');
 
 expect(
   events.includes("Platform.OS !== 'ios' && <EventDetailsModal"),
@@ -57,8 +58,36 @@ expect(
   'App Control displays a retryable load failure instead of empty data',
 );
 expect(
-  appControlScreen.includes('label="Live database"'),
-  'App Control confirms successful live data loading',
+  appControlScreen.includes('Legacy Firebase state')
+    && appControlScreen.includes('App Control runtime'),
+  'App Control identifies the actual Firebase runtime source',
+);
+expect(
+  appControlBackend.includes('db.collection("settings").doc("appVersionControl").get()')
+    && appControlBackend.includes('legacyPolicyFromVersionControl'),
+  'App Control loads the current legacy version-control document',
+);
+expect(
+  appControlBackend.includes('legacyVersionControlFromPolicy(published')
+    && appControlBackend.includes('legacyVersionControlFromPolicy(restored'),
+  'App Control publish and rollback synchronize the legacy native gate',
+);
+expect(
+  events.includes('sessionCacheRef.current.invalidateInFlight();')
+    && events.includes('rangeLoadSequenceRef.current += 1;')
+    && events.includes('pendingLoadSequenceRef.current += 1;')
+    && events.includes("'cache reconciled'"),
+  'Event decisions invalidate stale list loads and reconcile the session cache',
+);
+expect(
+  events.indexOf('sequence !== rangeLoadSequenceRef.current')
+    < events.indexOf('sessionCacheRef.current.setRange(entry)'),
+  'stale range responses cannot overwrite the Event session cache',
+);
+expect(
+  eventSessionCache.includes('invalidateInFlight()')
+    && eventSessionCache.includes('inFlight.clear();'),
+  'Event decisions can detach stale single-flight requests',
 );
 expect(
   !eventModal.includes('transform: scale')

@@ -151,6 +151,13 @@ export default function AppControlScreen({ navigation }: any) {
   }
 
   const runtimeRevision = Number(snapshot?.runtime?.revision || 0);
+  const runtimeSource = snapshot?.runtimeSource || 'none';
+  const runtimeSourceLabel = runtimeSource === 'appControlRuntime/current'
+    ? 'App Control runtime'
+    : runtimeSource === 'settings/appVersionControl'
+      ? 'Legacy Firebase state'
+      : 'No runtime configured';
+  const runtimeSourceTone: 'success' | 'warning' = runtimeSource === 'appControlRuntime/current' ? 'success' : 'warning';
   const announcements = [...(snapshot?.advertisementDrafts || []), ...(snapshot?.advertisements || [])];
 
   return (
@@ -158,7 +165,7 @@ export default function AppControlScreen({ navigation }: any) {
       <PortalToolbar>
         <View><Text style={styles.kicker}>OWNER</Text><Text style={styles.pageTitle}>App Control</Text><Text style={styles.pageSubtitle}>Release policy, announcements, and publication history.</Text></View>
         <View style={styles.toolbarActions}>
-          <PortalStatusBadge label="Live database" tone="success" />
+          <PortalStatusBadge label={runtimeSourceLabel} tone={runtimeSourceTone} />
           <PortalButton label={refreshing ? 'Refreshing' : 'Refresh'} icon="refresh" busy={refreshing} disabled={!!busyAction} onPress={() => void refresh(true)} />
         </View>
       </PortalToolbar>
@@ -224,13 +231,75 @@ export default function AppControlScreen({ navigation }: any) {
 
 function Overview({ snapshot, draft, onOpen }: { snapshot: AppControlSnapshot | null; draft: AppControlPolicy; onOpen: (tab: Tab) => void }) {
   const runtime = snapshot?.runtime;
+  const legacy = snapshot?.legacyVersionControl;
+  const source = snapshot?.runtimeSource || 'none';
   const cards = [
     ['Effective Mode', runtime ? modeLabel(runtime.mode) : 'Off'],
     ['Published Revision', String(runtime?.revision || 0)],
     ['Draft Revision', String(draft.revision || 0)],
     ['Active Announcements', String(snapshot?.advertisements?.filter((item) => item.status === 'published').length || 0)],
   ];
-  return <View style={styles.sectionGap}><View style={styles.metricGrid}>{cards.map(([label, value]) => <PortalCard key={label} style={styles.metric}><Text style={styles.metricLabel}>{label}</Text><Text style={styles.metricValue}>{value}</Text></PortalCard>)}</View><View style={styles.twoColumns}><PortalCard style={styles.column}><Text style={styles.sectionTitle}>Current Policy</Text><Text style={styles.body}>iOS minimum: {runtime?.ios.minimumApplicationVersion || 'Not set'}</Text><Text style={styles.body}>Android minimum: {runtime?.android.minimumApplicationVersion || 'Not set'}</Text><Text style={styles.body}>Web revision: {runtime?.web.minimumPortalRevision ?? 'Not set'}</Text><PortalButton label="Open Release Policy" icon="arrow-forward" onPress={() => onOpen('release')} /></PortalCard><PortalCard style={styles.column}><Text style={styles.sectionTitle}>Announcements</Text><Text style={styles.body}>{snapshot?.advertisementDrafts?.length || 0} drafts and {snapshot?.advertisements?.length || 0} current records.</Text><PortalButton label="Open Announcements" icon="arrow-forward" onPress={() => onOpen('announcements')} /></PortalCard></View></View>;
+
+  return (
+    <View style={styles.sectionGap}>
+      <View style={styles.metricGrid}>
+        {cards.map(([label, value]) => (
+          <PortalCard key={label} style={styles.metric}>
+            <Text style={styles.metricLabel}>{label}</Text>
+            <Text style={styles.metricValue}>{value}</Text>
+          </PortalCard>
+        ))}
+      </View>
+
+      <View style={styles.twoColumns}>
+        <PortalCard style={styles.column}>
+          <Text style={styles.sectionTitle}>Current Policy</Text>
+          <Text style={styles.body}>Source: {source}</Text>
+          <Text style={styles.body}>iOS minimum: {runtime?.ios.minimumApplicationVersion || 'Not set'}</Text>
+          <Text style={styles.body}>iOS build: {runtime?.ios.minimumBuildNumber ?? 'Not set'}</Text>
+          <Text style={styles.body}>Android minimum: {runtime?.android.minimumApplicationVersion || 'Not set'}</Text>
+          <Text style={styles.body}>Android version code: {runtime?.android.minimumVersionCode ?? 'Not set'}</Text>
+          <Text style={styles.body}>Web revision: {runtime?.web.minimumPortalRevision ?? 'Not set'}</Text>
+          <PortalButton label="Open Release Policy" icon="arrow-forward" onPress={() => onOpen('release')} />
+        </PortalCard>
+
+        <PortalCard style={styles.column}>
+          <Text style={styles.sectionTitle}>Legacy Native Control</Text>
+          {legacy ? (
+            <>
+              <PortalStatusBadge
+                label={legacy.forceUpdate ? 'Force update enabled' : 'Force update disabled'}
+                tone={legacy.forceUpdate ? 'danger' : 'success'}
+              />
+              <Text style={styles.body}>Firebase document: settings/appVersionControl</Text>
+              <Text style={styles.body}>iOS minimum build: {legacy.minimumIosBuildNumber || 'Not set'}</Text>
+              <Text style={styles.body}>Android minimum code: {legacy.minimumAndroidVersionCode || 'Not set'}</Text>
+              <Text style={styles.body}>Latest version: {legacy.latestVersionName || 'Not set'}</Text>
+              <Text style={styles.body}>Sync revision: {legacy.appControlRevision || 'Legacy / not synced'}</Text>
+              {source === 'settings/appVersionControl' ? (
+                <Text style={styles.warningText}>The form is populated from the current legacy Firebase state. Save Draft and Publish to migrate it into App Control and keep both runtimes synchronized.</Text>
+              ) : null}
+            </>
+          ) : (
+            <Text style={styles.body}>No legacy version-control document was found.</Text>
+          )}
+        </PortalCard>
+      </View>
+
+      <View style={styles.twoColumns}>
+        <PortalCard style={styles.column}>
+          <Text style={styles.sectionTitle}>Announcements</Text>
+          <Text style={styles.body}>{snapshot?.advertisements?.filter((item) => item.status === 'published').length || 0} published announcement(s).</Text>
+          <PortalButton label="Manage Announcements" icon="arrow-forward" onPress={() => onOpen('announcements')} />
+        </PortalCard>
+        <PortalCard style={styles.column}>
+          <Text style={styles.sectionTitle}>Known Releases</Text>
+          <Text style={styles.body}>{snapshot?.knownReleases?.length || 0} registered release(s).</Text>
+          <PortalButton label="Open Known Releases" icon="arrow-forward" onPress={() => onOpen('known-releases')} />
+        </PortalCard>
+      </View>
+    </View>
+  );
 }
 
 function Announcements({ snapshot, adDraft, setAdDraft, busyAction, runAction }: any) {
@@ -289,6 +358,7 @@ const styles = StyleSheet.create({
   sectionGap: { gap: 12 },
   sectionTitle: { ...portalTheme.typography.sectionTitle, color: portalTheme.colors.text, marginBottom: 10 },
   body: { ...portalTheme.typography.body, color: portalTheme.colors.muted, marginBottom: 6 },
+  warningText: { ...portalTheme.typography.body, color: portalTheme.colors.warning, fontWeight: '800', marginTop: 8 },
   metricGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   metric: { minWidth: 166, flexGrow: 1, padding: 14 },
   metricLabel: { color: portalTheme.colors.muted, fontSize: 10, fontWeight: '900' },
