@@ -1,7 +1,8 @@
 import * as Application from 'expo-application';
 import React from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Ionicons from './icons/DutySyncIonicons';
+import SemanticTextInput from './components/SemanticTextInput';
 
 import { useLoginController } from './auth/useLoginController';
 import { portalTheme } from './portal/ui/portalTheme';
@@ -39,8 +40,9 @@ export default function LoginScreen({ navigation }: any) {
             <View style={styles.form}>
               <View style={styles.fieldGroup}>
                 <Text style={styles.label}>Username or Work Email</Text>
-                <TextInput
-                  {...({ autoComplete: 'username', inputMode: 'email' } as any)}
+                <SemanticTextInput
+                  {...({ autoComplete: 'username', inputMode: 'text' } as any)}
+                  semanticType="text"
                   value={email}
                   onChangeText={setEmail}
                   placeholder="name@kfmc.med.sa"
@@ -53,7 +55,7 @@ export default function LoginScreen({ navigation }: any) {
               <View style={styles.fieldGroup}>
                 <Text style={styles.label}>Password</Text>
                 <View style={styles.passwordField}>
-                  <TextInput
+                  <SemanticTextInput
                     {...({ autoComplete: 'current-password' } as any)}
                     value={password}
                     onChangeText={setPassword}

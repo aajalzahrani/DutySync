@@ -1,5 +1,5 @@
 import Ionicons from './icons/DutySyncIonicons';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import DateTimePicker from './components/SemanticDateTimePicker';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,

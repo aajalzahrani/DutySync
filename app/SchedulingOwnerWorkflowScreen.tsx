@@ -13,6 +13,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
+import SemanticTextInput from './components/SemanticTextInput';
 import { formatLocalIsoDate } from './schedulingEngine/schedulingPeriodUtils';
 import { canOwnerPreviewSchedulingEngine } from './schedulingEngine/features';
 import {
@@ -260,12 +261,12 @@ export default function SchedulingOwnerWorkflowScreen({ navigation, route }: any
                 <Text style={s.sectionTitle}>Coverage Need</Text>
                 <TextInput value={periodId} onChangeText={setPeriodId} style={s.input} placeholder="Schedule period name" />
                 <View style={s.row}>
-                  <TextInput value={periodStart} onChangeText={setPeriodStart} style={[s.input, s.flex]} placeholder="Start YYYY-MM-DD" />
-                  <TextInput value={periodEnd} onChangeText={setPeriodEnd} style={[s.input, s.flex]} placeholder="End YYYY-MM-DD" />
+                  <SemanticTextInput semanticType="date" value={periodStart} onChangeText={setPeriodStart} style={[s.input, s.flex]} />
+                  <SemanticTextInput semanticType="date" value={periodEnd} onChangeText={setPeriodEnd} style={[s.input, s.flex]} />
                 </View>
                 <View style={s.row}>
                   <TextInput value={demandCode} onChangeText={setDemandCode} style={[s.input, s.flex]} placeholder="Shift code, e.g. D1" />
-                  <TextInput value={demandCount} onChangeText={setDemandCount} keyboardType="numeric" style={[s.input, s.flex]} placeholder="Required staff" />
+                  <SemanticTextInput semanticType="number" minimum={0} step={1} value={demandCount} onChangeText={setDemandCount} keyboardType="numeric" style={[s.input, s.flex]} placeholder="Required staff" />
                 </View>
                 <TouchableOpacity style={s.primaryButton} disabled={working} onPress={() => runAction(saveDemand, 'Coverage need saved:')}>
                   <Text style={s.primaryButtonText}>Save Coverage Need</Text>
@@ -277,7 +278,7 @@ export default function SchedulingOwnerWorkflowScreen({ navigation, route }: any
               <PremiumCard style={s.card}>
                 <Text style={s.sectionTitle}>Manual Unavailability</Text>
                 <TextInput value={employeeId} onChangeText={setEmployeeId} style={s.input} placeholder="Employee ID" />
-                <TextInput value={periodStart} onChangeText={setPeriodStart} style={s.input} placeholder="Date YYYY-MM-DD" />
+                <SemanticTextInput semanticType="date" value={periodStart} onChangeText={setPeriodStart} style={s.input} />
                 <TextInput value={reason} onChangeText={setReason} style={s.input} placeholder="Reason" />
                 <TouchableOpacity
                   style={s.primaryButton}
@@ -301,8 +302,8 @@ export default function SchedulingOwnerWorkflowScreen({ navigation, route }: any
                 <Text style={s.sectionTitle}>Exception</Text>
                 <TextInput value={employeeId} onChangeText={setEmployeeId} style={s.input} placeholder="Employee ID optional" />
                 <TextInput value={exceptionCode} onChangeText={setExceptionCode} style={s.input} placeholder="Code optional" />
-                <TextInput value={periodStart} onChangeText={setPeriodStart} style={s.input} placeholder="Start YYYY-MM-DD" />
-                <TextInput value={periodEnd} onChangeText={setPeriodEnd} style={s.input} placeholder="End YYYY-MM-DD" />
+                <SemanticTextInput semanticType="date" value={periodStart} onChangeText={setPeriodStart} style={s.input} />
+                <SemanticTextInput semanticType="date" value={periodEnd} onChangeText={setPeriodEnd} style={s.input} />
                 <TextInput value={reason} onChangeText={setReason} style={s.input} placeholder="Reason" />
                 <TouchableOpacity
                   style={s.primaryButton}
@@ -327,8 +328,8 @@ export default function SchedulingOwnerWorkflowScreen({ navigation, route }: any
               <PremiumCard style={s.card}>
                 <Text style={s.sectionTitle}>Ramadan / Period Override</Text>
                 <TextInput value={periodId} onChangeText={setPeriodId} style={s.input} placeholder="Schedule period name" />
-                <TextInput value={periodStart} onChangeText={setPeriodStart} style={s.input} placeholder="Start YYYY-MM-DD" />
-                <TextInput value={periodEnd} onChangeText={setPeriodEnd} style={s.input} placeholder="End YYYY-MM-DD" />
+                <SemanticTextInput semanticType="date" value={periodStart} onChangeText={setPeriodStart} style={s.input} />
+                <SemanticTextInput semanticType="date" value={periodEnd} onChangeText={setPeriodEnd} style={s.input} />
                 <TextInput value={reason} onChangeText={setReason} style={s.input} placeholder="Notes" />
                 <TouchableOpacity
                   style={s.primaryButton}

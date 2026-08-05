@@ -7,12 +7,12 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
+import SemanticTextInput from './components/SemanticTextInput';
 import { httpsCallable } from 'firebase/functions';
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { signInWithEmailAndPassword } from 'firebase/auth';
@@ -105,10 +105,10 @@ export default function ActivateAccountScreen({ navigation }: any) {
           <PremiumCard>
             <Text style={s.cardTitle}>First Time Login</Text>
             <Text style={s.helper}>If your employee ID and email match the imported list, you can create your own password here.</Text>
-            <TextInput value={employeeId} onChangeText={setEmployeeId} placeholder="Employee ID" placeholderTextColor={colors.mutedText} style={s.input} autoCapitalize="none" keyboardType="default" />
-            <TextInput value={email} onChangeText={setEmail} placeholder="Work Email" placeholderTextColor={colors.mutedText} style={s.input} autoCapitalize="none" keyboardType="email-address" />
-            <TextInput value={password} onChangeText={setPassword} placeholder="New Password" placeholderTextColor={colors.mutedText} style={s.input} secureTextEntry />
-            <TextInput value={confirm} onChangeText={setConfirm} placeholder="Confirm New Password" placeholderTextColor={colors.mutedText} style={s.input} secureTextEntry />
+            <SemanticTextInput value={employeeId} onChangeText={setEmployeeId} placeholder="Employee ID" placeholderTextColor={colors.mutedText} style={s.input} autoCapitalize="none" keyboardType="default" />
+            <SemanticTextInput value={email} onChangeText={setEmail} placeholder="Work Email" placeholderTextColor={colors.mutedText} style={s.input} autoCapitalize="none" keyboardType="email-address" semanticType="email" />
+            <SemanticTextInput value={password} onChangeText={setPassword} placeholder="New Password" placeholderTextColor={colors.mutedText} style={s.input} secureTextEntry />
+            <SemanticTextInput value={confirm} onChangeText={setConfirm} placeholder="Confirm New Password" placeholderTextColor={colors.mutedText} style={s.input} secureTextEntry />
             <TouchableOpacity style={s.button} onPress={activateAccount} disabled={loading} activeOpacity={0.88}>
               {loading ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>Activate Account</Text>}
             </TouchableOpacity>

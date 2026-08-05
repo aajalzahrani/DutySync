@@ -7,12 +7,12 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
+import SemanticTextInput from './components/SemanticTextInput';
 import { httpsCallable } from 'firebase/functions';
 
 import { cloudFunctions } from './firebaseConfig';
@@ -90,7 +90,7 @@ export default function RequestAccessScreen({ navigation }: any) {
               If your employee record already exists, the Owner can approve this request and you can continue with activation.
             </Text>
 
-            <TextInput
+            <SemanticTextInput
               value={fullName}
               onChangeText={setFullName}
               placeholder="Full name"
@@ -98,7 +98,7 @@ export default function RequestAccessScreen({ navigation }: any) {
               style={s.input}
               autoCapitalize="words"
             />
-            <TextInput
+            <SemanticTextInput
               value={employeeId}
               onChangeText={setEmployeeId}
               placeholder="Employee ID (optional)"
@@ -106,7 +106,7 @@ export default function RequestAccessScreen({ navigation }: any) {
               style={s.input}
               keyboardType="number-pad"
             />
-            <TextInput
+            <SemanticTextInput
               value={email}
               onChangeText={setEmail}
               placeholder="Work email"
@@ -114,6 +114,7 @@ export default function RequestAccessScreen({ navigation }: any) {
               style={s.input}
               autoCapitalize="none"
               keyboardType="email-address"
+              semanticType="email"
             />
 
             <Text style={s.sectionLabel}>Requested role</Text>
@@ -134,7 +135,7 @@ export default function RequestAccessScreen({ navigation }: any) {
               })}
             </View>
 
-            <TextInput
+            <SemanticTextInput
               value={reason}
               onChangeText={setReason}
               placeholder="Reason / notes (optional)"

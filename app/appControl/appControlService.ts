@@ -4,7 +4,7 @@ import { httpsCallable } from 'firebase/functions';
 
 import { auth, cloudFunctions, db } from '../firebaseConfig';
 import { normalizePublishedAppControlPolicy } from './appControlRuntimeCore';
-import type { AppControlAdvertisement, AppControlPolicy, AppControlSnapshot, PolicyValidation } from './appControlTypes';
+import type { AppControlAdvertisement, AppControlAdsSettings, AppControlPolicy, AppControlSnapshot, PolicyValidation } from './appControlTypes';
 
 const snapshotCache = new Map<string, AppControlSnapshot>();
 const advertisementCache = new Map<string, AppControlAdvertisement[]>();
@@ -34,7 +34,8 @@ export function cachedAppControlSnapshot(accountKey: string) {
 }
 
 export async function loadAppControl(accountKey: string, force = false) {
-  if (!force && snapshotCache.has(accountKey)) return snapshotCache.get(accountKey)!;
+  const cached = snapshotCache.get(accountKey);
+  if (!force && cached?.adsSettings) return cached;
   return singleFlight(`load:${accountKey}`, async () => {
     const data = await call<AppControlSnapshot & { ok: boolean }>('loadAppControl');
     const snapshot: AppControlSnapshot = {
@@ -42,6 +43,7 @@ export async function loadAppControl(accountKey: string, force = false) {
       draft: data.draft || null,
       runtimeSource: data.runtimeSource || 'none',
       legacyVersionControl: data.legacyVersionControl || null,
+      adsSettings: data.adsSettings || { enabled: true, revision: 0, source: 'default' },
       history: data.history || [],
       advertisementDrafts: data.advertisementDrafts || [],
       advertisements: data.advertisements || [],
@@ -206,5 +208,12 @@ export async function rollbackAdvertisement(advertisement: AppControlAdvertiseme
     advertisementId: advertisement.id,
     expectedRevision: advertisement.revision,
     targetRevision,
+  });
+}
+
+export async function updateAdsSettings(enabled: boolean, expectedRevision: number) {
+  return call<{ ok: boolean; settings: AppControlAdsSettings }>('updateAdsSettings', {
+    enabled,
+    expectedRevision,
   });
 }

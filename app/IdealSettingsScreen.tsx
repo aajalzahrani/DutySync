@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
+import SemanticTextInput from './components/SemanticTextInput';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
@@ -460,7 +461,10 @@ function NumberStepperInput({
         <TouchableOpacity style={s.stepperButton} onPress={() => changeBy(-1)} disabled={!editable || parsedValue <= 0} activeOpacity={0.82}>
           <Ionicons name="remove" size={18} color={!editable || parsedValue <= 0 ? colors.mutedText : colors.text} />
         </TouchableOpacity>
-        <TextInput
+        <SemanticTextInput
+          semanticType="number"
+          minimum={0}
+          step={allowDecimal ? stepValue : 1}
           value={displayValue}
           onChangeText={onChangeText}
           editable={editable}
@@ -512,7 +516,10 @@ function NumberStepperInline({ value, editable, onChangeText }: { value: string;
       <TouchableOpacity style={s.compactStepperButton} onPress={() => changeBy(-1)} disabled={!editable || parsedValue <= 0} activeOpacity={0.82}>
         <Ionicons name="remove" size={16} color={!editable || parsedValue <= 0 ? colors.mutedText : colors.text} />
       </TouchableOpacity>
-      <TextInput
+      <SemanticTextInput
+        semanticType="number"
+        minimum={0}
+        step={1}
         value={displayValue}
         onChangeText={onChangeText}
         editable={editable}

@@ -7,12 +7,12 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
+import SemanticTextInput from './components/SemanticTextInput';
 import { sendPasswordResetEmail } from 'firebase/auth';
 import { colors, shadow } from './theme';
 import { PremiumCard, ui } from './DutySyncUI';
@@ -74,7 +74,7 @@ export default function ResetPasswordScreen({ navigation, route }: any) {
               Enter your username or work email. DutySync will send the official Firebase password reset link to your inbox.
             </Text>
 
-            <TextInput
+            <SemanticTextInput
               value={email}
               onChangeText={setEmail}
               placeholder="Username or Work Email"
@@ -83,6 +83,7 @@ export default function ResetPasswordScreen({ navigation, route }: any) {
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="email-address"
+              semanticType="text"
               returnKeyType="done"
               onSubmitEditing={handleReset}
             />

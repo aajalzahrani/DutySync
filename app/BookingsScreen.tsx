@@ -12,7 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import DateTimePicker from './components/SemanticDateTimePicker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
 import { collection, doc, getDoc, getDocs, limit, query, Timestamp, updateDoc, where, writeBatch } from 'firebase/firestore';

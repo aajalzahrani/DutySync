@@ -112,6 +112,17 @@ function safeNonNegativeInteger(value) {
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0;
 }
 
+function normalizeAdsSettings(value, source = "appSettings/ads") {
+  const raw = value && typeof value === "object" ? value : {};
+  return {
+    enabled: raw.enabled !== false,
+    revision: safeNonNegativeInteger(raw.revision),
+    source,
+    updatedAt: raw.updatedAt || null,
+    updatedBy: raw.updatedBy || null,
+  };
+}
+
 function normalizeLegacyVersionControl(value) {
   const raw = value && typeof value === "object" ? value : {};
   return {
@@ -367,7 +378,7 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
 
   async function load(payload, context) {
     const actor = await assertOwner(context, payload);
-    const [runtime, draft, history, adDrafts, ads, advertisementHistory, knownReleases, legacyVersionControl] = await Promise.all([
+    const [runtime, draft, history, adDrafts, ads, advertisementHistory, knownReleases, legacyVersionControl, adsSettingsSnapshot] = await Promise.all([
       db.collection("appControlRuntime").doc("current").get(),
       db.collection("appControlDrafts").doc("releasePolicy").get(),
       db.collection("appControlPolicyHistory").orderBy("revision", "desc").limit(MAX_HISTORY).get(),
@@ -376,6 +387,7 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
       db.collection("appControlAdvertisementHistory").orderBy("createdAt", "desc").limit(100).get(),
       loadKnownReleases(),
       db.collection("settings").doc("appVersionControl").get(),
+      db.collection("appSettings").doc("ads").get(),
     ]);
     const legacy = legacyVersionControl.exists
       ? normalizeLegacyVersionControl(legacyVersionControl.data() || {})
@@ -401,6 +413,9 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
           ? "settings/appVersionControl"
           : "none",
       legacyVersionControl: legacy,
+      adsSettings: adsSettingsSnapshot.exists
+        ? normalizeAdsSettings(adsSettingsSnapshot.data() || {}, "appSettings/ads")
+        : normalizeAdsSettings({ enabled: true, revision: 0 }, "default"),
       history: history.docs.map((document) => ({ id: document.id, ...document.data() })),
       advertisementDrafts: adDrafts.docs.map((document) => ({ id: document.id, ...document.data() })),
       advertisements: ads.docs.map((document) => ({ id: document.id, ...document.data() })),
@@ -648,6 +663,42 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
     }).catch((error) => { throw mapError(error, functions); });
   }
 
+  async function updateAdsSettings(payload, context) {
+    const actor = await assertOwner(context, payload);
+    if (typeof payload?.enabled !== "boolean") {
+      throw new functions.https.HttpsError("invalid-argument", "Ads enabled must be true or false.");
+    }
+    const expectedRevision = finiteInteger(payload?.expectedRevision, "expected_revision") || 0;
+    return db.runTransaction(async (transaction) => {
+      const ref = db.collection("appSettings").doc("ads");
+      const snapshot = await transaction.get(ref);
+      const previous = snapshot.exists ? normalizeAdsSettings(snapshot.data() || {}) : normalizeAdsSettings({ enabled: true, revision: 0 }, "default");
+      const currentRevision = Number(previous.revision || 0);
+      if (currentRevision !== expectedRevision) {
+        throw new functions.https.HttpsError("aborted", "Mobile Ads settings changed. Reload and try again.");
+      }
+      const revision = currentRevision + 1;
+      const next = {
+        enabled: payload.enabled,
+        revision,
+        source: "app-control",
+        updatedAt: serverTimestamp(),
+        updatedBy: safeActor(actor),
+      };
+      transaction.set(ref, next, { merge: false });
+      await writeAudit(transaction, actor, "update_mobile_ads_settings", currentRevision, revision, previous, next);
+      return {
+        ok: true,
+        settings: {
+          enabled: payload.enabled,
+          revision,
+          source: "appSettings/ads",
+          updatedBy: safeActor(actor),
+        },
+      };
+    }).catch((error) => { throw mapError(error, functions); });
+  }
+
   return {
     load,
     savePolicyDraft,
@@ -661,7 +712,9 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
     pauseAdvertisement: (payload, context) => setAdvertisementStatus(payload, context, "paused"),
     resumeAdvertisement: (payload, context) => setAdvertisementStatus(payload, context, "published"),
     archiveAdvertisement: (payload, context) => setAdvertisementStatus(payload, context, "archived"),
+
     rollbackAdvertisement,
+    updateAdsSettings,
   };
 }
 
@@ -672,6 +725,7 @@ module.exports = {
   validatePolicy,
   normalizeAdvertisement,
   normalizeAdvertisementRouting,
+  normalizeAdsSettings,
   updateAdvertisementRouting,
   createAppControlHandlers,
 };

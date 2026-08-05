@@ -291,6 +291,14 @@ function iconNodes(rawName: string, color: string): SvgNode[] {
     ];
   }
 
+  if (has('phone-portrait', 'phone-landscape', 'tablet-portrait', 'tablet-landscape')) {
+    return [
+      E('rect', { x: 6.5, y: 2.5, width: 11, height: 19, rx: 2 }, 'a'),
+      E('line', { x1: 10, y1: 5.5, x2: 14, y2: 5.5 }, 'b'),
+      E('circle', { cx: 12, cy: 18.5, r: 0.9, fill: color, stroke: 'none' }, 'c'),
+    ];
+  }
+
   if (has('call', 'phone')) {
     return [
       E('path', {

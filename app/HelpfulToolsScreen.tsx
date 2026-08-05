@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import DateTimePicker from './components/SemanticDateTimePicker';
+import SemanticTextInput from './components/SemanticTextInput';
 import Ionicons from './icons/DutySyncIonicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -384,7 +385,10 @@ function ToolInput({ label, suffix, value, onChangeText, integer }: { label: str
     <View style={s.inputWrap}>
       <Text style={s.label}>{label}</Text>
       <View style={s.inputRow}>
-        <TextInput
+        <SemanticTextInput
+          semanticType="number"
+          minimum={0}
+          step={integer ? 1 : 'any'}
           value={value}
           onChangeText={(text) => onChangeText(cleanNumber(text, integer))}
           keyboardType={integer ? 'number-pad' : 'decimal-pad'}

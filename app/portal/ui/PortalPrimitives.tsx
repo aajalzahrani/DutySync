@@ -4,14 +4,14 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
   type StyleProp,
-  type TextInputProps,
   type ViewStyle,
 } from 'react-native';
 import Ionicons from '../../icons/DutySyncIonicons';
 
+import SemanticTextInput from '../../components/SemanticTextInput';
+import type { SemanticTextInputProps } from '../../components/SemanticTextInput.types';
 import { portalTheme } from './portalTheme';
 
 type Tone = 'primary' | 'secondary' | 'danger' | 'quiet';
@@ -81,11 +81,11 @@ export function PortalToolbar({ children }: { children: React.ReactNode }) {
   return <View style={styles.toolbar}>{children}</View>;
 }
 
-export function PortalField({ label, error, ...props }: TextInputProps & { label: string; error?: string }) {
+export function PortalField({ label, error, ...props }: SemanticTextInputProps & { label: string; error?: string }) {
   return (
     <View style={styles.fieldGroup}>
       <Text style={styles.fieldLabel}>{label}</Text>
-      <TextInput
+      <SemanticTextInput
         {...props}
         accessibilityLabel={props.accessibilityLabel || label}
         aria-invalid={!!error}

@@ -65,11 +65,21 @@ export type LegacyAppVersionControl = {
   updatedAt?: unknown;
 };
 
+
+export type AppControlAdsSettings = {
+  enabled: boolean;
+  revision: number;
+  source: 'appSettings/ads' | 'default';
+  updatedAt?: unknown;
+  updatedBy?: unknown;
+};
+
 export type AppControlSnapshot = {
   runtime: AppControlPolicy | null;
   draft: AppControlPolicy | null;
   runtimeSource?: 'appControlRuntime/current' | 'settings/appVersionControl' | 'none';
   legacyVersionControl?: LegacyAppVersionControl | null;
+  adsSettings: AppControlAdsSettings;
   history: AppControlPolicy[];
   advertisementDrafts: AppControlAdvertisement[];
   advertisements: AppControlAdvertisement[];

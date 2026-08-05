@@ -38,6 +38,7 @@ import { getPeriodForDate } from './usePeriodCalculation';
 import { RequestTimelineEvent, makeTimelineEvent } from './requestTimeline';
 import { finalizeSwapDecision } from './swapDecisionService';
 import RosterImport from './components/RosterImport';
+import SemanticTextInput from './components/SemanticTextInput';
 import { BOOKING_LEAVE_TYPES, normalizeLeaveTypeName } from './leaveTypes';
 import { buildClientNotificationDocument } from './notifications/notificationDocument';
 
@@ -885,32 +886,9 @@ function PortalDateField({
   placeholder?: string;
   style?: any;
 }) {
-  if (Platform.OS === 'web') {
-    return (
-      <View style={[p.segmentInput, style]}>
-        {/* @ts-ignore web intrinsic element */}
-        <input
-          type="date"
-          value={value || ''}
-          onChange={(event: any) => onChangeText(String(event?.target?.value || ''))}
-          placeholder={placeholder}
-          style={{
-            width: '100%',
-            height: 44,
-            border: 'none',
-            outline: 'none',
-            background: 'transparent',
-            color: colors.text,
-            fontWeight: 800,
-            fontSize: 14,
-          }}
-        />
-      </View>
-    );
-  }
-
   return (
-    <TextInput
+    <SemanticTextInput
+      semanticType="date"
       value={value}
       onChangeText={onChangeText}
       placeholder={placeholder}
@@ -933,47 +911,22 @@ function PortalSelectField({
   placeholder?: string;
   style?: any;
 }) {
-  if (Platform.OS === 'web') {
-    return (
-      <View style={[p.segmentInput, p.selectWrap, style]}>
-        {/* @ts-ignore web intrinsic element */}
-        <select
-          value={value || ''}
-          onChange={(event: any) => onChangeText(String(event?.target?.value || ''))}
-          style={{
-            width: '100%',
-            height: 44,
-            border: 'none',
-            outline: 'none',
-            background: 'transparent',
-            color: colors.text,
-            fontWeight: 700,
-            fontSize: 14,
-            appearance: 'none',
-            paddingRight: 26,
-            cursor: 'pointer',
-          }}
-        >
-          {!value && <option value="">{placeholder || 'Select option'}</option>}
-          {options.map((option) => (
-            <option key={option} value={option}>
-              {option}
-            </option>
-          ))}
-        </select>
-        <Ionicons name="chevron-down" size={16} color={colors.mutedText} style={p.selectIcon} />
-      </View>
-    );
-  }
+  const normalizedOptions = [
+    { label: placeholder || 'Select option', value: '', disabled: true },
+    ...options.map((option) => ({ label: option, value: option })),
+  ];
 
   return (
-    <TextInput
-      value={value}
-      onChangeText={onChangeText}
-      placeholder={placeholder}
-      placeholderTextColor={colors.mutedText}
-      style={[p.segmentInput, style]}
-    />
+    <View style={[p.segmentInput, p.selectWrap, style]}>
+      <SemanticTextInput
+        value={value}
+        onChangeText={onChangeText}
+        options={normalizedOptions}
+        accessibilityLabel={placeholder || 'Select option'}
+        style={p.semanticSelect}
+      />
+      <Ionicons name="chevron-down" size={16} color={colors.mutedText} style={p.selectIcon} />
+    </View>
   );
 }
 
@@ -1411,7 +1364,8 @@ const p = StyleSheet.create({
   segmentTitle: { color: colors.text, fontSize: 13, fontWeight: '800' },
   segmentRow: { flexDirection: 'row', gap: 10 },
   segmentInput: { minHeight: 44, borderRadius: 14, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 12, color: colors.text, fontSize: 13, fontWeight: '700' },
-  selectWrap: { justifyContent: 'center' },
+  selectWrap: { justifyContent: 'center', paddingHorizontal: 0 },
+  semanticSelect: { minHeight: 42, borderWidth: 0, backgroundColor: 'transparent', color: colors.text, fontSize: 14, fontWeight: '700', paddingLeft: 12, paddingRight: 34, outlineStyle: 'none', appearance: 'none', cursor: 'pointer' } as any,
   selectIcon: { position: 'absolute', right: 12, top: 14, pointerEvents: 'none' as any },
   segmentHalf: { flex: 1 },
   secondaryCta: { minHeight: 44, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, marginTop: 12 },

@@ -12,6 +12,7 @@ export const ADS_CONFIG = {
 
 export type AdsSettings = {
   enabled: boolean;
+  revision?: number;
   updatedAt?: unknown;
   updatedBy?: string;
 };

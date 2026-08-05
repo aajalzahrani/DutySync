@@ -8,7 +8,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import DateTimePicker from './components/SemanticDateTimePicker';
+import SemanticTextInput from './components/SemanticTextInput';
 import Ionicons from './icons/DutySyncIonicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -557,7 +558,11 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
                 >
                   <Ionicons name="remove" size={22} color={colors.white} />
                 </TouchableOpacity>
-                <TextInput
+                <SemanticTextInput
+                  semanticType="number"
+                  minimum={1}
+                  maximum={EDUCATIONAL_ACTIVITY_MAX_CAPACITY}
+                  step={1}
                   style={[educationalStyles.input, educationalStyles.stepperInput]}
                   value={capacityInput}
                   onChangeText={changeCapacity}
@@ -620,7 +625,8 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
               {draft.deliveryMode !== 'physical' && (
                 <>
                   <Text style={educationalStyles.label}>Online Meeting Link</Text>
-                  <TextInput
+                  <SemanticTextInput
+                    semanticType="url"
                     style={educationalStyles.input}
                     value={draft.meetingLink}
                     onChangeText={(meetingLink) => patch({ meetingLink })}
@@ -862,7 +868,11 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
               >
                 <Ionicons name="remove" size={22} color={colors.white} />
               </TouchableOpacity>
-              <TextInput
+              <SemanticTextInput
+                semanticType="number"
+                minimum={1}
+                maximum={EDUCATIONAL_ACTIVITY_MAX_CAPACITY}
+                step={1}
                 style={[educationalStyles.input, educationalStyles.stepperInput]}
                 value={capacityInput}
                 onChangeText={changeCapacity}
@@ -903,7 +913,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
             {draft.deliveryMode !== 'physical' && (
               <>
                 <Text style={educationalStyles.label}>Online Meeting Link</Text>
-                <TextInput style={educationalStyles.input} value={draft.meetingLink} onChangeText={(meetingLink) => patch({ meetingLink })} autoCapitalize="none" keyboardType="url" placeholder="https://" placeholderTextColor={colors.mutedText} />
+                <SemanticTextInput semanticType="url" style={educationalStyles.input} value={draft.meetingLink} onChangeText={(meetingLink) => patch({ meetingLink })} autoCapitalize="none" keyboardType="url" placeholder="https://" placeholderTextColor={colors.mutedText} />
               </>
             )}
 

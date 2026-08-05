@@ -14,7 +14,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import DateTimePicker from './components/SemanticDateTimePicker';
+import SemanticTextInput from './components/SemanticTextInput';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
 import {
@@ -1517,7 +1518,10 @@ function NewEventModal({
                 )}
 
                 <Text style={s.inputLabel}>Duration days</Text>
-                <TextInput
+                <SemanticTextInput
+                  semanticType="number"
+                  minimum={1}
+                  step={1}
                   style={s.input}
                   value={durationDays}
                   keyboardType="number-pad"
@@ -1630,7 +1634,7 @@ function NewEventModal({
                     <TextInput style={s.input} value={code} onChangeText={setCode} placeholder="Code" placeholderTextColor={colors.mutedText} autoCapitalize="characters" />
                     <InlineFieldError message={fieldError('code')} />
                     <Text style={s.inputLabel}>Hours</Text>
-                    <TextInput style={s.input} value={hours} onChangeText={setHours} placeholder="0.00" placeholderTextColor={colors.mutedText} keyboardType="decimal-pad" />
+                    <SemanticTextInput semanticType="number" minimum={0} step="0.25" style={s.input} value={hours} onChangeText={setHours} placeholder="0.00" placeholderTextColor={colors.mutedText} keyboardType="decimal-pad" />
                     <InlineFieldError message={fieldError('hours')} />
                   </>
                 )}

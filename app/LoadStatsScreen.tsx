@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
+import SemanticTextInput from './components/SemanticTextInput';
 import { doc, getDoc } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
@@ -284,7 +285,10 @@ export default function LoadStatsScreen({ route, navigation }: any) {
               {areas.map((area) => (
                 <View key={area} style={s.inputTile}>
                   <Text style={s.areaName}>{group === 'clinics' ? clinicAreaLabel(area) : area}</Text>
-                  <TextInput
+                  <SemanticTextInput
+                    semanticType="number"
+                    minimum={0}
+                    step={group === 'clinics' ? 1 : '0.25'}
                     value={hours[area] || ''}
                     onChangeText={(v) => updateHour(area, v)}
                     editable={canEdit}

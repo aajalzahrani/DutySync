@@ -1,4 +1,5 @@
 import Ionicons from './icons/DutySyncIonicons';
+import SemanticTextInput from './components/SemanticTextInput';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as DocumentPicker from 'expo-document-picker';
 import React, { useEffect, useRef, useState } from 'react';
@@ -597,7 +598,7 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
                 <TextInput value={String(lookupForm.bed || '')} onChangeText={(value) => setLookupForm((prev) => ({ ...prev, bed: value }))} placeholder="Bed" placeholderTextColor={colors.mutedText} style={s.input} />
               </>
             )}
-            <TextInput value={String(lookupForm.sortOrder || '')} onChangeText={(value) => setLookupForm((prev) => ({ ...prev, sortOrder: Number(value) || 100 }))} placeholder="Sort Order" placeholderTextColor={colors.mutedText} keyboardType="numeric" style={s.input} />
+            <SemanticTextInput semanticType="number" minimum={0} step={1} value={String(lookupForm.sortOrder || '')} onChangeText={(value) => setLookupForm((prev) => ({ ...prev, sortOrder: Number(value) || 100 }))} placeholder="Sort Order" placeholderTextColor={colors.mutedText} keyboardType="numeric" style={s.input} />
             <TextInput value={String(lookupForm.notes || '')} onChangeText={(value) => setLookupForm((prev) => ({ ...prev, notes: value }))} placeholder="Notes" placeholderTextColor={colors.mutedText} style={s.input} />
             <View style={s.buttonRow}>
               <TouchableOpacity style={s.softBtn} onPress={() => setLookupForm(blankLookup)} activeOpacity={0.88}><Text style={s.softBtnText}>Clear</Text></TouchableOpacity>

@@ -88,9 +88,9 @@ check(webAlertSource.includes("role: 'alertdialog'"), 'web alerts must expose al
 check(webAlertSource.includes("event.key === 'Escape'"), 'web alerts must handle Escape safely');
 check(webAlertSource.includes("event.key !== 'Tab'"), 'web alerts must trap keyboard focus');
 check(webAlertSource.includes('triggerRef.current?.focus?.()'), 'web alerts must return focus to the triggering control');
-check(webAppControlSource.includes("type Tab = 'overview' | 'release' | 'announcements' | 'known-releases' | 'history'"), 'App Control must expose the approved web sections');
+check(webAppControlSource.includes("type Tab = 'overview' | 'release' | 'announcements' | 'mobile-ads' | 'known-releases' | 'history'"), 'App Control must expose the approved web sections, including Mobile Ads');
 check(webAppControlSource.includes("from './appControlService'"), 'App Control web must use the production service contract');
-for (const action of ['loadAppControl', 'saveAppControlDraft', 'validateAppControlDraft', 'previewAppControlImpact', 'publishAppControlPolicy', 'rollbackAppControlPolicy', 'registerKnownAppRelease', 'saveAdvertisementDraft', 'publishAdvertisement', 'setAdvertisementStatus', 'rollbackAdvertisement']) {
+for (const action of ['loadAppControl', 'saveAppControlDraft', 'validateAppControlDraft', 'previewAppControlImpact', 'publishAppControlPolicy', 'rollbackAppControlPolicy', 'registerKnownAppRelease', 'saveAdvertisementDraft', 'publishAdvertisement', 'setAdvertisementStatus', 'rollbackAdvertisement', 'updateAdsSettings']) {
   check(webAppControlSource.includes(action), `App Control web must preserve ${action}.`);
 }
 for (const field of ['titleAr', 'titleEn', 'bodyAr', 'bodyEn', 'imageUrl', 'destinationUrl', 'platforms', 'placements', 'allowedRoles', 'priority', 'startsAt', 'endsAt', 'dismissible', 'maximumImpressions', 'revision']) {

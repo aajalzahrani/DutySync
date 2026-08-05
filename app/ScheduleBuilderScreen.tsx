@@ -1,5 +1,6 @@
 import Ionicons from './icons/DutySyncIonicons';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import DateTimePicker from './components/SemanticDateTimePicker';
+import SemanticTextInput from './components/SemanticTextInput';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import React, { useMemo, useState } from 'react';
@@ -127,7 +128,7 @@ function IssueGroupCards({ groups, onSelect }: { groups: SchedulingIssueGroup[];
 
 
 function NumericField({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
-  return <View style={s.numericField}><Text style={s.fieldLabel}>{label}</Text><View style={s.stepper}><TouchableOpacity style={s.stepperButton} onPress={() => onChange(Math.max(0, value - 1))}><Ionicons name="remove" size={18} color={colors.navy} /></TouchableOpacity><TextInput style={s.stepperInput} keyboardType="decimal-pad" value={String(value)} onChangeText={(text) => onChange(Math.max(0, Number(text.replace(/[^0-9.]/g, '')) || 0))} /><TouchableOpacity style={s.stepperButton} onPress={() => onChange(value + 1)}><Ionicons name="add" size={18} color={colors.navy} /></TouchableOpacity></View></View>;
+  return <View style={s.numericField}><Text style={s.fieldLabel}>{label}</Text><View style={s.stepper}><TouchableOpacity style={s.stepperButton} onPress={() => onChange(Math.max(0, value - 1))}><Ionicons name="remove" size={18} color={colors.navy} /></TouchableOpacity><SemanticTextInput semanticType="number" minimum={0} step="any" style={s.stepperInput} keyboardType="decimal-pad" value={String(value)} onChangeText={(text) => onChange(Math.max(0, Number(text.replace(/[^0-9.]/g, '')) || 0))} /><TouchableOpacity style={s.stepperButton} onPress={() => onChange(value + 1)}><Ionicons name="add" size={18} color={colors.navy} /></TouchableOpacity></View></View>;
 }
 
 function DateField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
