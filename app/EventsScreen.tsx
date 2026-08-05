@@ -539,7 +539,7 @@ export default function EventsScreen({ navigation, route }: any) {
     } catch {
       if (sequence !== pendingLoadSequenceRef.current) return;
       console.log('Pending Events load failed', { role: currentRole });
-      setPendingError('Could not load pending reviews.');
+      setPendingError('Could not load Events that need your review.');
     } finally {
       if (sequence !== pendingLoadSequenceRef.current) return;
       setPendingLoading(false);
@@ -786,7 +786,7 @@ export default function EventsScreen({ navigation, route }: any) {
     : '—';
   const isSectionLoading = section === 'pending' ? pendingLoading : loading;
   const sectionError = scopeError || (section === 'pending' ? pendingError : error);
-  const emptyTitle = section === 'pending' ? 'No actionable Events' : section === 'history' ? 'No History results' : 'No Events';
+  const emptyTitle = section === 'pending' ? 'No Events need your review' : section === 'history' ? 'No History results' : 'No Events';
   const activeFilterCount = [
     filters.eventType !== 'all',
     filters.presentationStatus !== 'all',
@@ -800,7 +800,7 @@ export default function EventsScreen({ navigation, route }: any) {
   const emptySubtitle = filters.search || filters.eventType !== 'all' || filters.presentationStatus !== 'all' || filters.duration !== 'all'
     ? 'No Events match the current filters.'
     : section === 'pending'
-      ? 'Pending reviews across all dates will appear here.'
+      ? 'Events requiring a decision from your role will appear here.'
       : `No Events overlap ${eventDateRangeLabel(range)}.`;
 
   return (
@@ -858,8 +858,8 @@ export default function EventsScreen({ navigation, route }: any) {
                       ...(currentRole === 'supervisor' ? [] : [{
                         key: 'pending',
                         label: pendingLoaded
-                          ? `Pending Review (${pendingEvents.length}${pendingCanLoadMore ? '+' : ''})`
-                          : 'Pending Review (Not loaded)',
+                          ? `Needs My Review (${pendingEvents.length}${pendingCanLoadMore ? '+' : ''})`
+                          : 'Needs My Review (Not loaded)',
                       }]),
                       { key: 'history', label: 'History' },
                     ].map((item) => (
@@ -893,7 +893,7 @@ export default function EventsScreen({ navigation, route }: any) {
 
                 <View style={s.summaryRow}>
                   <SummaryItem label="Filtered loaded" value={filteredRangeValue} />
-                  <SummaryItem label={pendingLoaded ? 'Pending loaded' : 'Pending not loaded'} value={pendingValue} />
+                  <SummaryItem label={pendingLoaded ? 'Needs my review' : 'Review queue not loaded'} value={pendingValue} />
                   <SummaryItem label={todayCache.authoritative ? 'Active Today' : 'Active Today unavailable'} value={activeTodayValue} />
                 </View>
 
@@ -1651,7 +1651,7 @@ function NewEventModal({
                 <FieldRow label="Duration" value={draftValidation.normalized ? `${draftValidation.normalized.durationDays} day(s)` : 'Incomplete'} />
                 <FieldRow label="Shift" value={capitalize(shift)} />
                 <FieldRow label="Area" value={formatArea(area === 'all' ? selectedEmployee?.area : area)} />
-                <FieldRow label="Status after submit" value="Under Review" />
+                <FieldRow label="Status after submit" value="Awaiting Operation Review" />
                 {!draftValidation.valid && (
                   <View style={s.reviewErrors}>
                     <Text style={s.reviewErrorsTitle}>Complete these fields before submitting:</Text>

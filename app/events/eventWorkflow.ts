@@ -29,7 +29,9 @@ export function isOwnerOrOperation(role: EventRole) {
 export function isActionableEvent(event: ShiftEvent, role: EventRole) {
   const status = normalizeEventStatus(event.status);
   const type = normalizeEventType(event.eventType);
-  if (isOwnerOrOperation(role)) return status === 'pending_operation_review' && type !== 'absence';
+  if (role === 'owner' || role === 'operation') {
+    return status === 'pending_operation_review' && type !== 'absence';
+  }
   if (role === 'line_manager') {
     return (LEAVE_EVENT_TYPES.has(type) && status === 'pending_line_manager_approval') ||
       (type === 'absence' && status === 'pending_operation_review');
@@ -45,6 +47,7 @@ export function nextDecisionStatus(event: ShiftEvent, role: EventRole, decision:
   if (decision === 'cancel') return 'cancelled';
   if (!isActionableEvent(event, role)) throw new EventDecisionError('not_allowed');
   if (decision === 'reject') return role === 'line_manager' ? 'line_manager_rejected' : 'rejected_schedule_pending_update';
+  if (role === 'owner') return 'approved_schedule_pending_update';
   if (role === 'line_manager') return normalizeEventType(event.eventType) === 'absence' ? 'approved_schedule_pending_update' : 'line_manager_approved';
   return LEAVE_EVENT_TYPES.has(normalizeEventType(event.eventType)) ? 'pending_line_manager_approval' : 'approved_schedule_pending_update';
 }

@@ -26,7 +26,7 @@ import type {
   EventDiagnosticRecorder,
   EventDiagnosticTraceEntry,
 } from '../eventDiagnostics';
-import { presentationStatusLabel } from '../eventStatus';
+import { eventWorkflowStatusLabel } from '../eventStatus';
 import type { ShiftEvent } from '../eventTypes';
 import { EventDetailsDiagnosticsPanel } from './EventDetailsDiagnosticsPanel';
 
@@ -257,7 +257,7 @@ export function EventDetailsModal({
 
               <PremiumCard>
                 <View style={{ marginBottom: 8 }}>
-                  <StatusBadge status={presentationStatusLabel(item.status)} />
+                  <StatusBadge status={eventWorkflowStatusLabel(item.status, canReview)} />
                 </View>
                 <FieldRow label="Employee" value={`${item.employeeName} (${item.employeeId})`} />
                 <FieldRow label="Period" value={`${formatHumanDate(item.startDate)} - ${formatHumanDate(resolveEventEndDate(item))}`} />

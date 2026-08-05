@@ -40,6 +40,33 @@ export function presentationStatusLabel(value: any) {
   return raw.replace(/_/g, ' ').replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
+export function eventWorkflowStatusLabel(value: any, actionRequired = false) {
+  if (actionRequired) return 'Needs Your Review';
+
+  const status = normalizeEventStatus(value);
+  const labels: Record<string, string> = {
+    pending_operation_review: 'Awaiting Operation Review',
+    pending_line_manager_approval: 'Awaiting Line Manager',
+    approved_schedule_pending_update: 'Approved · Schedule Pending',
+    line_manager_approved: 'Approved by Line Manager',
+    rejected_schedule_pending_update: 'Rejected · Schedule Pending',
+    rejected_by_operation: 'Rejected by Operation',
+    line_manager_rejected: 'Rejected by Line Manager',
+    schedule_updated_pending_line_manager_followup: 'Schedule Updated · Follow-up Pending',
+    schedule_updated_pending_operation_closure: 'Schedule Updated · Operation Closure Pending',
+    schedule_updated_pending_line_manager_closure: 'Schedule Updated · Line Manager Closure Pending',
+    line_manager_followup_completed: 'Follow-up Completed',
+    operation_closed: 'Closed by Operation',
+    line_manager_closed: 'Closed by Line Manager',
+    completed: 'Closed',
+    closed: 'Closed',
+    cancelled: 'Cancelled',
+    canceled: 'Cancelled',
+  };
+
+  return labels[status] || presentationStatusLabel(value);
+}
+
 export function isTerminalEvent(event: Pick<ShiftEvent, 'status'>) {
   const group = presentationStatusFor(event.status);
   return group === 'rejected' || group === 'cancelled' || group === 'closed';

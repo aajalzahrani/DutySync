@@ -20,7 +20,7 @@ import {
   runEventDetailsRouteDecision,
   subscribeEventDetailsRoute,
 } from '../eventDetailsRouteStore';
-import { presentationStatusLabel } from '../eventStatus';
+import { eventWorkflowStatusLabel } from '../eventStatus';
 import type { EventDecision } from '../eventTypes';
 
 const HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 };
@@ -151,7 +151,7 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
         >
           <PremiumCard>
             <View style={styles.status}>
-              <StatusBadge status={presentationStatusLabel(item.status)} />
+              <StatusBadge status={eventWorkflowStatusLabel(item.status, snapshot.canReview)} />
             </View>
             <FieldRow label="Employee" value={`${item.employeeName} (${item.employeeId})`} />
             <FieldRow label="Period" value={`${formatHumanDate(item.startDate)} - ${formatHumanDate(resolveEventEndDate(item))}`} />

@@ -5,7 +5,7 @@ import Ionicons from '../../icons/DutySyncIonicons';
 import { PremiumCard, StatusBadge, formatHumanDate } from '../../DutySyncUI';
 import { colors } from '../../theme';
 import { resolveEventDurationDays, resolveEventEndDate } from '../eventDateRange';
-import { presentationStatusLabel } from '../eventStatus';
+import { eventWorkflowStatusLabel } from '../eventStatus';
 import { iconForEventType, type ShiftEvent } from '../eventTypes';
 
 const HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 8 };
@@ -48,7 +48,7 @@ export function EventCard({
       onPress={onPress}
       hitSlop={HIT_SLOP}
       accessibilityRole="button"
-      accessibilityLabel={`${item.eventTypeLabel || 'Shift Event'} for ${item.employeeName}, ${item.startDate} to ${endDate}, ${presentationStatusLabel(item.status)}`}
+      accessibilityLabel={`${item.eventTypeLabel || 'Shift Event'} for ${item.employeeName}, ${item.startDate} to ${endDate}, ${eventWorkflowStatusLabel(item.status, actionRequired)}`}
     >
       <PremiumCard>
         <View style={styles.head}>
@@ -60,7 +60,7 @@ export function EventCard({
             <Text style={styles.subtitle} numberOfLines={2}>{item.employeeName}</Text>
           </View>
           <View style={styles.badge}>
-            <StatusBadge status={presentationStatusLabel(item.status)} />
+            <StatusBadge status={eventWorkflowStatusLabel(item.status, actionRequired)} />
           </View>
         </View>
         <View style={styles.meta}>
@@ -76,7 +76,7 @@ export function EventCard({
         <View style={styles.footer}>
           <Text style={styles.footerText}>ID {item.employeeId || 'Not available'}</Text>
           <Text style={styles.footerText}>Created by {item.createdByName || item.createdBy || 'Not available'}</Text>
-          {actionRequired ? <Text style={styles.action}>Action required</Text> : null}
+          {actionRequired ? <Text style={styles.action}>Needs your review</Text> : null}
         </View>
       </PremiumCard>
     </TouchableOpacity>
