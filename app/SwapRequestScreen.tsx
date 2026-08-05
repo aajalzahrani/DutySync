@@ -14,7 +14,7 @@ import {
 import DateTimePicker from './components/SemanticDateTimePicker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
-import { addDoc, collection, getDocs, limit, query, serverTimestamp, where } from 'firebase/firestore';
+import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import DutySyncAdBanner from './DutySyncAdBanner';
@@ -24,13 +24,12 @@ import { useEmployees } from './useEmployees';
 import EmployeeSearchPicker from './components/EmployeeSearchPicker';
 import type { Employee } from './useEmployees';
 import { SwapCandidate, useSwapSuggestions } from './useSwapSuggestions';
-import { makeTimelineEvent } from './requestTimeline';
 import { normalizeEmployeeId } from './useRoster';
 import { getDemoEmployees, isDemoUser } from './demoData';
 import { dispatchDemoAction } from './demo/demoStore';
 import { checkPersonnelFileRequestAllowed } from './personnelFileService';
 import { APP_HOME_FALLBACK, goBackOrFallback, useUnsavedChangesGuard } from './navigation/navigationBackPolicy';
-import { buildClientNotificationDocument } from './notifications/notificationDocument';
+import { createSwapRequest } from './swapDecisionService';
 
 type ShiftType = 'Day' | 'Night';
 type SwapMode = 'manual' | 'smart';
@@ -99,18 +98,6 @@ export default function SwapRequestScreen({ navigation, route }: any) {
     });
     setColleagueShiftType(candidate.shift === 'night' ? 'Night' : 'Day');
     setMode('smart');
-  }
-
-  async function notifyUser(userId: string, title: string, message: string, relatedId: string, status: string) {
-    await addDoc(collection(db, 'notifications'), buildClientNotificationDocument({
-      recipientEmployeeId: userId,
-      type: 'swap',
-      swapId: relatedId,
-      title,
-      body: message,
-      status,
-      createdAt: serverTimestamp(),
-    }));
   }
 
   function isSupervisorShiftCode(value: any) {
@@ -216,37 +203,19 @@ export default function SwapRequestScreen({ navigation, route }: any) {
       const allowed = await supervisorSwapAllowed();
       if (!allowed) return;
 
-      const docRef = await addDoc(collection(db, 'swaps'), {
-        requestType: 'Shift Swap Request',
-        fromUserId: user.employeeId,
-        fromUserName: user.fullName || user.name || '',
+      const result = await createSwapRequest({
         toUserId: colleague.employeeId,
-        toUserName: colleague.fullName,
         yourShiftDate: yourDateTxt,
-        yourShiftType,
         colleagueShiftDate: colDateTxt,
-        colleagueShiftType,
+        requestMode: mode,
         note: note.trim(),
-        status: 'pending_b',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-        respondedByBAt: null,
-        operationDecisionAt: null,
-        timeline: [makeTimelineEvent('submitted', 'Submitted', user.fullName || user.employeeId || '')],
       });
-
-      await notifyUser(
-        colleague.employeeId,
-        'New Shift Swap Request',
-        `${user.fullName || 'A colleague'} wants to swap ${yourShiftType} on ${yourDateTxt} with your ${colleagueShiftType} on ${colDateTxt}.`,
-        docRef.id,
-        'pending_b'
-      );
+      const swapId = String(result?.swapId || result?.swap?.id || '').trim();
 
       Alert.alert('Request sent', 'The employee will be notified first. You can track this request from Shift Swap Inbox.', [
         { text: 'Open Inbox', onPress: () => {
           allowNextExit();
-          navigation?.replace?.('SwapInbox', { user, swapId: docRef.id });
+          navigation?.replace?.('SwapInbox', { user, swapId });
         } },
       ]);
     } catch (error) {

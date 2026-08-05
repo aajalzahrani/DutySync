@@ -3,6 +3,11 @@
 const { canonicalEmployeeId, evaluateEmployeeAccess, todayIsoRiyadh } = require("./employeeIdentity");
 const { normalizeRole } = require("./roles");
 const { buildNotificationDocument, notificationDocumentId } = require("./notificationReliability");
+const {
+  SWAP_WORKFLOW_VERSION,
+  autoApprovalDecision,
+  loadSwapValidationContext,
+} = require("./swapAutoApproval");
 
 const FINAL_DECISIONS = new Map([
   ["approved", "Approved"],
@@ -111,28 +116,99 @@ function withSwapTrace(shift, swapId, swappedWith, originalShift, updatedBy, upd
   };
 }
 
-function calculateApprovedRosterUpdates({ swap, fromRoster, toRoster, updatedBy, updatedAtIso }) {
+function calculateApprovedRosterUpdates({
+  swap,
+  fromRoster,
+  fromRosterOnOtherDate,
+  toRosterOnOtherDate,
+  toRoster,
+  updatedBy,
+  updatedAtIso,
+}) {
   const swapId = requireText(swap.id, "ID");
   const fromUserId = requireText(swap.fromUserId, "requester employee ID");
   const toUserId = requireText(swap.toUserId, "receiver employee ID");
   const fromDate = requireText(swap.yourShiftDate, "requester date");
   const toDate = requireText(swap.colleagueShiftDate, "receiver date");
-  const fromShift = fromRoster?.shifts?.[fromDate];
-  const toShift = toRoster?.shifts?.[toDate];
-  if (!fromShift || !toShift) throw new SwapDecisionError("failed-precondition", "Could not find both shift dates for this swap.");
+  const requesterOnRequesterDate = fromRoster?.shifts?.[fromDate];
+  const requesterOnReceiverDate = (fromRosterOnOtherDate || fromRoster)?.shifts?.[toDate];
+  const receiverOnRequesterDate = (toRosterOnOtherDate || toRoster)?.shifts?.[fromDate];
+  const receiverOnReceiverDate = toRoster?.shifts?.[toDate];
+  if (!requesterOnRequesterDate || !requesterOnReceiverDate || !receiverOnRequesterDate || !receiverOnReceiverDate) {
+    throw new SwapDecisionError("failed-precondition", "Could not find all schedule assignments required for this swap.");
+  }
+
+  if (fromDate === toDate) {
+    return {
+      patches: {
+        requesterOnRequesterDate: {
+          [`shifts.${fromDate}`]: withSwapTrace(receiverOnRequesterDate, swapId, toUserId, requesterOnRequesterDate, updatedBy, updatedAtIso),
+        },
+        requesterOnReceiverDate: {},
+        receiverOnRequesterDate: {
+          [`shifts.${fromDate}`]: withSwapTrace(requesterOnRequesterDate, swapId, fromUserId, receiverOnRequesterDate, updatedBy, updatedAtIso),
+        },
+        receiverOnReceiverDate: {},
+      },
+      swapScheduleUpdate: {
+        scheduleApplied: true,
+        scheduleAppliedAt: updatedAtIso,
+        scheduleAppliedBy: updatedBy,
+        scheduleMutationVersion: 3,
+      },
+    };
+  }
+
   return {
-    fromUpdate: {
-      [`shifts.${fromDate}`]: withSwapTrace(toShift, swapId, toUserId, fromShift, updatedBy, updatedAtIso),
-    },
-    toUpdate: {
-      [`shifts.${toDate}`]: withSwapTrace(fromShift, swapId, fromUserId, toShift, updatedBy, updatedAtIso),
+    patches: {
+      // Exchange both employees' complete assignments on both dates. This moves
+      // the working day and the corresponding rest/leave assignment together.
+      requesterOnRequesterDate: {
+        [`shifts.${fromDate}`]: withSwapTrace(receiverOnRequesterDate, swapId, toUserId, requesterOnRequesterDate, updatedBy, updatedAtIso),
+      },
+      requesterOnReceiverDate: {
+        [`shifts.${toDate}`]: withSwapTrace(receiverOnReceiverDate, swapId, toUserId, requesterOnReceiverDate, updatedBy, updatedAtIso),
+      },
+      receiverOnRequesterDate: {
+        [`shifts.${fromDate}`]: withSwapTrace(requesterOnRequesterDate, swapId, fromUserId, receiverOnRequesterDate, updatedBy, updatedAtIso),
+      },
+      receiverOnReceiverDate: {
+        [`shifts.${toDate}`]: withSwapTrace(requesterOnReceiverDate, swapId, fromUserId, receiverOnReceiverDate, updatedBy, updatedAtIso),
+      },
     },
     swapScheduleUpdate: {
       scheduleApplied: true,
       scheduleAppliedAt: updatedAtIso,
       scheduleAppliedBy: updatedBy,
+      scheduleMutationVersion: 3,
     },
   };
+}
+
+function approvedRosterWritePlan({ swap, validation, updatedBy, updatedAtIso }) {
+  const calculation = calculateApprovedRosterUpdates({
+    swap,
+    fromRoster: validation.fromRosterDoc?.data || {},
+    fromRosterOnOtherDate: validation.fromRosterDocOnOtherDate?.data || {},
+    toRosterOnOtherDate: validation.toRosterDocOnOtherDate?.data || {},
+    toRoster: validation.toRosterDoc?.data || {},
+    updatedBy,
+    updatedAtIso,
+  });
+  const targets = [
+    [validation.fromRosterDoc?.ref, calculation.patches.requesterOnRequesterDate],
+    [validation.fromRosterDocOnOtherDate?.ref, calculation.patches.requesterOnReceiverDate],
+    [validation.toRosterDocOnOtherDate?.ref, calculation.patches.receiverOnRequesterDate],
+    [validation.toRosterDoc?.ref, calculation.patches.receiverOnReceiverDate],
+  ];
+  const byPath = new Map();
+  targets.forEach(([ref, patch]) => {
+    if (!ref || !patch || Object.keys(patch).length === 0) return;
+    const current = byPath.get(ref.path) || { ref, update: {} };
+    Object.assign(current.update, patch);
+    byPath.set(ref.path, current);
+  });
+  return { writes: Array.from(byPath.values()), swapScheduleUpdate: calculation.swapScheduleUpdate };
 }
 
 function actorIdentity(actor) {
@@ -209,6 +285,489 @@ function serializeFirestoreValue(value) {
   return value;
 }
 
+
+function employeeDisplayName(employee, fallback) {
+  const data = employee?.data || {};
+  return String(data.fullName || data.employeeName || data.name || fallback || "Employee").trim() || "Employee";
+}
+
+function exactEmployeeId(employee, fallback) {
+  const data = employee?.data || {};
+  return String(data.employeeId || data.employeeIdNormalized || employee?.id || fallback || "").trim();
+}
+
+function shiftTypeLabel(analysis, shift) {
+  const normalized = String(analysis?.shift || shift?.type || "").trim().toLowerCase();
+  return normalized === "night" || normalized.includes("night") ? "Night" : "Day";
+}
+
+function validationAudit(validation, nowIso, extra = {}) {
+  return {
+    version: SWAP_WORKFLOW_VERSION,
+    eligible: validation.eligible === true,
+    hardEligible: validation.hardEligible === true,
+    checks: validation.checks || {},
+    reasons: Array.isArray(validation.reasons) ? validation.reasons : [],
+    hardReasons: Array.isArray(validation.hardReasons) ? validation.hardReasons : [],
+    evaluatedAt: nowIso,
+    ...extra,
+  };
+}
+
+function firestoreDate(value) {
+  if (value && typeof value.toDate === "function") return value.toDate();
+  if (value instanceof Date) return value;
+  if (typeof value === "string" || typeof value === "number") {
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+  return null;
+}
+
+function swapEarliestShiftStart(swap, validation = null) {
+  return firestoreDate(swap?.earliestShiftStartAt) || firestoreDate(validation?.earliestShiftStart);
+}
+
+function swapShiftHasStarted(swap, validation, now = new Date()) {
+  const start = swapEarliestShiftStart(swap, validation);
+  return Boolean(start && start.getTime() <= now.getTime());
+}
+
+function shiftStartedNotificationSpecs({ swap, swapId }) {
+  const participants = [
+    canonicalSwapEmployeeId(swap.fromUserId, "requester employee ID"),
+    canonicalSwapEmployeeId(swap.toUserId, "receiver employee ID"),
+  ];
+  return Array.from(new Set(participants)).map((recipientEmployeeId) => ({
+    recipientEmployeeId,
+    eventKey: `swap:${swapId}:closed_shift_started:${recipientEmployeeId}`,
+    title: "Swap Closed",
+    body: "This swap was closed automatically because the earliest shift has started.",
+    status: "closed_shift_started",
+  }));
+}
+
+async function closeSwapForShiftStart({ tx, db, admin, swapRef, swap, swapId, now, closedBy = "system:shift_start" }) {
+  const nowIso = now.toISOString();
+  const timestamp = admin.firestore.FieldValue.serverTimestamp();
+  const notificationSpecs = shiftStartedNotificationSpecs({ swap, swapId });
+  const notificationPlan = await notificationReadPlan(tx, db, notificationSpecs);
+  tx.update(swapRef, {
+    status: "closed_shift_started",
+    closedReason: "shift_started",
+    closedAutomatically: true,
+    closedBy,
+    closedAt: timestamp,
+    autoApproved: false,
+    updatedAt: timestamp,
+    timeline: admin.firestore.FieldValue.arrayUnion(
+      responseTimelineEvent("closed_shift_started", "Closed - Shift Started", "DutySync", nowIso)
+    ),
+  });
+  writeNotificationPlan({ tx, admin, swapId, specs: notificationSpecs, plan: notificationPlan });
+  return { outcome: "closed_shift_started", notificationCount: notificationSpecs.length };
+}
+
+function validationFailureMessage(validation, fallback = "Swap validation failed.", hardOnly = false) {
+  const source = hardOnly ? validation?.hardReasons : validation?.reasons;
+  const reason = Array.isArray(source) ? source[0] : "";
+  const labels = {
+    same_employee: "Swap participants must be different employees.",
+    invalid_date: "One or both swap dates are invalid.",
+    past_shift_date: "The earliest shift has already started.",
+    requester_inactive: "The requester account is not active.",
+    receiver_inactive: "The receiving employee account is not active.",
+    requester_shift_missing: "The requester shift could not be found.",
+    receiver_shift_missing: "The receiving employee shift could not be found.",
+    requester_other_date_assignment_missing: "The requester schedule assignment on the receiving date could not be found.",
+    receiver_other_date_assignment_missing: "The receiving employee schedule assignment on the requester date could not be found.",
+    requester_shift_not_working: "The requester date is not a working shift.",
+    receiver_shift_not_working: "The receiving employee date is not a working shift.",
+    requester_already_working_receiver_date: "The requester already works on the receiving employee date.",
+    receiver_already_working_requester_date: "The receiving employee already works on the requester date.",
+    schedule_changed_after_request: "The schedule changed after this swap was created.",
+    supervisor_shift_ineligible: "Supervisor-shift eligibility is not satisfied.",
+    personnel_file_blocked: "Personnel File requirements block this swap.",
+    work_rest_pattern_invalid: "The swap would create an invalid work/rest pattern.",
+    unsupported_shift_code: "One of the shift codes is not supported for automatic approval.",
+    minimum_lead_time_not_met: "The swap is too close to the scheduled shift for automatic approval.",
+    same_day_not_allowed: "Swaps between two shifts on the same date are not allowed.",
+  };
+  return labels[reason] || fallback;
+}
+
+function responseTimelineEvent(step, label, by, nowIso, note = "") {
+  return { step, label, by, note, at: nowIso };
+}
+
+function autoApprovalNotificationSpecs({ swap, swapId }) {
+  const participants = [
+    {
+      id: canonicalSwapEmployeeId(swap.fromUserId, "requester employee ID"),
+      otherName: String(swap.toUserName || swap.toUserId || "your colleague").trim(),
+      prefix: "Your swap with",
+    },
+    {
+      id: canonicalSwapEmployeeId(swap.toUserId, "receiver employee ID"),
+      otherName: String(swap.fromUserName || swap.fromUserId || "your colleague").trim(),
+      prefix: "The swap with",
+    },
+  ];
+  return participants.map((participant) => ({
+    recipientEmployeeId: participant.id,
+    eventKey: `swap:${swapId}:auto_approved:${participant.id}`,
+    title: "Swap Approved Automatically",
+    body: `${participant.prefix} ${participant.otherName} was approved automatically and the schedule was updated.`,
+    status: "approved",
+    operationDecision: "Approved",
+  }));
+}
+
+function requesterResponseNotificationSpec({ swap, swapId, accepted }) {
+  return {
+    recipientEmployeeId: canonicalSwapEmployeeId(swap.fromUserId, "requester employee ID"),
+    eventKey: `swap:${swapId}:employee_response:${accepted ? "accepted" : "rejected"}`,
+    title: accepted ? "Swap Accepted by Employee" : "Swap Rejected by Employee",
+    body: accepted
+      ? `${String(swap.toUserName || swap.toUserId || "The employee").trim()} accepted your swap. It is pending final approval.`
+      : `${String(swap.toUserName || swap.toUserId || "The employee").trim()} rejected your swap request.`,
+    status: accepted ? "pending_supervisor" : "rejected_by_b",
+  };
+}
+
+function managementNotificationSpecs({ swap, swapId, recipients, onCallRecipient }) {
+  const participantNames = `${String(swap.fromUserName || swap.fromUserId || "Employee A").trim()} and ${String(swap.toUserName || swap.toUserId || "Employee B").trim()}`;
+  const unique = new Map();
+  recipients.forEach((recipient) => {
+    unique.set(recipient.id, {
+      recipientEmployeeId: recipient.id,
+      eventKey: `swap:${swapId}:pending_operation:${recipient.id}`,
+      title: "Swap Pending Operation Approval",
+      body: `${participantNames} accepted a swap request that requires Operation review.`,
+      status: "pending_supervisor",
+    });
+  });
+  if (onCallRecipient?.id) {
+    unique.set(onCallRecipient.id, {
+      recipientEmployeeId: onCallRecipient.id,
+      eventKey: `swap:${swapId}:pending_on_call:${onCallRecipient.id}`,
+      title: "Swap Eligible for On-call Review",
+      body: `${participantNames} accepted an urgent swap request eligible for On-call review.`,
+      status: "pending_supervisor",
+    });
+  }
+  return Array.from(unique.values());
+}
+
+async function managementRecipientsInTransaction(tx, db) {
+  const [operations, owners] = await Promise.all([
+    tx.get(db.collection("employees").where("role", "==", "operation").limit(30)),
+    tx.get(db.collection("employees").where("role", "==", "owner").limit(15)),
+  ]);
+  const recipients = new Map();
+  [operations, owners].forEach((snapshot) => {
+    snapshot.docs.forEach((docSnap) => {
+      const data = docSnap.data() || {};
+      if (data.isActive === false || data.accessApproved === false || data.manuallyDisabled === true) return;
+      let id = "";
+      try {
+        id = canonicalSwapEmployeeId(data.employeeIdNormalized || data.employeeId || docSnap.id, "recipient employee ID");
+      } catch {
+        id = "";
+      }
+      if (id) recipients.set(id, { id, data });
+    });
+  });
+  return Array.from(recipients.values());
+}
+
+async function onCallRecipientInTransaction(tx, db, onCallName) {
+  const clean = String(onCallName || "").trim();
+  if (!clean) return null;
+  const numericId = numericEmployeeId(clean);
+  if (numericId) {
+    const direct = await tx.get(db.collection("employees").doc(numericId));
+    if (direct.exists) return { id: numericId, data: direct.data() || {} };
+    const normalized = await tx.get(db.collection("employees").where("employeeIdNormalized", "==", numericId).limit(2));
+    if (!normalized.empty) {
+      const docSnap = normalized.docs[0];
+      const data = docSnap.data() || {};
+      return { id: canonicalSwapEmployeeId(data.employeeIdNormalized || data.employeeId || docSnap.id, "on-call employee ID"), data };
+    }
+  }
+  for (const field of ["fullName", "employeeName", "name"]) {
+    const snapshot = await tx.get(db.collection("employees").where(field, "==", clean).limit(2));
+    if (!snapshot.empty) {
+      const docSnap = snapshot.docs[0];
+      const data = docSnap.data() || {};
+      return { id: canonicalSwapEmployeeId(data.employeeIdNormalized || data.employeeId || docSnap.id, "on-call employee ID"), data };
+    }
+  }
+  return null;
+}
+
+async function notificationReadPlan(tx, db, specs) {
+  const refs = specs.map((item) => db.collection("notifications").doc(notificationDocumentId(item.eventKey)));
+  const snaps = refs.length ? await tx.getAll(...refs) : [];
+  return { refs, snaps };
+}
+
+function writeNotificationPlan({ tx, admin, swapId, specs, plan }) {
+  specs.forEach((item, index) => {
+    if (plan.snaps[index]?.exists) return;
+    const ref = plan.refs[index];
+    tx.create(ref, buildNotificationDocument({
+      admin,
+      notificationId: ref.id,
+      eventKey: item.eventKey,
+      recipientEmployeeId: item.recipientEmployeeId,
+      type: "swap",
+      title: item.title,
+      body: item.body,
+      pushTitle: item.title,
+      pushBody: item.body,
+      entityType: "swap",
+      entityId: swapId,
+      targetRoute: "SwapInbox",
+      data: {
+        swapId,
+        relatedId: swapId,
+        status: item.status || "",
+        operationDecision: item.operationDecision || "",
+        delivery: { inApp: true, push: true },
+        shouldPush: true,
+      },
+    }));
+  });
+}
+
+async function createSwapRequestTransaction({ db, admin, actor: rawActor, payload = {}, now = new Date() }) {
+  const actor = actorIdentity(rawActor);
+  const today = todayIsoRiyadh(now);
+  const access = evaluateEmployeeAccess(rawActor?.data || {}, today);
+  if (!access.allowed) throw new SwapDecisionError("permission-denied", "This account cannot create swap requests.");
+
+  const toUserId = canonicalSwapEmployeeId(payload.toUserId, "receiver employee ID");
+  const fromDate = requireText(payload.yourShiftDate, "requester date");
+  const toDate = requireText(payload.colleagueShiftDate, "receiver date");
+  const requestMode = String(payload.requestMode || "manual").trim().toLowerCase() === "smart" ? "smart" : "manual";
+  const note = String(payload.note || "").trim().slice(0, 1000);
+  if (actor.id === toUserId) throw new SwapDecisionError("failed-precondition", "Swap participants must be different employees.");
+
+  const swapRef = db.collection("swaps").doc();
+  const swapId = swapRef.id;
+  const nowIso = now.toISOString();
+
+  const result = await db.runTransaction(async (tx) => {
+    const draft = {
+      id: swapId,
+      fromUserId: actor.id,
+      toUserId,
+      yourShiftDate: fromDate,
+      colleagueShiftDate: toDate,
+      requestMode,
+    };
+    const validation = await loadSwapValidationContext({ tx, db, swap: draft, now });
+    if (!validation.hardEligible) {
+      throw new SwapDecisionError("failed-precondition", validationFailureMessage(validation, "Swap validation failed.", true));
+    }
+    const fromUserName = employeeDisplayName(validation.fromEmployee, actor.displayName);
+    const toUserName = employeeDisplayName(validation.toEmployee, toUserId);
+    const fromUserIdStored = exactEmployeeId(validation.fromEmployee, actor.id);
+    const toUserIdStored = exactEmployeeId(validation.toEmployee, payload.toUserId || toUserId);
+    const autoApprovalCandidate = requestMode === "smart" && validation.eligible;
+    const notificationSpecs = [{
+      recipientEmployeeId: toUserId,
+      eventKey: `swap:${swapId}:created:${toUserId}`,
+      title: "New Shift Swap Request",
+      body: `${fromUserName} wants to swap ${shiftTypeLabel(validation.fromShiftAnalysis, validation.fromShift)} on ${fromDate} with your ${shiftTypeLabel(validation.toShiftAnalysis, validation.toShift)} on ${toDate}.`,
+      status: "pending_b",
+    }];
+    const notificationPlan = await notificationReadPlan(tx, db, notificationSpecs);
+    const timestamp = admin.firestore.FieldValue.serverTimestamp();
+
+    tx.create(swapRef, {
+      workflowVersion: SWAP_WORKFLOW_VERSION,
+      requestType: "Shift Swap Request",
+      requestMode,
+      createdByAuthUid: String(rawActor?.callerUid || "").trim(),
+      fromUserId: fromUserIdStored,
+      fromUserIdNormalized: actor.id,
+      fromUserName,
+      toUserId: toUserIdStored,
+      toUserIdNormalized: toUserId,
+      toUserName,
+      yourShiftDate: fromDate,
+      yourShiftType: shiftTypeLabel(validation.fromShiftAnalysis, validation.fromShift),
+      colleagueShiftDate: toDate,
+      colleagueShiftType: shiftTypeLabel(validation.toShiftAnalysis, validation.toShift),
+      note,
+      status: "pending_b",
+      employeeBResponse: "",
+      autoApprovalCandidate,
+      autoApprovalEvaluationAtCreation: validationAudit(validation, nowIso, { stage: "creation" }),
+      shiftSnapshot: validation.currentSnapshot,
+      earliestShiftStartAt: admin.firestore.Timestamp.fromDate(validation.earliestShiftStart),
+      autoApprovalCutoffAt: admin.firestore.Timestamp.fromDate(validation.autoApprovalCutoffAt),
+      autoApprovalLeadHours: validation.settings.minimumLeadHours,
+      closesAtShiftStart: validation.settings.closeAtShiftStart === true,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      respondedByBAt: null,
+      operationDecisionAt: null,
+      timeline: [responseTimelineEvent("submitted", "Submitted", fromUserName, nowIso)],
+    });
+    writeNotificationPlan({ tx, admin, swapId, specs: notificationSpecs, plan: notificationPlan });
+    return { validation, autoApprovalCandidate };
+  });
+
+  const latest = await swapRef.get();
+  return {
+    ok: true,
+    swapId,
+    autoApprovalCandidate: result.autoApprovalCandidate,
+    swap: latest.exists ? serializeFirestoreValue({ id: latest.id, ...(latest.data() || {}) }) : { id: swapId },
+  };
+}
+
+async function respondToSwapTransaction({ db, admin, actor: rawActor, swapId: rawSwapId, response, now = new Date() }) {
+  const actor = actorIdentity(rawActor);
+  const today = todayIsoRiyadh(now);
+  const access = evaluateEmployeeAccess(rawActor?.data || {}, today);
+  if (!access.allowed) throw new SwapDecisionError("permission-denied", "This account cannot respond to swap requests.");
+  const swapId = requireText(rawSwapId, "ID");
+  const normalizedResponse = String(response || "").trim().toLowerCase();
+  if (normalizedResponse !== "accept" && normalizedResponse !== "reject") {
+    throw new SwapDecisionError("invalid-argument", "Swap response must be accept or reject.");
+  }
+  const swapRef = db.collection("swaps").doc(swapId);
+  const nowIso = now.toISOString();
+
+  const transactionResult = await db.runTransaction(async (tx) => {
+    const swapSnap = await tx.get(swapRef);
+    if (!swapSnap.exists) throw new SwapDecisionError("not-found", "Swap request was not found.");
+    const swap = { id: swapSnap.id, ...(swapSnap.data() || {}) };
+    const receiverId = canonicalSwapEmployeeId(swap.toUserId, "receiver employee ID");
+    if (actor.id !== receiverId) throw new SwapDecisionError("permission-denied", "Only the receiving employee can respond to this swap.");
+
+    const currentStatus = String(swap.status || "").trim();
+    if (normalizedResponse === "reject" && currentStatus === "rejected_by_b") return { idempotent: true, outcome: "rejected" };
+    if (normalizedResponse === "accept" && currentStatus === "approved") return { idempotent: true, outcome: "auto_approved" };
+    if (normalizedResponse === "accept" && currentStatus === "pending_supervisor") return { idempotent: true, outcome: "pending_operation" };
+    if (currentStatus !== "pending_b") {
+      throw new SwapDecisionError("aborted", `Swap already has status ${currentStatus || "unknown"}.`);
+    }
+
+    let validation = null;
+    if (!swapEarliestShiftStart(swap)) {
+      validation = await loadSwapValidationContext({ tx, db, swap, now });
+    }
+    if (swapShiftHasStarted(swap, validation, now)) {
+      return closeSwapForShiftStart({ tx, db, admin, swapRef, swap, swapId, now });
+    }
+
+    const timestamp = admin.firestore.FieldValue.serverTimestamp();
+    if (normalizedResponse === "reject") {
+      const notificationSpecs = [requesterResponseNotificationSpec({ swap, swapId, accepted: false })];
+      const notificationPlan = await notificationReadPlan(tx, db, notificationSpecs);
+      tx.update(swapRef, {
+        status: "rejected_by_b",
+        employeeBResponse: "Rejected",
+        respondedByBAt: timestamp,
+        updatedAt: timestamp,
+        timeline: admin.firestore.FieldValue.arrayUnion(
+          responseTimelineEvent("employee_rejected", "Employee Rejected", actor.displayName, nowIso)
+        ),
+      });
+      writeNotificationPlan({ tx, admin, swapId, specs: notificationSpecs, plan: notificationPlan });
+      return { idempotent: false, outcome: "rejected", notificationCount: notificationSpecs.length };
+    }
+
+    if (!validation) validation = await loadSwapValidationContext({ tx, db, swap, now });
+    const automatic = autoApprovalDecision(swap, validation);
+    if (automatic.approve) {
+      const rosterPlan = approvedRosterWritePlan({
+        swap,
+        validation,
+        updatedBy: "DutySync Auto Approval",
+        updatedAtIso: nowIso,
+      });
+      const notificationSpecs = autoApprovalNotificationSpecs({ swap, swapId });
+      const notificationPlan = await notificationReadPlan(tx, db, notificationSpecs);
+      rosterPlan.writes.forEach(({ ref, update }) => tx.update(ref, update));
+      tx.update(swapRef, {
+        ...rosterPlan.swapScheduleUpdate,
+        status: "approved",
+        employeeBResponse: "Accepted",
+        respondedByBAt: timestamp,
+        operationDecision: "Approved",
+        decisionBy: "system:auto_approval",
+        decisionByRole: "system",
+        supervisorDecisionAt: timestamp,
+        operationDecisionBy: "system:auto_approval",
+        operationDecisionAt: timestamp,
+        autoApproved: true,
+        autoApprovedAt: timestamp,
+        autoApprovalEvaluation: validationAudit(validation, nowIso, { stage: "employee_acceptance", decision: "approved" }),
+        updatedAt: timestamp,
+        timeline: admin.firestore.FieldValue.arrayUnion(
+          responseTimelineEvent("employee_accepted", "Employee Accepted", actor.displayName, nowIso),
+          responseTimelineEvent("auto_approved", "Automatically Approved", "DutySync", nowIso)
+        ),
+      });
+      writeNotificationPlan({ tx, admin, swapId, specs: notificationSpecs, plan: notificationPlan });
+      return { idempotent: false, outcome: "auto_approved", notificationCount: notificationSpecs.length, validation };
+    }
+
+    const managementRecipients = await managementRecipientsInTransaction(tx, db);
+    let onCallRecipient = null;
+    if (isOnCallEligibleSwap(swap, today)) {
+      const onCallSnap = await tx.get(db.collection("onCallDaily").doc(today));
+      const onCallName = onCallSnap.exists ? String((onCallSnap.data() || {}).onCallName || "") : "";
+      onCallRecipient = await onCallRecipientInTransaction(tx, db, onCallName);
+    }
+    const notificationSpecs = [
+      requesterResponseNotificationSpec({ swap, swapId, accepted: true }),
+      ...managementNotificationSpecs({ swap, swapId, recipients: managementRecipients, onCallRecipient }),
+    ];
+    const notificationPlan = await notificationReadPlan(tx, db, notificationSpecs);
+    tx.update(swapRef, {
+      status: "pending_supervisor",
+      employeeBResponse: "Accepted",
+      respondedByBAt: timestamp,
+      autoApproved: false,
+      autoApprovalEvaluation: validationAudit(validation, nowIso, {
+        stage: "employee_acceptance",
+        decision: "pending_operation",
+        autoApprovalReason: automatic.reason,
+      }),
+      updatedAt: timestamp,
+      timeline: admin.firestore.FieldValue.arrayUnion(
+        responseTimelineEvent("employee_accepted", "Employee Accepted", actor.displayName, nowIso),
+        responseTimelineEvent("auto_approval_deferred", "Sent to Operation", "DutySync", nowIso, automatic.reason)
+      ),
+    });
+    writeNotificationPlan({ tx, admin, swapId, specs: notificationSpecs, plan: notificationPlan });
+    return { idempotent: false, outcome: "pending_operation", notificationCount: notificationSpecs.length, validation };
+  });
+
+  const latest = await swapRef.get();
+  return {
+    ok: true,
+    idempotent: transactionResult.idempotent === true,
+    outcome: transactionResult.outcome,
+    notificationCount: transactionResult.notificationCount || 0,
+    validation: transactionResult.validation ? serializeFirestoreValue({
+      eligible: transactionResult.validation.eligible,
+      hardEligible: transactionResult.validation.hardEligible,
+      checks: transactionResult.validation.checks,
+      reasons: transactionResult.validation.reasons,
+      hardReasons: transactionResult.validation.hardReasons,
+    }) : null,
+    swap: latest.exists ? serializeFirestoreValue({ id: latest.id, ...(latest.data() || {}) }) : { id: swapId },
+  };
+}
+
 async function finalizeSwapDecisionTransaction({ db, admin, actor: rawActor, swapId: rawSwapId, decision, now = new Date() }) {
   const swapId = requireText(rawSwapId, "ID");
   const operationDecision = FINAL_DECISIONS.get(decision);
@@ -245,20 +804,23 @@ async function finalizeSwapDecisionTransaction({ db, admin, actor: rawActor, swa
       throw new SwapDecisionError("aborted", `Swap already has final status ${currentStatus || "unknown"}.`);
     }
 
+    let validation = null;
+    if (!swapEarliestShiftStart(swap)) {
+      validation = await loadSwapValidationContext({ tx, db, swap, now });
+    }
+    if (swapShiftHasStarted(swap, validation, now)) {
+      return closeSwapForShiftStart({ tx, db, admin, swapRef, swap, swapId, now });
+    }
+
     let rosterPlan = null;
-    let fromRosterDoc = null;
-    let toRosterDoc = null;
     if (decision === "approved") {
-      const fromQuery = db.collection("employeeRosters").where("employeeIdNormalized", "==", fromUserId).limit(80);
-      const toQuery = db.collection("employeeRosters").where("employeeIdNormalized", "==", toUserId).limit(80);
-      const [fromRows, toRows] = await Promise.all([tx.get(fromQuery), tx.get(toQuery)]);
-      fromRosterDoc = findRosterDocument(fromRows, fromDate);
-      toRosterDoc = findRosterDocument(toRows, toDate);
-      if (!fromRosterDoc || !toRosterDoc) throw new SwapDecisionError("failed-precondition", "Could not find both schedule rows for this swap.");
-      rosterPlan = calculateApprovedRosterUpdates({
+      if (!validation) validation = await loadSwapValidationContext({ tx, db, swap, now });
+      if (!validation.hardEligible) {
+        throw new SwapDecisionError("failed-precondition", validationFailureMessage(validation, "This swap can no longer be applied safely.", true));
+      }
+      rosterPlan = approvedRosterWritePlan({
         swap,
-        fromRoster: fromRosterDoc.data() || {},
-        toRoster: toRosterDoc.data() || {},
+        validation,
         updatedBy: actor.displayName,
         updatedAtIso: nowIso,
       });
@@ -269,8 +831,7 @@ async function finalizeSwapDecisionTransaction({ db, admin, actor: rawActor, swa
     const notificationSnaps = notificationRefs.length ? await tx.getAll(...notificationRefs) : [];
 
     if (rosterPlan) {
-      tx.update(fromRosterDoc.ref, rosterPlan.fromUpdate);
-      tx.update(toRosterDoc.ref, rosterPlan.toUpdate);
+      rosterPlan.writes.forEach(({ ref, update }) => tx.update(ref, update));
     }
     const decisionUpdate = makeDecisionUpdate({ admin, status: decision, operationDecision, actor, byOnCall, onCallName, nowIso });
     tx.update(swapRef, { ...(rosterPlan?.swapScheduleUpdate || {}), ...decisionUpdate });
@@ -311,12 +872,52 @@ async function finalizeSwapDecisionTransaction({ db, admin, actor: rawActor, swa
   };
 }
 
+async function closeStartedSwapRequests({ db, admin, now = new Date(), perStatusLimit = 300 }) {
+  const openStatuses = ["pending_b", "pending_supervisor"];
+  const snapshots = await Promise.all(openStatuses.map((status) =>
+    db.collection("swaps").where("status", "==", status).limit(perStatusLimit).get()
+  ));
+  const candidates = snapshots.flatMap((snapshot) => snapshot.docs).filter((docSnap) => {
+    const swap = docSnap.data() || {};
+    return swap.closesAtShiftStart === true && swapShiftHasStarted(swap, null, now);
+  });
+
+  let closedCount = 0;
+  let skippedCount = 0;
+  for (const docSnap of candidates) {
+    const result = await db.runTransaction(async (tx) => {
+      const latestSnap = await tx.get(docSnap.ref);
+      if (!latestSnap.exists) return false;
+      const swap = { id: latestSnap.id, ...(latestSnap.data() || {}) };
+      if (!openStatuses.includes(String(swap.status || "").trim())) return false;
+      if (swap.closesAtShiftStart !== true || !swapShiftHasStarted(swap, null, now)) return false;
+      await closeSwapForShiftStart({
+        tx,
+        db,
+        admin,
+        swapRef: latestSnap.ref,
+        swap,
+        swapId: latestSnap.id,
+        now,
+      });
+      return true;
+    });
+    if (result) closedCount += 1;
+    else skippedCount += 1;
+  }
+  return { ok: true, scannedCount: candidates.length, closedCount, skippedCount };
+}
+
 module.exports = {
   SwapDecisionError,
   calculateApprovedRosterUpdates,
+  closeStartedSwapRequests,
+  createSwapRequestTransaction,
   decisionNotificationSpecs,
   finalizeSwapDecisionTransaction,
   fuzzyOnCallMatchesEmployee,
   isOnCallEligibleSwap,
   makeDecisionUpdate,
+  respondToSwapTransaction,
+  swapShiftHasStarted,
 };

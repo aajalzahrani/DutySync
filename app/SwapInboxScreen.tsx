@@ -12,16 +12,10 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
 import {
-  addDoc,
-  arrayUnion,
   collection,
-  doc,
-  getDoc,
   getDocs,
   limit,
   query,
-  serverTimestamp,
-  updateDoc,
   where,
 } from 'firebase/firestore';
 
@@ -29,11 +23,10 @@ import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { EmptyBox, PremiumCard, StatusBadge, formatDateTime, formatHumanDate, ui } from './DutySyncUI';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
-import { makeTimelineEvent } from './requestTimeline';
 import { getDemoSwaps, isDemoUser } from './demoData';
 import { dispatchDemoAction } from './demo/demoStore';
 import DutySyncAdBanner from './DutySyncAdBanner';
-import { buildClientNotificationDocument } from './notifications/notificationDocument';
+import { respondToSwap } from './swapDecisionService';
 
 type SwapRow = {
   id: string;
@@ -91,6 +84,7 @@ function displayStatus(status: string, isReceiver = true) {
   if (status === 'rejected_by_b') return 'Rejected by Employee';
   if (status === 'rejected_by_supervisor') return 'Rejected by Operation';
   if (status === 'approved') return 'Approved';
+  if (status === 'closed_shift_started') return 'Closed - Shift Started';
   return status || 'Pending';
 }
 
@@ -99,7 +93,7 @@ function isReceiver(item: SwapRow, employeeId: string) {
 }
 
 function isDoneStatus(status: string) {
-  return status === 'approved' || status === 'rejected' || status === 'cancelled' || status === 'rejected_by_b' || status === 'rejected_by_supervisor';
+  return status === 'approved' || status === 'rejected' || status === 'cancelled' || status === 'rejected_by_b' || status === 'rejected_by_supervisor' || status === 'closed_shift_started';
 }
 
 function matchesTab(item: SwapRow, tab: SwapTab, employeeId: string) {
@@ -116,130 +110,6 @@ function emptyCopy(tab: SwapTab) {
   if (tab === 'waiting') return { title: 'No waiting swaps', subtitle: 'Requests you sent or accepted requests pending Operation will appear here.' };
   if (tab === 'done') return { title: 'No completed swaps', subtitle: 'Approved and rejected swaps will appear here.' };
   return { title: 'No swap requests', subtitle: 'Sent and received swap requests will appear here.' };
-}
-
-async function addNotification(userId: string, data: any) {
-  if (!userId) return;
-  await addDoc(collection(db, 'notifications'), buildClientNotificationDocument({
-    recipientEmployeeId: userId,
-    type: 'swap',
-    title: String(data?.title || 'Swap Update'),
-    body: String(data?.message || data?.body || ''),
-    status: String(data?.status || ''),
-    swapId: String(data?.swapId || data?.requestId || data?.relatedId || data?.targetId || ''),
-    createdAt: serverTimestamp(),
-    extra: data,
-  }));
-}
-
-function todayIso() {
-  return toIsoDate(new Date());
-}
-
-function toIsoDate(date: Date) {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function addDaysIso(date: string, days: number) {
-  const value = new Date(`${date}T00:00:00`);
-  value.setDate(value.getDate() + days);
-  return toIsoDate(value);
-}
-
-function isWeekendOrSunday(date: string) {
-  const day = new Date(`${date}T00:00:00`).getDay();
-  return day === 5 || day === 6 || day === 0;
-}
-
-function isOnCallEligibleSwap(item: SwapRow) {
-  const today = todayIso();
-  const tomorrow = addDaysIso(today, 1);
-  const swapDates = [item.yourShiftDate, item.colleagueShiftDate].filter(Boolean);
-  if (swapDates.some((date) => date === today || date === tomorrow)) return true;
-
-  const todayDay = new Date(`${today}T00:00:00`).getDay();
-  if (![5, 6].includes(todayDay)) return false;
-
-  const weekendDates = [today];
-  if (todayDay === 5) weekendDates.push(addDaysIso(today, 1), addDaysIso(today, 2));
-  if (todayDay === 6) weekendDates.push(addDaysIso(today, 1));
-
-  return swapDates.some((date) => weekendDates.includes(date) && isWeekendOrSunday(date));
-}
-
-function normalizeName(value: any) {
-  return String(value || '')
-    .toLowerCase()
-    .replace(/\([^)]*\)/g, ' ')
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function nameTokens(value: any) {
-  return normalizeName(value).split(' ').map((x) => x.trim()).filter((x) => x.length >= 2);
-}
-
-function compactName(value: any) {
-  return nameTokens(value).join('');
-}
-
-function employeeId(value: any) {
-  return String(value || '').replace(/[^\d]/g, '').replace(/^0+/, '').trim();
-}
-
-function fuzzyOnCallMatchesEmployee(onCallName: string, employee: any) {
-  const onCallId = employeeId(onCallName);
-  const currentId = employeeId(employee?.employeeId || employee?.id);
-  if (onCallId && currentId && onCallId === currentId) return true;
-
-  const employeeName = employee?.fullName || employee?.name || employee?.employeeName || employee?.displayName || '';
-  const onCallTokens = nameTokens(onCallName);
-  const employeeTokens = nameTokens(employeeName);
-  if (!onCallTokens.length || !employeeTokens.length) return false;
-
-  const onCallCompact = compactName(onCallName);
-  const employeeCompact = compactName(employeeName);
-  if (onCallCompact.length >= 5 && employeeCompact.includes(onCallCompact)) return true;
-  if (employeeCompact.length >= 5 && onCallCompact.includes(employeeCompact)) return true;
-
-  const matched = onCallTokens.filter((token) =>
-    employeeTokens.some((candidate) => candidate === token || candidate.startsWith(token) || token.startsWith(candidate))
-  );
-
-  return matched.length >= Math.min(2, onCallTokens.length);
-}
-
-async function loadTodayOnCallEmployee() {
-  const onCallSnap = await getDoc(doc(db, 'onCallDaily', todayIso()));
-  const onCallName = onCallSnap.exists() ? String((onCallSnap.data() as any)?.onCallName || '') : '';
-  if (!onCallName) return null;
-
-  const employeesSnap = await getDocs(query(collection(db, 'employees'), limit(500)));
-  const matched = employeesSnap.docs
-    .map((d) => ({ id: d.id, ...d.data() }))
-    .find((employee: any) => fuzzyOnCallMatchesEmployee(onCallName, employee));
-
-  return matched ? { ...matched, onCallName } : null;
-}
-
-async function loadOperationRecipients() {
-  const recipients = new Map<string, any>();
-  const roles = ['operation', 'owner'];
-
-  for (const role of roles) {
-    const snap = await getDocs(query(collection(db, 'employees'), where('role', '==', role), limit(30)));
-    snap.docs.forEach((d) => {
-      const employee: any = { id: d.id, ...d.data() };
-      const key = String(employee.employeeId || employee.id || '').trim();
-      if (key) recipients.set(key, employee);
-    });
-  }
-
-  return Array.from(recipients.values());
 }
 
 export default function ShiftSwapInboxScreen({ navigation, route }: any) {
@@ -309,44 +179,24 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
       await loadSwaps(true);
       return;
     }
-    Alert.alert('Accept swap?', 'This will send the swap request to Operation for final approval.', [
+    Alert.alert('Accept swap?', 'DutySync will validate the current schedules before deciding whether this swap can be approved automatically.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Accept',
         onPress: async () => {
           try {
-            await updateDoc(doc(db, 'swaps', item.id), {
-              status: 'pending_supervisor',
-              employeeBResponse: 'Accepted',
-              respondedByBAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-              timeline: arrayUnion(makeTimelineEvent('employee_accepted', 'Employee Accepted', user?.fullName || user?.employeeId || item.toUserName || '')),
-            });
-
-            const operations = await loadOperationRecipients();
-            const onCallEmployee = isOnCallEligibleSwap(item) ? await loadTodayOnCallEmployee().catch(() => null) : null;
-            await Promise.all(
-              [
-                ...operations.map((op: any) => ({ employee: op, onCall: false })),
-                ...(onCallEmployee ? [{ employee: onCallEmployee, onCall: true }] : []),
-              ].map(({ employee, onCall }: any) => addNotification(String(employee.employeeId || employee.id || ''), {
-                title: 'Swap Pending Operation Approval',
-                message: onCall
-                  ? `${item.fromUserName} and ${item.toUserName || user?.fullName || 'Employee B'} accepted a swap request eligible for On-call approval.`
-                  : `${item.fromUserName} and ${item.toUserName || user?.fullName || 'Employee B'} accepted a swap request.`,
-                relatedId: item.id,
-                requestId: item.id,
-                swapId: item.id,
-                targetId: item.id,
-                status: 'pending_supervisor',
-              }))
-            );
-
-            Alert.alert('Sent to Operation', 'The swap is now pending Operation approval.');
-            loadSwaps(true);
+            const result = await respondToSwap(item.id, 'accept');
+            if (result?.outcome === 'auto_approved') {
+              Alert.alert('Swap approved', 'The swap passed all checks and the schedule was updated automatically.');
+            } else if (result?.outcome === 'closed_shift_started') {
+              Alert.alert('Swap closed', 'The earliest shift has started, so this swap was closed automatically.');
+            } else {
+              Alert.alert('Sent to Operation', 'The swap was accepted and is now pending Operation approval.');
+            }
+            await loadSwaps(true);
           } catch (error) {
             console.log('Accept swap error:', error);
-            Alert.alert('Error', 'Could not accept the swap request.');
+            Alert.alert('Error', 'Could not accept the swap request. Refresh the inbox and try again.');
           }
         },
       },
@@ -367,19 +217,16 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
         style: 'destructive',
         onPress: async () => {
           try {
-            await updateDoc(doc(db, 'swaps', item.id), {
-              status: 'rejected_by_b',
-              employeeBResponse: 'Rejected',
-              respondedByBAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-              timeline: arrayUnion(makeTimelineEvent('employee_rejected', 'Employee Rejected', user?.fullName || user?.employeeId || item.toUserName || '')),
-            });
-
-            Alert.alert('Rejected', 'The request status was updated. The requester can track it from Shift Swap Inbox.');
-            loadSwaps(true);
+            const result = await respondToSwap(item.id, 'reject');
+            if (result?.outcome === 'closed_shift_started') {
+              Alert.alert('Swap closed', 'The earliest shift has started, so this swap was closed automatically.');
+            } else {
+              Alert.alert('Rejected', 'The request status was updated. The requester can track it from Shift Swap Inbox.');
+            }
+            await loadSwaps(true);
           } catch (error) {
             console.log('Reject swap error:', error);
-            Alert.alert('Error', 'Could not reject the swap request.');
+            Alert.alert('Error', 'Could not reject the swap request. Refresh the inbox and try again.');
           }
         },
       },
