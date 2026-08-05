@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { doc, getDocFromCache, getDocFromServer } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 
-import { cloudFunctions, db } from '../firebaseConfig';
+import { auth, cloudFunctions, db } from '../firebaseConfig';
 import { normalizePublishedAppControlPolicy } from './appControlRuntimeCore';
 import type { AppControlAdvertisement, AppControlPolicy, AppControlSnapshot, PolicyValidation } from './appControlTypes';
 
@@ -22,8 +22,10 @@ function singleFlight<T>(key: string, loader: () => Promise<T>) {
 }
 
 async function call<T>(name: string, payload: Record<string, unknown> = {}) {
+  const idToken = await auth.currentUser?.getIdToken().catch(() => '') || '';
+  const requestPayload = idToken ? { ...payload, idToken } : payload;
   const callable = httpsCallable<Record<string, unknown>, T>(cloudFunctions, name);
-  const result = await callable(payload);
+  const result = await callable(requestPayload);
   return result.data;
 }
 

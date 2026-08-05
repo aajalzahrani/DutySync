@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -176,12 +177,16 @@ export function EventDetailsModal({
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View
-        style={styles.overlay}
+        style={[styles.overlay, Platform.OS === 'web' && styles.overlayWeb]}
         onTouchStart={() => onDiagnosticTrace('Event Details root touchStart')}
         onLayout={(event) => recordLayout('modalContainer', event)}
       >
         <View
-          style={[styles.sheet, { paddingTop: Math.max(18, insets.top + 8), paddingBottom: Math.max(18, insets.bottom + 12) }]}
+          style={[
+            styles.sheet,
+            Platform.OS === 'web' && styles.sheetWeb,
+            { paddingTop: Math.max(18, insets.top + 8), paddingBottom: Math.max(18, insets.bottom + 12) },
+          ]}
           onTouchStart={() => onDiagnosticTrace('Modal sheet touchStart')}
           onLayout={(event) => recordLayout('sheet', event)}
         >
@@ -401,7 +406,9 @@ export function EventDetailsModal({
 
 const styles = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: 'rgba(7,20,38,0.42)', justifyContent: 'flex-end' },
+  overlayWeb: { justifyContent: 'center', padding: 24 },
   sheet: { height: '92%', backgroundColor: colors.cream, borderTopLeftRadius: 30, borderTopRightRadius: 30, padding: 18, borderWidth: 1, borderColor: colors.lightBorder },
+  sheetWeb: { width: '100%', maxWidth: 920, height: '88%', alignSelf: 'center', borderRadius: 20 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 12 },
   scroll: { flex: 1, minHeight: 0 },
   title: { color: colors.text, fontSize: 26, fontWeight: '900' },

@@ -45,6 +45,7 @@ export default function AppControlScreen({ navigation }: any) {
   const [refreshing, setRefreshing] = useState(false);
   const [busyAction, setBusyAction] = useState('');
   const [feedback, setFeedback] = useState<Feedback>(null);
+  const [loadError, setLoadError] = useState('');
   const [effectiveAt, setEffectiveAt] = useState(dateInput(draft.effectiveAt));
   const [expiresAt, setExpiresAt] = useState(dateInput(draft.expiresAt));
   const [publishOpen, setPublishOpen] = useState(false);
@@ -68,9 +69,14 @@ export default function AppControlScreen({ navigation }: any) {
       setDraft(nextDraft);
       setEffectiveAt(dateInput(nextDraft.effectiveAt));
       setExpiresAt(dateInput(nextDraft.expiresAt));
+      setLoadError('');
       setFeedback(null);
     } catch (error) {
-      if (requestSequence === requestSequenceRef.current) setFeedback({ tone: 'error', message: errorMessage(error) });
+      if (requestSequence === requestSequenceRef.current) {
+        const message = errorMessage(error);
+        setLoadError(message);
+        setFeedback({ tone: 'error', message });
+      }
     } finally {
       if (requestSequence === requestSequenceRef.current) {
         setInitialLoading(false);
@@ -133,6 +139,16 @@ export default function AppControlScreen({ navigation }: any) {
   if (initialLoading && !snapshot) {
     return <View style={styles.loading}><ActivityIndicator color={portalTheme.colors.coral} /><Text style={styles.loadingText}>Loading App Control</Text></View>;
   }
+  if (!snapshot && loadError) {
+    return (
+      <PortalEmptyState
+        title="App Control could not load"
+        message={loadError}
+        icon="cloud-offline-outline"
+        action={<PortalButton label="Retry" icon="refresh" onPress={() => void refresh(true)} />}
+      />
+    );
+  }
 
   const runtimeRevision = Number(snapshot?.runtime?.revision || 0);
   const announcements = [...(snapshot?.advertisementDrafts || []), ...(snapshot?.advertisements || [])];
@@ -141,7 +157,10 @@ export default function AppControlScreen({ navigation }: any) {
     <PortalPage>
       <PortalToolbar>
         <View><Text style={styles.kicker}>OWNER</Text><Text style={styles.pageTitle}>App Control</Text><Text style={styles.pageSubtitle}>Release policy, announcements, and publication history.</Text></View>
-        <PortalButton label={refreshing ? 'Refreshing' : 'Refresh'} icon="refresh" busy={refreshing} disabled={!!busyAction} onPress={() => void refresh(true)} />
+        <View style={styles.toolbarActions}>
+          <PortalStatusBadge label="Live database" tone="success" />
+          <PortalButton label={refreshing ? 'Refreshing' : 'Refresh'} icon="refresh" busy={refreshing} disabled={!!busyAction} onPress={() => void refresh(true)} />
+        </View>
       </PortalToolbar>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs}>
@@ -237,11 +256,18 @@ function numberOrNull(value: string) { const clean = value.trim(); if (!clean) r
 function millisOrNull(value: string) { const clean = value.trim(); if (!clean) return null; const parsed = Date.parse(clean); return Number.isFinite(parsed) ? parsed : null; }
 function dateInput(value: unknown) { if (!value) return ''; const millis = typeof (value as any)?.toMillis === 'function' ? (value as any).toMillis() : Number(value); return Number.isFinite(millis) ? new Date(millis).toISOString().slice(0, 16) : ''; }
 function list(value: string, lower = false) { return value.split(',').map((item) => lower ? item.trim().toLowerCase() : item.trim()).filter(Boolean); }
-function errorMessage(error: any) { return String(error?.message || error || 'Request failed.').replace(/^Firebase:\s*/i, '').replace(/\(functions\/[a-z-]+\)\.?/i, '').trim(); }
+function errorMessage(error: any) {
+  const code = String(error?.code || '').toLowerCase();
+  if (code.includes('permission-denied')) return 'Your Firebase session is valid, but the Owner employee record could not be verified. Refresh after the App Control backend update is deployed.';
+  if (code.includes('not-found') || code.includes('unimplemented')) return 'The App Control backend is not deployed for this Firebase project.';
+  if (code.includes('unauthenticated')) return 'Your session expired. Sign out, sign in again, and retry.';
+  return String(error?.message || error || 'Request failed.').replace(/^Firebase:\s*/i, '').replace(/\(functions\/[a-z-]+\)\.?/i, '').trim();
+}
 
 const styles = StyleSheet.create({
   loading: { minHeight: 260, alignItems: 'center', justifyContent: 'center', gap: 10 },
   loadingText: { color: portalTheme.colors.muted, fontSize: 13, fontWeight: '700' },
+  toolbarActions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
   kicker: { color: portalTheme.colors.coral, fontSize: 10, fontWeight: '900' },
   pageTitle: { ...portalTheme.typography.pageTitle, color: portalTheme.colors.textStrong, marginTop: 2 },
   pageSubtitle: { ...portalTheme.typography.body, color: portalTheme.colors.muted, marginTop: 3 },

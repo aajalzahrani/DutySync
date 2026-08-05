@@ -944,7 +944,7 @@ export default function EventsScreen({ navigation, route }: any) {
         onSaved={handleCreatedEvent}
       />
 
-      {Platform.OS === 'android' && <EventDetailsModal
+      {Platform.OS !== 'ios' && <EventDetailsModal
         visible={!!selectedEvent}
         item={selectedEvent}
         canReview={!demo && !!selectedEvent && isActionableEvent(selectedEvent as any, currentRole)}

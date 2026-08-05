@@ -231,13 +231,41 @@ function mapError(error, functions) {
 function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluateEmployeeAccess, todayIsoRiyadh }) {
   const serverTimestamp = () => admin.firestore.FieldValue.serverTimestamp();
 
-  async function assertOwner(context) {
-    const uid = text(context?.auth?.uid, 200);
-    if (!uid) throw new functions.https.HttpsError("unauthenticated", "Authentication is required.");
-    const snapshot = await db.collection("employees").where("authUid", "==", uid).limit(2).get();
-    if (snapshot.empty || snapshot.size !== 1) throw new functions.https.HttpsError("permission-denied", "A unique verified employee account is required.");
+  async function findUniqueEmployee(field, value) {
+    const clean = text(value, 320);
+    if (!clean) return null;
+    const snapshot = await db.collection("employees").where(field, "==", clean).limit(2).get();
+    if (snapshot.empty || snapshot.size !== 1) return null;
     const employee = snapshot.docs[0];
-    const data = employee.data() || {};
+    return { id: employee.id, data: employee.data() || {} };
+  }
+
+  async function assertOwner(context, payload = {}) {
+    let uid = text(context?.auth?.uid, 200);
+    let tokenEmail = text(context?.auth?.token?.email, 320).toLowerCase();
+    const suppliedToken = text(payload?.idToken || payload?.authToken, 5000);
+
+    if ((!uid || !tokenEmail) && suppliedToken) {
+      try {
+        const decoded = await admin.auth().verifyIdToken(suppliedToken);
+        uid = uid || text(decoded?.uid, 200);
+        tokenEmail = tokenEmail || text(decoded?.email, 320).toLowerCase();
+      } catch (error) {
+        console.log("App Control token verification failed:", error?.code || error?.message || error);
+      }
+    }
+
+    if (!uid) {
+      throw new functions.https.HttpsError("unauthenticated", "Authentication is required. Please sign out and sign in again.");
+    }
+
+    let employee = await findUniqueEmployee("authUid", uid);
+    if (!employee && tokenEmail) employee = await findUniqueEmployee("email", tokenEmail);
+    if (!employee) {
+      throw new functions.https.HttpsError("permission-denied", "Your signed-in account is not linked to a unique employee record.");
+    }
+
+    const data = employee.data || {};
     if (!evaluateEmployeeAccess(data, todayIsoRiyadh()).allowed || normalizeRole(data.role) !== "owner") {
       throw new functions.https.HttpsError("permission-denied", "Only an active Owner can use App Control.");
     }
@@ -264,7 +292,7 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
   }
 
   async function load(payload, context) {
-    const actor = await assertOwner(context);
+    const actor = await assertOwner(context, payload);
     const [runtime, draft, history, adDrafts, ads, advertisementHistory, knownReleases] = await Promise.all([
       db.collection("appControlRuntime").doc("current").get(),
       db.collection("appControlDrafts").doc("releasePolicy").get(),
@@ -288,7 +316,7 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
   }
 
   async function savePolicyDraft(payload, context) {
-    const actor = await assertOwner(context);
+    const actor = await assertOwner(context, payload);
     const policy = normalizePolicyDraft(payload?.draft);
     const expectedRevision = finiteInteger(payload?.expectedRevision, "expected_revision") || 0;
     return db.runTransaction(async (transaction) => {
@@ -306,7 +334,7 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
   }
 
   async function validatePolicyDraft(payload, context) {
-    await assertOwner(context);
+    await assertOwner(context, payload);
     try {
       const policy = normalizePolicyDraft(payload?.draft);
       return { ok: true, policy, ...(validatePolicy(policy, await loadKnownReleases())) };
@@ -316,7 +344,7 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
   }
 
   async function publishPolicy(payload, context) {
-    const actor = await assertOwner(context);
+    const actor = await assertOwner(context, payload);
     const expectedDraftRevision = finiteInteger(payload?.expectedDraftRevision, "expected_draft_revision") || 0;
     const confirmation = text(payload?.confirmation, 100);
     const knownReleases = await loadKnownReleases();
@@ -355,7 +383,7 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
   }
 
   async function rollbackPolicy(payload, context) {
-    const actor = await assertOwner(context);
+    const actor = await assertOwner(context, payload);
     const targetRevision = finiteInteger(payload?.targetRevision, "target_revision", 1);
     const expectedRevision = finiteInteger(payload?.expectedRevision, "expected_revision") || 0;
     return db.runTransaction(async (transaction) => {
@@ -387,7 +415,7 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
   }
 
   async function registerKnownRelease(payload, context) {
-    const actor = await assertOwner(context);
+    const actor = await assertOwner(context, payload);
     const platform = text(payload?.platform, 20).toLowerCase();
     if (!PLATFORMS.has(platform)) throw new functions.https.HttpsError("invalid-argument", "Invalid platform.");
     const applicationVersion = normalizeVersion(payload?.applicationVersion);
@@ -406,7 +434,7 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
   }
 
   async function saveAdvertisementDraft(payload, context) {
-    const actor = await assertOwner(context);
+    const actor = await assertOwner(context, payload);
     const normalized = normalizeAdvertisement(payload?.advertisement, payload?.advertisementId);
     const ref = normalized.id ? db.collection("appControlAdvertisementDrafts").doc(normalized.id) : db.collection("appControlAdvertisementDrafts").doc();
     const expectedRevision = finiteInteger(payload?.expectedRevision, "expected_revision") || 0;
@@ -424,7 +452,7 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
   }
 
   async function publishAdvertisement(payload, context) {
-    const actor = await assertOwner(context);
+    const actor = await assertOwner(context, payload);
     const advertisementId = text(payload?.advertisementId, 120);
     const expectedRevision = finiteInteger(payload?.expectedRevision, "expected_revision") || 0;
     if (!advertisementId) throw new functions.https.HttpsError("invalid-argument", "Advertisement ID is required.");
@@ -453,7 +481,7 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
   }
 
   async function setAdvertisementStatus(payload, context, status) {
-    const actor = await assertOwner(context);
+    const actor = await assertOwner(context, payload);
     if (!AD_STATUSES.has(status) || status === "draft") throw new functions.https.HttpsError("invalid-argument", "Invalid advertisement status.");
     const advertisementId = text(payload?.advertisementId, 120);
     const expectedRevision = finiteInteger(payload?.expectedRevision, "expected_revision") || 0;
@@ -480,7 +508,7 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
   }
 
   async function rollbackAdvertisement(payload, context) {
-    const actor = await assertOwner(context);
+    const actor = await assertOwner(context, payload);
     const advertisementId = text(payload?.advertisementId, 120);
     const expectedRevision = finiteInteger(payload?.expectedRevision, "expected_revision", 1);
     const targetRevision = finiteInteger(payload?.targetRevision, "target_revision", 1);
