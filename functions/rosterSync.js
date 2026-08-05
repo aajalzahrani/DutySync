@@ -374,6 +374,59 @@ function getRowOrienteeSourceContext(row) {
   };
 }
 
+const ROSTER_CONTINUATION_MARKER_CODES = new Set(["DAY", "NIGHT", "AMB", "AMBULATORY", "GC", "CC"]);
+
+function isRosterContinuationMarker(row) {
+  return ROSTER_CONTINUATION_MARKER_CODES.has(normalizeShiftCode(row && row.shiftCode || ""));
+}
+
+function mergeDuplicateEmployeeDateRows(rows, sourceFile = "") {
+  const merged = new Map();
+  const delegatedKeys = new Set();
+  const conflicts = [];
+
+  (Array.isArray(rows) ? rows : []).forEach((row) => {
+    const employeeIdNormalized = normalizeEmployeeId(row && row.employeeIdNormalized);
+    const date = String(row && row.date || "").trim();
+    const rosterType = String(row && row.rosterType || "").trim();
+    if (!employeeIdNormalized || !date) return;
+
+    const key = `${rosterType}|${employeeIdNormalized}|${date}`;
+    const existing = merged.get(key);
+    if (isRosterContinuationMarker(row)) {
+      delegatedKeys.add(key);
+      if (!normalizeShiftCode(existing && existing.shiftCode || "")) merged.delete(key);
+      return;
+    }
+
+    if (!existing) {
+      if (!normalizeShiftCode(row.shiftCode || "") && delegatedKeys.has(key)) return;
+      merged.set(key, row);
+      return;
+    }
+
+    const existingCode = normalizeShiftCode(existing.shiftCode || "");
+    const incomingCode = normalizeShiftCode(row.shiftCode || "");
+    if (!incomingCode || incomingCode === existingCode) return;
+    if (!existingCode) {
+      merged.set(key, row);
+      return;
+    }
+
+    conflicts.push({
+      severity: "error",
+      date,
+      employeeId: String(existing.employeeId || row.employeeId || employeeIdNormalized),
+      employeeName: String(existing.employeeName || row.employeeName || ""),
+      shiftCode: `${existingCode} / ${incomingCode}`,
+      message: `Conflicting duplicate assignments (${existingCode} and ${incomingCode}) were found for the same employee and date.`,
+    });
+  });
+
+  if (conflicts.length) throw new ScheduleIssueError(sourceFile || "Roster workbook", conflicts.slice(0, 100));
+  return Array.from(merged.values());
+}
+
 function parseWorkbook(workbook, rosterType, sourceFile) {
   const rows = [];
   const stats = {
@@ -492,9 +545,10 @@ function parseWorkbook(workbook, rosterType, sourceFile) {
     }
   });
 
-  stats.generatedRows = rows.length;
-  rows.parseStats = stats;
-  return rows;
+  const mergedRows = mergeDuplicateEmployeeDateRows(rows, sourceFile);
+  stats.generatedRows = mergedRows.length;
+  mergedRows.parseStats = stats;
+  return mergedRows;
 }
 
 function findRowIndex(matrix, keyword) {
@@ -1988,6 +2042,7 @@ module.exports = {
     makeSummaryHash,
     normalizeEmployeeId,
     normalizeShiftCode,
+    mergeDuplicateEmployeeDateRows,
     parseWorkbook,
     parseEmployeeCell,
     saveCoverageSummaries,
