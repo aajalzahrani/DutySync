@@ -10,6 +10,7 @@ import {
   ViewStyle,
 } from 'react-native';
 import Ionicons from '../icons/DutySyncIonicons';
+import { LinearGradient } from 'expo-linear-gradient';
 
 import { colors, shadow } from '../theme';
 import { EDUCATIONAL_ATTENDANCE_LABELS } from './educationalActivityDomain';
@@ -67,9 +68,66 @@ export function EducationalActivityCard({
   const delivery = activity?.deliveryMode || availableActivity?.deliveryMode || session?.deliveryMode;
   const capacity = session?.capacity;
   const booked = session?.bookedCount;
-  const allSessionsFull = !!availableActivity && availableActivity.availableSeatCount <= 0;
+  const allSessionsFull = availableActivity?.availabilityState === 'all_full';
+  const registrationMode = availableActivity?.registrationMode || 'self_booking';
+  const capacityPolicy = availableActivity?.nextSession.capacityPolicy || 'approved_overbooking';
+  const registrationPresentation = !availableActivity ? null
+    : registrationMode === 'auto_enroll'
+      ? {
+        icon: 'flash-outline' as const,
+        title: 'Automatic enrollment',
+        detail: 'No booking action is required. Your enrollment is processed automatically.',
+        tone: styles.registrationManaged,
+        iconTone: styles.registrationManagedIcon,
+      }
+      : registrationMode === 'manager_assignment'
+        ? {
+          icon: 'people-outline' as const,
+          title: 'Managed assignment',
+          detail: 'The activity organizer manages participant assignment.',
+          tone: styles.registrationManaged,
+          iconTone: styles.registrationManagedIcon,
+        }
+        : allSessionsFull
+          ? capacityPolicy === 'waitlist'
+            ? {
+              icon: 'hourglass-outline' as const,
+              title: 'Waitlist available',
+              detail: 'All regular seats are full. Open the activity to join the queue.',
+              tone: styles.registrationWaitlist,
+              iconTone: styles.registrationWaitlistIcon,
+            }
+            : capacityPolicy === 'approved_overbooking'
+              ? {
+                icon: 'person-add-outline' as const,
+                title: 'Capacity request available',
+                detail: 'Regular seats are full. You may request approved extra attendance.',
+                tone: styles.registrationWaitlist,
+                iconTone: styles.registrationWaitlistIcon,
+              }
+              : {
+                icon: 'lock-closed-outline' as const,
+                title: 'Capacity reached',
+                detail: 'All sessions are currently full.',
+                tone: styles.registrationClosed,
+                iconTone: styles.registrationClosedIcon,
+              }
+          : {
+            icon: availableActivity.structureMode === 'multi_session_course'
+              ? 'layers-outline' as const
+              : 'calendar-outline' as const,
+            title: availableActivity.structureMode === 'multi_session_course'
+              ? 'Full course registration'
+              : 'Session booking available',
+            detail: availableActivity.structureMode === 'multi_session_course'
+              ? 'One registration reserves every required course session.'
+              : 'Choose the session that fits your schedule.',
+            tone: styles.registrationOpen,
+            iconTone: styles.registrationOpenIcon,
+          };
   return (
     <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.88}>
+      <View style={[styles.cardAccent, type === 'mandatory' ? styles.cardAccentMandatory : styles.cardAccentOptional]} />
       <View style={styles.cardTop}>
         <View style={{ flex: 1 }}>
           <Text style={styles.cardTitle}>{title}</Text>
@@ -81,6 +139,17 @@ export function EducationalActivityCard({
           </Text>
         </View>
       </View>
+      {!!registrationPresentation && (
+        <View style={[styles.registrationStrip, registrationPresentation.tone]}>
+          <View style={[styles.registrationIcon, registrationPresentation.iconTone]}>
+            <Ionicons name={registrationPresentation.icon} size={17} color={colors.white} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.registrationTitle}>{registrationPresentation.title}</Text>
+            <Text style={styles.registrationDetail}>{registrationPresentation.detail}</Text>
+          </View>
+        </View>
+      )}
       <View style={styles.metaRow}>
         {!!delivery && (
           <View style={styles.metaItem}>
@@ -107,11 +176,11 @@ export function EducationalActivityCard({
               </View>
             )}
             <View style={styles.metaItem}>
-              <Ionicons name="layers-outline" size={16} color={colors.mutedText} />
+              <Ionicons name="school-outline" size={16} color={colors.mutedText} />
               <Text style={styles.metaText}>
-                {allSessionsFull
-                  ? 'All Sessions Full'
-                  : `${availableActivity.availableSeatCount} seats available`}
+                {availableActivity.structureMode === 'multi_session_course'
+                  ? `Multi-session Course · ${availableActivity.registrationMode === 'auto_enroll' ? 'Auto Enroll' : availableActivity.registrationMode === 'manager_assignment' ? 'Manager Assignment' : 'Self Booking'}`
+                  : 'Repeated Offering · Choose one Session'}
               </Text>
             </View>
             <View style={styles.metaItem}>
@@ -140,7 +209,11 @@ export function EducationalActivityCard({
           <View style={styles.metaItem}>
             <Ionicons name="checkmark-circle-outline" size={16} color={colors.sage} />
             <Text style={styles.metaText}>
-              {booking.status === 'cancelled' ? 'Cancelled' : booking.bookingType === 'extra' ? 'Extra attendee' : 'Booked'}
+              {booking.status === 'cancelled'
+                ? 'Cancelled'
+                : booking.structureMode === 'multi_session_course'
+                  ? 'Course Registration'
+                  : booking.bookingType === 'extra' ? 'Extra attendee' : 'Booked'}
             </Text>
           </View>
         )}
@@ -152,9 +225,42 @@ export function EducationalActivityCard({
         )}
       </View>
       {!!availableActivity && (
-        <Text style={styles.cardAction}>{allSessionsFull ? 'Request Attendance' : 'View Sessions'}</Text>
+        <Text style={styles.cardAction}>
+          {registrationMode === 'auto_enroll'
+            ? 'View Enrollment Details'
+            : registrationMode === 'manager_assignment'
+              ? 'View Assignment Details'
+              : allSessionsFull
+                ? 'View Capacity Options'
+                : availableActivity.structureMode === 'multi_session_course' ? 'View Full Course' : 'View Sessions'}
+        </Text>
       )}
       {footer}
+    </TouchableOpacity>
+  );
+}
+
+export function EducationalStudioEntryCard({ onPress }: { onPress: () => void }) {
+  return (
+    <TouchableOpacity activeOpacity={0.88} onPress={onPress} style={styles.studioShell}>
+      <LinearGradient
+        colors={['#071B38', '#173E74', '#5A4FC4']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={StyleSheet.absoluteFillObject}
+      />
+      <View style={styles.studioOrb} />
+      <View style={styles.studioIcon}>
+        <Ionicons name="construct-outline" size={22} color={colors.white} />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.studioKicker}>ACTIVITY STUDIO</Text>
+        <Text style={styles.studioTitle}>Build, publish and operate</Text>
+        <Text style={styles.studioDetail}>Manage activities, sessions, attendance and reports.</Text>
+      </View>
+      <View style={styles.studioArrow}>
+        <Ionicons name="arrow-forward" size={18} color={colors.white} />
+      </View>
     </TouchableOpacity>
   );
 }
@@ -323,11 +429,14 @@ const styles = StyleSheet.create({
   tabActive: { backgroundColor: colors.navy },
   tabText: { color: colors.mutedText, fontSize: 12, fontWeight: '900', textAlign: 'center' },
   tabTextActive: { color: colors.white },
-  card: { backgroundColor: colors.white, borderRadius: 8, padding: 16, borderWidth: 1, borderColor: colors.lightBorder, marginBottom: 12, ...shadow.soft },
+  card: { position: 'relative', overflow: 'hidden', backgroundColor: colors.white, borderRadius: 20, padding: 16, paddingLeft: 19, borderWidth: 1, borderColor: colors.lightBorder, marginBottom: 12, ...shadow.soft },
+  cardAccent: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 4 },
+  cardAccentMandatory: { backgroundColor: colors.coral },
+  cardAccentOptional: { backgroundColor: colors.sage },
   cardTop: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
   cardTitle: { color: colors.text, fontSize: 17, fontWeight: '900', lineHeight: 22 },
   cardMeta: { color: colors.mutedText, fontSize: 13, fontWeight: '700', marginTop: 5 },
-  badge: { paddingHorizontal: 9, paddingVertical: 6, borderRadius: 6 },
+  badge: { paddingHorizontal: 9, paddingVertical: 6, borderRadius: 999 },
   mandatoryBadge: { backgroundColor: colors.coralSoft },
   optionalBadge: { backgroundColor: colors.sageSoft },
   badgeText: { fontSize: 11, fontWeight: '900' },
@@ -337,6 +446,25 @@ const styles = StyleSheet.create({
   metaItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   metaText: { color: colors.mutedText, fontSize: 12, fontWeight: '800' },
   cardAction: { color: colors.coral, fontSize: 13, fontWeight: '900', marginTop: 13 },
+  registrationStrip: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 14, padding: 11, marginTop: 13, borderWidth: 1 },
+  registrationOpen: { backgroundColor: '#F2F8FF', borderColor: '#D8E9FF' },
+  registrationManaged: { backgroundColor: '#F4F1FF', borderColor: '#E3DCFF' },
+  registrationWaitlist: { backgroundColor: '#FFF7E8', borderColor: '#FFE2AA' },
+  registrationClosed: { backgroundColor: '#FFF0F0', borderColor: '#FFD1D1' },
+  registrationIcon: { width: 34, height: 34, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  registrationOpenIcon: { backgroundColor: colors.blue },
+  registrationManagedIcon: { backgroundColor: colors.purple },
+  registrationWaitlistIcon: { backgroundColor: colors.amber },
+  registrationClosedIcon: { backgroundColor: colors.red },
+  registrationTitle: { color: colors.text, fontSize: 13, fontWeight: '900' },
+  registrationDetail: { color: colors.mutedText, fontSize: 11, fontWeight: '700', lineHeight: 15, marginTop: 2 },
+  studioShell: { minHeight: 112, borderRadius: 22, overflow: 'hidden', flexDirection: 'row', alignItems: 'center', gap: 13, padding: 16, marginBottom: 14, ...shadow.soft },
+  studioOrb: { position: 'absolute', width: 140, height: 140, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.06)', right: -42, top: -68 },
+  studioIcon: { width: 48, height: 48, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.14)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },
+  studioKicker: { color: 'rgba(255,255,255,0.62)', fontSize: 10, fontWeight: '900', letterSpacing: 1.05 },
+  studioTitle: { color: colors.white, fontSize: 17, fontWeight: '900', letterSpacing: -0.3, marginTop: 3 },
+  studioDetail: { color: 'rgba(255,255,255,0.72)', fontSize: 11, fontWeight: '700', lineHeight: 15, marginTop: 4 },
+  studioArrow: { width: 36, height: 36, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)' },
   empty: { alignItems: 'center', justifyContent: 'center', minHeight: 190, backgroundColor: colors.white, borderRadius: 8, borderWidth: 1, borderColor: colors.lightBorder, padding: 20 },
   emptyTitle: { color: colors.text, fontSize: 16, fontWeight: '900', textAlign: 'center', marginTop: 10 },
   loading: { minHeight: 180, alignItems: 'center', justifyContent: 'center' },

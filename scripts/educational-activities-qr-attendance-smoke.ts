@@ -321,11 +321,15 @@ check(
   backendSource.includes("checkedInAt: admin.firestore.FieldValue.serverTimestamp()"),
   'First successful scan records server checkedInAt.',
 );
+const duplicateQrGuardIndex = backendSource.indexOf('if (eligibility.alreadyPresent)');
+const qrCounterTransitionIndex = backendSource.indexOf(
+  'const counts = attendanceCounterTransition(',
+  duplicateQrGuardIndex,
+);
 check(
-  backendSource.includes('if (eligibility.alreadyPresent)')
-    && backendSource.indexOf('if (eligibility.alreadyPresent)')
-      < backendSource.indexOf("attendanceCount: admin.firestore.FieldValue.increment(1)"),
-  'Duplicate scan exits before attendanceCount increment.',
+  duplicateQrGuardIndex >= 0
+    && qrCounterTransitionIndex > duplicateQrGuardIndex,
+  'Duplicate scan exits before the attendance counter transition.',
 );
 check(
   backendSource.includes("method: 'qr'")

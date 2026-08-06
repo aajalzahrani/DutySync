@@ -132,6 +132,7 @@ function mapSession(activity: DemoEducationalActivity, session: DemoEducationalS
     attendanceOpen: session.attendanceOpen,
     actualStartedAt: session.actualStartedAt || null,
     actualEndedAt: session.actualEndedAt || null,
+    cancellationType: session.cancellationType || '',
     activityStatus: activity.status,
     bookingDeadlineAt: session.startsAt,
   };
@@ -176,11 +177,29 @@ function mapBooking(booking: ReturnType<typeof getDemoState>['educationalBooking
   };
 }
 
-export async function loadDemoAvailableEducationalSessions(): Promise<EducationalAvailablePage> {
+export async function loadDemoAvailableEducationalSessions(user?: any): Promise<EducationalAvailablePage> {
   const sessions = getDemoState().educationalActivities
     .filter((activity) => ['published', 'in_progress'].includes(activity.status))
     .flatMap((activity) => activity.sessions.map((session) => mapSession(activity, session)));
-  return { sessions, nextCursor: null };
+  const bookings = await loadDemoEducationalBookings(user || DEMO_PERSONAS.line_manager);
+  const nextBooking = [...bookings]
+    .filter((booking) => booking.status !== 'cancelled' && Date.parse(String(booking.startsAt || '')) > Date.now())
+    .sort((left, right) => Date.parse(String(left.startsAt || '')) - Date.parse(String(right.startsAt || '')))[0]
+    || null;
+  const mandatoryActionCount = sessions.filter((session) => session.activityType === 'mandatory').length;
+  return {
+    sessions,
+    nextCursor: null,
+    summary: {
+      visibleActivityCount: sessions.length,
+      hasMoreAvailable: false,
+      mandatoryActionCount,
+      selfBookableCount: sessions.length,
+      managedActivityCount: 0,
+      nextBooking,
+      recommendedTab: sessions.length ? 'available' : nextBooking ? 'bookings' : 'available',
+    },
+  };
 }
 
 export async function loadDemoEducationalBookings(user: any): Promise<EducationalBooking[]> {
@@ -234,8 +253,8 @@ export async function loadDemoEducationalActivityBundle(activityId: string, user
       canManage: ['line_manager', 'operation', 'owner'].includes(String(user?.role || '').toLowerCase()),
       isSpeaker: activity.speakerType !== 'external' && activity.speakerIds.includes(employeeId),
       isOrganizer: activity.organizerId === employeeId,
-      canCreateDraft: ['line_manager', 'owner'].includes(String(user?.role || '').toLowerCase()),
-      canPublish: ['line_manager', 'owner'].includes(String(user?.role || '').toLowerCase()),
+      canCreateDraft: ['line_manager', 'operation', 'owner'].includes(String(user?.role || '').toLowerCase()),
+      canPublish: ['line_manager', 'operation', 'owner'].includes(String(user?.role || '').toLowerCase()),
       canOperate: activity.speakerIds.includes(employeeId)
         || activity.organizerId === employeeId
         || ['line_manager', 'operation', 'owner'].includes(String(user?.role || '').toLowerCase()),
@@ -245,13 +264,39 @@ export async function loadDemoEducationalActivityBundle(activityId: string, user
 }
 
 export async function loadDemoEducationalSessionOperations(sessionId: string): Promise<EducationalSessionOperationsPage> {
+  const bookings = getDemoState().educationalBookings
+    .filter((booking) => booking.sessionId === sessionId)
+    .map(mapBooking)
+    .filter((booking): booking is EducationalBooking => !!booking);
+  const active = bookings.filter((booking) => booking.status !== 'cancelled');
   return {
-    bookings: getDemoState().educationalBookings
-      .filter((booking) => booking.sessionId === sessionId)
-      .map(mapBooking)
-      .filter((booking): booking is EducationalBooking => !!booking),
+    bookings,
+    bookingTotals: {
+      total: bookings.length,
+      active: active.length,
+      cancelled: bookings.length - active.length,
+      unresolved: active.filter((booking) => normalizeEducationalAttendanceStatus(
+        booking.attendanceStatus,
+      ) === 'not_recorded').length,
+      attended: active.filter((booking) => normalizeEducationalAttendanceStatus(
+        booking.attendanceStatus,
+      ) === 'attended').length,
+      attendedHalf: active.filter((booking) => normalizeEducationalAttendanceStatus(
+        booking.attendanceStatus,
+      ) === 'attended_half').length,
+      noShow: active.filter((booking) => normalizeEducationalAttendanceStatus(
+        booking.attendanceStatus,
+      ) === 'no_show').length,
+    },
     bookingsNextCursor: null,
     requests: [],
+    requestTotals: {
+      total: 0,
+      pending: 0,
+      approved: 0,
+      rejected: 0,
+      cancelled: 0,
+    },
     requestsNextCursor: null,
   };
 }
@@ -677,9 +722,12 @@ export async function updateDemoEducationalActivityStatus(
   return { updated: true };
 }
 
-export async function cancelDemoEducationalSession(sessionId: string) {
-  dispatchDemoAction({ type: 'cancel_education_session', sessionId });
-  return { cancelled: true };
+export async function cancelDemoEducationalSession(
+  sessionId: string,
+  cancellationType: 'cancelled' | 'not_held' = 'cancelled',
+) {
+  dispatchDemoAction({ type: 'cancel_education_session', sessionId, cancellationType });
+  return { cancelled: true, cancellationType };
 }
 
 export async function regenerateDemoEducationalSessionQr(sessionId: string) {

@@ -38,6 +38,7 @@ const TYPE_ALIASES = Object.freeze({
   swap: "swap",
   event: "event",
   educational_activity: "educational_activity",
+  educational_course_enrollment: "educational_activity",
   educational_activity_updated: "educational_activity",
   educational_activity_cancelled: "educational_activity",
   educational_session_cancelled: "educational_activity",

@@ -11,7 +11,7 @@ import Ionicons from './icons/DutySyncIonicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors } from './theme';
-import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { goBackOrFallback } from './navigation/navigationBackPolicy';
 import {
   checkInEducationalSession,
   formatEducationalDate,
@@ -43,7 +43,10 @@ export default function EducationalActivityQrScannerScreen({ navigation, route }
   const endsAt = route?.params?.endsAt || null;
 
   function backToBooking() {
-    goBackOrFallback(navigation, APP_HOME_FALLBACK);
+    goBackOrFallback(navigation, {
+      name: 'EducationalActivityDetails',
+      params: { user, activityId, sessionId, bookingId },
+    });
   }
 
   function showScanError(error: EducationalScanError) {

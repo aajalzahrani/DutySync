@@ -47,7 +47,12 @@ import {
   createBoundedHomeRosterUploadLookup,
   selectTrustedHomeRosterUploadId,
 } from './homeRosterUploadPolicy';
-import { loadAvailableEducationalSessions } from './educationalActivities/educationalActivityService';
+import {
+  formatEducationalDateTime,
+  loadAvailableEducationalSessions,
+} from './educationalActivities/educationalActivityService';
+import { canSeeEducationalManagementEntry } from './educationalActivities/educationalActivityGovernance';
+import { EducationalHomeSummary } from './educationalActivities/educationalActivityTypes';
 import {
   getSwapAutoApprovalSettings,
   type SwapAutoApprovalSettings,
@@ -102,7 +107,7 @@ export default function HomeScreen({ navigation, route }: any) {
   const [personnelFile, setPersonnelFile] = useState<PersonnelFileRecord | null>(null);
   const [personnelFileCardEnabled, setPersonnelFileCardEnabled] = useState(false);
   const [loadingPersonnelFile, setLoadingPersonnelFile] = useState(false);
-  const [educationalAvailableCount, setEducationalAvailableCount] = useState<number | null>(null);
+  const [educationalSummary, setEducationalSummary] = useState<EducationalHomeSummary | null>(null);
   const [loadingEducationalActivities, setLoadingEducationalActivities] = useState(false);
   const [ownerAutoApproval, setOwnerAutoApproval] = useState<SwapAutoApprovalSettings | null>(null);
   const [loadingOwnerAutoApproval, setLoadingOwnerAutoApproval] = useState(isOwner);
@@ -111,6 +116,7 @@ export default function HomeScreen({ navigation, route }: any) {
   const homeRosterLinkRequestRef = useRef(0);
   const homeRosterLinkLoadRef = useRef<{ key: string; startedAt: number; promise: Promise<void> | null } | null>(null);
   const showLoadStatsCard = ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
+  const canManageEducation = canSeeEducationalManagementEntry(user?.role);
 
   useEffect(() => {
     const refreshKey = [
@@ -310,16 +316,26 @@ export default function HomeScreen({ navigation, route }: any) {
 
   async function loadEducationalActivitiesCount(force = false) {
     if (!employeeId) {
-      setEducationalAvailableCount(null);
+      setEducationalSummary(null);
       return;
     }
     try {
       setLoadingEducationalActivities(true);
       const page = await loadAvailableEducationalSessions(user, { home: true, force });
-      setEducationalAvailableCount(page.sessions.length);
+      setEducationalSummary(page.summary || {
+        visibleActivityCount: page.sessions.length,
+        hasMoreAvailable: !!page.nextCursor,
+        mandatoryActionCount: page.sessions.filter((item) => (
+          item.activityType === 'mandatory' && item.registrationMode === 'self_booking'
+        )).length,
+        selfBookableCount: page.sessions.filter((item) => item.registrationMode === 'self_booking').length,
+        managedActivityCount: page.sessions.filter((item) => item.registrationMode !== 'self_booking').length,
+        nextBooking: null,
+        recommendedTab: 'available',
+      });
     } catch (error) {
       console.log('Home educational activities error:', error);
-      setEducationalAvailableCount(null);
+      setEducationalSummary(null);
     } finally {
       setLoadingEducationalActivities(false);
     }
@@ -530,18 +546,15 @@ export default function HomeScreen({ navigation, route }: any) {
               </View>
 
               <View style={homeCardCellStyle}>
-                <ActionTile
-                  icon="school-outline"
-                  title="Educational Activities"
-                  subtitle={loadingEducationalActivities
-                    ? 'Loading activities...'
-                    : educationalAvailableCount == null
-                      ? 'Activities unavailable'
-                      : educationalAvailableCount === 0
-                      ? 'No Available Activities'
-                      : `${educationalAvailableCount >= 10 ? '10+' : educationalAvailableCount} Available Activit${educationalAvailableCount === 1 ? 'y' : 'ies'}`}
-                  tone="purple"
-                  onPress={() => navigation.navigate('EducationalActivities', { user })}
+                <EducationalHomeCard
+                  loading={loadingEducationalActivities}
+                  summary={educationalSummary}
+                  canManage={canManageEducation}
+                  onOpen={() => navigation.navigate('EducationalActivities', {
+                    user,
+                    initialTab: educationalSummary?.recommendedTab || 'available',
+                  })}
+                  onManage={() => navigation.navigate('EducationalActivityManagement', { user })}
                 />
               </View>
 
@@ -639,6 +652,108 @@ function PersonnelFileHomeCard({ loading, file, onPress }: { loading: boolean; f
         <Ionicons name="chevron-forward" size={20} color={colors.mutedText} />
       </View>
     </TouchableOpacity>
+  );
+}
+
+function EducationalHomeCard({
+  loading,
+  summary,
+  canManage,
+  onOpen,
+  onManage,
+}: {
+  loading: boolean;
+  summary: EducationalHomeSummary | null;
+  canManage: boolean;
+  onOpen: () => void;
+  onManage: () => void;
+}) {
+  const hasMandatoryAction = Number(summary?.mandatoryActionCount || 0) > 0;
+  const hasSelfBookable = Number(summary?.selfBookableCount || 0) > 0;
+  const hasManaged = Number(summary?.managedActivityCount || 0) > 0;
+  const nextBooking = summary?.nextBooking || null;
+  const moreAvailableDetail = summary?.hasMoreAvailable ? ' More activities are available in the hub.' : '';
+  let kicker = 'LEARNING HUB';
+  let headline = 'No upcoming activities';
+  let detail = 'New learning opportunities will appear here.';
+  let icon: any = 'school-outline';
+  let badge = 'ALL CLEAR';
+  if (loading && !summary) {
+    kicker = 'LEARNING HUB';
+    headline = 'Checking your learning plan';
+    detail = 'Syncing upcoming activities and registrations.';
+    badge = 'SYNCING';
+  } else if (!summary) {
+    headline = 'Activities temporarily unavailable';
+    detail = 'Open the hub to retry without losing your place.';
+    icon = 'cloud-offline-outline';
+    badge = 'RETRY';
+  } else if (hasMandatoryAction) {
+    kicker = 'ACTION REQUIRED';
+    headline = `${summary.mandatoryActionCount} mandatory ${summary.mandatoryActionCount === 1 ? 'activity' : 'activities'}`;
+    detail = `Choose a session and complete your registration.${moreAvailableDetail}`;
+    icon = 'alert-circle-outline';
+    badge = 'REGISTER';
+  } else if (hasSelfBookable) {
+    kicker = 'AVAILABLE NOW';
+    headline = `${summary.selfBookableCount} learning ${summary.selfBookableCount === 1 ? 'opportunity' : 'opportunities'}`;
+    detail = `Explore sessions selected for your target group.${moreAvailableDetail}`;
+    icon = 'sparkles-outline';
+    badge = 'EXPLORE';
+  } else if (nextBooking) {
+    kicker = 'UP NEXT';
+    headline = nextBooking.activityTitle || 'Upcoming educational session';
+    detail = formatEducationalDateTime(nextBooking.startsAt);
+    icon = 'time-outline';
+    badge = 'BOOKED';
+  } else if (hasManaged) {
+    kicker = 'MANAGED ENROLLMENT';
+    headline = `${summary.managedActivityCount} managed ${summary.managedActivityCount === 1 ? 'activity' : 'activities'}`;
+    detail = 'Enrollment is handled automatically or by the organizer.';
+    icon = 'shield-checkmark-outline';
+    badge = 'MANAGED';
+  }
+
+  return (
+    <View style={s.educationCardShell}>
+      <LinearGradient
+        colors={hasMandatoryAction
+          ? ['#281454', '#5C2BA8', '#8B3E8C']
+          : ['#071B38', '#173E74', '#5A4FC4']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={StyleSheet.absoluteFillObject}
+      />
+      <View style={s.educationOrbLarge} />
+      <View style={s.educationOrbSmall} />
+      <TouchableOpacity style={s.educationCardMain} onPress={onOpen} activeOpacity={0.88}>
+        <View style={s.educationCardTopRow}>
+          <View style={s.educationCardIcon}>
+            {loading && !summary
+              ? <ActivityIndicator size="small" color="#FFFFFF" />
+              : <Ionicons name={icon} size={21} color="#FFFFFF" />}
+          </View>
+          <View style={s.educationCardBadge}>
+            <Text style={s.educationCardBadgeText}>{badge}</Text>
+          </View>
+        </View>
+        <Text style={s.educationCardKicker}>{kicker}</Text>
+        <Text style={s.educationCardHeadline} numberOfLines={2}>{headline}</Text>
+        <Text style={s.educationCardDetail} numberOfLines={2}>{detail}</Text>
+      </TouchableOpacity>
+      <View style={s.educationCardFooter}>
+        <TouchableOpacity style={s.educationCardPrimaryAction} onPress={onOpen} activeOpacity={0.85}>
+          <Text style={s.educationCardPrimaryText}>Open Hub</Text>
+          <Ionicons name="arrow-forward" size={15} color="#FFFFFF" />
+        </TouchableOpacity>
+        {canManage && (
+          <TouchableOpacity style={s.educationCardManageAction} onPress={onManage} activeOpacity={0.85}>
+            <Ionicons name="construct-outline" size={15} color="#FFFFFF" />
+            <Text style={s.educationCardManageText}>Manage</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+    </View>
   );
 }
 
@@ -865,6 +980,22 @@ const s = StyleSheet.create({
   homeCardGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 10 },
   homeCardCell: { width: '48.2%', minWidth: 0 },
   homeCardCellFull: { width: '100%' },
+  educationCardShell: { minHeight: 210, borderRadius: 26, overflow: 'hidden', ...shadow.soft },
+  educationCardMain: { flex: 1, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 10, minHeight: 160 },
+  educationCardTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  educationCardIcon: { width: 42, height: 42, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.15)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)' },
+  educationCardBadge: { paddingHorizontal: 9, paddingVertical: 6, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.14)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.13)' },
+  educationCardBadgeText: { color: '#FFFFFF', fontSize: 9, fontWeight: '900', letterSpacing: 0.8 },
+  educationCardKicker: { color: 'rgba(255,255,255,0.68)', fontSize: 10, fontWeight: '900', letterSpacing: 1.05, marginTop: 14 },
+  educationCardHeadline: { color: '#FFFFFF', fontSize: 18, fontWeight: '900', letterSpacing: -0.35, lineHeight: 22, marginTop: 4 },
+  educationCardDetail: { color: 'rgba(255,255,255,0.72)', fontSize: 11, fontWeight: '700', lineHeight: 16, marginTop: 6 },
+  educationCardFooter: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingBottom: 12 },
+  educationCardPrimaryAction: { flex: 1, minHeight: 36, borderRadius: 13, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.16)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)' },
+  educationCardPrimaryText: { color: '#FFFFFF', fontSize: 11, fontWeight: '900' },
+  educationCardManageAction: { minHeight: 36, borderRadius: 13, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },
+  educationCardManageText: { color: '#FFFFFF', fontSize: 10, fontWeight: '900' },
+  educationOrbLarge: { position: 'absolute', width: 150, height: 150, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.06)', right: -52, top: -48 },
+  educationOrbSmall: { position: 'absolute', width: 74, height: 74, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.05)', left: -18, bottom: 18 },
   actionsRow: { flexDirection: 'row', gap: 14, marginBottom: 10 },
   heroCard: { borderRadius: 28, padding: 22, marginBottom: 15, overflow: 'hidden', ...shadow.soft },
   heroPattern: { ...StyleSheet.absoluteFillObject, opacity: 0.12, backgroundColor: 'transparent' },

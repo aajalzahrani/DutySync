@@ -63,6 +63,9 @@ import {
   EducationalLoading,
   educationalStyles,
 } from './educationalActivities/EducationalActivitiesUI';
+import EducationalActivityPolicyEditor, {
+  EducationalActivityPolicySummary,
+} from './educationalActivities/EducationalActivityPolicyEditor';
 
 const WEEKDAYS = [
   { value: 0, label: 'Sun' },
@@ -163,6 +166,14 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
   const draftIsDirty = editorMode === 'edit_published'
     ? !!sourceActivity && publishedEditing && publishedEducationalActivityHasChanges(sourceActivity, draft)
     : JSON.stringify(draft) !== JSON.stringify(initialDraftRef.current);
+  const generatedSessionCount = useMemo(
+    () => generateEducationalSessions(draft).length,
+    [draft],
+  );
+  const publishedAudienceEditable = editorMode === 'edit_published'
+    && publishedEditing
+    && sourceActivity?.status === 'published'
+    && draft.audiencePolicy === 'live_until_registration_close';
   const { allowNextExit } = useUnsavedChangesGuard(navigation, draftIsDirty);
 
   useEffect(() => {
@@ -311,17 +322,40 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
 
   async function save(publish: boolean) {
     setBusy(true);
+    let savedActivityId = '';
     try {
       const result = await saveEducationalActivityDraft(draft, activityId, user);
-      if (publish) await publishEducationalActivity(result.activityId, user);
+      savedActivityId = result.activityId;
       initialDraftRef.current = draft;
+      if (publish) {
+        try {
+          await publishEducationalActivity(result.activityId, user);
+        } catch (publishError: any) {
+          allowNextExit();
+          setNotice({
+            title: 'Draft saved, publishing failed',
+            message: publishError?.message || 'The Activity remains saved as a Draft.',
+            afterClose: () => navigation.replace(
+              'EducationalActivityManagementDetails',
+              { user, activityId: result.activityId },
+            ),
+          });
+          return;
+        }
+      }
       allowNextExit();
       setNotice({
         title: publish ? 'Activity published' : 'Draft saved',
-        afterClose: () => navigation.replace('EducationalActivityManagementDetails', { user, activityId: result.activityId }),
+        afterClose: () => navigation.replace(
+          'EducationalActivityManagementDetails',
+          { user, activityId: result.activityId },
+        ),
       });
     } catch (error: any) {
-      setNotice({ title: 'Could not save activity', message: error.message });
+      setNotice({
+        title: savedActivityId ? 'Publishing failed' : 'Could not save activity',
+        message: error?.message || 'The action could not be completed.',
+      });
     } finally {
       setBusy(false);
     }
@@ -380,7 +414,13 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
   if (!allowed || draftRestricted) return (
     <SafeAreaView style={educationalStyles.screen}>
       <ScrollView contentContainerStyle={educationalStyles.scroll}>
-        <AppHeader title="Educational Activity" user={user} navigation={navigation} showBack />
+        <AppHeader
+          title="Educational Activity"
+          user={user}
+          navigation={navigation}
+          backFallback={{ name: 'EducationalActivityManagement', params: { user } }}
+          showBack
+        />
         <Text style={educationalStyles.error}>Access restricted</Text>
       </ScrollView>
     </SafeAreaView>
@@ -396,6 +436,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
             : review ? 'Review' : 'Activity details'}
           user={user}
           navigation={navigation}
+          backFallback={{ name: 'EducationalActivityManagement', params: { user } }}
           showBack
         />
         {loading ? <EducationalLoading /> : loadError ? (
@@ -406,6 +447,10 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
         ) : editorMode === 'edit_published' && sourceActivity ? (
           publishedEditing ? (
             <>
+              <EducationalActivityPolicySummary draft={draft} />
+              <Text style={educationalStyles.muted}>
+                Activity design policies are locked after publication. Operational fields remain editable below.
+              </Text>
               <Text style={educationalStyles.label}>Activity Title</Text>
               <TextInput
                 style={educationalStyles.input}
@@ -588,27 +633,41 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
                 </TouchableOpacity>
               </View>
               <Text style={educationalStyles.label}>Target Audience</Text>
-              <View style={educationalStyles.chipRow}>
-                {EDUCATIONAL_AUDIENCE_OPTIONS.map((option) => (
-                  <Chip
-                    key={option.key}
-                    label={option.label}
-                    active={draft.audienceKeys.includes(option.key)}
-                    onPress={() => toggleAudience(option.key)}
-                  />
-                ))}
-              </View>
-              {draft.specificEmployees.map((person) => (
-                <SelectedPerson
-                  key={person.employeeDocumentId || person.employeeIdExact || person.employeeIdNormalized}
-                  person={person}
-                  onRemove={() => patch({
-                    specificEmployees: draft.specificEmployees.filter((item) => item !== person),
-                  })}
-                />
-              ))}
-              {draft.audienceKeys.includes('specific') && (
-                <EducationalButton title="Select Employees" icon="people-outline" onPress={() => setPicker('audience')} secondary />
+              {publishedAudienceEditable ? (
+                <>
+                  <View style={educationalStyles.chipRow}>
+                    {EDUCATIONAL_AUDIENCE_OPTIONS.map((option) => (
+                      <Chip
+                        key={option.key}
+                        label={option.label}
+                        active={draft.audienceKeys.includes(option.key)}
+                        onPress={() => toggleAudience(option.key)}
+                      />
+                    ))}
+                  </View>
+                  {draft.specificEmployees.map((person) => (
+                    <SelectedPerson
+                      key={person.employeeDocumentId || person.employeeIdExact || person.employeeIdNormalized}
+                      person={person}
+                      onRemove={() => patch({
+                        specificEmployees: draft.specificEmployees.filter((item) => (
+                          (item.employeeDocumentId || item.employeeIdExact || item.employeeIdNormalized)
+                            !== (person.employeeDocumentId || person.employeeIdExact || person.employeeIdNormalized)
+                        )),
+                      })}
+                    />
+                  ))}
+                  <Text style={educationalStyles.muted}>
+                    Audience changes create a new revision. Mandatory notifications and Auto Enrollment process newly added employees only. Audience changes stop when registration closes.
+                  </Text>
+                </>
+              ) : (
+                <View style={educationalStyles.panel}>
+                  <Text style={educationalStyles.value}>{publishedAudienceLabel(draft)}</Text>
+                  <Text style={educationalStyles.muted}>
+                    Target Audience is locked by this Activity's audience policy or because registration has closed.
+                  </Text>
+                </View>
               )}
               {draft.deliveryMode !== 'online' && (
                 <>
@@ -686,7 +745,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
                 <FieldRow label="Activity Type" value={draft.activityType === 'mandatory' ? 'Mandatory' : 'Optional'} />
                 <FieldRow label="Delivery" value={draft.deliveryMode === 'blended' ? 'Blended' : draft.deliveryMode === 'online' ? 'Online' : 'Physical'} />
                 <FieldRow label="Date Range" value={`${draft.startDateKey} to ${draft.endDateKey}`} />
-                <FieldRow label="Sessions" value={sourceActivity.sessionCount} />
+                <FieldRow label="Sessions" value={generatedSessionCount} />
                 <FieldRow label="Attendees per Session" value={draft.capacity} />
                 <FieldRow label="Target Audience" value={publishedAudienceLabel(draft)} />
                 <FieldRow label="Booking Deadline" value={draft.bookingDeadline ? formatEducationalDateTime(draft.bookingDeadline) : 'None'} />
@@ -698,8 +757,9 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
             </>
           ) : (
             <>
+              <EducationalActivityPolicySummary draft={draft} />
               <View style={educationalStyles.panel}>
-                <FieldRow label="Status" value="Published" />
+                <FieldRow label="Status" value={sourceActivity.status.replace(/_/g, ' ')} />
                 <FieldRow label="Activity Title" value={draft.title} />
                 {!!draft.description && <FieldRow label="Description" value={draft.description} />}
                 <FieldRow label="Activity Type" value={draft.activityType === 'mandatory' ? 'Mandatory' : 'Optional'} />
@@ -710,7 +770,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
                   : draft.speakers.map((person) => person.fullName).join(', ')} />
                 <FieldRow label="Organizer" value={draft.organizer?.fullName || 'Not assigned'} />
                 <FieldRow label="Date Range" value={`${draft.startDateKey} to ${draft.endDateKey}`} />
-                <FieldRow label="Sessions" value={sourceActivity.sessionCount} />
+                <FieldRow label="Sessions" value={generatedSessionCount} />
                 <FieldRow label="Attendees per Session" value={draft.capacity} />
                 <FieldRow label="Target Audience" value={publishedAudienceLabel(draft)} />
                 <FieldRow label="Booking Deadline" value={draft.bookingDeadline ? formatEducationalDateTime(draft.bookingDeadline) : 'None'} />
@@ -725,6 +785,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
           )
         ) : review ? (
           <>
+            <EducationalActivityPolicySummary draft={draft} />
             <View style={educationalStyles.panel}>
               <FieldRow label="Activity Title" value={draft.title.trim()} />
               {!!draft.description && <FieldRow label="Description" value={draft.description.trim()} />}
@@ -763,6 +824,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
         ) : (
           <>
             {errors.map((error) => <Text key={error} style={educationalStyles.error}>{error}</Text>)}
+            <EducationalActivityPolicyEditor draft={draft} onChange={patch} />
             <Text style={educationalStyles.label}>Activity Title</Text>
             <TextInput style={educationalStyles.input} value={draft.title} onChangeText={(title) => patch({ title })} maxLength={120} placeholder="Activity Title" placeholderTextColor={colors.mutedText} />
             <Text style={educationalStyles.label}>Activity Description</Text>

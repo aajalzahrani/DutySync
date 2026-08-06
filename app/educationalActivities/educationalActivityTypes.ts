@@ -1,6 +1,12 @@
 export type EducationalActivityType = 'mandatory' | 'optional';
 export type EducationalDeliveryMode = 'online' | 'physical' | 'blended';
 export type EducationalDateMode = 'weekdays' | 'specific_dates';
+export type EducationalStructureMode = 'repeated_offering' | 'multi_session_course';
+export type EducationalRegistrationMode = 'self_booking' | 'auto_enroll' | 'manager_assignment';
+export type EducationalAttendancePolicy = 'manual_control' | 'fixed_time_window';
+export type EducationalCapacityPolicy = 'strict_capacity' | 'waitlist' | 'approved_overbooking';
+export type EducationalAudiencePolicy = 'snapshot_at_publish' | 'live_until_registration_close';
+export type EducationalCompletionRule = 'attend_all_required' | 'minimum_attendance_percentage';
 export type EducationalActivityStatus =
   | 'draft'
   | 'published'
@@ -28,6 +34,7 @@ export type EducationalAttendanceStatus =
   | 'excused'
   | 'excused_legacy';
 export type EducationalAttendanceRequestStatus = 'pending' | 'approved' | 'rejected' | 'cancelled';
+export type EducationalAttendanceRequestType = 'extra_capacity' | 'waitlist';
 export type EducationalDateValue = string | number | null;
 
 export type EducationalPerson = {
@@ -54,7 +61,22 @@ export type EducationalTimeSlot = {
   endTime: string;
 };
 
-export type EducationalActivityDraft = {
+export type EducationalActivityPolicyFields = {
+  schemaVersion: number;
+  structureMode: EducationalStructureMode;
+  registrationMode: EducationalRegistrationMode;
+  attendancePolicy: EducationalAttendancePolicy;
+  attendanceOpenMinutesBefore: number;
+  attendanceCloseMinutesAfter: number;
+  capacityPolicy: EducationalCapacityPolicy;
+  maxExtraAttendees: number;
+  audiencePolicy: EducationalAudiencePolicy;
+  completionRule: EducationalCompletionRule;
+  minimumAttendancePercentage: number;
+  halfAttendanceCreditPercentage: number;
+};
+
+export type EducationalActivityDraft = EducationalActivityPolicyFields & {
   title: string;
   description: string;
   classification: string;
@@ -81,7 +103,7 @@ export type EducationalActivityDraft = {
   bookingDeadline: string;
 };
 
-export type EducationalActivity = {
+export type EducationalActivity = Partial<EducationalActivityPolicyFields> & {
   id: string;
   title: string;
   description: string;
@@ -101,6 +123,7 @@ export type EducationalActivity = {
   bookingDeadline: string;
   status: EducationalActivityStatus;
   sessionCount: number;
+  requiredSessionCount?: number;
   dateMode?: EducationalDateMode;
   weekdays?: number[];
   specificDateKeys?: string[];
@@ -117,9 +140,18 @@ export type EducationalActivity = {
   reportStatus?: 'none' | 'in_progress' | 'generating' | 'ready' | 'final' | 'frozen';
   finalReportId?: string;
   audienceSnapshotVersion?: number;
+  audienceSnapshotRevision?: number;
+  audienceSnapshotCount?: number;
   audienceSnapshotCreatedAt?: EducationalDateValue;
+  audienceRevisionState?: 'refreshing_snapshot' | 'complete' | 'failed_rolled_back' | string;
   assignment?: 'speaker' | 'organizer' | 'speaker_organizer' | '';
   mandatoryNotificationSentAt?: EducationalDateValue;
+  mandatoryNotificationAudienceRevision?: number;
+  mandatoryNotificationRecipientCount?: number;
+  mandatoryNotificationRecipientCountLatest?: number;
+  mandatoryNotificationCampaignStatus?: 'pending' | 'processing' | 'completed' | 'interrupted' | string;
+  mandatoryNotificationCampaignAudienceRevision?: number;
+  mandatoryNotificationStartedAt?: EducationalDateValue;
   createdAt?: EducationalDateValue;
   updatedAt?: EducationalDateValue;
   publishedAt?: EducationalDateValue;
@@ -132,6 +164,15 @@ export type EducationalActivity = {
   completionStatus?: 'generating_report' | 'updating_bookings' | 'failed' | 'completed';
   completionProcessedBookingCount?: number;
   completionLastBookingId?: string;
+  registeredEmployeeCount?: number;
+  registrationBookingCount?: number;
+  autoEnrollmentState?: 'pending' | 'processing' | 'completed' | 'failed';
+  autoEnrollmentOperationVersion?: number;
+  autoEnrollmentProcessedEmployeeCount?: number;
+  autoEnrollmentFailedEmployeeCount?: number;
+  autoEnrollmentStartedAt?: EducationalDateValue;
+  autoEnrollmentCompletedAt?: EducationalDateValue;
+  autoEnrollmentUpdatedAt?: EducationalDateValue;
 };
 
 export type EducationalSession = {
@@ -142,6 +183,8 @@ export type EducationalSession = {
   activityStartDateKey: string;
   activityEndDateKey: string;
   speakerNames: string[];
+  required?: boolean;
+  requiredSessionCount?: number;
   sessionDateKey: string;
   startsAt: EducationalDateValue;
   endsAt: EducationalDateValue;
@@ -175,7 +218,22 @@ export type EducationalSession = {
   attendanceOpenedBy?: string;
   attendanceClosedAt?: EducationalDateValue;
   activityStatus?: EducationalActivityStatus;
+  cancellationType?: 'cancelled' | 'not_held' | '';
+  cancellationReason?: string;
+  cancelledAt?: EducationalDateValue;
+  cancelledBy?: string;
+  availabilityState?: 'available' | 'all_full' | 'registration_closed' | 'no_future_sessions' | '';
+  bookableSessionCount?: number;
+  futureSessionCount?: number;
+  totalAvailableSeats?: number;
   bookingDeadlineAt?: EducationalDateValue;
+  structureMode?: EducationalStructureMode;
+  registrationMode?: EducationalRegistrationMode;
+  attendancePolicy?: EducationalAttendancePolicy;
+  attendanceOpenMinutesBefore?: number;
+  attendanceCloseMinutesAfter?: number;
+  capacityPolicy?: EducationalCapacityPolicy;
+  maxExtraAttendees?: number;
   createdAt?: EducationalDateValue;
   updatedAt?: EducationalDateValue;
 };
@@ -211,6 +269,11 @@ export type EducationalBooking = {
   attendanceRecordedBy?: string;
   attendanceReason?: string;
   attendanceRequestId?: string;
+  enrollmentGroupId?: string;
+  enrollmentMode?: EducationalRegistrationMode;
+  structureMode?: EducationalStructureMode;
+  requiredSession?: boolean;
+  courseSessionCount?: number;
 };
 
 export type EducationalAttendanceRequest = {
@@ -225,6 +288,8 @@ export type EducationalAttendanceRequest = {
   employeeAuthUid?: string;
   identitySchemaVersion?: number;
   status: EducationalAttendanceRequestStatus;
+  requestType?: EducationalAttendanceRequestType;
+  queuePosition?: number;
   requestedSessionId?: string;
   preferredSessionIds?: string[];
   reason?: string;
@@ -247,9 +312,77 @@ export type EducationalAvailableCursor = {
   cursorId: string;
 };
 
+export type EducationalHomeSummary = {
+  visibleActivityCount: number;
+  hasMoreAvailable: boolean;
+  mandatoryActionCount: number;
+  selfBookableCount: number;
+  managedActivityCount: number;
+  nextBooking: EducationalBooking | null;
+  recommendedTab: 'available' | 'bookings';
+};
+
 export type EducationalAvailablePage = {
   sessions: EducationalSession[];
   nextCursor: EducationalAvailableCursor | null;
+  summary?: EducationalHomeSummary | null;
+};
+
+export type EducationalOperationalReminderCounts = {
+  total: number;
+  pending: number;
+  enqueued: number;
+  staged: number;
+  completed: number;
+  cancelled: number;
+  expired: number;
+};
+
+export type EducationalOperationalOverview = {
+  activityId: string;
+  audienceRevision: number;
+  audienceCount: number;
+  waitlistedCount: number;
+  mandatoryCampaign: {
+    applicable: boolean;
+    status: string;
+    completedRevision: number;
+    currentRevision: number;
+    latestRecipientCount: number;
+    totalRecipientCount: number;
+    startedAt?: EducationalDateValue;
+    sentAt?: EducationalDateValue;
+  };
+  autoEnrollment: {
+    applicable: boolean;
+    status: string;
+    processed: number;
+    failed: number;
+    target: number;
+  };
+  reminders: EducationalOperationalReminderCounts;
+  generatedAt: string;
+};
+
+export type EducationalCoverageEmployee = {
+  employeeDocumentId?: string;
+  employeeAuthUid?: string;
+  employeeId: string;
+  employeeIdExact?: string;
+  fullName: string;
+  targetReason: string;
+  waitlisted: boolean;
+};
+
+export type EducationalNotRegisteredPage = {
+  activityId: string;
+  audienceRevision: number;
+  targetAudienceCount: number;
+  registeredCount: number;
+  notRegisteredCount: number;
+  waitlistedCount: number;
+  employees: EducationalCoverageEmployee[];
+  nextOffset: number | null;
 };
 
 export type EducationalBookingsCursor = {
@@ -262,10 +395,30 @@ export type EducationalRequestsCursor = {
   requestsCursorId: string;
 };
 
+export type EducationalSessionBookingTotals = {
+  total: number;
+  active: number;
+  cancelled: number;
+  unresolved: number;
+  attended: number;
+  attendedHalf: number;
+  noShow: number;
+};
+
+export type EducationalSessionRequestTotals = {
+  total: number;
+  pending: number;
+  approved: number;
+  rejected: number;
+  cancelled: number;
+};
+
 export type EducationalSessionOperationsPage = {
   bookings: EducationalBooking[];
+  bookingTotals: EducationalSessionBookingTotals | null;
   bookingsNextCursor: EducationalBookingsCursor | null;
   requests: EducationalAttendanceRequest[];
+  requestTotals: EducationalSessionRequestTotals | null;
   requestsNextCursor: EducationalRequestsCursor | null;
 };
 
@@ -304,6 +457,10 @@ export type EducationalActivityReport = {
     endDateKey: string;
     sessionCount: number;
     audienceSnapshotCount: number;
+    structureMode?: EducationalStructureMode;
+    registrationMode?: EducationalRegistrationMode;
+    completionRule?: EducationalCompletionRule;
+    minimumAttendancePercentage?: number;
   };
   final: boolean;
   reportStatus: 'in_progress' | 'final';
@@ -324,6 +481,8 @@ export type EducationalActivityReport = {
     regularBookings: number;
     extraBookings: number;
     legacyReview: number;
+    courseCompleted?: number;
+    courseIncomplete?: number;
   };
   attendanceRows: Array<{
     employeeId: string;
@@ -348,6 +507,11 @@ export type EducationalActivityReport = {
     rowSchemaVersion: number;
     sessionIds: string[];
     sessionLabels: string[];
+    structureMode?: EducationalStructureMode;
+    courseCompleted?: boolean | null;
+    courseAttendancePercentage?: number | null;
+    requiredSessionCount?: number;
+    attendedSessionCredits?: number;
   }>;
   sessionRows: Array<{
     sessionId: string;
@@ -385,6 +549,7 @@ export type EducationalActivityBundle = {
   activity: EducationalActivity;
   sessions: EducationalSession[];
   myBooking: EducationalBooking | null;
+  myBookings?: EducationalBooking[];
   myAttendanceRequest: EducationalAttendanceRequest | null;
   permissions: {
     canManage: boolean;
@@ -407,11 +572,26 @@ export type AvailableEducationalActivity = {
   endDateKey: string;
   nextSession: EducationalSession;
   sessions: EducationalSession[];
+  availabilityState: 'available' | 'all_full';
+  structureMode?: EducationalStructureMode;
+  registrationMode?: EducationalRegistrationMode;
   availableSessionCount: number;
   availableSeatCount: number;
 };
 
 export const EMPTY_EDUCATIONAL_ACTIVITY_DRAFT: EducationalActivityDraft = {
+  schemaVersion: 2,
+  structureMode: 'repeated_offering',
+  registrationMode: 'self_booking',
+  attendancePolicy: 'manual_control',
+  attendanceOpenMinutesBefore: 15,
+  attendanceCloseMinutesAfter: 30,
+  capacityPolicy: 'approved_overbooking',
+  maxExtraAttendees: 5,
+  audiencePolicy: 'snapshot_at_publish',
+  completionRule: 'attend_all_required',
+  minimumAttendancePercentage: 100,
+  halfAttendanceCreditPercentage: 50,
   title: '',
   description: '',
   classification: 'General Education',

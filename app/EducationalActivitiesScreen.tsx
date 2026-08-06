@@ -3,6 +3,7 @@ import { RefreshControl, ScrollView, Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppHeader } from './DutySyncUI';
+import { APP_HOME_FALLBACK } from './navigation/navigationBackPolicy';
 import { useAppSession } from './session/AppSessionContext';
 import {
   loadAvailableEducationalSessions,
@@ -28,12 +29,21 @@ import {
   EducationalEmpty,
   EducationalErrorState,
   EducationalLoading,
+  EducationalStudioEntryCard,
   EducationalTabs,
   educationalStyles,
 } from './educationalActivities/EducationalActivitiesUI';
+import { canSeeEducationalManagementEntry } from './educationalActivities/educationalActivityGovernance';
 import { startPerformancePhase } from './performance/performanceLogger';
 
 type LoadState = 'idle' | 'loading' | 'refreshing' | 'success' | 'empty' | 'error';
+type EducationalTab = 'available' | 'bookings' | 'speaker' | 'completed';
+
+function educationalInitialTab(value: any): EducationalTab {
+  return ['available', 'bookings', 'speaker', 'completed'].includes(String(value || ''))
+    ? value as EducationalTab
+    : 'available';
+}
 
 export default function EducationalActivitiesScreen({ navigation, route }: any) {
   const session = useAppSession();
@@ -41,7 +51,7 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
   const initialCacheRef = useRef<ReturnType<typeof peekEducationalActivitiesCache> | null>(null);
   if (!initialCacheRef.current) initialCacheRef.current = peekEducationalActivitiesCache(user);
   const initialCache = initialCacheRef.current;
-  const [activeTab, setActiveTab] = useState('available');
+  const [activeTab, setActiveTab] = useState<EducationalTab>(() => educationalInitialTab(route?.params?.initialTab));
   const [available, setAvailable] = useState<EducationalSession[]>(initialCache.available?.sessions || []);
   const availableRef = useRef<EducationalSession[]>(initialCache.available?.sessions || []);
   const [availableCursor, setAvailableCursor] = useState<EducationalAvailableCursor | null>(initialCache.available?.nextCursor || null);
@@ -51,9 +61,10 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
   const [bookingsLoaded, setBookingsLoaded] = useState(false);
   const [speakerActivities, setSpeakerActivities] = useState<EducationalActivity[]>(initialCache.speakerActivities || []);
   const speakerActivitiesRef = useRef<EducationalActivity[]>(initialCache.speakerActivities || []);
+  const [speakerLoaded, setSpeakerLoaded] = useState(!!initialCache.speakerActivities);
   const [availableState, setAvailableState] = useState<LoadState>(availableRef.current.length ? 'success' : 'loading');
   const [bookingsState, setBookingsState] = useState<LoadState>(bookingsRef.current.length ? 'success' : 'idle');
-  const [speakerState, setSpeakerState] = useState<LoadState>(speakerActivitiesRef.current.length ? 'success' : 'loading');
+  const [speakerState, setSpeakerState] = useState<LoadState>(speakerActivitiesRef.current.length ? 'success' : 'idle');
   const [refreshing, setRefreshing] = useState(false);
   const [availableError, setAvailableError] = useState('');
   const [bookingsError, setBookingsError] = useState('');
@@ -63,69 +74,35 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
   const bookingsSequenceRef = useRef(0);
   const loadInFlightRef = useRef<Promise<void> | null>(null);
   const lastLoadStartedAtRef = useRef(0);
+  const speakerSequenceRef = useRef(0);
+  const canManageEducation = canSeeEducationalManagementEntry(user?.role);
 
   const load = useCallback(async (force = false) => {
     const requestSequence = ++loadSequenceRef.current;
     const isCurrent = () => mountedRef.current && requestSequence === loadSequenceRef.current;
     const performance = startPerformancePhase('educational-activities', force ? 'refresh' : 'initial-load');
     setAvailableError('');
-    setSpeakerError('');
-    if (!availableRef.current.length) setAvailableState('loading');
-    if (!speakerActivitiesRef.current.length) setSpeakerState('loading');
-    const [availableResult, speakerResult] = await Promise.allSettled([
-      loadAvailableEducationalSessions(user, { force }),
-      loadSpeakerEducationalActivities(user, force),
-    ]);
-    if (!isCurrent()) {
-      performance.failure({ code: 'stale-response' });
-      return;
-    }
-    if (availableResult.status === 'fulfilled') {
-      const nextAvailablePage = availableResult.value;
+    if (!availableRef.current.length) setAvailableState(force ? 'refreshing' : 'loading');
+    try {
+      const nextAvailablePage = await loadAvailableEducationalSessions(user, { force });
+      if (!isCurrent()) {
+        performance.failure({ code: 'stale-response' });
+        return;
+      }
       availableRef.current = nextAvailablePage.sessions;
       setAvailable(nextAvailablePage.sessions);
       setAvailableCursor(nextAvailablePage.nextCursor);
       setAvailableState(nextAvailablePage.sessions.length ? 'success' : 'empty');
-    } else {
-      const message = availableResult.reason?.message || 'Unable to load Educational Activities.';
-      setAvailableError(message);
+      performance.success({ available: nextAvailablePage.sessions.length });
+    } catch (loadError: any) {
+      if (!isCurrent()) return;
+      performance.failure(loadError);
+      setAvailableError(loadError?.message || 'Unable to load Educational Activities.');
       setAvailableState(availableRef.current.length ? 'success' : 'error');
-    }
-    if (speakerResult.status === 'fulfilled') {
-      speakerActivitiesRef.current = speakerResult.value;
-      setSpeakerActivities(speakerResult.value);
-      setSpeakerState(speakerResult.value.length ? 'success' : 'empty');
-    } else {
-      setSpeakerError(speakerResult.reason?.message || 'Speaker Activities are unavailable.');
-      setSpeakerState(speakerActivitiesRef.current.length ? 'success' : 'error');
-    }
-    if (bookingsLoaded) {
-      setBookingsError('');
-      if (!bookingsRef.current.length) setBookingsState('loading');
-      try {
-        const nextBookings = await loadMyEducationalBookings(user, force);
-        if (!isCurrent()) return;
-        bookingsRef.current = nextBookings;
-        setBookings(nextBookings);
-        setBookingsState(nextBookings.length ? 'success' : 'empty');
-      } catch (loadError: any) {
-        if (!isCurrent()) return;
-        setBookingsError(loadError?.message || 'Bookings are unavailable.');
-        setBookingsState(bookingsRef.current.length ? 'success' : 'error');
-      }
-    }
-    if (isCurrent()) {
-      setRefreshing(false);
-      const failedResult = availableResult.status === 'rejected'
-        ? availableResult
-        : speakerResult.status === 'rejected'
-          ? speakerResult
-          : null;
-      if (failedResult) performance.failure(failedResult.reason);
-      else performance.success({ available: availableRef.current.length, speaker: speakerActivitiesRef.current.length });
+    } finally {
+      if (isCurrent()) setRefreshing(false);
     }
   }, [
-    bookingsLoaded,
     user?.authUid,
     user?.employeeDocumentId,
     user?.employeeIdExact,
@@ -147,18 +124,74 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
     return promise;
   }, [load]);
 
+  const loadBookingsForTab = useCallback(async (force = false) => {
+    setBookingsLoaded(true);
+    setBookingsError('');
+    if (!bookingsRef.current.length) setBookingsState(force ? 'refreshing' : 'loading');
+    const requestSequence = ++bookingsSequenceRef.current;
+    const performance = startPerformancePhase('educational-activities', 'bookings-load');
+    try {
+      const items = await loadMyEducationalBookings(user, force);
+      if (!mountedRef.current || requestSequence !== bookingsSequenceRef.current) return;
+      bookingsRef.current = items;
+      setBookings(items);
+      setBookingsState(items.length ? 'success' : 'empty');
+      performance.success({ bookings: items.length });
+    } catch (loadError: any) {
+      if (!mountedRef.current || requestSequence !== bookingsSequenceRef.current) return;
+      performance.failure(loadError);
+      setBookingsError(loadError?.message || 'Bookings are unavailable.');
+      setBookingsState(bookingsRef.current.length ? 'success' : 'error');
+    }
+  }, [
+    user?.authUid,
+    user?.employeeDocumentId,
+    user?.employeeIdExact,
+    user?.employeeId,
+    user?.employeeIdNormalized,
+  ]);
+
+  const loadSpeakerForTab = useCallback(async (force = false) => {
+    setSpeakerLoaded(true);
+    setSpeakerError('');
+    if (!speakerActivitiesRef.current.length) setSpeakerState(force ? 'refreshing' : 'loading');
+    const requestSequence = ++speakerSequenceRef.current;
+    const performance = startPerformancePhase('educational-activities', 'speaker-load');
+    try {
+      const items = await loadSpeakerEducationalActivities(user, force);
+      if (!mountedRef.current || requestSequence !== speakerSequenceRef.current) return;
+      speakerActivitiesRef.current = items;
+      setSpeakerActivities(items);
+      setSpeakerState(items.length ? 'success' : 'empty');
+      performance.success({ speaker: items.length });
+    } catch (loadError: any) {
+      if (!mountedRef.current || requestSequence !== speakerSequenceRef.current) return;
+      performance.failure(loadError);
+      setSpeakerError(loadError?.message || 'Speaker Activities are unavailable.');
+      setSpeakerState(speakerActivitiesRef.current.length ? 'success' : 'error');
+    }
+  }, [
+    user?.authUid,
+    user?.employeeDocumentId,
+    user?.employeeIdExact,
+    user?.employeeId,
+    user?.employeeIdNormalized,
+  ]);
+
   const loadMoreAvailable = useCallback(async () => {
     if (!availableCursor || loadingMoreAvailable) return;
     setLoadingMoreAvailable(true);
     try {
-      const excludedActivityIds = Array.from(new Set(available.map((item) => item.activityId)));
+      const excludedActivityIds: string[] = Array.from(new Set<string>(available.map((item) => item.activityId)));
       const page = await loadAvailableEducationalSessions(user, {
         cursor: availableCursor,
         excludedActivityIds,
       });
       setAvailable((current) => {
         const seen = new Set(current.map((item) => item.activityId));
-        return [...current, ...page.sessions.filter((item) => !seen.has(item.activityId))];
+        const next = [...current, ...page.sessions.filter((item) => !seen.has(item.activityId))];
+        availableRef.current = next;
+        return next;
       });
       setAvailableCursor(page.nextCursor);
     } catch (loadError: any) {
@@ -170,49 +203,59 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
 
   useEffect(() => {
     mountedRef.current = true;
-    void requestLoad();
-    const unsubscribe = navigation.addListener('focus', () => { void requestLoad(); });
     return () => {
       mountedRef.current = false;
       loadSequenceRef.current += 1;
       bookingsSequenceRef.current += 1;
-      unsubscribe();
+      speakerSequenceRef.current += 1;
     };
-  }, [navigation, requestLoad]);
+  }, []);
+
+  useEffect(() => {
+    const requestedTab = educationalInitialTab(route?.params?.initialTab);
+    setActiveTab((current) => current === requestedTab ? current : requestedTab);
+  }, [route?.params?.initialTab]);
+
+  useEffect(() => {
+    const loadVisibleAvailable = () => {
+      if (activeTab === 'available') void requestLoad();
+    };
+    loadVisibleAvailable();
+    const unsubscribe = navigation.addListener('focus', loadVisibleAvailable);
+    return unsubscribe;
+  }, [activeTab, navigation, requestLoad]);
 
   const tabs = useMemo(() => [
     { key: 'available', label: 'Available' },
     { key: 'bookings', label: 'My Bookings' },
-    { key: 'speaker', label: 'Speaker Activities' },
+    { key: 'speaker', label: 'Speaker' },
     { key: 'completed', label: 'Completed' },
   ], []);
 
   useEffect(() => {
     if (!['bookings', 'completed'].includes(activeTab) || bookingsLoaded) return;
-    setBookingsLoaded(true);
-    setBookingsError('');
-    if (!bookingsRef.current.length) setBookingsState('loading');
-    const requestSequence = ++bookingsSequenceRef.current;
-    const performance = startPerformancePhase('educational-activities', 'bookings-load');
-    loadMyEducationalBookings(user)
-      .then((items) => {
-        if (!mountedRef.current || requestSequence !== bookingsSequenceRef.current) return;
-        bookingsRef.current = items;
-        setBookings(items);
-        setBookingsState(items.length ? 'success' : 'empty');
-        performance.success({ bookings: items.length });
-      })
-      .catch((loadError) => {
-        if (!mountedRef.current || requestSequence !== bookingsSequenceRef.current) return;
-        performance.failure(loadError);
-        setBookingsError(loadError?.message || 'Bookings are unavailable.');
-        setBookingsState(bookingsRef.current.length ? 'success' : 'error');
-      });
-  }, [activeTab, bookingsLoaded, user?.employeeId, user?.employeeIdNormalized]);
+    void loadBookingsForTab();
+  }, [activeTab, bookingsLoaded, loadBookingsForTab]);
+
+  useEffect(() => {
+    if (activeTab !== 'speaker' || speakerLoaded) return;
+    void loadSpeakerForTab();
+  }, [activeTab, loadSpeakerForTab, speakerLoaded]);
+
+  const refreshActiveTab = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      if (activeTab === 'available') await requestLoad(true);
+      else if (activeTab === 'speaker') await loadSpeakerForTab(true);
+      else await loadBookingsForTab(true);
+    } finally {
+      if (mountedRef.current) setRefreshing(false);
+    }
+  }, [activeTab, loadBookingsForTab, loadSpeakerForTab, requestLoad]);
 
   const availableActivities = useMemo(() => groupAvailableEducationalSessions(available), [available]);
-  const activeBookings = bookings.filter(isEducationalBookingActive);
-  const completedBookings = bookings.filter(isEducationalBookingCompleted);
+  const activeBookings = groupedEducationalBookings(bookings, 'active');
+  const completedBookings = groupedEducationalBookings(bookings, 'completed');
   const speakerUpcoming = speakerActivities.filter((activity) =>
     ['published', 'booking_closed', 'in_progress'].includes(activity.status),
   );
@@ -238,7 +281,7 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
     <SafeAreaView style={educationalStyles.screen} edges={['top', 'bottom']}>
       <ScrollView
         contentContainerStyle={educationalStyles.scroll}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void requestLoad(true); }} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refreshActiveTab()} />}
       >
         <AppHeader
           title="Educational Activities"
@@ -246,8 +289,18 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
           user={user}
           navigation={navigation}
           showBack
+          backFallback={APP_HOME_FALLBACK}
         />
-        <EducationalTabs tabs={tabs} active={activeTab} onChange={setActiveTab} />
+        {canManageEducation && (
+          <EducationalStudioEntryCard
+            onPress={() => navigation.navigate('EducationalActivityManagement', { user })}
+          />
+        )}
+        <EducationalTabs
+          tabs={tabs}
+          active={activeTab}
+          onChange={(key) => setActiveTab(educationalInitialTab(key))}
+        />
         {activeTab === 'available' && (
           <>
             {availableState === 'loading' || availableState === 'refreshing'
@@ -294,7 +347,7 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
               speakerState === 'loading' || speakerState === 'refreshing'
                 ? <EducationalLoading />
                 : speakerState === 'error'
-                  ? <EducationalErrorState message={speakerError} onRetry={() => void requestLoad(true)} />
+                  ? <EducationalErrorState message={speakerError} onRetry={() => void loadSpeakerForTab(true)} />
                   : (
                     <>
                 <Text style={educationalStyles.sectionTitle}>Upcoming and Active</Text>
@@ -339,4 +392,47 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
       </ScrollView>
     </SafeAreaView>
   );
+}
+
+
+function groupedEducationalBookings(
+  bookings: EducationalBooking[],
+  mode: 'active' | 'completed',
+): EducationalBooking[] {
+  const groups = new Map<string, EducationalBooking[]>();
+  bookings.forEach((booking) => {
+    const key = booking.enrollmentGroupId || `booking:${booking.id}`;
+    const current = groups.get(key) || [];
+    current.push(booking);
+    groups.set(key, current);
+  });
+  return Array.from(groups.values()).flatMap((group) => {
+    const course = group.some((item) => item.structureMode === 'multi_session_course');
+    if (!course) {
+      const item = group[0];
+      const visible = mode === 'active'
+        ? isEducationalBookingActive(item)
+        : isEducationalBookingCompleted(item);
+      return visible ? [item] : [];
+    }
+    const activityFinished = group.some((item) => ['completed', 'cancelled'].includes(item.activityStatus || ''));
+    const hasActive = group.some((item) => isEducationalBookingActive(item));
+    if (mode === 'active' && !activityFinished && hasActive) {
+      const representative = [...group].sort((left, right) => {
+        const leftTime = Date.parse(String(left.startsAt || '')) || 0;
+        const rightTime = Date.parse(String(right.startsAt || '')) || 0;
+        return leftTime - rightTime;
+      }).find((item) => isEducationalBookingActive(item)) || group[0];
+      return [representative];
+    }
+    if (mode === 'completed' && (activityFinished || !hasActive)) {
+      const representative = [...group].sort((left, right) => {
+        const leftTime = Date.parse(String(left.startsAt || '')) || 0;
+        const rightTime = Date.parse(String(right.startsAt || '')) || 0;
+        return rightTime - leftTime;
+      })[0] || group[0];
+      return [representative];
+    }
+    return [];
+  });
 }

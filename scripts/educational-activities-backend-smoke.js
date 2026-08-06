@@ -132,8 +132,23 @@ const cancellableSession = {
 check(backend.sessionCancellationBlockReason(cancellableSession) === '', 'A future unattended session can be cancelled.');
 check(
   backend.sessionCancellationBlockReason({ ...cancellableSession, nowMs: startsAtMs })
-    === 'Sessions cannot be cancelled after they start.',
-  'Session cancellation is rejected after start.',
+    === 'Use Mark Not Held for a past Session that never started.',
+  'Past unstarted Sessions require the explicit Not Held path.',
+);
+check(
+  backend.sessionCancellationBlockReason({
+    ...cancellableSession,
+    nowMs: startsAtMs,
+    cancellationType: 'not_held',
+  }) === '',
+  'A past unstarted Session can be marked as Not Held.',
+);
+check(
+  backend.sessionCancellationBlockReason({
+    ...cancellableSession,
+    cancellationType: 'not_held',
+  }) === 'A future Session should be cancelled, not marked as Not Held.',
+  'A future Session cannot be marked as Not Held.',
 );
 check(
   backend.sessionCancellationBlockReason({
@@ -276,10 +291,14 @@ check(source.includes('speakerEmployeeIdsNormalized: normalized.changes.speakerE
 check(source.includes("console.error('educational_available_query_failed'"), 'Available query failures emit a safe structured server log.');
 check(source.includes("where('audienceKeys', 'array-contains-any', audienceKeys)"), 'Available sessions are targeted by server-resolved audience keys.');
 check(!source.includes("sessionQuery.where('hasRegularSeat', '==', true)"), 'Home keeps fully booked Request Attendance Activities visible.');
-check(source.includes('const pageActivityIds = new Set()') && source.includes('pageActivityIds.has(activityId)'), 'Available output is deduplicated by Activity.');
+check(source.includes('const candidates = new Map()') && source.includes('candidates.set(activityId, current)'), 'Available output is deduplicated by Activity.');
 check(source.includes('transaction.get(futureSessionsQuery)'), 'Attendance Request evaluates all future Sessions inside the transaction.');
-check(source.includes('const hasAvailableRegularSeat = futureSessionsSnap.docs.some'), 'Attendance Request detects any future regular seat.');
-check(source.includes("throw new HttpsError('failed-precondition', 'Book an available session instead.')"), 'Attendance Request is rejected while any future Session has a seat.');
+check(
+  source.includes("const hasAvailableRegularSeat = policies.structureMode === 'multi_session_course'"),
+  'Attendance Request detects any bookable repeated Session or complete required-course seat set.',
+);
+check(source.includes("? 'Register for the available course instead.'")
+  && source.includes(": 'Book an available session instead.'"), 'Attendance Request is rejected while a normal registration path remains available.');
 check(
   source.includes("where('speakerAssignmentKeys', 'array-contains', stableKey)")
     && source.includes("where('speakerEmployeeIdsNormalized', 'array-contains', actor.employeeIdLegacyNormalized)"),
@@ -292,7 +311,7 @@ check(source.includes("bookedCount: admin.firestore.FieldValue.increment(1)"), '
 check(source.includes("hasRegularSeat: Number(sessionData.bookedCount || 0) + 1 < Number(sessionData.capacity || 0)"), 'Last regular seat closes availability inside the booking transaction.');
 check(source.includes("[counter]: Math.max(current - 1, 0)"), 'Cancellation cannot make counters negative.');
 check(source.includes("hasRegularSeat: Number(session.capacity || 0) > 0"), 'Regular cancellation reopens session availability.');
-check(source.includes("status: 'extra_approved'"), 'Attendance approval creates an Extra attendee.');
+check(source.includes("status: freshRequestType === 'waitlist' ? 'booked' : 'extra_approved'"), 'Attendance approval distinguishes a regular waitlist seat from approved extra attendance.');
 check(source.includes("extraAttendeeCount: admin.firestore.FieldValue.increment(1)"), 'Extra approval does not consume regular capacity.');
 check(source.includes("requestData.status !== 'pending'"), 'Concurrent request decisions permit only one decision.');
 check(source.includes('if (eligibility.alreadyPresent)'), 'Duplicate QR scans are idempotent.');
@@ -301,18 +320,17 @@ check(source.includes("const bookingRef = db.collection(COLLECTIONS.bookings).do
 check(source.includes("crypto.timingSafeEqual"), 'QR token hashes use timing-safe comparison.');
 check(source.includes("qrTokenVersion"), 'QR replacement is versioned.');
 check(source.includes("attendanceOpen"), 'QR check-in requires attendance to be open.');
-check(source.includes("attendanceCount: admin.firestore.FieldValue.increment(1)"), 'Present increments attendance once.');
+check(source.includes('const counts = attendanceCounterTransition('), 'QR check-in applies one authoritative attendance counter transition.');
 check(
-  source.includes('counts[oldCounter] = Math.max(counts[oldCounter] - 1, 0)')
-    && source.includes('if (nextCounter) counts[nextCounter] += 1'),
-  'Manual attendance corrections keep separate counters non-negative.',
+  source.includes('const counts = attendanceCounterTransition(sessionData, oldStatus, status)'),
+  'Manual attendance corrections use the same authoritative counter transition.',
 );
 
 check(source.includes("activityData.activityType !== 'mandatory' || activityData.status !== 'published'"), 'Optional or unpublished activities cannot announce.');
 check(source.includes("mandatoryNotificationCampaignStatus: 'processing'"), 'Mandatory campaign state is claimed atomically.');
 check(source.includes("mandatoryNotificationLeaseExpiresAt"), 'Concurrent mandatory campaigns are blocked by a bounded lease.');
 check(source.includes("mandatoryNotificationCampaignStatus: 'completed'"), 'Mandatory campaign completes once.');
-check(source.includes("deterministicId(campaignId, recipientKey)"), 'Mandatory notification documents are deterministic.');
+check(source.includes('deterministicId(campaign.campaignId, recipientKey)'), 'Mandatory notification documents are deterministic per audience revision.');
 check(source.includes("isAssignedSpeaker(actor, activity.data,"), 'Speaker access is activity-scoped and collision-aware.');
 check(source.includes("Operational access is limited to assigned activities."), 'Unassigned scoped operations are rejected.');
 check(source.includes("if (!await canManageActivitySafe(actor, activity.data))"), 'Speaker assignment does not grant manager-only actions.');
@@ -355,9 +373,9 @@ check(source.includes('startsAtMs <= Date.now() || sessionData.status !== \'sche
 check(source.includes("A regular seat is available for this session."), 'Approval rejects a non-full session.');
 check(source.includes('updateRelatedBookings({'), 'Activity and session cancellation propagate to related bookings.');
 check(source.includes("cancellationReason: 'activity_cancelled'"), 'Activity cancellation records a booking cancellation reason.');
-check(source.includes("cancellationReason: 'session_cancelled'"), 'Session cancellation records a booking cancellation reason.');
+check(source.includes("effectiveCancellationType === 'not_held'") && source.includes("'session_not_held'"), 'Session cancellation distinguishes Cancelled from Not Held.');
 check(source.includes("booking.bookingType === 'extra'") && source.includes("status: 'cancelled'"), 'Cancelling an approved Extra booking releases its Attendance Request for a later resubmission.');
-check(source.includes('excludedActivityIds.has(activityId) || pageActivityIds.has(activityId)'), 'Available paging returns one card per Activity and skips previously loaded Activities.');
+check(source.includes('bookedActivityIds.has(activityId)') && source.includes('excludedActivityIds.has(activityId)'), 'Available paging returns one card per Activity and skips booked or previously loaded Activities.');
 check(source.includes('scanned < scanLimit') && source.includes('cursorStartsAtMillis'), 'Available paging exposes a stable bounded continuation cursor.');
 check(source.includes("scope === 'both' || scope === 'bookings'") && source.includes('bookingsNextCursor'), 'Attendee operations return independently paged booking results.');
 check(source.includes("scope === 'both' || scope === 'requests'") && source.includes('requestsNextCursor'), 'Attendance Request operations return independently paged request results.');

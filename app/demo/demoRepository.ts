@@ -100,6 +100,7 @@ export type DemoEducationalSession = {
   qrVersion: number;
   actualStartedAt?: string;
   actualEndedAt?: string;
+  cancellationType?: 'cancelled' | 'not_held';
 };
 
 export type DemoEducationalActivity = {
@@ -216,7 +217,7 @@ export type DemoAction =
   | { type: 'book_education'; activityId: string; sessionId: string; employeeId: string; extra?: boolean }
   | { type: 'upsert_education_activity'; activity: DemoEducationalActivity }
   | { type: 'set_education_activity_status'; activityId: string; status: DemoEducationalActivity['status'] }
-  | { type: 'cancel_education_session'; sessionId: string }
+  | { type: 'cancel_education_session'; sessionId: string; cancellationType?: 'cancelled' | 'not_held' }
   | { type: 'regenerate_education_qr'; sessionId: string }
   | { type: 'cancel_education'; bookingId: string }
   | { type: 'set_attendance_open'; sessionId: string; open: boolean }
@@ -884,12 +885,28 @@ export function applyDemoAction(state: DemoState, action: DemoAction): DemoState
     return next;
   }
   if (action.type === 'cancel_education_session') {
+    const cancellationType = action.cancellationType === 'not_held' ? 'not_held' : 'cancelled';
     next.educationalActivities = next.educationalActivities.map((activity) => ({
       ...activity,
-      sessions: activity.sessions.map((session) =>
-        session.id === action.sessionId ? { ...session, status: 'cancelled', attendanceOpen: false } : session),
+      sessions: activity.sessions.map((session) => session.id === action.sessionId
+        ? {
+          ...session,
+          status: 'cancelled',
+          attendanceOpen: false,
+          bookedCount: 0,
+          extraAttendeeCount: 0,
+          cancellationType,
+        }
+        : session),
     }));
-    next.lastAction = 'Demo session cancelled';
+    next.educationalBookings = next.educationalBookings.map((booking) => (
+      booking.sessionId === action.sessionId && booking.status !== 'cancelled'
+        ? { ...booking, status: 'cancelled' }
+        : booking
+    ));
+    next.lastAction = cancellationType === 'not_held'
+      ? 'Demo session marked Not Held'
+      : 'Demo session cancelled';
     return next;
   }
   if (action.type === 'regenerate_education_qr') {

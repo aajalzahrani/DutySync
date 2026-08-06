@@ -121,7 +121,7 @@ export function attendanceEvidencePatch(
 }
 
 export function canSeeEducationalManagementEntry(role: unknown): boolean {
-  return !['employee', 'orientee', ''].includes(normalizeEducationalRole(role));
+  return ['line_manager', 'operation', 'owner'].includes(normalizeEducationalRole(role));
 }
 
 export function educationalProfileDestination(
@@ -134,7 +134,7 @@ export function educationalProfileDestination(
 }
 
 export function canCreateEducationalDraft(role: unknown): boolean {
-  return ['line_manager', 'owner'].includes(normalizeEducationalRole(role));
+  return ['line_manager', 'operation', 'owner'].includes(normalizeEducationalRole(role));
 }
 
 export function canPublishEducationalDraft(role: unknown): boolean {

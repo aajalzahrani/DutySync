@@ -153,7 +153,39 @@ function attendanceEvidencePatch({
 }
 
 function canCreateDraft(role) {
-  return ['line_manager', 'owner'].includes(clean(role, 80).toLowerCase().replace(/[\s-]+/g, '_'));
+  return ['line_manager', 'operation', 'owner'].includes(
+    clean(role, 80).toLowerCase().replace(/[\s-]+/g, '_'),
+  );
+}
+
+function attendanceCounterTransition(session = {}, previousStatus, nextStatus) {
+  const previous = normalizeAttendanceStatus(previousStatus);
+  const next = normalizeAttendanceStatus(nextStatus);
+  const counts = {
+    attendedCount: Math.max(Number(session.attendedCount ?? session.attendanceCount ?? 0), 0),
+    attendedHalfCount: Math.max(Number(session.attendedHalfCount || 0), 0),
+    noShowCount: Math.max(Number(session.noShowCount || 0), 0),
+  };
+  if (previous === next) {
+    return {
+      ...counts,
+      attendanceCount: counts.attendedCount,
+    };
+  }
+  const counterFor = (status) => {
+    if (status === 'attended') return 'attendedCount';
+    if (status === 'attended_half') return 'attendedHalfCount';
+    if (status === 'no_show') return 'noShowCount';
+    return '';
+  };
+  const previousCounter = counterFor(previous);
+  const nextCounter = counterFor(next);
+  if (previousCounter) counts[previousCounter] = Math.max(counts[previousCounter] - 1, 0);
+  if (nextCounter) counts[nextCounter] += 1;
+  return {
+    ...counts,
+    attendanceCount: counts.attendedCount,
+  };
 }
 
 function canManagePublished(role) {
@@ -255,6 +287,7 @@ module.exports = {
   attendanceHistoryId,
   attendancePercentage,
   attendanceEvidencePatch,
+  attendanceCounterTransition,
   attendanceStatusIsResolved,
   canCreateDraft,
   canManagePublished,

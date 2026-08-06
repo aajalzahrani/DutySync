@@ -12,6 +12,10 @@ import {
   exactEducationalEmployeeId,
   legacyEducationalEmployeeId,
 } from './educationalActivityGovernance';
+import {
+  applyEducationalPolicyDefaults,
+  educationalPolicyValidation,
+} from './educationalActivityPolicies';
 
 export const EDUCATIONAL_TIME_ZONE = 'Asia/Riyadh';
 export const RIYADH_OFFSET = '+03:00';
@@ -117,12 +121,13 @@ export function normalizeAudienceKeys(
   people: Array<Partial<EducationalPerson>>,
 ): string[] {
   if (selectedKeys.includes('all')) return ['all'];
-  return Array.from(new Set([
+  const keys: string[] = [
     ...selectedKeys.filter((key) => key !== 'specific' && key !== 'all'),
     ...(selectedKeys.includes('specific')
       ? dedupeEducationalPeople(people).flatMap(educationalAudienceKeysForPerson)
       : []),
-  ])).filter(Boolean);
+  ];
+  return Array.from(new Set<string>(keys)).filter(Boolean);
 }
 
 export function isIsoDateKey(value: unknown): value is string {
@@ -228,6 +233,7 @@ export type GeneratedEducationalSession = {
 };
 
 export function generateEducationalSessions(draft: EducationalActivityDraft): GeneratedEducationalSession[] {
+  draft = applyEducationalPolicyDefaults(draft);
   const dateKeys = new Set<string>();
   if (draft.dateMode === 'specific_dates') {
     draft.specificDateKeys.forEach((dateKey) => {
@@ -267,7 +273,8 @@ export function generateEducationalSessions(draft: EducationalActivityDraft): Ge
 }
 
 export function validateEducationalActivityDraft(draft: EducationalActivityDraft): string[] {
-  const errors: string[] = [];
+  draft = applyEducationalPolicyDefaults(draft);
+  const errors: string[] = [...educationalPolicyValidation(draft)];
   const title = String(draft.title || '').trim();
   if (!title) errors.push('Activity Title is required.');
   if (title.length > EDUCATIONAL_ACTIVITY_TITLE_MAX) errors.push(`Activity Title must be ${EDUCATIONAL_ACTIVITY_TITLE_MAX} characters or fewer.`);
@@ -332,6 +339,17 @@ export function groupAvailableEducationalSessions(
       return educationalDateValueMillis(left.startsAt) - educationalDateValueMillis(right.startsAt);
     });
     const first = sorted[0];
+    const fallbackAvailableSeats = sorted.reduce(
+      (sum, session) => sum + Math.max(
+        Number(session.capacity || 0) - Number(session.bookedCount || 0),
+        0,
+      ),
+      0,
+    );
+    const availabilityState: AvailableEducationalActivity['availabilityState'] = first.availabilityState === 'all_full'
+      || (!first.availabilityState && fallbackAvailableSeats <= 0)
+      ? 'all_full'
+      : 'available';
     return {
       activityId,
       title: first.activityTitle,
@@ -342,11 +360,19 @@ export function groupAvailableEducationalSessions(
       endDateKey: first.activityEndDateKey,
       nextSession: first,
       sessions: sorted,
-      availableSessionCount: sorted.length,
-      availableSeatCount: sorted.reduce(
-        (sum, session) => sum + Math.max(Number(session.capacity || 0) - Number(session.bookedCount || 0), 0),
+      availabilityState,
+      availableSessionCount: Math.max(
+        Number(first.bookableSessionCount ?? sorted.filter(
+          (session) => Number(session.bookedCount || 0) < Number(session.capacity || 0),
+        ).length),
         0,
       ),
+      availableSeatCount: Math.max(
+        Number(first.totalAvailableSeats ?? fallbackAvailableSeats),
+        0,
+      ),
+      structureMode: first.structureMode || 'repeated_offering',
+      registrationMode: first.registrationMode || 'self_booking',
     };
   }).sort((left, right) => {
     return educationalDateValueMillis(left.nextSession.startsAt)
@@ -380,7 +406,7 @@ export function isEducationalBookingCompleted(booking: EducationalBooking): bool
 }
 
 export function canCreateEducationalActivities(role: unknown): boolean {
-  return ['owner', 'line_manager'].includes(
+  return ['owner', 'operation', 'line_manager'].includes(
     String(role || '').trim().toLowerCase().replace(/[\s-]+/g, '_'),
   );
 }

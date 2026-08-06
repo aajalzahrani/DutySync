@@ -43,10 +43,10 @@ check(!canSeeEducationalManagementEntry('orientee'), 'Orientee management entry 
 check(canSeeEducationalManagementEntry('line_manager'), 'Line Manager management entry is visible.');
 check(canSeeEducationalManagementEntry('operation'), 'Operation management entry is visible.');
 check(canSeeEducationalManagementEntry('owner'), 'Owner management entry is visible.');
-check(canSeeEducationalManagementEntry('supervisor'), 'Other eligible roles can see the entry.');
+check(!canSeeEducationalManagementEntry('supervisor'), 'Unknown and non-management roles cannot see Activity Studio.');
 check(canCreateEducationalDraft('line_manager'), 'Line Manager can create Drafts.');
 check(canCreateEducationalDraft('owner'), 'Owner can create Drafts.');
-check(!canCreateEducationalDraft('operation'), 'Operation cannot create Drafts.');
+check(canCreateEducationalDraft('operation'), 'Operation can create Drafts.');
 check(canManagePublishedEducationalActivity('operation'), 'Operation can manage Published Activities.');
 check(profile.includes('canSeeEducationalManagementEntry'), 'Profile uses the production visibility gate.');
 check(editor.includes('canCreateEducationalDraft'), 'Editor uses the production Draft gate.');

@@ -48,6 +48,14 @@ export const portalLinking = {
         path: 'portal/:module?',
         parse: { module: (value: string) => value || 'dashboard' },
       },
+      EducationalActivities: 'education',
+      EducationalActivityDetails: {
+        path: 'education/activity/:activityId',
+      },
+      EducationalActivityManagement: 'education/manage',
+      EducationalActivityManagementDetails: {
+        path: 'education/manage/:activityId',
+      },
       PortalNotFound: '*',
     },
   },

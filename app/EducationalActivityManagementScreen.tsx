@@ -93,7 +93,14 @@ export default function EducationalActivityManagementScreen({ navigation, route 
         contentContainerStyle={educationalStyles.scroll}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(true); }} />}
       >
-        {!isPortalPresentation && <AppHeader title="Educational Activities" subtitle="Management" user={user} navigation={navigation} showBack />}
+        {!isPortalPresentation && <AppHeader
+          title="Educational Activities"
+          subtitle="Management"
+          user={user}
+          navigation={navigation}
+          backFallback={{ name: 'EducationalActivities', params: { user, initialTab: 'available' } }}
+          showBack
+        />}
         {!allowed ? <EducationalEmpty title="Access restricted" /> : !canLoadManagement ? (
           <EducationalEmpty title="No management actions available" />
         ) : (

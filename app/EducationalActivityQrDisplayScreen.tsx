@@ -96,7 +96,17 @@ export default function EducationalActivityQrDisplayScreen({ navigation, route }
   return (
     <SafeAreaView style={educationalStyles.screen} edges={['top', 'bottom']}>
       <ScrollView contentContainerStyle={educationalStyles.scroll}>
-        <AppHeader title="Session QR" subtitle="Attendance" user={user} navigation={navigation} showBack />
+        <AppHeader
+          title="Session QR"
+          subtitle="Attendance"
+          user={user}
+          navigation={navigation}
+          backFallback={{
+            name: 'EducationalActivityManagementDetails',
+            params: { user, activityId: activity?.id || '' },
+          }}
+          showBack
+        />
         {loading ? <EducationalLoading /> : !!error ? (
           <EducationalErrorState message={error} onRetry={load} />
         ) : (
@@ -112,7 +122,12 @@ export default function EducationalActivityQrDisplayScreen({ navigation, route }
               />
             )}
             {!!session?.location && <FieldRow label="Location" value={session.location} />}
-            {!!session && <FieldRow label="Attendance" value={session.attendanceOpen ? 'Open' : 'Closed'} />}
+            {!!session && <FieldRow
+              label="Attendance"
+              value={session.attendancePolicy === 'fixed_time_window'
+                ? `Fixed window: ${session.attendanceOpenMinutesBefore || 0} min before to ${session.attendanceCloseMinutesAfter || 0} min after start`
+                : session.attendanceOpen ? 'Open' : 'Closed'}
+            />}
             <EducationalQrCode value={payload} size={280} />
             <View style={{ height: 18 }} />
             <EducationalButton
