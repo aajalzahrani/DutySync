@@ -128,6 +128,31 @@ function normalizeEmployeeId(value) {
   return legacyEmployeeId(value);
 }
 
+function educationalIdentityAliases(value = {}) {
+  const aliases = new Set();
+  const authUid = clean(value.employeeAuthUid || value.authUid || value.firebaseAuthUid, 200);
+  const documentId = clean(value.employeeDocumentId || value.documentId, 200);
+  const exact = exactEmployeeId(
+    value.employeeIdExact
+    || value.employeeIdRaw
+    || value.employeeId
+    || value.employeeIdNormalized,
+  );
+  if (authUid) aliases.add(`employeeAuth:${authUid}`);
+  if (documentId) aliases.add(`employeeDoc:${documentId}`);
+  if (exact) aliases.add(`employeeExact:${exact}`);
+  return Array.from(aliases);
+}
+
+function educationalLegacyIdentity(value = {}) {
+  return legacyEmployeeId(
+    value.employeeIdExact
+    || value.employeeIdRaw
+    || value.employeeId
+    || value.employeeIdNormalized,
+  );
+}
+
 function safeErrorCode(value) {
   return clean(value?.code || value?.message || value, 120)
     .toUpperCase()
@@ -990,6 +1015,7 @@ function createEducationalActivitiesFunctions({
           'employeeDocumentId',
           'employeeIdExact',
           'employeeId',
+          'employeeIdNormalized',
         )
         .get();
     } catch (error) {
@@ -1002,6 +1028,7 @@ function createEducationalActivitiesFunctions({
           'employeeDocumentId',
           'employeeIdExact',
           'employeeId',
+          'employeeIdNormalized',
         )
         .get();
       return { docs: fallback.docs.filter((item) => ACTIVE_BOOKING_STATUSES.has(item.data()?.status)) };
@@ -1019,6 +1046,7 @@ function createEducationalActivitiesFunctions({
           'employeeDocumentId',
           'employeeIdExact',
           'employeeId',
+          'employeeIdNormalized',
         )
         .get();
     } catch (error) {
@@ -1032,6 +1060,7 @@ function createEducationalActivitiesFunctions({
           'employeeDocumentId',
           'employeeIdExact',
           'employeeId',
+          'employeeIdNormalized',
         )
         .get();
       return { docs: fallback.docs.filter((item) => (
@@ -2025,13 +2054,12 @@ function createEducationalActivitiesFunctions({
     return members;
   }
 
+  function personIdentityAliases(value = {}) {
+    return educationalIdentityAliases(value);
+  }
+
   function audienceSnapshotMemberKey(member = {}) {
-    const authUid = clean(member.employeeAuthUid || member.authUid, 200);
-    if (authUid) return `employeeAuth:${authUid}`;
-    const documentId = clean(member.employeeDocumentId, 200);
-    if (documentId) return `employeeDoc:${documentId}`;
-    const exact = exactEmployeeId(member.employeeIdExact || member.employeeId);
-    return exact ? `employeeExact:${exact}` : '';
+    return personIdentityAliases(member)[0] || '';
   }
 
   function audienceSnapshotRevisionMeta(activityData = {}, revision = 0) {
@@ -3695,45 +3723,60 @@ function createEducationalActivitiesFunctions({
   const loadEducationalActivityBundle = onEducationalCall(async (data, context) => {
     const actor = await actorFor(context, data);
     const activity = await getActivity(data?.activityId);
-    const [bookingSnap, requestSnap, actorBookingsPage] = await Promise.all([
-      resolveActorEducationalDocument({
-        collectionName: COLLECTIONS.bookings,
-        activityId: activity.id,
-        actor,
-      }),
-      resolveActorEducationalDocument({
-        collectionName: COLLECTIONS.requests,
-        activityId: activity.id,
-        actor,
-      }),
-      loadActorActivityBookings(activity.id, actor),
-    ]);
-    let actorBookingDocs = actorBookingsPage.docs.length
-      ? actorBookingsPage.docs
-      : bookingSnap?.exists ? [bookingSnap] : [];
-    const enrollmentGroupId = clean(bookingSnap?.data()?.enrollmentGroupId, 200);
-    if (actorBookingDocs.length <= 1 && enrollmentGroupId) {
-      const enrollmentBookings = await db.collection(COLLECTIONS.bookings)
-        .where('enrollmentGroupId', '==', enrollmentGroupId)
-        .limit(MAX_SESSIONS_PER_ACTIVITY + 1)
-        .get();
-      if (enrollmentBookings.size > MAX_SESSIONS_PER_ACTIVITY) {
-        throw new HttpsError('resource-exhausted', 'Course registration is too large to load safely.');
-      }
-      actorBookingDocs = enrollmentBookings.docs.sort((left, right) => (
-        (left.data()?.startsAt?.toMillis?.() || 0) - (right.data()?.startsAt?.toMillis?.() || 0)
-      ));
-    }
-    const employeeVisible = activity.data.status !== 'draft'
-      && ((activity.data.status !== 'cancelled' && await actorAudienceMatches(activity.data.audienceKeys, actor))
-        || actorBookingDocs.length > 0);
+    const mode = clean(data?.mode, 30) === 'management' ? 'management' : 'employee';
     const assignmentLegacyUnique = await operationalLegacyUnique(actor, activity.data);
     const speakerVisible = !['draft', 'cancelled'].includes(activity.data.status)
       && isAssignedSpeaker(actor, activity.data, assignmentLegacyUnique);
     const organizerVisible = !['draft', 'cancelled'].includes(activity.data.status)
       && isAssignedOrganizer(actor, activity.data, assignmentLegacyUnique);
     const managerAccess = await canManageActivitySafe(actor, activity.data);
+
+    let bookingSnap = null;
+    let requestSnap = null;
+    let actorBookingDocs = [];
+    if (mode !== 'management') {
+      const [resolvedBooking, resolvedRequest, actorBookingsPage] = await Promise.all([
+        resolveActorEducationalDocument({
+          collectionName: COLLECTIONS.bookings,
+          activityId: activity.id,
+          actor,
+        }),
+        resolveActorEducationalDocument({
+          collectionName: COLLECTIONS.requests,
+          activityId: activity.id,
+          actor,
+        }),
+        loadActorActivityBookings(activity.id, actor),
+      ]);
+      bookingSnap = resolvedBooking;
+      requestSnap = resolvedRequest;
+      actorBookingDocs = actorBookingsPage.docs.length
+        ? actorBookingsPage.docs
+        : bookingSnap?.exists ? [bookingSnap] : [];
+      const enrollmentGroupId = clean(bookingSnap?.data()?.enrollmentGroupId, 200);
+      if (actorBookingDocs.length <= 1 && enrollmentGroupId) {
+        const enrollmentBookings = await db.collection(COLLECTIONS.bookings)
+          .where('enrollmentGroupId', '==', enrollmentGroupId)
+          .limit(MAX_SESSIONS_PER_ACTIVITY + 1)
+          .get();
+        if (enrollmentBookings.size > MAX_SESSIONS_PER_ACTIVITY) {
+          throw new HttpsError('resource-exhausted', 'Course registration is too large to load safely.');
+        }
+        actorBookingDocs = enrollmentBookings.docs.sort((left, right) => (
+          (left.data()?.startsAt?.toMillis?.() || 0) - (right.data()?.startsAt?.toMillis?.() || 0)
+        ));
+      }
+    }
+
+    const employeeVisible = mode === 'management'
+      ? false
+      : activity.data.status !== 'draft'
+        && ((activity.data.status !== 'cancelled' && await actorAudienceMatches(activity.data.audienceKeys, actor))
+          || actorBookingDocs.length > 0);
     if (!employeeVisible && !managerAccess && !speakerVisible && !organizerVisible) {
+      throw new HttpsError('permission-denied', 'Activity unavailable.');
+    }
+    if (mode === 'management' && !managerAccess && !speakerVisible && !organizerVisible) {
       throw new HttpsError('permission-denied', 'Activity unavailable.');
     }
     const sessionsSnap = await db.collection(COLLECTIONS.sessions)
@@ -3884,60 +3927,84 @@ function createEducationalActivitiesFunctions({
     };
   });
 
-  async function buildOperationalRegistrationCoverage(activity) {
+  async function buildOperationalRegistrationCoverage(activity, options = {}) {
     const revision = Math.max(
       Number(activity.data.audienceSnapshotRevision || 0),
       Number(activity.data.audienceSnapshotVersion || 0) > 0 ? 1 : 0,
     );
-    const cacheKey = `${activity.id}:${revision}`;
-    const cached = cachedOperationalCoverage(cacheKey);
-    if (cached) return cached;
+    const coverageToken = clean(options.coverageToken, 80) || 'shared';
+    const cacheKey = `${activity.id}:${revision}:${coverageToken}`;
+    if (options.force !== true) {
+      const cached = cachedOperationalCoverage(cacheKey);
+      if (cached) return cached;
+    }
     const [audienceMembers, activeBookingsSnap, waitlistSnap] = await Promise.all([
       loadAudienceSnapshotMembers(activity, revision),
       loadCoverageActiveBookings(activity.id),
       loadPendingWaitlistRequests(activity.id),
     ]);
-    const registeredKeys = new Set(
-      activeBookingsSnap.docs.map((item) => reportPersonKey(item.data() || {})).filter(Boolean),
+    const registeredAliases = new Set();
+    const registeredLegacyIds = new Set();
+    activeBookingsSnap.docs.forEach((item) => {
+      const value = item.data() || {};
+      personIdentityAliases(value).forEach((alias) => registeredAliases.add(alias));
+      const legacyId = educationalLegacyIdentity(value);
+      if (legacyId) registeredLegacyIds.add(legacyId);
+    });
+    const waitlistedAliases = new Set();
+    const waitlistedLegacyIds = new Set();
+    waitlistSnap.docs.forEach((item) => {
+      const value = item.data() || {};
+      personIdentityAliases(value).forEach((alias) => waitlistedAliases.add(alias));
+      const legacyId = educationalLegacyIdentity(value);
+      if (legacyId) waitlistedLegacyIds.add(legacyId);
+    });
+    const targetMembers = [];
+    const seenTargetAliases = new Set();
+    const targetLegacyCounts = new Map();
+    audienceMembers.forEach((member) => {
+      const aliases = personIdentityAliases(member);
+      if (!aliases.length || aliases.some((alias) => seenTargetAliases.has(alias))) return;
+      aliases.forEach((alias) => seenTargetAliases.add(alias));
+      const legacyId = educationalLegacyIdentity(member);
+      if (legacyId) targetLegacyCounts.set(legacyId, Number(targetLegacyCounts.get(legacyId) || 0) + 1);
+      targetMembers.push({ member, aliases, legacyId });
+    });
+    const hasUniqueLegacyMatch = (legacyId, candidates) => (
+      !!legacyId && targetLegacyCounts.get(legacyId) === 1 && candidates.has(legacyId)
     );
-    const waitlistedKeys = new Set(
-      waitlistSnap.docs.map((item) => reportPersonKey(item.data() || {})).filter(Boolean),
+    const isRegisteredTarget = ({ aliases, legacyId }) => (
+      aliases.some((alias) => registeredAliases.has(alias))
+      || hasUniqueLegacyMatch(legacyId, registeredLegacyIds)
     );
-    const targetKeys = new Set(
-      audienceMembers.map((member) => audienceSnapshotMemberKey(member)).filter(Boolean),
+    const isWaitlistedTarget = ({ aliases, legacyId }) => (
+      aliases.some((alias) => waitlistedAliases.has(alias))
+      || hasUniqueLegacyMatch(legacyId, waitlistedLegacyIds)
     );
-    const registeredTargetKeys = new Set(
-      Array.from(registeredKeys).filter((key) => targetKeys.has(key)),
-    );
-    const employees = audienceMembers
-      .filter((member) => {
-        const key = audienceSnapshotMemberKey(member);
-        return Boolean(key && !registeredTargetKeys.has(key));
-      })
-      .map((member) => {
-        const key = audienceSnapshotMemberKey(member);
-        return {
-          employeeDocumentId: clean(member.employeeDocumentId, 200),
-          employeeAuthUid: clean(member.employeeAuthUid || member.authUid, 200),
-          employeeId: exactEmployeeId(
-            member.employeeIdExact || member.employeeIdRaw || member.employeeId,
-          ),
-          employeeIdExact: exactEmployeeId(
-            member.employeeIdExact || member.employeeIdRaw || member.employeeId,
-          ),
-          fullName: clean(member.fullName || member.employeeName, 160),
-          targetReason: clean(member.targetReason, 120),
-          waitlisted: Boolean(key && waitlistedKeys.has(key)),
-        };
-      })
+    const registeredTargetMembers = targetMembers.filter(isRegisteredTarget);
+    const employees = targetMembers
+      .filter((target) => !isRegisteredTarget(target))
+      .map(({ member, aliases, legacyId }) => ({
+        employeeDocumentId: clean(member.employeeDocumentId, 200),
+        employeeAuthUid: clean(member.employeeAuthUid || member.authUid, 200),
+        employeeId: exactEmployeeId(
+          member.employeeIdExact || member.employeeIdRaw || member.employeeId,
+        ),
+        employeeIdExact: exactEmployeeId(
+          member.employeeIdExact || member.employeeIdRaw || member.employeeId,
+        ),
+        fullName: clean(member.fullName || member.employeeName, 160),
+        targetReason: clean(member.targetReason, 120),
+        waitlisted: isWaitlistedTarget({ aliases, legacyId }),
+      }))
       .sort((left, right) => (
         left.fullName.localeCompare(right.fullName, 'en', { sensitivity: 'base' })
         || left.employeeId.localeCompare(right.employeeId)
       ));
     return storeOperationalCoverage(cacheKey, {
       audienceRevision: revision,
-      targetAudienceCount: audienceMembers.length,
-      registeredCount: registeredTargetKeys.size,
+      targetAudienceCount: targetMembers.length,
+      registeredCount: registeredTargetMembers.length,
       notRegisteredCount: employees.length,
       waitlistedCount: employees.filter((item) => item.waitlisted).length,
       employees,
@@ -4018,7 +4085,11 @@ function createEducationalActivitiesFunctions({
     const offset = Math.max(Number(data?.offset || 0), 0);
     const pageSize = Math.min(Math.max(Number(data?.pageSize || 50), 1), 100);
     const search = clean(data?.search, 160).toLowerCase();
-    const coverage = await buildOperationalRegistrationCoverage(activity);
+    const coverageToken = clean(data?.coverageToken, 80);
+    const coverage = await buildOperationalRegistrationCoverage(activity, {
+      coverageToken,
+      force: data?.refreshCoverage === true,
+    });
     const filtered = search
       ? coverage.employees.filter((item) => (
         `${item.fullName} ${item.employeeId}`.toLowerCase().includes(search)
@@ -5569,14 +5640,7 @@ function createEducationalActivitiesFunctions({
   }
 
   function reportPersonKey(value = {}) {
-    const authUid = clean(value.employeeAuthUid || value.authUid, 200);
-    if (authUid) return `employeeAuth:${authUid}`;
-    const documentId = clean(value.employeeDocumentId, 200);
-    if (documentId) return `employeeDoc:${documentId}`;
-    const exact = exactEmployeeId(
-      value.employeeIdExact || value.employeeIdRaw || value.employeeId,
-    );
-    return exact ? `employeeExact:${exact}` : '';
+    return personIdentityAliases(value)[0] || '';
   }
 
   function buildEducationalReportData({
@@ -7271,6 +7335,7 @@ module.exports = {
   createEducationalV2Callable,
   createEducationalActivitiesFunctions,
   deterministicId,
+  educationalIdentityAliases,
   generateSessions,
   normalizeDraft,
   normalizeEmployeeId,

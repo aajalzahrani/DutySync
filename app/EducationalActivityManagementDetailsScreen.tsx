@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Modal, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -61,18 +61,30 @@ import {
   EducationalAlertModal,
   EducationalEmpty,
   EducationalErrorState,
+  EducationalHubSkeleton,
   EducationalLoading,
   EducationalTabs,
   educationalStyles,
 } from './educationalActivities/EducationalActivitiesUI';
 
 type LoadState = 'loading' | 'refreshing' | 'success' | 'error';
+type ActionRefreshScope = 'bookings' | 'requests' | 'both' | false;
+type ActionRunOptions = {
+  apply?: (result: any) => void;
+  refreshBundle?: boolean;
+  refreshOperational?: boolean;
+  refreshOperations?: ActionRefreshScope;
+};
 
 export default function EducationalActivityManagementDetailsScreen({ navigation, route }: any) {
   const appSession = useAppSession();
   const user = appSession.currentUser || route?.params?.user || {};
   const activityId = String(route?.params?.activityId || '');
-  const [activity, setActivity] = useState<EducationalActivity | null>(null);
+  const routeActivityPreview = route?.params?.activityPreview
+    && typeof route.params.activityPreview === 'object'
+    ? route.params.activityPreview as EducationalActivity
+    : null;
+  const [activity, setActivity] = useState<EducationalActivity | null>(routeActivityPreview);
   const [sessions, setSessions] = useState<EducationalSession[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState('');
   const [bookings, setBookings] = useState<EducationalBooking[]>([]);
@@ -83,7 +95,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
   const [requestTotals, setRequestTotals] = useState<EducationalSessionRequestTotals | null>(null);
   const [operationsSearch, setOperationsSearch] = useState('');
   const [activeTab, setActiveTab] = useState('sessions');
-  const [loadState, setLoadState] = useState<LoadState>('loading');
+  const [loadState, setLoadState] = useState<LoadState>(routeActivityPreview ? 'refreshing' : 'loading');
   const [loadingOperations, setLoadingOperations] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState('');
@@ -109,6 +121,8 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
   const [notRegisteredSearch, setNotRegisteredSearch] = useState('');
   const [notRegisteredAppliedSearch, setNotRegisteredAppliedSearch] = useState('');
   const [loadingNotRegistered, setLoadingNotRegistered] = useState(false);
+  const busyRef = useRef('');
+  const notRegisteredCoverageTokenRef = useRef('');
 
   const policy = educationalPolicyDefaults(activity || {});
   const manager = permissions.canManage;
@@ -126,31 +140,42 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
     || !['in_progress', 'completed'].includes(selectedSession.status);
 
   const targetAudienceCount = Math.max(
-    Number(operationalOverview?.audienceCount ?? activity?.audienceSnapshotCount ?? 0),
+    Number(notRegisteredPage?.targetAudienceCount
+      ?? operationalOverview?.audienceCount
+      ?? activity?.audienceSnapshotCount
+      ?? 0),
     0,
   );
   const registeredTargetCount = Math.max(
-    policy.structureMode === 'multi_session_course'
-      ? Number(activity?.registeredEmployeeCount || 0)
-      : sessions.reduce((total, item) => (
-        total + Math.max(Number(item.bookedCount || 0), 0) + Math.max(Number(item.extraAttendeeCount || 0), 0)
-      ), 0),
+    Number(notRegisteredPage?.registeredCount ?? (
+      policy.structureMode === 'multi_session_course'
+        ? Number(activity?.registeredEmployeeCount || 0)
+        : sessions.reduce((total, item) => (
+          total + Math.max(Number(item.bookedCount || 0), 0) + Math.max(Number(item.extraAttendeeCount || 0), 0)
+        ), 0)
+    )),
     0,
   );
-  const notRegisteredCount = Math.max(targetAudienceCount - registeredTargetCount, 0);
+  const notRegisteredCount = Math.max(
+    Number(notRegisteredPage?.notRegisteredCount ?? (targetAudienceCount - registeredTargetCount)),
+    0,
+  );
   const registrationRate = targetAudienceCount > 0
     ? Math.min(Math.round((registeredTargetCount / targetAudienceCount) * 100), 100)
     : 0;
   const waitlistedCount = Math.min(
-    Math.max(Number(operationalOverview?.waitlistedCount || 0), 0),
+    Math.max(Number(notRegisteredPage?.waitlistedCount ?? operationalOverview?.waitlistedCount ?? 0), 0),
     notRegisteredCount,
   );
 
-  const load = useCallback(async () => {
-    setLoadState((current) => current === 'success' ? 'refreshing' : 'loading');
+  const load = useCallback(async (force = false) => {
+    setLoadState((current) => ['success', 'refreshing'].includes(current) ? 'refreshing' : 'loading');
     try {
       setError('');
-      const bundle = await loadEducationalActivityBundle(activityId, user);
+      const bundle = await loadEducationalActivityBundle(activityId, user, {
+        mode: 'management',
+        force,
+      });
       setActivity(bundle.activity);
       setSessions(bundle.sessions);
       setPermissions({
@@ -170,7 +195,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
     } finally {
       setRefreshing(false);
     }
-  }, [activityId]);
+  }, [activityId, user?.authUid, user?.employeeDocumentId, user?.employeeId, user?.role]);
 
   const loadOperations = useCallback(async (
     scope: 'both' | 'bookings' | 'requests' = 'both',
@@ -220,14 +245,24 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
     }
   }, [activityId, permissions.canManage, user]);
 
-  async function loadNotRegistered(offset = 0, search = notRegisteredAppliedSearch, append = false) {
+  async function loadNotRegistered(
+    offset = 0,
+    search = notRegisteredAppliedSearch,
+    append = false,
+    refreshCoverage = false,
+  ) {
     if (!activityId || !manager) return;
+    if (!notRegisteredCoverageTokenRef.current) {
+      notRegisteredCoverageTokenRef.current = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    }
     setLoadingNotRegistered(true);
     try {
       const next = await loadEducationalNotRegisteredEmployees(activityId, {
         offset,
         pageSize: 50,
         search,
+        coverageToken: notRegisteredCoverageTokenRef.current,
+        refreshCoverage,
       }, user);
       setNotRegisteredPage((current) => {
         if (!append || !current) return next;
@@ -247,11 +282,12 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
   }
 
   function openNotRegistered() {
+    notRegisteredCoverageTokenRef.current = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     setNotRegisteredVisible(true);
     setNotRegisteredSearch('');
     setNotRegisteredAppliedSearch('');
     setNotRegisteredPage(null);
-    void loadNotRegistered(0, '', false);
+    void loadNotRegistered(0, '', false, true);
   }
 
   function applyNotRegisteredSearch() {
@@ -291,15 +327,67 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
     return `${item.employeeName || ''} ${item.employeeId || ''} ${item.reason || ''}`.toLowerCase().includes(normalizedSearch);
   }), [normalizedSearch, requests]);
 
-  async function run(label: string, action: () => Promise<any>, success: string) {
+  function patchActivity(changes: Partial<EducationalActivity>) {
+    setActivity((current) => current ? { ...current, ...changes } : current);
+  }
+
+  function patchSession(sessionId: string, changes: Partial<EducationalSession>) {
+    setSessions((current) => current.map((item) => (
+      item.id === sessionId ? { ...item, ...changes } : item
+    )));
+  }
+
+  function patchBookingAttendance(bookingId: string, nextStatus: any) {
+    const previousStatus = String(
+      bookings.find((item) => item.id === bookingId)?.attendanceStatus || 'not_recorded',
+    );
+    setBookings((current) => current.map((item) => (
+      item.id === bookingId ? { ...item, attendanceStatus: nextStatus } : item
+    )));
+    setBookingTotals((current) => {
+      if (!current || previousStatus === nextStatus) return current;
+      const next = { ...current } as any;
+      const decrement = (key: string) => { next[key] = Math.max(Number(next[key] || 0) - 1, 0); };
+      const increment = (key: string) => { next[key] = Math.max(Number(next[key] || 0) + 1, 0); };
+      const keyFor = (status: string) => status === 'attended'
+        ? 'attended'
+        : status === 'attended_half'
+          ? 'attendedHalf'
+          : status === 'no_show'
+            ? 'noShow'
+            : 'unresolved';
+      decrement(keyFor(previousStatus));
+      increment(keyFor(String(nextStatus)));
+      return next;
+    });
+  }
+
+  function refreshAfterAction(options: ActionRunOptions) {
+    const tasks: Array<Promise<any>> = [];
+    if (options.refreshBundle !== false) tasks.push(load(true));
+    if (options.refreshOperational === true) tasks.push(loadOperational(true));
+    if (options.refreshOperations) {
+      tasks.push(loadOperations(options.refreshOperations));
+    }
+    if (tasks.length) {
+      void Promise.allSettled(tasks);
+    }
+  }
+
+  async function run(
+    label: string,
+    action: () => Promise<any>,
+    success: string,
+    options: ActionRunOptions = {},
+  ) {
+    if (busyRef.current) return;
+    busyRef.current = label;
     setBusy(label);
     try {
-      await action();
-      Alert.alert(success);
-      await load();
-      await loadOperational(true);
-      if (activeTab === 'attendees') await loadOperations('bookings');
-      if (activeTab === 'requests') await loadOperations('requests');
+      const result = await action();
+      options.apply?.(result);
+      setNotice({ title: success });
+      refreshAfterAction(options);
     } catch (actionError: any) {
       const rawMessage = actionError?.message || 'The action could not be completed.';
       const attendanceEarly = label.startsWith('attendance_')
@@ -308,22 +396,48 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
         title: attendanceEarly ? 'Attendance unavailable' : actionErrorTitle(label),
         message: attendanceEarly ? 'Attendance is not available yet.' : rawMessage,
       });
+      // Multi-step operations can commit their primary state before a later delivery step fails.
+      // Reconcile silently without delaying the error feedback shown to the manager.
+      void load(true);
     } finally {
-      setBusy('');
+      if (busyRef.current === label) busyRef.current = '';
+      setBusy((current) => current === label ? '' : current);
     }
   }
 
   function confirmPublish() {
     Alert.alert('Publish activity?', 'The activity will become visible to its Target Audience.', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Publish', onPress: () => void run('publish', () => publishEducationalActivity(activityId, user), 'Activity published') },
+      {
+        text: 'Publish',
+        onPress: () => void run(
+          'publish',
+          () => publishEducationalActivity(activityId, user),
+          'Activity published',
+          {
+            apply: () => {
+              patchActivity({ status: 'published' });
+              setSessions((current) => current.map((item) => ({ ...item, activityStatus: 'published' })));
+            },
+            refreshOperational: true,
+          },
+        ),
+      },
     ]);
   }
 
   function confirmAnnouncement() {
     Alert.alert('Retry mandatory notifications?', 'Automatic delivery runs when a mandatory activity is published. Retry sends only to employees missing from the current audience revision.', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Send', onPress: () => void run('announce', () => sendEducationalMandatoryAnnouncement(activityId, user), 'Notification sent') },
+      {
+        text: 'Send',
+        onPress: () => void run(
+          'announce',
+          () => sendEducationalMandatoryAnnouncement(activityId, user),
+          'Notification campaign refreshed',
+          { refreshBundle: false, refreshOperational: true },
+        ),
+      },
     ]);
   }
 
@@ -336,7 +450,27 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
       {
         text: completed ? 'Complete' : 'Cancel Activity',
         style: completed ? 'default' : 'destructive',
-        onPress: () => void run(status, () => updateEducationalActivityStatus(activityId, status, user), completed ? 'Activity completed' : 'Activity cancelled'),
+        onPress: () => void run(
+          status,
+          () => updateEducationalActivityStatus(activityId, status, user),
+          completed ? 'Activity completed' : 'Activity cancelled',
+          {
+            apply: () => {
+              patchActivity({ status });
+              if (status === 'cancelled') {
+                setSessions((current) => current.map((item) => ({
+                  ...item,
+                  status: 'cancelled',
+                  activityStatus: 'cancelled',
+                  attendanceOpen: false,
+                  bookedCount: 0,
+                  extraAttendeeCount: 0,
+                })));
+              }
+            },
+            refreshOperational: true,
+          },
+        ),
       },
     ]);
   }
@@ -360,15 +494,28 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
           `cancel_${session.id}`,
           () => cancelEducationalSession(session.id, { cancellationType }, user),
           markNotHeld ? 'Session marked as Not Held' : 'Session cancelled',
+          {
+            apply: () => patchSession(session.id, {
+              status: 'cancelled',
+              cancellationType,
+              cancellationReason: cancellationType === 'not_held' ? 'Session was not held.' : 'Cancelled by management.',
+              attendanceOpen: false,
+              bookedCount: 0,
+              extraAttendeeCount: 0,
+            }),
+            refreshOperational: true,
+          },
         ),
       },
     ]);
   }
 
-  async function openEndSession(sessionId: string) {
+  function openEndSession(sessionId: string) {
     setSelectedSessionId(sessionId);
-    await loadOperations('bookings', false, null, null, sessionId);
+    setBookings([]);
+    setBookingTotals(null);
     setEndSessionId(sessionId);
+    void loadOperations('bookings', false, null, null, sessionId);
   }
 
   async function assignParticipants() {
@@ -388,7 +535,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
         message: `Assigned ${result.assigned}, unchanged ${result.unchanged}, failed ${result.failed}.${failedMessages.length ? `\n${failedMessages.join('\n')}` : ''}`,
       });
       setAssignmentPeople([]);
-      await load();
+      void Promise.allSettled([load(true), loadOperational(true)]);
     } catch (assignmentError: any) {
       setNotice({ title: 'Assignments unavailable', message: assignmentError?.message });
     } finally {
@@ -425,9 +572,20 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
           backFallback={{ name: 'EducationalActivityManagement', params: { user } }}
           showBack
         />
-        {loadState === 'loading' ? <EducationalLoading /> : loadState === 'error' ? (
+        {!!busy && (
+          <View style={operationalStyles.actionProgressBanner} accessibilityLiveRegion="polite">
+            <ActivityIndicator size="small" color={colors.purple} />
+            <View style={{ flex: 1 }}>
+              <Text style={operationalStyles.actionProgressTitle}>{actionProgressLabel(busy)}</Text>
+              <Text style={operationalStyles.actionProgressDetail}>The secure server operation is in progress. You can keep this screen open.</Text>
+            </View>
+          </View>
+        )}
+        {loadState === 'loading' ? <EducationalHubSkeleton count={2} /> : loadState === 'error' ? (
           <EducationalErrorState message={error} onRetry={() => void load()} />
-        ) : !activity ? <EducationalEmpty title="Activity unavailable" /> : !operationalAccess ? <EducationalEmpty title="Access restricted" /> : (
+        ) : !activity ? <EducationalEmpty title="Activity unavailable" />
+          : loadState === 'refreshing' && !operationalAccess ? <EducationalHubSkeleton count={2} />
+            : !operationalAccess ? <EducationalEmpty title="Access restricted" /> : (
           <>
             {!!error && <Text style={educationalStyles.error}>{error}</Text>}
             <View style={educationalStyles.panel}>
@@ -443,7 +601,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
               <FieldRow label="Registration" value={policy.registrationMode === 'auto_enroll' ? 'Auto Enroll' : policy.registrationMode === 'manager_assignment' ? 'Manager Assignment' : 'Self Booking'} />
               <FieldRow label="Capacity Policy" value={policy.capacityPolicy === 'waitlist' ? 'Waitlist' : policy.capacityPolicy === 'strict_capacity' ? 'Strict Capacity' : `Approved Extra · Max ${policy.maxExtraAttendees}`} />
               <FieldRow label="Attendance Policy" value={policy.attendancePolicy === 'fixed_time_window' ? `Fixed QR (${policy.attendanceOpenMinutesBefore} before / ${policy.attendanceCloseMinutesAfter} after)` : 'Manual Open / Close'} />
-              <FieldRow label="Sessions" value={sessions.length} />
+              <FieldRow label="Sessions" value={sessions.length || activity.sessionCount || 0} />
               {policy.structureMode === 'multi_session_course' && (
                 <FieldRow
                   label="Registered Employees"
@@ -493,7 +651,13 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
             {manager && !readOnly && (activity.status !== 'draft' || permissions.canCreateDraft) && (
               <View style={educationalStyles.actionRow}>
                 <EducationalButton title="Edit" icon="create-outline" onPress={() => navigation.navigate('EducationalActivityEditor', { user, activityId })} secondary style={{ flex: 1 }} />
-                {activity.status === 'draft' && permissions.canPublish && <EducationalButton title="Publish" onPress={confirmPublish} disabled={busy === 'publish'} style={{ flex: 1 }} />}
+                {activity.status === 'draft' && permissions.canPublish && <EducationalButton
+                  title={busy === 'publish' ? 'Publishing...' : 'Publish'}
+                  onPress={confirmPublish}
+                  disabled={!!busy && busy !== 'publish'}
+                  loading={busy === 'publish'}
+                  style={{ flex: 1 }}
+                />}
               </View>
             )}
             {manager
@@ -504,12 +668,27 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
                 title={activity.mandatoryNotificationSentAt ? 'Retry for Newly Added Employees' : 'Retry Mandatory Notifications'}
                 icon="notifications-outline"
                 onPress={confirmAnnouncement}
-                disabled={busy === 'announce'}
+                disabled={!!busy && busy !== 'announce'}
+                loading={busy === 'announce'}
               />}
             {manager && ['published', 'booking_closed', 'in_progress'].includes(activity.status) && (
               <View style={educationalStyles.actionRow}>
-                <EducationalButton title="Complete Activity" onPress={() => confirmActivityStatus('completed')} secondary style={{ flex: 1 }} />
-                <EducationalButton title="Cancel Activity" onPress={() => confirmActivityStatus('cancelled')} destructive style={{ flex: 1 }} />
+                <EducationalButton
+                  title={busy === 'completed' ? 'Completing...' : 'Complete Activity'}
+                  onPress={() => confirmActivityStatus('completed')}
+                  loading={busy === 'completed'}
+                  disabled={!!busy && busy !== 'completed'}
+                  secondary
+                  style={{ flex: 1 }}
+                />
+                <EducationalButton
+                  title={busy === 'cancelled' ? 'Cancelling...' : 'Cancel Activity'}
+                  onPress={() => confirmActivityStatus('cancelled')}
+                  loading={busy === 'cancelled'}
+                  disabled={!!busy && busy !== 'cancelled'}
+                  destructive
+                  style={{ flex: 1 }}
+                />
               </View>
             )}
             {manager && activity.status === 'completing' && (
@@ -560,6 +739,9 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
             )}
             <View style={{ height: 14 }} />
             <EducationalTabs tabs={tabs} active={activeTab} onChange={setActiveTab} />
+            {activeTab === 'sessions' && loadState === 'refreshing' && !sessions.length && (
+              <EducationalHubSkeleton count={2} />
+            )}
             {activeTab === 'sessions' && sessions.map((item) => {
               const sessionReadOnly = readOnly
                 || !activityOperational
@@ -596,11 +778,23 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
                     <View style={educationalStyles.actionRow}>
                       {item.status === 'ending' ? (
                         <EducationalButton
-                          title="Resume End Session"
+                          title={busy === `end_${item.id}` ? 'Ending Session...' : 'Resume End Session'}
+                          loading={busy === `end_${item.id}`}
+                          disabled={!!busy && busy !== `end_${item.id}`}
                           onPress={() => void run(
                             `end_${item.id}`,
                             () => endEducationalSession(item.id, undefined, user),
                             'Session ended',
+                            {
+                              apply: (result) => {
+                                if (result?.status === 'completed') patchSession(item.id, {
+                                  status: 'completed',
+                                  attendanceOpen: false,
+                                  actualEndedAt: new Date().toISOString(),
+                                });
+                              },
+                              refreshOperations: 'bookings',
+                            },
                           )}
                           style={{ flex: 1 }}
                         />
@@ -617,11 +811,23 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
                         </>
                       ) : item.status === 'scheduled' ? (
                         <EducationalButton
-                          title="Start Session"
+                          title={busy === `start_${item.id}` ? 'Starting Session...' : 'Start Session'}
+                          loading={busy === `start_${item.id}`}
+                          disabled={!!busy && busy !== `start_${item.id}`}
                           onPress={() => void run(
                             `start_${item.id}`,
                             () => startEducationalSession(item.id, user),
                             'Session started',
+                            {
+                              apply: () => {
+                                patchSession(item.id, {
+                                  status: 'in_progress',
+                                  attendanceOpen: true,
+                                  actualStartedAt: new Date().toISOString(),
+                                });
+                                patchActivity({ status: 'in_progress' });
+                              },
+                            },
                           )}
                           style={{ flex: 1 }}
                         />
@@ -637,8 +843,12 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
                     )}
                     {manager && item.status === 'scheduled' && (
                       <EducationalButton
-                        title={Date.parse(String(item.startsAt || '')) <= Date.now() ? 'Mark Not Held' : 'Cancel Session'}
+                        title={busy === `cancel_${item.id}`
+                          ? (Date.parse(String(item.startsAt || '')) <= Date.now() ? 'Marking Not Held...' : 'Cancelling Session...')
+                          : (Date.parse(String(item.startsAt || '')) <= Date.now() ? 'Mark Not Held' : 'Cancel Session')}
                         onPress={() => confirmSessionCancellation(item)}
+                        loading={busy === `cancel_${item.id}`}
+                        disabled={!!busy && busy !== `cancel_${item.id}`}
                         destructive
                       />
                     )}
@@ -689,13 +899,21 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
                                 style: 'destructive',
                                 onPress: () => void run(
                                   `remove_course_${booking.enrollmentGroupId}`,
-                                  () => cancelEducationalEnrollment(booking.enrollmentGroupId || '', user),
+                                  () => cancelEducationalEnrollment(booking.enrollmentGroupId || '', user, activityId),
                                   'Course enrollment removed',
+                                  {
+                                    apply: () => setBookings((current) => current.filter((item) => (
+                                      item.enrollmentGroupId !== booking.enrollmentGroupId
+                                    ))),
+                                    refreshOperational: true,
+                                    refreshOperations: 'bookings',
+                                  },
                                 ),
                               },
                             ],
                           )}
-                          disabled={busy === `remove_course_${booking.enrollmentGroupId}`}
+                          disabled={!!busy && busy !== `remove_course_${booking.enrollmentGroupId}`}
+                          loading={busy === `remove_course_${booking.enrollmentGroupId}`}
                           destructive
                         />
                       )}
@@ -705,7 +923,16 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
                           <TouchableOpacity
                             key={status}
                             style={[educationalStyles.chip, booking.attendanceStatus === status && educationalStyles.chipActive]}
-                            onPress={() => void run(`attendance_${booking.id}_${status}`, () => updateEducationalManualAttendance(booking.id, status, user), 'Attendance updated')}
+                            onPress={() => void run(
+                              `attendance_${booking.id}_${status}`,
+                              () => updateEducationalManualAttendance(booking.id, status, user),
+                              'Attendance updated',
+                              {
+                                apply: () => patchBookingAttendance(booking.id, status),
+                                refreshBundle: false,
+                                refreshOperations: 'bookings',
+                              },
+                            )}
                           >
                             <Text style={[educationalStyles.chipText, booking.attendanceStatus === status && educationalStyles.chipTextActive]}>{EDUCATIONAL_ATTENDANCE_LABELS[status]}</Text>
                           </TouchableOpacity>
@@ -773,8 +1000,42 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
                     )}
                     {request.status === 'pending' && !requestSessionReadOnly && (
                       <View style={educationalStyles.actionRow}>
-                        <EducationalButton title="Reject" onPress={() => void run(`reject_${request.id}`, () => decideEducationalAttendanceRequest(request.id, 'rejected', undefined, user), 'Request rejected')} destructive style={{ flex: 1 }} />
-                        <EducationalButton title="Approve" onPress={() => void run(`approve_${request.id}`, () => decideEducationalAttendanceRequest(request.id, 'approved', request.requestedSessionId, user), 'Request approved')} style={{ flex: 1 }} />
+                        <EducationalButton
+                          title={busy === `reject_${request.id}` ? 'Rejecting...' : 'Reject'}
+                          loading={busy === `reject_${request.id}`}
+                          onPress={() => void run(
+                            `reject_${request.id}`,
+                            () => decideEducationalAttendanceRequest(request.id, 'rejected', undefined, user),
+                            'Request rejected',
+                            {
+                              apply: () => setRequests((current) => current.map((item) => (
+                                item.id === request.id ? { ...item, status: 'rejected' } : item
+                              ))),
+                              refreshBundle: false,
+                              refreshOperational: true,
+                              refreshOperations: 'requests',
+                            },
+                          )}
+                          destructive
+                          style={{ flex: 1 }}
+                        />
+                        <EducationalButton
+                          title={busy === `approve_${request.id}` ? 'Approving...' : 'Approve'}
+                          loading={busy === `approve_${request.id}`}
+                          onPress={() => void run(
+                            `approve_${request.id}`,
+                            () => decideEducationalAttendanceRequest(request.id, 'approved', request.requestedSessionId, user),
+                            'Request approved',
+                            {
+                              apply: () => setRequests((current) => current.map((item) => (
+                                item.id === request.id ? { ...item, status: 'approved' } : item
+                              ))),
+                              refreshOperational: true,
+                              refreshOperations: 'both',
+                            },
+                          )}
+                          style={{ flex: 1 }}
+                        />
                       </View>
                     )}
                   </View>
@@ -865,6 +1126,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
       />
       <EndSessionModal
         visible={!!endSessionId}
+        loading={loadingOperations && bookingTotals == null}
         unresolvedCount={bookingTotals?.unresolved ?? bookings.filter((item) =>
           item.sessionId === endSessionId
           && item.status !== 'cancelled'
@@ -877,7 +1139,21 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
         onResolve={(status) => {
           const sessionId = endSessionId;
           setEndSessionId('');
-          void run(`end_${sessionId}`, () => endEducationalSession(sessionId, status, user), 'Session ended');
+          void run(
+            `end_${sessionId}`,
+            () => endEducationalSession(sessionId, status, user),
+            'Session ended',
+            {
+              apply: (result) => {
+                if (result?.status === 'completed') patchSession(sessionId, {
+                  status: 'completed',
+                  attendanceOpen: false,
+                  actualEndedAt: new Date().toISOString(),
+                });
+              },
+              refreshOperations: 'bookings',
+            },
+          );
         }}
       />
     </SafeAreaView>
@@ -1254,6 +1530,9 @@ const operationalStyles = StyleSheet.create({
   coverageOrbLarge: { position: 'absolute', width: 170, height: 170, borderRadius: 999, right: -62, top: -92, backgroundColor: 'rgba(255,255,255,0.07)' },
   coverageOrbSmall: { position: 'absolute', width: 82, height: 82, borderRadius: 999, left: -28, bottom: -34, backgroundColor: 'rgba(255,255,255,0.05)' },
   coverageHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  actionProgressBanner: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#F3F0FF', borderWidth: 1, borderColor: '#DDD5FF', borderRadius: 16, paddingHorizontal: 14, paddingVertical: 12, marginBottom: 14 },
+  actionProgressTitle: { color: colors.text, fontSize: 13, fontWeight: '900' },
+  actionProgressDetail: { color: colors.mutedText, fontSize: 10.5, fontWeight: '700', lineHeight: 14, marginTop: 2 },
   coverageIcon: { width: 46, height: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.14)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)' },
   coverageKicker: { color: 'rgba(255,255,255,0.62)', fontSize: 10, fontWeight: '900', letterSpacing: 1.1 },
   coverageTitle: { color: colors.white, fontSize: 19, fontWeight: '900', letterSpacing: -0.45, marginTop: 3 },
@@ -1328,6 +1607,21 @@ const operationalStyles = StyleSheet.create({
   modalEmptyDetail: { color: colors.mutedText, fontSize: 12, fontWeight: '700', lineHeight: 17, textAlign: 'center', marginTop: 5 },
 });
 
+function actionProgressLabel(label: string): string {
+  if (label === 'publish') return 'Publishing activity';
+  if (label === 'announce') return 'Refreshing notification campaign';
+  if (label === 'completed') return 'Completing activity';
+  if (label === 'cancelled') return 'Cancelling activity';
+  if (label.startsWith('start_')) return 'Starting session';
+  if (label.startsWith('end_')) return 'Ending session and finalizing attendance';
+  if (label.startsWith('cancel_')) return 'Updating session status';
+  if (label.startsWith('attendance_')) return 'Saving attendance';
+  if (label.startsWith('approve_') || label.startsWith('reject_')) return 'Processing attendance request';
+  if (label.startsWith('remove_course_')) return 'Removing course enrollment';
+  if (label === 'assign_participants') return 'Assigning participants';
+  return 'Processing secure action';
+}
+
 function actionErrorTitle(label: string): string {
   if (label.startsWith('cancel_')) return 'Session cannot be cancelled';
   if (label.startsWith('attendance_')) return 'Attendance unavailable';
@@ -1377,12 +1671,14 @@ function SessionSelector({ sessions, selectedId, onSelect }: { sessions: Educati
 
 function EndSessionModal({
   visible,
+  loading,
   unresolvedCount,
   onClose,
   onReview,
   onResolve,
 }: {
   visible: boolean;
+  loading: boolean;
   unresolvedCount: number;
   onClose: () => void;
   onReview: () => void;
@@ -1393,20 +1689,29 @@ function EndSessionModal({
       <SafeAreaView style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 24, backgroundColor: 'rgba(6,27,53,0.58)' }}>
         <View style={{ width: '100%', maxWidth: 440, alignSelf: 'center', backgroundColor: colors.white, borderRadius: 8, padding: 20 }}>
           <Text style={educationalStyles.sectionTitle}>End Session</Text>
-          <Text style={educationalStyles.muted}>
-            {unresolvedCount
-              ? `${unresolvedCount} attendance record(s) are Not Recorded.`
-              : 'Attendance is complete.'}
-          </Text>
-          {unresolvedCount > 0 ? (
-            <>
-              <EducationalButton title="Mark All Attended" onPress={() => onResolve('attended')} />
-              <EducationalButton title="Mark All Attended Half Session" onPress={() => onResolve('attended_half')} secondary />
-              <EducationalButton title="Mark All No Show" onPress={() => onResolve('no_show')} secondary />
-              <EducationalButton title="Review Individually" onPress={onReview} secondary />
-            </>
+          {loading ? (
+            <View style={{ alignItems: 'center', paddingVertical: 22, gap: 10 }} accessibilityLiveRegion="polite">
+              <ActivityIndicator size="small" color={colors.purple} />
+              <Text style={educationalStyles.muted}>Checking attendance before closing the Session...</Text>
+            </View>
           ) : (
-            <EducationalButton title="End Session" onPress={() => onResolve()} />
+            <>
+              <Text style={educationalStyles.muted}>
+                {unresolvedCount
+                  ? `${unresolvedCount} attendance record(s) are Not Recorded.`
+                  : 'Attendance is complete.'}
+              </Text>
+              {unresolvedCount > 0 ? (
+                <>
+                  <EducationalButton title="Mark All Attended" onPress={() => onResolve('attended')} />
+                  <EducationalButton title="Mark All Attended Half Session" onPress={() => onResolve('attended_half')} secondary />
+                  <EducationalButton title="Mark All No Show" onPress={() => onResolve('no_show')} secondary />
+                  <EducationalButton title="Review Individually" onPress={onReview} secondary />
+                </>
+              ) : (
+                <EducationalButton title="End Session" onPress={() => onResolve()} />
+              )}
+            </>
           )}
           <EducationalButton title="Cancel" onPress={onClose} secondary />
         </View>

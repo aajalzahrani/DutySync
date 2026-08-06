@@ -120,7 +120,11 @@ export default function EducationalActivityManagementScreen({ navigation, route 
               <EducationalActivityCard
                 key={item.id}
                 activity={item}
-                onPress={() => navigation.navigate('EducationalActivityManagementDetails', { user, activityId: item.id })}
+                onPress={() => navigation.navigate('EducationalActivityManagementDetails', {
+                  user,
+                  activityId: item.id,
+                  activityPreview: item,
+                })}
                 footer={<Text style={[educationalStyles.muted, { marginTop: 10 }]}>{item.status.replace(/_/g, ' ')}</Text>}
               />
                 ))}

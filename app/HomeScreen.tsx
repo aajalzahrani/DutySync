@@ -52,7 +52,7 @@ import {
   loadAvailableEducationalSessions,
 } from './educationalActivities/educationalActivityService';
 import { canSeeEducationalManagementEntry } from './educationalActivities/educationalActivityGovernance';
-import { EducationalHomeSummary } from './educationalActivities/educationalActivityTypes';
+import { EducationalHomeSummary, EducationalSession } from './educationalActivities/educationalActivityTypes';
 import {
   getSwapAutoApprovalSettings,
   type SwapAutoApprovalSettings,
@@ -108,6 +108,7 @@ export default function HomeScreen({ navigation, route }: any) {
   const [personnelFileCardEnabled, setPersonnelFileCardEnabled] = useState(false);
   const [loadingPersonnelFile, setLoadingPersonnelFile] = useState(false);
   const [educationalSummary, setEducationalSummary] = useState<EducationalHomeSummary | null>(null);
+  const [educationalHomePreview, setEducationalHomePreview] = useState<EducationalSession[]>([]);
   const [loadingEducationalActivities, setLoadingEducationalActivities] = useState(false);
   const [ownerAutoApproval, setOwnerAutoApproval] = useState<SwapAutoApprovalSettings | null>(null);
   const [loadingOwnerAutoApproval, setLoadingOwnerAutoApproval] = useState(isOwner);
@@ -317,11 +318,13 @@ export default function HomeScreen({ navigation, route }: any) {
   async function loadEducationalActivitiesCount(force = false) {
     if (!employeeId) {
       setEducationalSummary(null);
+      setEducationalHomePreview([]);
       return;
     }
     try {
       setLoadingEducationalActivities(true);
       const page = await loadAvailableEducationalSessions(user, { home: true, force });
+      setEducationalHomePreview(page.sessions);
       setEducationalSummary(page.summary || {
         visibleActivityCount: page.sessions.length,
         hasMoreAvailable: !!page.nextCursor,
@@ -336,6 +339,7 @@ export default function HomeScreen({ navigation, route }: any) {
     } catch (error) {
       console.log('Home educational activities error:', error);
       setEducationalSummary(null);
+      setEducationalHomePreview([]);
     } finally {
       setLoadingEducationalActivities(false);
     }
@@ -553,6 +557,10 @@ export default function HomeScreen({ navigation, route }: any) {
                   onOpen={() => navigation.navigate('EducationalActivities', {
                     user,
                     initialTab: educationalSummary?.recommendedTab || 'available',
+                    fromHome: true,
+                    prefetchBookings: true,
+                    availablePreview: educationalHomePreview,
+                    bookingPreview: educationalSummary?.nextBooking || null,
                   })}
                   onManage={() => navigation.navigate('EducationalActivityManagement', { user })}
                 />

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshControl, ScrollView, Text } from 'react-native';
+import { InteractionManager, RefreshControl, ScrollView, Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppHeader } from './DutySyncUI';
@@ -28,7 +28,7 @@ import {
   EducationalButton,
   EducationalEmpty,
   EducationalErrorState,
-  EducationalLoading,
+  EducationalHubSkeleton,
   EducationalStudioEntryCard,
   EducationalTabs,
   educationalStyles,
@@ -51,14 +51,28 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
   const initialCacheRef = useRef<ReturnType<typeof peekEducationalActivitiesCache> | null>(null);
   if (!initialCacheRef.current) initialCacheRef.current = peekEducationalActivitiesCache(user);
   const initialCache = initialCacheRef.current;
+  const fromHome = route?.params?.fromHome === true;
+  const prefetchBookings = route?.params?.prefetchBookings === true;
+  const routeAvailablePreview = Array.isArray(route?.params?.availablePreview)
+    ? route.params.availablePreview as EducationalSession[]
+    : [];
+  const routeBookingPreview = route?.params?.bookingPreview
+    && typeof route.params.bookingPreview === 'object'
+    ? route.params.bookingPreview as EducationalBooking
+    : null;
+  const initialAvailable = initialCache.available?.sessions?.length
+    ? initialCache.available.sessions
+    : routeAvailablePreview;
+  const initialBookings = initialCache.bookings
+    || (routeBookingPreview ? [routeBookingPreview] : []);
   const [activeTab, setActiveTab] = useState<EducationalTab>(() => educationalInitialTab(route?.params?.initialTab));
-  const [available, setAvailable] = useState<EducationalSession[]>(initialCache.available?.sessions || []);
-  const availableRef = useRef<EducationalSession[]>(initialCache.available?.sessions || []);
+  const [available, setAvailable] = useState<EducationalSession[]>(initialAvailable);
+  const availableRef = useRef<EducationalSession[]>(initialAvailable);
   const [availableCursor, setAvailableCursor] = useState<EducationalAvailableCursor | null>(initialCache.available?.nextCursor || null);
   const [loadingMoreAvailable, setLoadingMoreAvailable] = useState(false);
-  const [bookings, setBookings] = useState<EducationalBooking[]>(initialCache.bookings || []);
-  const bookingsRef = useRef<EducationalBooking[]>(initialCache.bookings || []);
-  const [bookingsLoaded, setBookingsLoaded] = useState(false);
+  const [bookings, setBookings] = useState<EducationalBooking[]>(initialBookings);
+  const bookingsRef = useRef<EducationalBooking[]>(initialBookings);
+  const [bookingsLoaded, setBookingsLoaded] = useState(!!initialCache.bookings);
   const [speakerActivities, setSpeakerActivities] = useState<EducationalActivity[]>(initialCache.speakerActivities || []);
   const speakerActivitiesRef = useRef<EducationalActivity[]>(initialCache.speakerActivities || []);
   const [speakerLoaded, setSpeakerLoaded] = useState(!!initialCache.speakerActivities);
@@ -75,6 +89,7 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
   const loadInFlightRef = useRef<Promise<void> | null>(null);
   const lastLoadStartedAtRef = useRef(0);
   const speakerSequenceRef = useRef(0);
+  const homePreviewAttemptedRef = useRef(routeAvailablePreview.length > 0);
   const canManageEducation = canSeeEducationalManagementEntry(user?.role);
 
   const load = useCallback(async (force = false) => {
@@ -216,14 +231,56 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
     setActiveTab((current) => current === requestedTab ? current : requestedTab);
   }, [route?.params?.initialTab]);
 
+  const loadVisibleAvailable = useCallback(async () => {
+    if (activeTab !== 'available') return;
+    if (fromHome && !availableRef.current.length && !homePreviewAttemptedRef.current) {
+      homePreviewAttemptedRef.current = true;
+      try {
+        const preview = await loadAvailableEducationalSessions(user, { home: true });
+        if (mountedRef.current && !availableRef.current.length) {
+          availableRef.current = preview.sessions;
+          setAvailable(preview.sessions);
+          setAvailableCursor(preview.nextCursor);
+          setAvailableState(preview.sessions.length ? 'success' : 'empty');
+        }
+      } catch {
+        // The full hub request below remains the authoritative fallback.
+      }
+    }
+    if (availableRef.current.length) {
+      const task = InteractionManager.runAfterInteractions(() => { void requestLoad(); });
+      return () => task.cancel();
+    }
+    void requestLoad();
+    return undefined;
+  }, [
+    activeTab,
+    fromHome,
+    requestLoad,
+    user?.authUid,
+    user?.employeeDocumentId,
+    user?.employeeIdExact,
+    user?.employeeId,
+    user?.employeeIdNormalized,
+    user?.role,
+  ]);
+
   useEffect(() => {
-    const loadVisibleAvailable = () => {
-      if (activeTab === 'available') void requestLoad();
+    let cancelled = false;
+    let cancelScheduled: (() => void) | undefined;
+    const start = async () => {
+      const cleanup = await loadVisibleAvailable();
+      if (cancelled) cleanup?.();
+      else cancelScheduled = cleanup;
     };
-    loadVisibleAvailable();
-    const unsubscribe = navigation.addListener('focus', loadVisibleAvailable);
-    return unsubscribe;
-  }, [activeTab, navigation, requestLoad]);
+    void start();
+    const unsubscribe = navigation.addListener('focus', () => { void loadVisibleAvailable(); });
+    return () => {
+      cancelled = true;
+      cancelScheduled?.();
+      unsubscribe?.();
+    };
+  }, [loadVisibleAvailable, navigation]);
 
   const tabs = useMemo(() => [
     { key: 'available', label: 'Available' },
@@ -233,9 +290,17 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
   ], []);
 
   useEffect(() => {
-    if (!['bookings', 'completed'].includes(activeTab) || bookingsLoaded) return;
-    void loadBookingsForTab();
-  }, [activeTab, bookingsLoaded, loadBookingsForTab]);
+    if (bookingsLoaded) return;
+    if (['bookings', 'completed'].includes(activeTab)) {
+      void loadBookingsForTab();
+      return;
+    }
+    if (!prefetchBookings) return;
+    const task = InteractionManager.runAfterInteractions(() => {
+      if (mountedRef.current && !bookingsLoaded) void loadBookingsForTab();
+    });
+    return () => task.cancel();
+  }, [activeTab, bookingsLoaded, loadBookingsForTab, prefetchBookings]);
 
   useEffect(() => {
     if (activeTab !== 'speaker' || speakerLoaded) return;
@@ -266,11 +331,36 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
       user,
       activityId: item.activityId,
       sessionId: item.nextSession.id,
+      activityPreview: {
+        id: item.activityId,
+        title: item.title,
+        activityType: item.activityType,
+        structureMode: item.structureMode,
+        registrationMode: item.registrationMode,
+        deliveryMode: item.deliveryMode,
+        startDateKey: item.startDateKey,
+        endDateKey: item.endDateKey,
+        status: item.nextSession.activityStatus,
+      },
+      sessionPreview: item.nextSession,
     });
   }
 
   function openBooking(item: EducationalBooking) {
-    navigation.navigate('EducationalActivityDetails', { user, activityId: item.activityId, sessionId: item.sessionId, bookingId: item.id });
+    navigation.navigate('EducationalActivityDetails', {
+      user,
+      activityId: item.activityId,
+      sessionId: item.sessionId,
+      bookingId: item.id,
+      activityPreview: {
+        id: item.activityId,
+        title: item.activityTitle,
+        activityType: item.activityType,
+        structureMode: item.structureMode,
+        status: item.activityStatus,
+      },
+      bookingPreview: item,
+    });
   }
 
   function openSpeaker(item: EducationalActivity) {
@@ -304,7 +394,7 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
         {activeTab === 'available' && (
           <>
             {availableState === 'loading' || availableState === 'refreshing'
-              ? <EducationalLoading />
+              ? <EducationalHubSkeleton />
               : availableState === 'error'
                 ? <EducationalErrorState message={availableError} onRetry={() => void requestLoad(true)} />
                 : availableState === 'empty'
@@ -333,7 +423,7 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
         )}
         {activeTab === 'bookings' && (
           bookingsState === 'loading' || bookingsState === 'refreshing'
-            ? <EducationalLoading />
+            ? <EducationalHubSkeleton />
             : bookingsState === 'error'
               ? <EducationalErrorState message={bookingsError} onRetry={() => {
                 setBookingsLoaded(false);
@@ -345,7 +435,7 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
         )}
             {activeTab === 'speaker' && (
               speakerState === 'loading' || speakerState === 'refreshing'
-                ? <EducationalLoading />
+                ? <EducationalHubSkeleton />
                 : speakerState === 'error'
                   ? <EducationalErrorState message={speakerError} onRetry={() => void loadSpeakerForTab(true)} />
                   : (
@@ -379,7 +469,7 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
             )}
             {activeTab === 'completed' && (
               bookingsState === 'loading' || bookingsState === 'refreshing'
-                ? <EducationalLoading />
+                ? <EducationalHubSkeleton />
                 : bookingsState === 'error'
                   ? <EducationalErrorState message={bookingsError} onRetry={() => {
                     setBookingsLoaded(false);

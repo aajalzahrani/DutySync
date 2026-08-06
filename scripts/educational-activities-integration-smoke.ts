@@ -84,7 +84,7 @@ check(authCoordinator.includes("'Unable to load Educational Activities.'"), 'Unk
 check(authCoordinator.includes("'Could not save activity.'") && authCoordinator.includes("'Could not publish activity.'"), 'Save and publish failures use operation-specific messages.');
 check(service.includes('memoryCache'), 'Home and employee page share the session cache.');
 check(service.includes('singleFlight'), 'Identical client loads are deduplicated.');
-check(service.includes("singleFlight(`activity:${authUid}:${cleanId}`") && service.includes('false, false'), 'Activity bundle authorization is revalidated per account without a stale result cache.');
+check(service.includes("singleFlight(`activity:${authUid}:${cleanId}:${mode}`") && service.includes('options.force === true, true'), 'Activity bundles use a short account-and-mode-scoped cache with explicit force refresh.');
 check(!service.includes('(result.sessions || []).slice(0, max)'), 'Client does not truncate grouped availability back to the first 30 sessions.');
 check(read('app/EducationalActivityManagementScreen.tsx').includes('loadMore'), 'Management activity list is paginated.');
 check(read('app/EducationalActivitiesScreen.tsx').includes("['bookings', 'completed'].includes(activeTab)"), 'My Bookings and Completed data load on demand.');
@@ -273,9 +273,9 @@ check(!employeeList.includes('toMillis(booking.startsAt)'), 'Completed classific
 check(domain.includes("booking.status === 'cancelled'") && domain.includes("booking.sessionStatus === 'completed'"), 'Completed selector uses authoritative booking and session status.');
 check(details.includes('bundle.myAttendanceRequest'), 'Employee details loads only the current employee attendance request.');
 check(
-  details.includes('await load();')
+  details.includes('void load(true);')
     && details.includes("policy.capacityPolicy === 'waitlist' ? 'Added to waitlist' : 'Request sent'"),
-  'Attendance request and waitlist submission refresh the bundle with policy-specific confirmation.',
+  'Attendance request and waitlist submission updates immediately and reconciles the bundle in the background.',
 );
 check(details.includes('fullFutureSessions') && details.includes('requestedSessionId'), 'Employee selects exactly one full future Session.');
 check(details.includes('displayedSessions') && details.includes('Reminder Session'), 'Reminder deep-link places the exact Session first and identifies it.');
@@ -312,13 +312,13 @@ check(editor.includes('accessibilityLabel=\"Decrease attendees\"') && editor.inc
 check(editor.includes('accessibilityLabel=\"Attendees per Session\"') && editor.includes('onBlur={() => commitCapacity(capacityInput)}'), 'Capacity remains directly editable and normalizes safely on blur.');
 check(editor.includes('draft.capacity <= 1') && editor.includes('draft.capacity >= EDUCATIONAL_ACTIVITY_MAX_CAPACITY'), 'Capacity stepper enforces the shared minimum and backend maximum.');
 check(editor.includes("editorMode === 'edit_published'"), 'Published Activities use the explicit edit_published mode.');
-check(editor.includes('title="Save Changes"'), 'Published Activities show Save Changes.');
+check(editor.includes("'Save Changes'") && editor.includes("busyAction === 'updating'"), 'Published Activities show a responsive Save Changes action.');
 check(
-  editor.indexOf('title="Save Draft"') > editor.indexOf(") : review ? ("),
+  editor.indexOf("'Save Draft'") > editor.indexOf(") : review ? ("),
   'Save Draft remains confined to the Draft review path.',
 );
 check(
-  editor.indexOf('title="Publish Activity"') > editor.indexOf(") : review ? ("),
+  editor.indexOf("'Publish Activity'") > editor.indexOf(") : review ? ("),
   'Publish Activity remains confined to the Draft review path.',
 );
 check(editor.includes('publishedEducationalActivityChanges(draft)'), 'Published save sends the dedicated safe edit payload.');
@@ -330,7 +330,7 @@ check(
   'Published editing gates Target Audience by policy and registration state while preserving capacity and Booking Deadline changes.',
 );
 check(service.includes("'updatePublishedEducationalActivity'"), 'Published safe edits use the dedicated backend callable.');
-check(service.includes('clearEducationalActivitiesCache();'), 'Published updates invalidate Educational Activities caches.');
+check(service.includes('invalidateEducationalActivityCaches({ activityId, user, available: true, managed: true, speaker: true, operational: true })'), 'Published updates invalidate only the affected Educational Activities caches.');
 check(
   backend.includes('PUBLISHED_EDITABLE_FIELDS')
     && backend.includes('unexpectedFields')

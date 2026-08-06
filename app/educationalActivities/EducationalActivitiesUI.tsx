@@ -346,11 +346,31 @@ export function EducationalAlertModal({
   );
 }
 
+export function EducationalHubSkeleton({ count = 3 }: { count?: number }) {
+  return (
+    <View accessibilityLabel="Loading Educational Activities">
+      {Array.from({ length: Math.max(count, 1) }).map((_, index) => (
+        <View key={`educational-skeleton-${index}`} style={styles.skeletonCard}>
+          <View style={styles.skeletonAccent} />
+          <View style={styles.skeletonTopRow}>
+            <View style={styles.skeletonIcon} />
+            <View style={styles.skeletonBadge} />
+          </View>
+          <View style={styles.skeletonTitle} />
+          <View style={styles.skeletonLineWide} />
+          <View style={styles.skeletonLineShort} />
+        </View>
+      ))}
+    </View>
+  );
+}
+
 export function EducationalButton({
   title,
   icon,
   onPress,
   disabled,
+  loading,
   secondary,
   destructive,
   style,
@@ -360,6 +380,7 @@ export function EducationalButton({
   icon?: any;
   onPress: () => void;
   disabled?: boolean;
+  loading?: boolean;
   secondary?: boolean;
   destructive?: boolean;
   style?: ViewStyle;
@@ -375,12 +396,14 @@ export function EducationalButton({
         style,
       ]}
       onPress={onPress}
-      disabled={disabled}
+      disabled={disabled || loading}
       activeOpacity={0.86}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel || title}
     >
-      {!!icon && <Ionicons name={icon} size={18} color={secondary ? colors.text : colors.white} />}
+      {loading
+        ? <ActivityIndicator size="small" color={secondary ? colors.text : colors.white} />
+        : !!icon && <Ionicons name={icon} size={18} color={secondary ? colors.text : colors.white} />}
       <Text style={[styles.buttonText, secondary && styles.secondaryButtonText]}>{title}</Text>
     </TouchableOpacity>
   );
@@ -477,6 +500,14 @@ const styles = StyleSheet.create({
   modalActions: { flexDirection: 'row', gap: 10, marginTop: 18 },
   button: { minHeight: 48, borderRadius: 8, backgroundColor: colors.navy, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   buttonDisabled: { opacity: 0.45 },
+  skeletonCard: { backgroundColor: colors.white, borderRadius: 14, padding: 17, borderWidth: 1, borderColor: colors.lightBorder, marginBottom: 14, overflow: 'hidden' },
+  skeletonAccent: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, backgroundColor: 'rgba(90,79,196,0.24)' },
+  skeletonTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 },
+  skeletonIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: 'rgba(16,33,61,0.08)' },
+  skeletonBadge: { width: 76, height: 22, borderRadius: 11, backgroundColor: 'rgba(90,79,196,0.10)' },
+  skeletonTitle: { width: '68%', height: 18, borderRadius: 9, backgroundColor: 'rgba(16,33,61,0.12)', marginBottom: 13 },
+  skeletonLineWide: { width: '88%', height: 12, borderRadius: 6, backgroundColor: 'rgba(16,33,61,0.07)', marginBottom: 9 },
+  skeletonLineShort: { width: '48%', height: 12, borderRadius: 6, backgroundColor: 'rgba(16,33,61,0.07)' },
   buttonText: { color: colors.white, fontSize: 14, fontWeight: '900' },
   secondaryButton: { minHeight: 44, borderRadius: 8, backgroundColor: colors.white, borderWidth: 1, borderColor: 'rgba(16,33,61,0.14)', paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', marginTop: 14 },
   secondaryButtonText: { color: colors.text, fontSize: 14, fontWeight: '900' },

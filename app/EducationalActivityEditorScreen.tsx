@@ -151,6 +151,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
   );
   const [publishedEditing, setPublishedEditing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<'saving' | 'publishing' | 'updating' | ''>('');
   const [review, setReview] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [picker, setPicker] = useState<'speakers' | 'organizer' | 'audience' | ''>('');
@@ -322,6 +323,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
 
   async function save(publish: boolean) {
     setBusy(true);
+    setBusyAction(publish ? 'publishing' : 'saving');
     let savedActivityId = '';
     try {
       const result = await saveEducationalActivityDraft(draft, activityId, user);
@@ -358,6 +360,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
       });
     } finally {
       setBusy(false);
+      setBusyAction('');
     }
   }
 
@@ -390,6 +393,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
       return;
     }
     setBusy(true);
+    setBusyAction('updating');
     try {
       await updatePublishedEducationalActivity(activityId, changes, user);
       initialDraftRef.current = draft;
@@ -402,6 +406,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
       setNotice({ title: 'Could not save changes', message: error.message });
     } finally {
       setBusy(false);
+      setBusyAction('');
     }
   }
 
@@ -752,7 +757,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
               </View>
               <View style={educationalStyles.actionRow}>
                 <EducationalButton title="Cancel" onPress={cancelPublishedEdit} secondary style={{ flex: 1 }} />
-                <EducationalButton title="Save Changes" onPress={() => void savePublishedChanges()} disabled={busy} style={{ flex: 1 }} />
+                <EducationalButton title={busyAction === 'updating' ? 'Saving Changes...' : 'Save Changes'} onPress={() => void savePublishedChanges()} disabled={busy} loading={busyAction === 'updating'} style={{ flex: 1 }} />
               </View>
             </>
           ) : (
@@ -817,9 +822,9 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
             ))}
             <View style={educationalStyles.actionRow}>
               <EducationalButton title="Edit" onPress={() => setReview(false)} secondary style={{ flex: 1 }} />
-              <EducationalButton title="Save Draft" onPress={() => void save(false)} disabled={busy} style={{ flex: 1 }} />
+              <EducationalButton title={busyAction === 'saving' ? 'Saving Draft...' : 'Save Draft'} onPress={() => void save(false)} disabled={busy} loading={busyAction === 'saving'} style={{ flex: 1 }} />
             </View>
-            <EducationalButton title="Publish Activity" onPress={() => void save(true)} disabled={busy} />
+            <EducationalButton title={busyAction === 'publishing' ? 'Publishing Activity...' : 'Publish Activity'} onPress={() => void save(true)} disabled={busy} loading={busyAction === 'publishing'} />
           </>
         ) : (
           <>

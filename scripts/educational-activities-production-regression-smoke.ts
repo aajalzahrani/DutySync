@@ -244,8 +244,9 @@ check(
 );
 check(
   details.includes('await bookEducationalSession(activityId, session.id, user);')
-    && details.includes('await load();'),
-  'Successful booking reloads the authoritative activity bundle.',
+    && details.includes('void load(true);')
+    && details.includes('optimisticBooking'),
+  'Successful booking updates immediately and reconciles the authoritative activity bundle in the background.',
 );
 check(
   service.includes("bookEducationalSession', { activityId, sessionId }")
@@ -253,8 +254,9 @@ check(
   'Booking and cancellation use the production callables.',
 );
 check(
-  (service.match(/clearEducationalActivitiesCache\(\);/g) || []).length >= 8,
-  'Mutating Educational Activities operations invalidate shared list caches.',
+  service.includes('invalidateEducationalActivityCaches')
+    && (service.match(/invalidateEducationalActivityCaches\(/g) || []).length >= 10,
+  'Mutating Educational Activities operations invalidate only affected shared caches.',
 );
 
 check(screen.includes("availableState === 'empty'"), 'Available has a legitimate empty state.');

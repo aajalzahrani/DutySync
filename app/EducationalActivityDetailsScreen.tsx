@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Linking, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Linking, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import Ionicons from './icons/DutySyncIonicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -47,21 +47,46 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
   const activityId = String(route?.params?.activityId || '');
   const targetSessionId = String(route?.params?.sessionId || '');
   const targetBookingId = String(route?.params?.bookingId || '');
-  const [activity, setActivity] = useState<EducationalActivity | null>(null);
-  const [sessions, setSessions] = useState<EducationalSession[]>([]);
-  const [bookings, setBookings] = useState<EducationalBooking[]>([]);
+  const activityPreview = route?.params?.activityPreview && typeof route.params.activityPreview === 'object'
+    ? {
+      speakers: [],
+      externalSpeakers: [],
+      instructionKeys: [],
+      specificEmployees: [],
+      audienceKeys: [],
+      weekdays: [],
+      specificDateKeys: [],
+      timeSlots: [],
+      excludedSessionKeys: [],
+      ...route.params.activityPreview,
+    } as EducationalActivity
+    : null;
+  const sessionPreview = route?.params?.sessionPreview && typeof route.params.sessionPreview === 'object'
+    ? route.params.sessionPreview as EducationalSession
+    : null;
+  const bookingPreview = route?.params?.bookingPreview && typeof route.params.bookingPreview === 'object'
+    ? route.params.bookingPreview as EducationalBooking
+    : null;
+  const [activity, setActivity] = useState<EducationalActivity | null>(activityPreview);
+  const [sessions, setSessions] = useState<EducationalSession[]>(sessionPreview ? [sessionPreview] : []);
+  const [bookings, setBookings] = useState<EducationalBooking[]>(bookingPreview ? [bookingPreview] : []);
   const [attendanceRequest, setAttendanceRequest] = useState<EducationalAttendanceRequest | null>(null);
   const [requestedSessionId, setRequestedSessionId] = useState('');
   const [requestReason, setRequestReason] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!activityPreview);
+  const [refreshingDetails, setRefreshingDetails] = useState(!!activityPreview);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<{ title: string; message?: string } | null>(null);
+  const activityLoadedRef = useRef(!!activityPreview);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
+    if (activityLoadedRef.current) setRefreshingDetails(true);
+    else setLoading(true);
     try {
       setError('');
-      const bundle = await loadEducationalActivityBundle(activityId, user);
+      const bundle = await loadEducationalActivityBundle(activityId, user, { force });
+      activityLoadedRef.current = true;
       setActivity(bundle.activity);
       setSessions(bundle.sessions);
       setBookings(bundle.myBookings || (bundle.myBooking ? [bundle.myBooking] : []));
@@ -70,8 +95,9 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
       setError(loadError?.message || 'Activity unavailable.');
     } finally {
       setLoading(false);
+      setRefreshingDetails(false);
     }
-  }, [activityId, user?.employeeId, user?.employeeIdNormalized]);
+  }, [activityId, user?.authUid, user?.employeeDocumentId, user?.employeeId, user?.employeeIdNormalized]);
 
   useFocusEffect(useCallback(() => {
     void load();
@@ -152,9 +178,29 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
   async function book(session: EducationalSession) {
     setBusy(session.id);
     try {
-      await bookEducationalSession(activityId, session.id, user);
+      const result = await bookEducationalSession(activityId, session.id, user);
+      const optimisticBooking: EducationalBooking = {
+        id: String(result?.bookingId || `${activityId}_${session.id}`),
+        activityId,
+        sessionId: session.id,
+        activityTitle: activity?.title || '',
+        activityType: activity?.activityType || 'optional',
+        sessionDateKey: session.sessionDateKey,
+        startsAt: session.startsAt,
+        endsAt: session.endsAt,
+        status: 'booked',
+        activityStatus: activity?.status || 'published',
+        sessionStatus: session.status,
+        attendanceStatus: 'not_recorded',
+        bookingType: 'regular',
+        structureMode: activity?.structureMode || 'repeated_offering',
+      } as EducationalBooking;
+      setBookings((current) => [optimisticBooking, ...current.filter((item) => item.id !== optimisticBooking.id)]);
+      setSessions((current) => current.map((item) => item.id === session.id
+        ? { ...item, bookedCount: Math.min(item.bookedCount + 1, item.capacity), hasRegularSeat: item.bookedCount + 1 < item.capacity }
+        : item));
       setNotice({ title: 'Booking confirmed', message: 'Your seat is reserved.' });
-      await load();
+      void load(true);
     } catch (bookingError: any) {
       setNotice({ title: 'Booking failed', message: bookingError.message });
     } finally {
@@ -170,7 +216,7 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
         title: result.createdBookingCount > 0 ? 'Course registration confirmed' : 'Already registered',
         message: `${Math.max(result.createdBookingCount || activeBookings.length, 0)} required session bookings are linked to this course.`,
       });
-      await load();
+      void load(true);
     } catch (registrationError: any) {
       setNotice({ title: 'Course registration unavailable', message: registrationError.message });
     } finally {
@@ -187,9 +233,15 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
         onPress: async () => {
           setBusy(booking.id);
           try {
-            await cancelEducationalBooking(booking.id, user);
+            await cancelEducationalBooking(booking.id, user, activityId);
+            setBookings((current) => current.map((item) => item.id === booking.id
+              ? { ...item, status: 'cancelled', cancelledAt: new Date().toISOString() }
+              : item));
+            setSessions((current) => current.map((item) => item.id === booking.sessionId
+              ? { ...item, bookedCount: Math.max(item.bookedCount - 1, 0), hasRegularSeat: true }
+              : item));
             setNotice({ title: 'Booking cancelled' });
-            await load();
+            void load(true);
           } catch (cancelError: any) {
             setNotice({ title: 'Could not cancel booking', message: cancelError.message });
           } finally {
@@ -213,9 +265,18 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
           onPress: async () => {
             setBusy('cancel_course');
             try {
-              await cancelEducationalEnrollment(enrollmentGroupId, user);
+              await cancelEducationalEnrollment(enrollmentGroupId, user, activityId);
+              const cancelledSessionIds = new Set(activeBookings
+                .filter((item) => item.enrollmentGroupId === enrollmentGroupId)
+                .map((item) => item.sessionId));
+              setBookings((current) => current.map((item) => item.enrollmentGroupId === enrollmentGroupId
+                ? { ...item, status: 'cancelled', cancelledAt: new Date().toISOString() }
+                : item));
+              setSessions((current) => current.map((item) => cancelledSessionIds.has(item.id)
+                ? { ...item, bookedCount: Math.max(item.bookedCount - 1, 0), hasRegularSeat: true }
+                : item));
               setNotice({ title: 'Course registration cancelled' });
-              await load();
+              void load(true);
             } catch (cancelError: any) {
               setNotice({ title: 'Could not cancel course registration', message: cancelError.message });
             } finally {
@@ -234,7 +295,16 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
     }
     setBusy('request');
     try {
-      await submitEducationalAttendanceRequest(activityId, selectedRequestSession.id, requestReason, user);
+      const result = await submitEducationalAttendanceRequest(activityId, selectedRequestSession.id, requestReason, user);
+      setAttendanceRequest({
+        id: String(result?.requestId || ''),
+        activityId,
+        status: 'pending',
+        requestType: policy.capacityPolicy === 'waitlist' ? 'waitlist' : 'extra_capacity',
+        requestedSessionId: selectedRequestSession.id,
+        preferredSessionIds: [selectedRequestSession.id],
+        reason: requestReason,
+      } as EducationalAttendanceRequest);
       setNotice({
         title: policy.capacityPolicy === 'waitlist' ? 'Added to waitlist' : 'Request sent',
         message: isCourse
@@ -242,7 +312,7 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
           : undefined,
       });
       setRequestReason('');
-      await load();
+      void load(true);
     } catch (requestError: any) {
       setNotice({ title: 'Request unavailable', message: requestError.message });
     } finally {
@@ -254,9 +324,10 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
     if (!attendanceRequest) return;
     setBusy('withdraw_request');
     try {
-      await withdrawEducationalAttendanceRequest(attendanceRequest.id, user);
+      await withdrawEducationalAttendanceRequest(attendanceRequest.id, user, activityId);
+      setAttendanceRequest(null);
       setNotice({ title: 'Request withdrawn' });
-      await load();
+      void load(true);
     } catch (requestError: any) {
       setNotice({ title: 'Could not withdraw request', message: requestError.message });
     } finally {
@@ -278,10 +349,16 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
           }}
           showBack
         />
-        {loading ? <EducationalLoading /> : !activity && error ? (
+        {loading && !activity ? <EducationalLoading /> : !activity && error ? (
           <EducationalErrorState message={error} onRetry={() => void load()} />
         ) : !!activity && (
           <>
+            {refreshingDetails && (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }} accessibilityLiveRegion="polite">
+                <ActivityIndicator size="small" color={colors.purple} />
+                <Text style={educationalStyles.muted}>Refreshing activity details...</Text>
+              </View>
+            )}
             {!!error && <Text style={educationalStyles.error}>{error}</Text>}
             <View style={educationalStyles.panel}>
               {!!activity.description && <Text style={educationalStyles.value}>{activity.description}</Text>}
@@ -380,7 +457,8 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
                     : courseHasFullRequiredSession ? 'Required Session Full' : 'Register for Full Course'}
                   icon="school-outline"
                   onPress={() => void registerCourse()}
-                  disabled={!courseCanRegister || busy === 'register_course'}
+                  disabled={!courseCanRegister || !!busy}
+                  loading={busy === 'register_course'}
                 />
               </View>
             )}
@@ -392,7 +470,8 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
               <EducationalButton
                 title="Cancel Full Course Registration"
                 onPress={confirmCancelCourse}
-                disabled={busy === 'cancel_course'}
+                disabled={!!busy}
+                loading={busy === 'cancel_course'}
                 destructive
               />
             )}
@@ -451,7 +530,8 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
                         <EducationalButton
                           title="Cancel Booking"
                           onPress={() => confirmCancel(booking)}
-                          disabled={!canCancelBooking || busy === booking.id}
+                          disabled={!canCancelBooking || !!busy}
+                          loading={busy === booking.id}
                           destructive
                           style={{ flex: 1 }}
                         />
@@ -459,7 +539,8 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
                         <EducationalButton
                           title={bookingButtonTitle}
                           onPress={() => void book(item)}
-                          disabled={!available || !!activeBooking || busy === item.id || bookedSessionIds.has(item.id)}
+                          disabled={!available || !!activeBooking || !!busy || bookedSessionIds.has(item.id)}
+                          loading={busy === item.id}
                           style={{ flex: 1 }}
                         />
                       )}
@@ -554,7 +635,8 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
                   title={policy.capacityPolicy === 'waitlist' ? 'Join Waitlist' : 'Request Attendance'}
                   icon="person-add-outline"
                   onPress={() => void requestAttendance()}
-                  disabled={busy === 'request' || !selectedRequestSession}
+                  disabled={!!busy || !selectedRequestSession}
+                  loading={busy === 'request'}
                 />
               </View>
             )}
@@ -563,7 +645,8 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
                 title={attendanceRequest.requestType === 'waitlist' ? 'Leave Waitlist' : 'Withdraw Request'}
                 icon="close-circle-outline"
                 onPress={() => void withdrawRequest()}
-                disabled={busy === 'withdraw_request'}
+                disabled={!!busy}
+                loading={busy === 'withdraw_request'}
                 secondary
               />
             )}

@@ -275,7 +275,7 @@ check(
 check(detailsSource.includes('useFocusEffect'), 'Returning from scanner refreshes the exact Activity bundle.');
 check(detailsSource.includes("checkInState === 'present'"), 'Booking UI shows attendance confirmation immediately after focused refresh.');
 check(
-  managementSource.includes('title="Start Session"')
+  managementSource.includes("'Start Session'") && managementSource.includes("busy === `start_${item.id}`")
     && managementSource.includes('title="Display QR"')
     && managementSource.includes('title="End Session"')
     && managementSource.includes('Manual Attendance'),
