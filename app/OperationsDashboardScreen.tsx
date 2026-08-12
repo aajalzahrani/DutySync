@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator, Alert, FlatList, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
-import { addDoc, collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, where } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
@@ -68,12 +68,19 @@ import OnDutySupervisorsCard from './dashboard/supervisors/OnDutySupervisorsCard
 import { dataLoadErrorMessage } from './dataLoading/dataLoadingCore';
 import { startPerformancePhase } from './performance/performanceLogger';
 import { usePortalPresentation } from './portal/PortalPresentationContext';
+import { getTabScreenContentBottomPadding } from './layout/responsiveLayout';
+import AdaptiveGrid from './components/AdaptiveGrid';
+import { useAppSession } from './session/AppSessionContext';
+import { addDoc, setDoc } from './viewAs/guardedFirestore';
 import {
   buildEducationCalendarContext,
   selectEducationCoverageForDate,
   selectEducationOrienteesForCoverageDay,
   type EducationCoverageSelection,
 } from './dashboard/educationCalendarContext';
+import { initialEventWorkflowState } from './events/eventWorkflow';
+import { selectAvailableShiftCodeTargets, selectCodeChangeEligibilityAssignments } from './events/shiftCodeAvailability';
+import { loadEventScheduleContext } from './events/eventScheduleContext';
 import type {
   CoverageDay,
   CoverageShiftKey,
@@ -163,7 +170,9 @@ type DashboardLoadStatsRefreshOptions = Readonly<{
 }>;
 
 export default function OperationsDashboardScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const insets = useSafeAreaInsets();
+  const session = useAppSession();
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const portalPresentation = usePortalPresentation();
   const isPortalPresentation = route?.params?.presentation === 'web' || portalPresentation?.isPortalWeb === true;
   const demo = isDemoUser(user);
@@ -886,7 +895,18 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
 
   return (
     <SafeAreaView style={[ui.screen, isPortalPresentation && s.portalScreen]} edges={isPortalPresentation ? [] : ['top']}>
-      <ScrollView contentContainerStyle={[ui.scroll, isPortalPresentation && s.portalScroll]} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[
+          ui.scroll,
+          isPortalPresentation && s.portalScroll,
+          {
+            paddingBottom: route?.name === 'DashboardTab' && !isPortalPresentation
+              ? getTabScreenContentBottomPadding({ bottomInset: insets.bottom, includesBottomSafeArea: false })
+              : isPortalPresentation ? 28 : 32,
+          },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
         {!isPortalPresentation && <AppHeader title="Dashboard" subtitle="Operations Overview" user={user} navigation={navigation} backFallback={APP_HOME_FALLBACK} showBack={route?.name === 'Dashboard'} />}
         {loading ? (
           <ActivityIndicator color={colors.coral} style={{ marginTop: 60 }} />
@@ -1027,7 +1047,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
 
             <SectionHeader icon="school-outline" title="Education" subtitle="Educator coverage" />
             <PremiumCard style={StyleSheet.flatten([s.sectionCard, isPortalPresentation && s.portalSectionCard])}>
-              <View style={s.educationRow}>
+              <AdaptiveGrid minItemWidth={150} maxColumns={2} gap={10} style={s.educationRow} testID="dashboard-education-grid">
                 <ClinicTile
                   icon="school-outline"
                   title="Today 9D"
@@ -1048,7 +1068,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
                   orienteeCount={tomorrowEducationTile.orienteeStaff?.length || 0}
                   onPress={() => selectCoverageTile(tomorrowEducationTile)}
                 />
-              </View>
+              </AdaptiveGrid>
             </PremiumCard>
 
             <SectionHeader icon="call-outline" title="On-call This Week" subtitle="7 days forward" />
@@ -1062,12 +1082,12 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
 
             <SectionHeader icon="swap-horizontal-outline" title="Requests" subtitle="Request and swap movement" />
             <PremiumCard style={StyleSheet.flatten([s.sectionCard, isPortalPresentation && s.portalSectionCard])}>
-              <View style={s.requestGrid}>
+              <AdaptiveGrid minItemWidth={118} maxColumns={4} gap={10} style={s.requestGrid} testID="dashboard-request-grid">
                 <RequestStat title="Pending" value={data.requestsSnapshot?.pending ?? 0} color={colors.amber} />
                 <RequestStat title="Approved" value={data.requestsSnapshot?.approved ?? 0} color={colors.sage} />
                 <RequestStat title="Rejected" value={data.requestsSnapshot?.rejected ?? 0} color={colors.coral} />
                 <RequestStat title="Swap" value={data.requestsSnapshot?.shiftSwapRequests ?? 0} color={colors.purple} />
-              </View>
+              </AdaptiveGrid>
               <StatusBarRow data={data.requestsSnapshot || {}} />
             </PremiumCard>
 
@@ -1323,13 +1343,16 @@ function dashboardEventAreaKey(area: any, member?: any) {
   if (['pft', 'pr', 'bronchoscopy', 'ambulatory'].includes(tileArea)) return 'ambulatory';
   if (['cc', 'gc', 'er', 'admin'].includes(tileArea)) return tileArea;
 
+  const code = String(member?.shiftCode || '').trim().toUpperCase();
+  const classified = classifyScheduleCode(code, { rosterType: member?.sourceRosterType || member?.rosterType || member?.area });
+  if (['cc', 'gc', 'er'].includes(String(classified.area || ''))) return String(classified.area);
+
   const memberArea = adjustmentAreaKey(member?.normalizedArea || member?.area || member?.coverageArea || member?.category || member?.categoryLabel || member?.areaLabel || member?.sourceRosterType || member?.rosterType);
   if (['pft', 'pr', 'bronchoscopy', 'ambulatory'].includes(memberArea)) return 'ambulatory';
   if (['cc', 'gc', 'er', 'admin', 'education'].includes(memberArea)) return memberArea;
 
-  const code = String(member?.shiftCode || '').trim().toUpperCase();
   const number = Number((code.match(/\d+/) || [''])[0]);
-  if (Number.isFinite(number) && number >= 40 && number <= 45) return 'er';
+  if (Number.isFinite(number) && (number >= 40 && number <= 45 || number === 50)) return 'er';
   if (/^9D\d+/.test(code) || code === 'ED') return 'education';
   if (/^[96]/.test(code)) return 'admin';
   if (code.includes('AMB') || /^P\d+/.test(code) || /^RH\d*/.test(code) || /^BR\d*/.test(code)) return 'ambulatory';
@@ -1366,7 +1389,7 @@ function getAssignableShiftCodesForTile(tile: SelectedCoverageTile | null) {
 
   if (area === 'cc') return makeShiftCodeRange(prefix, 1, 39);
   if (area === 'gc') return makeShiftCodeRange(prefix, 1, 30);
-  if (area === 'er') return makeShiftCodeRange(prefix, 40, 45);
+  if (area === 'er') return [...makeShiftCodeRange(prefix, 40, 45), `${prefix}50`];
   return [];
 }
 
@@ -1381,71 +1404,6 @@ function getAvailableShiftCodesForTile(tile: SelectedCoverageTile | null) {
   );
   return base.filter((code) => !used.has(code));
 }
-
-function inferShiftFromCodeForQuickChange(code: any) {
-  const normalized = normalizeAssignableShiftCode(code);
-  if (!normalized) return '';
-  if (['AN', 'PN', 'NS'].includes(normalized) || normalized.startsWith('N')) return 'night';
-  if (['AD', 'PD', 'DS'].includes(normalized) || normalized.startsWith('D') || /^[96]/.test(normalized)) return 'day';
-  return '';
-}
-
-function shouldSkipQuickCodeChangeCode(code: any) {
-  const normalized = normalizeAssignableShiftCode(code);
-  if (!normalized || normalized === '-' || normalized === 'OFF') return true;
-  return isOrienteeShiftCode(normalized);
-}
-
-function quickCodeChangeAreaLabel(area: string) {
-  const normalized = adjustmentAreaKey(area);
-  if (STAFF_ADJUSTMENT_LABELS[normalized]) return STAFF_ADJUSTMENT_LABELS[normalized];
-  if (normalized === 'admin') return 'Admin';
-  if (normalized === 'other') return 'Other';
-  return normalized.toUpperCase();
-}
-
-function buildQuickCodeChangeTargets(tile: SelectedCoverageTile | null): QuickCodeChangeTarget[] {
-  if (!tile) return [];
-  const shift = getTileDefaultShift(tile);
-  const seen = new Map<string, QuickCodeChangeTarget>();
-  const source = [...(tile.allShiftStaff || []), ...(tile.staff || [])];
-
-  source.forEach((member: OnDutyStaffMember) => {
-    const code = normalizeAssignableShiftCode(member.shiftCode);
-    if (shouldSkipQuickCodeChangeCode(code)) return;
-
-    const codeShift = inferShiftFromCodeForQuickChange(code);
-    if (codeShift && codeShift !== shift) return;
-
-    const area = dashboardEventAreaKey(tile.area, member);
-    const areaLabel = quickCodeChangeAreaLabel(area);
-    const key = `${area}|${code}`;
-    if (!seen.has(key)) {
-      seen.set(key, {
-        key,
-        area,
-        areaLabel,
-        code,
-        label: `${code} - ${areaLabel}`,
-      });
-    }
-  });
-
-  if (!seen.size) {
-    const area = dashboardEventAreaKey(tile.area);
-    const areaLabel = quickCodeChangeAreaLabel(area);
-    getAssignableShiftCodesForTile(tile).forEach((code) => {
-      const key = `${area}|${code}`;
-      seen.set(key, { key, area, areaLabel, code, label: `${code} - ${areaLabel}` });
-    });
-  }
-
-  return Array.from(seen.values()).sort((a, b) => {
-    const areaCompare = compareNatural(a.areaLabel, b.areaLabel);
-    return areaCompare || compareNatural(a.code, b.code);
-  });
-}
-
 
 function mergeSelectedTileIntoSummary(currentSummary: any, selectedTile: SelectedCoverageTile | null) {
   if (!currentSummary || !selectedTile?.date || !selectedTile.coverageDay) return currentSummary;
@@ -1549,11 +1507,11 @@ function formatAreaLabel(area: any) {
   return String(area || 'Not assigned').toUpperCase();
 }
 
-function getTileDefaultShift(tile: SelectedCoverageTile | null) {
+function getTileDefaultShift(tile: SelectedCoverageTile | null): 'day' | 'night' {
   const selectedShift = normalizeOrienteeShiftKey(tile?.shift);
-  if (selectedShift) return selectedShift;
-  const active = normalizeOrienteeShiftKey(tile?.coverageDay?.activeShift);
-  if (active) return active;
+  if (selectedShift === 'day' || selectedShift === 'night') return selectedShift;
+  const activeShift = tile?.coverageDay?.activeShift;
+  if (activeShift === 'day' || activeShift === 'night') return activeShift;
   return 'day';
 }
 
@@ -1851,18 +1809,22 @@ function CoverageShiftBlock({ title, subtitle, total, items, onTilePress }: any)
         </View>
         <Text style={[s.coverageTotal, compact && s.portalCoverageTotal]}>{total}</Text>
       </View>
-      <View style={[s.coverageGrid, compact && s.portalCoverageGrid]}>
+      <AdaptiveGrid
+        minItemWidth={compact ? 150 : 112}
+        maxColumns={compact ? 4 : 3}
+        gap={compact ? 8 : 10}
+        style={[s.coverageGrid, compact && s.portalCoverageGrid]}
+        testID="dashboard-coverage-grid"
+      >
         {items.map((item: any) => <CoverageTile key={`${item.title}-${item.shift}`} {...item} onPress={() => onTilePress?.(item)} />)}
-      </View>
+      </AdaptiveGrid>
     </View>
   );
 }
 
 function CoverageTile({ title, value, ideal, icon, staff, needByHours, finalNeed, loadStatsStatus, onPress }: any) {
-  const { width: screenWidth } = useWindowDimensions();
   const portal = usePortalPresentation();
   const portalCompact = portal?.density === 'compact';
-  const compact = screenWidth < 340;
   const numericValue = safeNumber(value);
   const numericIdeal = Math.max(0, safeNumber(ideal));
   const pct = percentOf(numericValue, numericIdeal);
@@ -1873,7 +1835,7 @@ function CoverageTile({ title, value, ideal, icon, staff, needByHours, finalNeed
   const finalNeedValue = Number.isFinite(Number(finalNeed)) ? Number(finalNeed) : numericIdeal;
   const need = finalNeedValue - numericValue;
   return (
-    <TouchableOpacity style={[s.coverageTile, portalCompact && s.portalCoverageTile, compact && s.compactCoverageTile]} onPress={onPress} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+    <TouchableOpacity style={[s.coverageTile, portalCompact && s.portalCoverageTile]} onPress={onPress} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
       <View style={s.tileTop}>
         <View style={[s.tileIcon, portalCompact && s.portalTileIcon]}><Ionicons name={icon} size={portalCompact ? 18 : 22} color={statusColor} /></View>
         <Text style={[s.tilePct, { color: statusColor }]}>{pct}%</Text>
@@ -1940,6 +1902,7 @@ function CoverageStaffModal({
   const [exactLoadStats, setExactLoadStats] = useState<LoadStatsGroupSummary | null>(null);
   const [exactLoadStatsStatus, setExactLoadStatsStatus] = useState<LoadStatsReadStatus>('not_submitted');
   const exactLoadStatsRequestRef = useRef(createLoadStatsRequestTracker());
+  const pendingNavigationRef = useRef<{ screen: string; params: any } | null>(null);
   const [manualAssignments, setManualAssignments] = useState<OrienteeManualAssignment[]>([]);
   const [assignOrientee, setAssignOrientee] = useState<OrienteeDetailRow | null>(null);
   const [pendingOrienteeAssignment, setPendingOrienteeAssignment] = useState<{ row: OrienteeDetailRow; trainer: OnDutyStaffMember } | null>(null);
@@ -1964,7 +1927,14 @@ function CoverageStaffModal({
   const canUseStaffActions = canAdjust || canAddEventFromDashboard || canQuickCodeChange;
   const assignableShiftCodes = useMemo(() => getAssignableShiftCodesForTile(currentSelected), [currentSelected]);
   const availableShiftCodes = useMemo(() => getAvailableShiftCodesForTile(currentSelected), [currentSelected]);
-  const quickCodeChangeTargets = useMemo(() => buildQuickCodeChangeTargets(currentSelected), [currentSelected]);
+  const quickCodeChangeTargets = useMemo<QuickCodeChangeTarget[]>(() => {
+    if (!currentSelected?.coverageDay) return [];
+    return selectAvailableShiftCodeTargets({
+      days: [currentSelected.coverageDay],
+      shift: getTileDefaultShift(currentSelected),
+      excludedEmployeeId: quickCodeChangeMember?.employeeIdNormalized || quickCodeChangeMember?.employeeId || '',
+    });
+  }, [currentSelected, quickCodeChangeMember?.employeeId, quickCodeChangeMember?.employeeIdNormalized]);
   const requiresManualShiftCode = assignableShiftCodes.length > 0;
   const supportsLoadStats = ['cc', 'gc', 'er', 'pft', 'pr', 'bronchoscopy', 'educator9d', 'education'].includes(selectedArea);
   const clinicRowKey = clinicLoadStatsAreaKey(selectedArea);
@@ -2228,6 +2198,7 @@ function CoverageStaffModal({
           member.categoryLabel,
           member.areaLabel,
           member.area,
+          ['D50', 'N50'].includes(String(member.shiftCode || '').trim().toUpperCase()) ? 'CCTT Bronch CCTT + Bronch' : '',
         ]
           .filter(Boolean)
           .join(' ')
@@ -2606,6 +2577,54 @@ function CoverageStaffModal({
     setActionMember(member);
   }
 
+  function closeActiveCoverageOverlay() {
+    if (quickCodeChangeMember) {
+      if (savingQuickCodeChange) return true;
+      setQuickCodeChangeMember(null);
+      setQuickCodeChangeTarget(null);
+      setQuickCodeChangeReason('');
+      return true;
+    }
+    if (pendingOrienteeAssignment) {
+      if (savingOrienteeAssignment) return true;
+      setPendingOrienteeAssignment(null);
+      return true;
+    }
+    if (assignOrientee) {
+      if (savingOrienteeAssignment) return true;
+      setAssignOrientee(null);
+      setTrainerSearch('');
+      return true;
+    }
+    if (actionMember) {
+      setActionMember(null);
+      return true;
+    }
+    return false;
+  }
+
+  function handleCoverageRequestClose() {
+    if (closeActiveCoverageOverlay()) return;
+    onClose();
+  }
+
+  function navigateAfterCoverageModalDismiss(screen: string, params: any) {
+    if (Platform.OS === 'ios') {
+      pendingNavigationRef.current = { screen, params };
+      onClose();
+      return;
+    }
+    onClose();
+    navigation?.navigate?.(screen, params);
+  }
+
+  function handleCoverageModalDismiss() {
+    const pending = pendingNavigationRef.current;
+    if (!pending) return;
+    pendingNavigationRef.current = null;
+    navigation?.navigate?.(pending.screen, pending.params);
+  }
+
   function openEventShortcut(member: OnDutyStaffMember) {
     if (!currentSelected) return;
     const targetShift = getTileDefaultShift(currentSelected) === 'night' ? 'night' : 'day';
@@ -2614,8 +2633,7 @@ function CoverageStaffModal({
     const employeeId = String(member.employeeId || member.employeeIdNormalized || '').trim();
     const employeeName = String(member.employeeName || employeeId || 'Staff').trim();
     setActionMember(null);
-    onClose?.();
-    navigation?.navigate?.('EventsTab', {
+    navigateAfterCoverageModalDismiss('EventsTab', {
       user,
       eventPrefill: {
         source: 'dashboard',
@@ -2634,7 +2652,14 @@ function CoverageStaffModal({
     if (!currentSelected || !canQuickCodeChange) return;
     const originalCode = normalizeAssignableShiftCode(member.shiftCode);
     const originalArea = dashboardEventAreaKey(currentSelected.area, member);
-    const preferred = quickCodeChangeTargets.find((item) => item.code !== originalCode || item.area !== originalArea) || quickCodeChangeTargets[0] || null;
+    const targets = currentSelected.coverageDay
+      ? selectAvailableShiftCodeTargets({
+          days: [currentSelected.coverageDay],
+          shift: getTileDefaultShift(currentSelected),
+          excludedEmployeeId: member.employeeIdNormalized || member.employeeId || '',
+        })
+      : [];
+    const preferred = targets.find((item) => item.code !== originalCode || item.area !== originalArea) || targets[0] || null;
     setActionMember(null);
     setQuickCodeChangeMember(member);
     setQuickCodeChangeTarget(preferred);
@@ -2663,17 +2688,31 @@ function CoverageStaffModal({
       Alert.alert('No change selected', 'Pick a different code or area before saving.');
       return;
     }
-    if (!reason) {
-      Alert.alert('Reason required', 'Enter a reason for this code change.');
-      return;
-    }
     if (isDemoUser(user)) {
       Alert.alert('Demo mode', 'Demo data is read-only.');
       return;
     }
 
+    const initialWorkflow = initialEventWorkflowState('code_change');
     try {
       setSavingQuickCodeChange(true);
+      const freshContext = await loadEventScheduleContext({ employeeId, dates: [currentSelected.date] });
+      const freshAssignment = selectCodeChangeEligibilityAssignments(freshContext, [currentSelected.date])[0];
+      if (!freshAssignment?.isWorking) {
+        Alert.alert('Code Change unavailable', 'Code Change is only available while the employee is scheduled to work.');
+        return;
+      }
+      const freshTargets = selectAvailableShiftCodeTargets({
+        days: freshContext.days,
+        shift: targetShift,
+        excludedEmployeeId: employeeId,
+      });
+      const targetStillAvailable = freshTargets.some((target) =>
+        target.area === quickCodeChangeTarget.area && target.code === newShiftCode);
+      if (!targetStillAvailable) {
+        Alert.alert('Code no longer available', 'This code is no longer available. Choose another available code.');
+        return;
+      }
       const now = serverTimestamp();
       await addDoc(collection(db, 'shiftEvents'), {
         employeeId,
@@ -2683,14 +2722,14 @@ function CoverageStaffModal({
         lineManagerName: String((quickCodeChangeMember as any).lineManagerName || '').trim(),
         eventType: 'code_change',
         eventTypeLabel: 'Code Change',
-        status: 'pending_operation_review',
+        status: initialWorkflow.status,
         startDate: currentSelected.date,
         endDate: currentSelected.date,
         affectedDates: [currentSelected.date],
         durationDays: 1,
         shift: targetShift,
         area: quickCodeChangeTarget.area,
-        originalArea: quickCodeChangeTarget.area,
+        originalArea,
         originalShiftCode,
         newShiftCode,
         code: '',
@@ -2698,7 +2737,7 @@ function CoverageStaffModal({
         reason,
         notes: '',
         affectsCoverage: true,
-        requiresOperationApproval: true,
+        requiresOperationApproval: initialWorkflow.requiresOperationApproval,
         requiresHrEntry: false,
         hrEntryStatus: 'not_required',
         closurePath: 'operation_closure',
@@ -2717,7 +2756,7 @@ function CoverageStaffModal({
       setQuickCodeChangeTarget(null);
       setQuickCodeChangeReason('');
       onChanged?.(currentSelected);
-      Alert.alert('Saved', 'Code change event was created for Operation review.');
+      Alert.alert('Applied', 'Code change was saved and applied without an approval step.');
     } catch (error) {
       console.log('Quick code change save error:', error);
       Alert.alert('Save failed', 'Could not save this code change.');
@@ -2735,8 +2774,7 @@ function CoverageStaffModal({
       selectedLoadStatsSelection,
       `${selectedLoadStatsSelection.group.toUpperCase()} ${shiftLabel}`,
     );
-    onClose();
-    navigation?.navigate?.('LoadStats', { user, ...params });
+    navigateAfterCoverageModalDismiss('LoadStats', { user, ...params });
   }
 
   const effectiveLoadStats = selectedLoadStatsSelection ? exactLoadStats : currentSelected?.loadStats;
@@ -2755,7 +2793,7 @@ function CoverageStaffModal({
   const isEducationTile = selectedArea === 'educator9d' || selectedArea === 'education';
 
   return (
-    <Modal visible={!!selected} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+    <Modal visible={!!selected} animationType="slide" presentationStyle="fullScreen" onRequestClose={handleCoverageRequestClose} onDismiss={handleCoverageModalDismiss}>
       <SafeAreaView
         style={[
           s.staffGridScreen,
@@ -2939,7 +2977,7 @@ function CoverageStaffModal({
                       {member.isExcluded && <Text style={s.excludedBadge}>Excluded</Text>}
                       <Text style={s.staffGridMeta} numberOfLines={1}>{member.employeeId || member.employeeIdNormalized || 'No ID'}</Text>
                       <Text style={s.staffGridArea} numberOfLines={1}>
-                        {(member.categoryLabel || member.areaLabel || member.area || '').toString().toUpperCase()}
+                        {['D50', 'N50'].includes(String(member.shiftCode || '').trim().toUpperCase()) ? 'ER · CCTT + BRONCH' : (member.categoryLabel || member.areaLabel || member.area || '').toString().toUpperCase()}
                       </Text>
                       {memberOrientees.length ? (
                         <View style={s.orienteeBadgeBox}>
@@ -3141,7 +3179,7 @@ function CoverageStaffModal({
         )}
 
         {!!assignOrientee && (
-          <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={() => { if (!savingOrienteeAssignment) { setPendingOrienteeAssignment(null); setAssignOrientee(null); } }}>
+          <View style={[StyleSheet.absoluteFillObject, s.inlineActionOverlay]} accessibilityViewIsModal>
             <View style={s.actionOverlay}>
               <SafeAreaView style={s.actionOverlaySafe} edges={['top', 'bottom']}>
                 <View style={s.actionSheet}>
@@ -3269,11 +3307,11 @@ function CoverageStaffModal({
                 </View>
               </SafeAreaView>
             </View>
-          </Modal>
+          </View>
         )}
 
         {!!actionMember && (
-          <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={() => setActionMember(null)}>
+          <View style={[StyleSheet.absoluteFillObject, s.inlineActionOverlay]} accessibilityViewIsModal>
             <View style={s.actionOverlay}>
               <SafeAreaView style={s.actionOverlaySafe} edges={['top', 'bottom']}>
                 <View style={s.actionSheet}>
@@ -3322,20 +3360,11 @@ function CoverageStaffModal({
                 </View>
               </SafeAreaView>
             </View>
-          </Modal>
+          </View>
         )}
 
         {!!quickCodeChangeMember && (
-          <Modal
-            visible
-            transparent
-            animationType="fade"
-            statusBarTranslucent
-            onRequestClose={() => {
-              if (savingQuickCodeChange) return;
-              setQuickCodeChangeMember(null);
-            }}
-          >
+          <View style={[StyleSheet.absoluteFillObject, s.inlineActionOverlay]} accessibilityViewIsModal>
             <View style={s.actionOverlay}>
               <SafeAreaView style={s.actionOverlaySafe} edges={['top', 'bottom']}>
                 <View style={s.actionSheet}>
@@ -3355,7 +3384,7 @@ function CoverageStaffModal({
                     <Ionicons name="swap-horizontal-outline" size={30} color={colors.coral} />
                   </View>
                   <Text style={s.actionTitle}>Quick Code Change</Text>
-                  <Text style={s.actionSub}>Create a Code Change event for Operation review.</Text>
+                  <Text style={s.actionSub}>Apply a Code Change directly to schedule views and tracking.</Text>
                   <PremiumCard style={{ marginBottom: 12 }}>
                     <FieldRow label="Employee" value={quickCodeChangeMember.employeeName || 'Staff'} />
                     <FieldRow label="Schedule date" value={formatShortDate(currentSelected?.date || '')} />
@@ -3389,11 +3418,11 @@ function CoverageStaffModal({
                       <Text style={s.emptyText}>No code options available for this shift.</Text>
                     </View>
                   )}
-                  <Text style={s.addStaffTitle}>Reason</Text>
+                  <Text style={s.addStaffTitle}>Reason (optional)</Text>
                   <TextInput
                     value={quickCodeChangeReason}
                     onChangeText={setQuickCodeChangeReason}
-                    placeholder="Reason for code change"
+                    placeholder="Add context if helpful"
                     placeholderTextColor={colors.mutedText}
                     style={[s.addStaffInput, { minHeight: 72, textAlignVertical: 'top', paddingTop: 12 }]}
                     multiline
@@ -3407,7 +3436,7 @@ function CoverageStaffModal({
                       activeOpacity={savingQuickCodeChange ? 1 : 0.88}
                       hitSlop={HIT_SLOP_8}
                     >
-                      {savingQuickCodeChange ? <ActivityIndicator color="#FFFFFF" /> : <Text style={s.actionButtonPrimaryText}>Save Code Change</Text>}
+                      {savingQuickCodeChange ? <ActivityIndicator color="#FFFFFF" /> : <Text style={s.actionButtonPrimaryText}>Apply Code Change</Text>}
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={[s.actionButton, compactModal && s.compactActionButton, s.actionButtonCancel, savingQuickCodeChange && s.actionButtonDisabled]}
@@ -3425,7 +3454,7 @@ function CoverageStaffModal({
                 </View>
               </SafeAreaView>
             </View>
-          </Modal>
+          </View>
         )}
       </SafeAreaView>
     </Modal>
@@ -3481,7 +3510,13 @@ function ClinicsDayCard({ title, date, item, settings, onTilePress }: any) {
         </View>
         <Text style={s.coverageTotal}>{clinicDay.activePftClinic + clinicDay.activePrClinic + clinicDay.activeBronchoscopyClinic + clinicDay.activeAmbulatoryClinic}</Text>
       </View>
-      <View style={s.clinicGrid}>
+      <AdaptiveGrid
+        minItemWidth={compact ? 150 : 138}
+        maxColumns={compact ? 4 : 2}
+        gap={10}
+        style={s.clinicGrid}
+        testID="dashboard-clinic-grid"
+      >
         {tiles.map((tile) => (
           <ClinicTile
             key={`${tile.title}-${tile.area}-${tile.date}`}
@@ -3494,23 +3529,21 @@ function ClinicsDayCard({ title, date, item, settings, onTilePress }: any) {
             onPress={() => onTilePress?.(tile)}
           />
         ))}
-      </View>
+      </AdaptiveGrid>
     </PremiumCard>
   );
 }
 
 function ClinicTile({ icon, title, label, value, ideal, wide, onPress, staffCount, orienteeCount }: any) {
-  const { width: screenWidth } = useWindowDimensions();
   const portal = usePortalPresentation();
   const portalCompact = portal?.density === 'compact';
-  const compact = screenWidth < 360;
   const numericValue = safeNumber(value);
   const numericIdeal = Math.max(0, safeNumber(ideal));
   const pct = percentOf(numericValue, numericIdeal);
   const good = numericIdeal > 0 ? numericValue >= numericIdeal : numericValue > 0;
   const color = good ? colors.sage : colors.coral;
   return (
-    <TouchableOpacity style={[s.clinicTile, portalCompact && s.portalClinicTile, compact && s.compactClinicTile]} onPress={onPress} activeOpacity={0.88} disabled={!onPress} hitSlop={onPress ? HIT_SLOP_8 : undefined}>
+    <TouchableOpacity style={[s.clinicTile, portalCompact && s.portalClinicTile]} onPress={onPress} activeOpacity={0.88} disabled={!onPress} hitSlop={onPress ? HIT_SLOP_8 : undefined}>
       <View style={s.clinicTop}>
         <View style={[s.tileIcon, portalCompact && s.portalTileIcon]}><Ionicons name={icon} size={portalCompact ? 18 : 21} color={color} /></View>
         <Text style={[s.tilePct, { color }]}>{pct}%</Text>
@@ -4336,9 +4369,8 @@ const s = StyleSheet.create({
   cardSub: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 3 },
   coverageBlockHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, justifyContent: 'space-between' },
   coverageTotal: { color: colors.coral, fontSize: 26, fontWeight: '900' },
-  coverageGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10, marginTop: 14, alignItems: 'flex-start' },
-  coverageTile: { width: '31%', minWidth: 0, flexGrow: 0, flexShrink: 0, minHeight: 122, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 10, ...shadow.soft },
-  compactCoverageTile: { width: '48%', minWidth: 0, minHeight: 116, flexGrow: 0 },
+  coverageGrid: { marginTop: 14 },
+  coverageTile: { width: '100%', minWidth: 0, minHeight: 122, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 10, ...shadow.soft },
   fullWidthTile: { width: '100%', minWidth: 0 },
   tileTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   tileIcon: { width: 38, height: 38, borderRadius: 14, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
@@ -4366,18 +4398,17 @@ const s = StyleSheet.create({
   weekTrack: { height: 8, borderRadius: 999, backgroundColor: colors.cream2, overflow: 'hidden', marginTop: 6 },
   weekTrackFill: { height: '100%', borderRadius: 999 },
   weekNums: { color: colors.mutedText, fontSize: 10, fontWeight: '900', marginTop: 10 },
-  clinicGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14, alignItems: 'flex-start' },
-  clinicTile: { width: '48%', minWidth: 0, flexGrow: 0, minHeight: 136, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 10, ...shadow.soft },
-  compactClinicTile: { width: '100%', minWidth: 0, minHeight: 116 },
+  clinicGrid: { marginTop: 14 },
+  clinicTile: { width: '100%', minWidth: 0, minHeight: 136, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 10, ...shadow.soft },
   clinicTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  educationRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  educationRow: {},
   onCallRail: { gap: 10, paddingRight: 4 },
   onCallChip: { width: 124, minHeight: 88, borderRadius: 18, backgroundColor: colors.cream2, padding: 12, justifyContent: 'space-between', borderWidth: 1, borderColor: colors.lightBorder },
   onCallDate: { color: colors.coral, fontSize: 12, fontWeight: '900' },
   onCallName: { color: colors.text, fontSize: 13, lineHeight: 17, fontWeight: '900', marginTop: 10 },
   onCallNameCompact: { fontSize: 12, lineHeight: 16 },
-  requestGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  requestStat: { width: '47.5%', minHeight: 86, borderRadius: 18, backgroundColor: colors.cream2, padding: 14 },
+  requestGrid: {},
+  requestStat: { width: '100%', minHeight: 86, borderRadius: 18, backgroundColor: colors.cream2, padding: 14 },
   requestDot: { width: 10, height: 10, borderRadius: 5 },
   requestValue: { color: colors.text, fontSize: 28, fontWeight: '900', marginTop: 8 },
   requestTitle: { color: colors.mutedText, fontSize: 12, fontWeight: '900' },
@@ -4539,6 +4570,7 @@ const s = StyleSheet.create({
   recheckMatchesButtonDisabled: { opacity: 0.72 },
   recheckMatchesText: { color: colors.navy, fontSize: 13, fontWeight: '900' },
   recheckMatchesStatus: { marginTop: -4, marginBottom: 10, textAlign: 'center', color: colors.mutedText, fontSize: 12, fontWeight: '800' },
+  inlineActionOverlay: { zIndex: 90, elevation: 50 },
   actionOverlay: { flex: 1, backgroundColor: 'rgba(14,28,49,0.54)' },
   actionOverlaySafe: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 18 },
   actionSheet: { width: '100%', maxWidth: 520, maxHeight: '88%', borderRadius: 26, backgroundColor: '#FFFFFF', padding: 18, paddingTop: 20, ...shadow.soft },
@@ -4636,14 +4668,14 @@ const s = StyleSheet.create({
   portalCardTitle: { fontSize: 15, lineHeight: 20 },
   portalCardSub: { fontSize: 11, lineHeight: 16, marginTop: 2 },
   portalCoverageTotal: { fontSize: 22 },
-  portalCoverageGrid: { rowGap: 8, columnGap: 8, marginTop: 11 },
-  portalCoverageTile: { width: '23.8%', minWidth: 150, minHeight: 104, borderRadius: 13, padding: 9, shadowOpacity: 0.04, shadowRadius: 12 },
-  portalClinicTile: { width: '23.8%', minWidth: 150, minHeight: 112, borderRadius: 13, padding: 9, shadowOpacity: 0.04, shadowRadius: 12 },
+  portalCoverageGrid: { marginTop: 11 },
+  portalCoverageTile: { width: '100%', minWidth: 0, minHeight: 104, borderRadius: 13, padding: 9, shadowOpacity: 0.04, shadowRadius: 12 },
+  portalClinicTile: { width: '100%', minWidth: 0, minHeight: 112, borderRadius: 13, padding: 9, shadowOpacity: 0.04, shadowRadius: 12 },
   portalTileIcon: { width: 32, height: 32, borderRadius: 10 },
   portalTileValue: { fontSize: 21, lineHeight: 24 },
   portalWeekItem: { width: 108, minHeight: 112, borderRadius: 13, paddingVertical: 10, paddingHorizontal: 9, shadowOpacity: 0.04, shadowRadius: 12 },
   portalOnCallChip: { width: 112, minHeight: 76, borderRadius: 13, padding: 10 },
-  portalRequestStat: { width: '23.8%', minWidth: 132, minHeight: 72, borderRadius: 13, padding: 11 },
+  portalRequestStat: { width: '100%', minWidth: 0, minHeight: 72, borderRadius: 13, padding: 11 },
   portalRequestValue: { fontSize: 24, marginTop: 6 },
   portalExportCard: { minHeight: 76, borderRadius: 14, padding: 12, marginBottom: 12, shadowOpacity: 0.05, shadowRadius: 16 },
   dashboardErrorCard: { alignItems: 'center', marginTop: 24, paddingVertical: 24 },

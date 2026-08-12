@@ -375,19 +375,7 @@ function classifyScheduleCode(value, options = {}) {
     });
   }
 
-  if (compact === "D50" || compact === "N50") {
-    return classified(code, {
-      classification: "cctt_bronch",
-      shift: compact[0] === "D" ? "day" : "night",
-      area: "cctt_bronch",
-      category: "cctt_bronch",
-      durationHours: 12,
-      isWorking: true,
-      displayLabel: "CCTT + Bronch",
-    });
-  }
-
-  const erMatch = compact.match(/^([DN])(4[0-5])$/);
+  const erMatch = compact.match(/^([DN])(4[0-5]|50)$/);
   if (erMatch) {
     return classified(code, {
       classification: "er_coverage",
@@ -396,7 +384,9 @@ function classifyScheduleCode(value, options = {}) {
       category: "coverage",
       durationHours: 12,
       isWorking: true,
-      displayLabel: `${code} ER ${erMatch[1] === "D" ? "Day" : "Night"} Coverage`,
+      displayLabel: erMatch[2] === "50"
+        ? `${code} CCTT + Bronch`
+        : `${code} ER ${erMatch[1] === "D" ? "Day" : "Night"} Coverage`,
     });
   }
 

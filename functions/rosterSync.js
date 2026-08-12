@@ -1387,16 +1387,14 @@ async function saveCoverageSummaries(ctx, rows, rosterType, sourceFile, uploadKe
       addCoverageStaff(grouped[row.date], row, analysis, onDutySeenByDate[row.date], "operation_room_rotation", "Operation Room Rotation", "day");
       return;
     }
-    if (analysis.category === "cctt_bronch") {
-      if (analysis.shift === "night") grouped[row.date].ccttBronchNight++;
-      else grouped[row.date].ccttBronchDay++;
-      addCoverageStaff(grouped[row.date], row, analysis, onDutySeenByDate[row.date], "cctt_bronch", "CCTT + Bronch", analysis.shift);
-      return;
-    }
     if (analysis.category === "respiratory_assistance") {
       grouped[row.date].respiratoryAssistanceDay++;
       addCoverageStaff(grouped[row.date], row, analysis, onDutySeenByDate[row.date], "respiratory_assistance", "Respiratory Assistance", "day");
       return;
+    }
+    if (analysis.area === "er" && (code === "D50" || code === "N50")) {
+      if (analysis.shift === "night") grouped[row.date].ccttBronchNight++;
+      else if (analysis.shift === "day") grouped[row.date].ccttBronchDay++;
     }
     if (analysis.clinic === "pft") {
       grouped[row.date].activePftClinic++;

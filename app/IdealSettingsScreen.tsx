@@ -3,7 +3,7 @@ import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, Touc
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
 import SemanticTextInput from './components/SemanticTextInput';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
@@ -20,6 +20,9 @@ import {
 import DutySyncAdBanner from './DutySyncAdBanner';
 import { colors, shadow } from './theme';
 import { APP_HOME_FALLBACK, useUnsavedChangesGuard } from './navigation/navigationBackPolicy';
+import { keyboardAwareScrollProps } from './layout/keyboardAwareScroll';
+import { setDoc } from './viewAs/guardedFirestore';
+import { useAppSession } from './session/AppSessionContext';
 
 type CoverageTab = 'cc' | 'gc' | 'er' | 'clinics' | 'education';
 
@@ -39,7 +42,8 @@ const CLINIC_FIELD_MAP = {
 } as const;
 
 export default function IdealSettingsScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const session = useAppSession();
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const currentRole = roleKey(user?.role);
   const canEdit = ['owner', 'operation'].includes(currentRole);
   const [loading, setLoading] = useState(true);
@@ -87,7 +91,7 @@ export default function IdealSettingsScreen({ navigation, route }: any) {
       case 'gc':
         return 'General Care areas with ideal hours and day/night minimums.';
       case 'er':
-        return 'Operational ER block with ideal hours and minimum day/night coverage.';
+        return 'Operational ER coverage, including configurable D50 / N50 CCTT + Bronch targets.';
       case 'clinics':
         return 'Clinic ideal counts used in the dashboard clinic cards.';
       case 'education':
@@ -168,6 +172,18 @@ export default function IdealSettingsScreen({ navigation, route }: any) {
     }, { allowDecimal: key === 'idealHours' });
   }
 
+  function updateCcttBronchArea(key: 'idealHours' | 'minDay' | 'minNight', value: string) {
+    updateDraft(`er:ccttBronch:${key}`, value, (nextValue) => {
+      setSettings((prev) => ({
+        ...prev,
+        ccttBronchArea: {
+          ...prev.ccttBronchArea,
+          [key]: nextValue,
+        },
+      }));
+    }, { allowDecimal: key === 'idealHours' });
+  }
+
   function updateClinic(key: keyof typeof settings.clinics, value: string) {
     updateDraft(`clinic:${key}:idealCount`, value, (nextValue) => {
       setSettings((prev) => ({
@@ -235,7 +251,7 @@ export default function IdealSettingsScreen({ navigation, route }: any) {
 
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
-      <ScrollView contentContainerStyle={ui.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+      <ScrollView {...keyboardAwareScrollProps} contentContainerStyle={ui.scroll} showsVerticalScrollIndicator={false}>
         <AppHeader title="Coverage Settings" subtitle="Coverage, clinics, education, and load stats" user={user} navigation={navigation} backFallback={APP_HOME_FALLBACK} showBack />
 
         {loading ? (
@@ -323,6 +339,19 @@ export default function IdealSettingsScreen({ navigation, route }: any) {
                   onMinDayChange={(value: string) => updateErArea('minDay', value)}
                   onMinNightChange={(value: string) => updateErArea('minNight', value)}
                 />
+                <AreaCard
+                  title="CCTT + Bronch · D50 / N50"
+                  values={settings.ccttBronchArea}
+                  draftValues={{
+                    idealHours: drafts['er:ccttBronch:idealHours'] ?? formatDraftValue(settings.ccttBronchArea?.idealHours),
+                    minDay: drafts['er:ccttBronch:minDay'] ?? formatDraftValue(settings.ccttBronchArea?.minDay),
+                    minNight: drafts['er:ccttBronch:minNight'] ?? formatDraftValue(settings.ccttBronchArea?.minNight),
+                  }}
+                  editable={canEdit}
+                  onIdealChange={(value: string) => updateCcttBronchArea('idealHours', value)}
+                  onMinDayChange={(value: string) => updateCcttBronchArea('minDay', value)}
+                  onMinNightChange={(value: string) => updateCcttBronchArea('minNight', value)}
+                />
               </PremiumCard>
             )}
 
@@ -385,6 +414,9 @@ function buildCoverageDrafts(settings: CoverageSettingsDoc) {
   next['er:idealHours'] = formatDraftValue(settings.erArea?.idealHours);
   next['er:minDay'] = formatDraftValue(settings.erArea?.minDay);
   next['er:minNight'] = formatDraftValue(settings.erArea?.minNight);
+  next['er:ccttBronch:idealHours'] = formatDraftValue(settings.ccttBronchArea?.idealHours);
+  next['er:ccttBronch:minDay'] = formatDraftValue(settings.ccttBronchArea?.minDay);
+  next['er:ccttBronch:minNight'] = formatDraftValue(settings.ccttBronchArea?.minNight);
 
   CLINIC_AREA_ORDER.forEach((key) => {
     next[`clinic:${key}:idealCount`] = formatDraftValue(settings.clinics[key]?.idealCount);

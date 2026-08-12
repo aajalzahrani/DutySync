@@ -75,6 +75,12 @@ export function coverageStaffKey(member: any) {
   return [id || name || 'staff', code || 'code'].join('|');
 }
 
+function isErCode50(code: any, rosterType = '') {
+  const normalizedCode = String(code || '').trim().toUpperCase().replace(/\s+/g, '');
+  if (normalizedCode !== 'D50' && normalizedCode !== 'N50') return false;
+  return classifyScheduleCode(normalizedCode, { rosterType }).area === 'er';
+}
+
 function collectOnDutyStaff(docs: readonly CoverageDocumentInput[], shift: CoverageShiftKey) {
   const field = shift === 'night' ? 'onDutyStaffNight' : 'onDutyStaffDay';
   const seen = new Set<string>();
@@ -84,9 +90,14 @@ function collectOnDutyStaff(docs: readonly CoverageDocumentInput[], shift: Cover
     list.forEach((item: any) => {
       const employeeId = String(item?.employeeIdNormalized || item?.employeeId || '').trim();
       const employeeName = String(item?.employeeName || '').trim();
-      const area = String(item?.area || '').trim().toLowerCase();
+      const storedArea = String(item?.area || '').trim().toLowerCase();
       const shiftCode = String(item?.shiftCode || '').trim();
-      if (!employeeName || !area || !shiftCode || isOrienteeShiftCode(shiftCode)) return;
+      const rosterType = String(item?.rosterType || coverageDocument?.rosterType || '').trim();
+      const code50 = isErCode50(shiftCode, rosterType || storedArea);
+      const classifiedShift = code50 ? classifyScheduleCode(shiftCode, { rosterType: rosterType || storedArea }).shift : '';
+      if (!employeeName || !storedArea || !shiftCode || isOrienteeShiftCode(shiftCode)) return;
+      if (code50 && classifiedShift && classifiedShift !== shift) return;
+      const area = code50 ? 'er' : storedArea;
       const key = `${area}|${employeeId || employeeName}|${shiftCode}`;
       if (seen.has(key)) return;
       seen.add(key);
@@ -94,9 +105,11 @@ function collectOnDutyStaff(docs: readonly CoverageDocumentInput[], shift: Cover
         employeeId: String(item?.employeeId || '').trim(),
         employeeIdNormalized: employeeId,
         employeeName,
-        rosterType: String(item?.rosterType || coverageDocument?.rosterType || '').trim(),
+        rosterType,
         area,
-        areaLabel: area.toUpperCase(),
+        areaLabel: code50 ? 'ER' : String(item?.areaLabel || area).trim().toUpperCase(),
+        category: code50 ? 'er' : String(item?.category || area).trim().toLowerCase(),
+        categoryLabel: code50 ? 'ER' : String(item?.categoryLabel || item?.areaLabel || area).trim(),
         shift,
         shiftCode,
         shiftLabel: String(item?.shiftLabel || '').trim(),
@@ -105,6 +118,46 @@ function collectOnDutyStaff(docs: readonly CoverageDocumentInput[], shift: Cover
     });
   });
   return staff.sort((left, right) => left.employeeName.localeCompare(right.employeeName, 'en'));
+}
+
+function collectLegacyErCode50Staff(
+  docs: readonly CoverageDocumentInput[],
+  shift: CoverageShiftKey,
+  existing: readonly OnDutyStaffMember[],
+) {
+  const seen = new Set(existing.map((member) => coverageStaffKey(member)));
+  const added: OnDutyStaffMember[] = [];
+  docs.forEach((coverageDocument) => {
+    const list = Array.isArray(coverageDocument?.coverageStaff) ? coverageDocument.coverageStaff : [];
+    list.forEach((item: any) => {
+      const shiftCode = String(item?.shiftCode || '').trim();
+      const rosterType = String(item?.rosterType || coverageDocument?.rosterType || '').trim();
+      if (!isErCode50(shiftCode, rosterType || String(item?.area || '').trim())) return;
+      const classified = classifyScheduleCode(shiftCode, { rosterType: rosterType || String(item?.area || '').trim() });
+      if (classified.shift !== shift) return;
+      const employeeName = String(item?.employeeName || '').trim();
+      if (!employeeName) return;
+      const member: OnDutyStaffMember = {
+        employeeId: String(item?.employeeId || '').trim(),
+        employeeIdNormalized: String(item?.employeeIdNormalized || item?.employeeId || '').trim(),
+        employeeName,
+        rosterType,
+        area: 'er',
+        areaLabel: 'ER',
+        category: 'er',
+        categoryLabel: 'ER',
+        shift,
+        shiftCode,
+        shiftLabel: String(item?.shiftLabel || '').trim(),
+        date: String(item?.date || coverageDocument?.date || '').trim(),
+      };
+      const key = coverageStaffKey(member);
+      if (seen.has(key)) return;
+      seen.add(key);
+      added.push(member);
+    });
+  });
+  return added.sort((left, right) => left.employeeName.localeCompare(right.employeeName, 'en'));
 }
 
 function collectCoverageStaff(docs: readonly CoverageDocumentInput[]) {
@@ -117,7 +170,9 @@ function collectCoverageStaff(docs: readonly CoverageDocumentInput[]) {
       const employeeName = String(item?.employeeName || '').trim();
       const category = String(item?.category || item?.area || '').trim().toLowerCase();
       const shiftCode = String(item?.shiftCode || '').trim();
+      const rosterType = String(item?.rosterType || coverageDocument?.rosterType || '').trim();
       if (!employeeName || !category || !shiftCode || isOrienteeShiftCode(shiftCode)) return;
+      if (isErCode50(shiftCode, rosterType || category)) return;
       const key = `${category}|${employeeId || employeeName}|${shiftCode}`;
       if (seen.has(key)) return;
       seen.add(key);
@@ -199,12 +254,18 @@ export function selectCoverageDayFromDocuments(input: CoverageDaySelectorInput):
     : input.date === input.currentSlot.date
       ? (input.currentSlot.shift === 'NIGHT' ? 'night' : 'day')
       : 'day';
+  const onDutyStaffDayBase = collectOnDutyStaff(input.docs, 'day');
+  const onDutyStaffNightBase = collectOnDutyStaff(input.docs, 'night');
+  const legacyErCode50Day = collectLegacyErCode50Staff(input.docs, 'day', onDutyStaffDayBase);
+  const legacyErCode50Night = collectLegacyErCode50Staff(input.docs, 'night', onDutyStaffNightBase);
+  const onDutyStaffDay = [...onDutyStaffDayBase, ...legacyErCode50Day].sort((left, right) => left.employeeName.localeCompare(right.employeeName, 'en'));
+  const onDutyStaffNight = [...onDutyStaffNightBase, ...legacyErCode50Night].sort((left, right) => left.employeeName.localeCompare(right.employeeName, 'en'));
   const ccDay = sumDocs(input.docs, ['ccDay']);
   const ccNight = sumDocs(input.docs, ['ccNight']);
   const gcDay = sumDocs(input.docs, ['gcDay']);
   const gcNight = sumDocs(input.docs, ['gcNight']);
-  const erDay = sumDocs(input.docs, ['erDay']);
-  const erNight = sumDocs(input.docs, ['erNight']);
+  const erDay = sumDocs(input.docs, ['erDay']) + legacyErCode50Day.length;
+  const erNight = sumDocs(input.docs, ['erNight']) + legacyErCode50Night.length;
   return {
     date: input.date,
     activeShift,
@@ -225,8 +286,8 @@ export function selectCoverageDayFromDocuments(input: CoverageDaySelectorInput):
     ccStaff: activeShift === 'night' ? ccNight : ccDay,
     gcStaff: activeShift === 'night' ? gcNight : gcDay,
     erStaff: activeShift === 'night' ? erNight : erDay,
-    onDutyStaffDay: collectOnDutyStaff(input.docs, 'day'),
-    onDutyStaffNight: collectOnDutyStaff(input.docs, 'night'),
+    onDutyStaffDay,
+    onDutyStaffNight,
     coverageStaff: collectCoverageStaff(input.docs),
     orienteeStaff: collectOrienteeStaff(input.docs),
   };
@@ -285,6 +346,7 @@ export function normalizeCoverageEventArea(value: any) {
   if (area === 'critical_care') return 'cc';
   if (area === 'general_care') return 'gc';
   if (area === 'clinic') return 'ambulatory';
+  if (area === 'cctt_bronch' || area === 'cctt bronch' || area === 'cctt+bronch' || area === 'cctt + bronch') return 'er';
   return area;
 }
 
@@ -332,6 +394,14 @@ function isClinicArea(area: string) {
   return ['pft', 'pr', 'bronchoscopy', 'ambulatory', 'educator9d', 'education'].includes(String(area || '').toLowerCase());
 }
 
+function usesCoverageStaff(area: string) {
+  return isClinicArea(area) || String(area || '').toLowerCase() === 'cctt_bronch';
+}
+
+function coverageStaffAreaLabel(area: string) {
+  return String(area || '').toLowerCase() === 'cctt_bronch' ? 'CCTT + Bronch' : String(area || '').toUpperCase();
+}
+
 function deduplicateStaff(staff: OnDutyStaffMember[]) {
   const seen = new Set<string>();
   return staff.filter((member) => {
@@ -374,22 +444,22 @@ export function selectCoverageDayWithEventImpacts(day: CoverageDay, events: read
       const member = takeEventEmployee(sourceList, event) || takeEventEmployee(coverageStaff, event);
       if (!member) return;
       const nextCode = event.newShiftCode || event.code || member.shiftCode;
-      const nextArea = event.area || inferAreaFromShiftCode(nextCode, member.area);
+      const nextArea = normalizeCoverageEventArea(event.area || inferAreaFromShiftCode(nextCode, member.area));
       const updated: OnDutyStaffMember = {
         ...member,
         area: nextArea,
-        areaLabel: nextArea.toUpperCase(),
-        category: isClinicArea(nextArea) ? nextArea : member.category,
-        categoryLabel: isClinicArea(nextArea) ? nextArea.toUpperCase() : member.categoryLabel,
+        areaLabel: coverageStaffAreaLabel(nextArea),
+        category: usesCoverageStaff(nextArea) ? nextArea : (member.category === 'cctt_bronch' ? undefined : member.category),
+        categoryLabel: usesCoverageStaff(nextArea) ? coverageStaffAreaLabel(nextArea) : (member.category === 'cctt_bronch' ? undefined : member.categoryLabel),
         shift,
         shiftCode: nextCode,
         shiftLabel: `${nextCode} ${event.eventTypeLabel || 'Code Change'}`.trim(),
       };
-      (isClinicArea(nextArea) ? coverageStaff : sourceList).push(updated);
+      (usesCoverageStaff(nextArea) ? coverageStaff : sourceList).push(updated);
       return;
     }
     if (SUPPORT_EVENT_TYPES.has(event.eventType)) {
-      const nextArea = event.area || inferAreaFromShiftCode(event.code, '');
+      const nextArea = normalizeCoverageEventArea(event.area || inferAreaFromShiftCode(event.code, ''));
       if (!nextArea) return;
       const member: OnDutyStaffMember = {
         employeeId: event.employeeId || event.employeeIdNormalized,
@@ -397,15 +467,15 @@ export function selectCoverageDayWithEventImpacts(day: CoverageDay, events: read
         employeeName: event.employeeName || 'Employee',
         rosterType: 'event',
         area: nextArea,
-        areaLabel: nextArea.toUpperCase(),
-        category: isClinicArea(nextArea) ? nextArea : undefined,
-        categoryLabel: isClinicArea(nextArea) ? nextArea.toUpperCase() : undefined,
+        areaLabel: coverageStaffAreaLabel(nextArea),
+        category: usesCoverageStaff(nextArea) ? nextArea : undefined,
+        categoryLabel: usesCoverageStaff(nextArea) ? coverageStaffAreaLabel(nextArea) : undefined,
         shift,
         shiftCode: event.code || event.eventTypeLabel,
         shiftLabel: event.eventTypeLabel,
         adjustmentStatus: 'manual',
       };
-      (isClinicArea(nextArea) ? coverageStaff : (shift === 'night' ? nightStaff : dayStaff)).push(member);
+      (usesCoverageStaff(nextArea) ? coverageStaff : (shift === 'night' ? nightStaff : dayStaff)).push(member);
     }
   });
   return recalculateCoverageDay({
