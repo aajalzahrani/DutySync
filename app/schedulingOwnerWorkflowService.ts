@@ -1,4 +1,4 @@
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import {
@@ -10,6 +10,7 @@ import { createDefaultSchedulingRuleSet } from './schedulingEngine/schedulingRul
 import type { SchedulingRuleSet } from './schedulingEngine/schedulingRules';
 import { createDefaultScheduleGroups, type SchedulingGroupSettings } from './schedulingEngine/settingsSchema';
 import { buildRecommendedCodeCatalog } from './schedulingEngine/production/schedulingCodeCatalog';
+import { setDoc } from './viewAs/guardedFirestore';
 
 export type SchedulingShiftCodeType = 'day' | 'evening' | 'night' | 'off' | 'admin' | 'onCall' | 'custom';
 

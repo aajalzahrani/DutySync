@@ -1,6 +1,6 @@
 export type EventRole = 'owner' | 'operation' | 'line_manager' | 'supervisor' | string;
 export type EventShift = 'day' | 'night' | string;
-export type EventArea = 'all' | 'cc' | 'gc' | 'er' | 'ambulatory' | 'admin' | 'education' | 'other' | string;
+export type EventArea = 'all' | 'cc' | 'gc' | 'er' | 'cctt_bronch' | 'ambulatory' | 'admin' | 'education' | 'other' | string;
 
 export type StoredEventStatus =
   | 'pending_operation_review'
@@ -147,10 +147,21 @@ export const EVENT_AREA_OPTIONS = [
   { key: 'other', label: 'Other' },
 ] as const;
 
+export const EVENT_FILTER_AREA_OPTIONS = [
+  { key: 'all', label: 'All' },
+  { key: 'cc', label: 'CC' },
+  { key: 'gc', label: 'GC' },
+  { key: 'ambulatory', label: 'AMB' },
+  { key: 'er', label: 'ER' },
+  { key: 'cctt_bronch', label: 'CCTT + Bronch' },
+  { key: 'admin', label: 'Admin' },
+  { key: 'education', label: 'Education' },
+  { key: 'other', label: 'Other' },
+] as const;
+
 export const RECOGNIZED_EVENT_TYPES = new Set(EVENT_TYPE_OPTIONS.map((item) => item.key as string));
 export const LEAVE_EVENT_TYPES = new Set(['sick_leave', 'emergency_leave', 'annual_leave', 'death_leave', 'accompany_leave']);
 export const SUPPORT_EVENT_TYPES = new Set(['overtime', 'time_owing']);
-export const REASON_REQUIRED_EVENT_TYPES = new Set(['absence', 'code_change', 'early_leave', 'late_coming', 'overtime', 'time_owing']);
 
 export const ACTIVE_EVENT_IMPACT_STATUSES = new Set([
   'pending_operation_review',

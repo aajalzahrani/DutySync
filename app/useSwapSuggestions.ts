@@ -225,8 +225,11 @@ function isValidSwapCandidate(
   const candidateDay = candidateMap?.get(candidateDate);
   const requesterCode = requesterDay?.shiftCode || '';
   const candidateCode = candidate.shiftCode || candidateDay?.shiftCode || '';
+  const requesterShift = requesterDay?.shift || null;
+  const candidateShift = candidate.shift || candidateDay?.shift || null;
 
   if (!isWorkingOn(requesterMap, requesterDate)) return false;
+  if (!requesterShift || !candidateShift || requesterShift !== candidateShift) return false;
   if (!startsWithLetterCode(requesterCode)) return false;
   if (!startsWithLetterCode(candidateCode)) return false;
   if (isWorkingOn(requesterMap, candidateDate)) return false;
@@ -249,12 +252,17 @@ export function useSwapSuggestions(date: string, shiftType: string, employeeId: 
   const [candidates, setCandidates] = useState<SwapCandidate[]>([]);
   const [loading, setLoading] = useState(false);
   const [fromCache, setFromCache] = useState(false);
+  const loadRequestRef = useRef(0);
   const lastScheduleChangeSignalRef = useRef('');
   const scheduleChangeSignalInitializedRef = useRef(false);
 
   const loadSuggestions = useCallback(async () => {
+    const requestId = ++loadRequestRef.current;
+    setCandidates([]);
+    setFromCache(false);
+
     if (!date) {
-      setCandidates([]);
+      setLoading(false);
       return;
     }
     if (demo) {
@@ -282,9 +290,10 @@ export function useSwapSuggestions(date: string, shiftType: string, employeeId: 
       const cached = await AsyncStorage.getItem(key);
       if (cached) {
         cachedRows = JSON.parse(cached).map(normalizeCandidate);
-        setCandidates(cachedRows);
-        setFromCache(true);
-        setLoading(false);
+        if (loadRequestRef.current === requestId) {
+          setCandidates(cachedRows);
+          setFromCache(true);
+        }
       }
 
       const ids = ROSTER_TYPES.flatMap((type) => shiftOptions.map((option) => `${date}_${type}_${option}`));
@@ -319,13 +328,15 @@ export function useSwapSuggestions(date: string, shiftType: string, employeeId: 
 
       const filtered = filterCandidates(fresh, currentEmployeeId, receiverDate, date, dates, contextByEmployee);
       await AsyncStorage.setItem(key, JSON.stringify(filtered));
-      setCandidates(filtered);
-      setFromCache(false);
+      if (loadRequestRef.current === requestId) {
+        setCandidates(filtered);
+        setFromCache(false);
+      }
     } catch (error) {
       console.log('Swap suggestions error:', error);
-      if (!cachedRows.length) setCandidates([]);
+      if (loadRequestRef.current === requestId && !cachedRows.length) setCandidates([]);
     } finally {
-      setLoading(false);
+      if (loadRequestRef.current === requestId) setLoading(false);
     }
   }, [currentEmployeeId, date, demo, employeeId, receiverDate, shiftKey, shiftOptions]);
 

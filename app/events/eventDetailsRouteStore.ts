@@ -15,7 +15,7 @@ export type EventDetailsRouteSnapshot = {
 
 type EventDetailsRouteEntry = {
   snapshot: EventDetailsRouteSnapshot;
-  runDecision: (event: ShiftEvent, decision: EventDecision) => Promise<void>;
+  runDecision: (event: ShiftEvent, decision: EventDecision) => Promise<boolean>;
 };
 
 const entries = new Map<string, EventDetailsRouteEntry>();
@@ -35,7 +35,7 @@ export function registerEventDetailsRoute(input: {
   canCancel: boolean;
   reviewMode: 'line_manager' | 'operation';
   openedFromNotification: boolean;
-  runDecision: (event: ShiftEvent, decision: EventDecision) => Promise<void>;
+  runDecision: (event: ShiftEvent, decision: EventDecision) => Promise<boolean>;
 }) {
   const eventId = normalizedEventId(input.event.id);
   if (!eventId) return false;
@@ -93,8 +93,7 @@ export async function runEventDetailsRouteDecision(eventId: unknown, decision: E
   const key = normalizedEventId(eventId);
   const entry = entries.get(key);
   if (!entry) return false;
-  await entry.runDecision(entry.snapshot.event, decision);
-  return true;
+  return entry.runDecision(entry.snapshot.event, decision);
 }
 
 export function clearEventDetailsRoute(eventId: unknown) {

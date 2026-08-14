@@ -14,8 +14,10 @@ import Ionicons from './icons/DutySyncIonicons';
 import { Employee, loadScheduleLookupEmployeesOnce, useEmployeeSearch } from './useEmployees';
 import { RosterItem, normalizeEmployeeId, useRoster } from './useRoster';
 import { EmptyBox, SectionTitle, formatHumanDate, roleKey, ui } from './DutySyncUI';
+import AdaptiveGrid from './components/AdaptiveGrid';
 import { colors, shadow } from './theme';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { useAppSession } from './session/AppSessionContext';
 import { getDemoEmployees, isDemoUser } from './demoData';
 
 type Props = {
@@ -26,7 +28,8 @@ type Props = {
 const ALLOWED_ROLES = new Set(['line_manager', 'operation', 'owner']);
 
 export default function StaffScheduleLookupScreen({ navigation, route }: Props) {
-  const user = route?.params?.user || {};
+  const session = useAppSession();
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const isPortalPresentation = (route?.params as any)?.presentation === 'web';
   const currentRole = roleKey(user?.role);
   const demo = isDemoUser(user);
@@ -193,12 +196,12 @@ export default function StaffScheduleLookupScreen({ navigation, route }: Props) 
               </TouchableOpacity>
             </View>
 
-            <View style={s.statsGrid}>
+            <AdaptiveGrid minItemWidth={128} maxColumns={2} gap={10} style={s.statsGrid}>
               <StatBox label="Schedule Rows" value={String(items.length)} icon="calendar-outline" />
               <StatBox label="Working" value={String(workingCount)} icon="briefcase-outline" />
               <StatBox label="Off" value={String(offCount)} icon="home-outline" />
               <StatBox label="Leave" value={String(leaveCount)} icon="leaf-outline" />
-            </View>
+            </AdaptiveGrid>
 
             <SectionTitle title="Official Schedule" />
             {loadingRoster ? (
@@ -349,8 +352,8 @@ const s = StyleSheet.create({
   selectedMeta: { color: colors.mutedText, marginTop: 3 },
   changeButton: { backgroundColor: colors.coralSoft, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 9 },
   changeButtonText: { color: colors.coral, fontWeight: '900' },
-  statsGrid: { marginTop: 14, flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  statBox: { width: '47.8%', backgroundColor: colors.card, borderRadius: 18, padding: 13, ...shadow },
+  statsGrid: { marginTop: 14 },
+  statBox: { width: '100%', backgroundColor: colors.card, borderRadius: 18, padding: 13, ...shadow },
   statValue: { color: colors.text, fontWeight: '900', fontSize: 20, marginTop: 8 },
   statLabel: { color: colors.mutedText, marginTop: 2, fontSize: 12, fontWeight: '700' },
   scheduleCard: { backgroundColor: colors.card, borderRadius: 22, padding: 14, ...shadow },

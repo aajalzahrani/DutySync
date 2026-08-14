@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Modal,
   SafeAreaView,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -32,13 +33,16 @@ export function EducationalTabs({
   onChange: (key: string) => void;
 }) {
   return (
-    <View style={styles.tabs}>
+    <View style={styles.tabs} accessibilityRole="tablist">
       {tabs.map((tab) => (
         <TouchableOpacity
           key={tab.key}
           style={[styles.tab, active === tab.key && styles.tabActive]}
           onPress={() => onChange(tab.key)}
           activeOpacity={0.85}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: active === tab.key }}
+          accessibilityLabel={tab.label}
         >
           <Text style={[styles.tabText, active === tab.key && styles.tabTextActive]}>{tab.label}</Text>
         </TouchableOpacity>
@@ -299,6 +303,28 @@ export function EducationalErrorState({
   );
 }
 
+type EducationalNoticeTone = {
+  label: string;
+  icon: string;
+  background: string;
+  foreground: string;
+  border: string;
+};
+
+function educationalNoticeTone(title: string, message = ''): EducationalNoticeTone {
+  const content = `${title} ${message}`.toLowerCase();
+  if (/\b(failed|could not|error)\b/.test(content)) {
+    return { label: 'ACTION REQUIRED', icon: 'warning-outline', background: '#FFEAE7', foreground: '#B83A34', border: '#F5C8C3' };
+  }
+  if (/\b(unavailable|required|review|select|missing|invalid|already)\b/.test(content)) {
+    return { label: 'CHECK DETAILS', icon: 'alert-circle-outline', background: '#FFF3DF', foreground: '#9B5500', border: '#F3D7AA' };
+  }
+  if (/\b(confirmed|reserved|saved|published|assigned|completed|updated|cancelled|withdrawn|removed|sent|refreshed|processed|added|created|deleted|replaced|reset|applied)\b/.test(content)) {
+    return { label: 'LEARNING UPDATED', icon: 'checkmark-circle-outline', background: '#E8F6EE', foreground: '#2B7655', border: '#CBE8D8' };
+  }
+  return { label: 'LEARNING NOTICE', icon: 'school-outline', background: '#EEEAFE', foreground: '#6651C7', border: '#DCD5F7' };
+}
+
 export function EducationalAlertModal({
   visible,
   title,
@@ -316,6 +342,7 @@ export function EducationalAlertModal({
   secondaryLabel?: string;
   onSecondary?: () => void;
 }) {
+  const tone = educationalNoticeTone(title, message);
   return (
     <Modal
       visible={visible}
@@ -326,19 +353,41 @@ export function EducationalAlertModal({
       onRequestClose={onSecondary || onPrimary}
     >
       <SafeAreaView style={styles.modalBackdrop}>
-        <View style={styles.modalCard}>
-          <Text style={styles.modalTitle}>{title}</Text>
-          {!!message && <Text style={styles.modalMessage}>{message}</Text>}
+        <View style={styles.modalCard} accessibilityViewIsModal importantForAccessibility="yes">
+          <View style={styles.modalAccentRail}>
+            <View style={[styles.modalAccentRailFill, { backgroundColor: tone.foreground }]} />
+          </View>
+          <ScrollView
+            style={styles.modalBodyScroll}
+            contentContainerStyle={styles.modalBodyContent}
+            showsVerticalScrollIndicator={false}
+            bounces={false}
+          >
+            <View style={styles.modalHeaderRow}>
+              <View style={[styles.modalVisualStage, { backgroundColor: tone.background, borderColor: tone.border }]}>
+                <View style={[styles.modalVisualOrb, { borderColor: tone.border }]} />
+                <View style={[styles.modalVisualDot, { backgroundColor: tone.foreground }]} />
+                <View style={[styles.modalIconWrap, { borderColor: tone.border }]}>
+                  <Ionicons name={tone.icon as any} size={27} color={tone.foreground} />
+                </View>
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={[styles.modalKicker, { color: tone.foreground }]}>{tone.label}</Text>
+                <Text style={styles.modalTitle}>{title}</Text>
+              </View>
+            </View>
+            {!!message && <Text style={styles.modalMessage}>{message}</Text>}
+          </ScrollView>
           <View style={styles.modalActions}>
             {!!secondaryLabel && !!onSecondary && (
               <EducationalButton
                 title={secondaryLabel}
                 onPress={onSecondary}
                 secondary
-                style={{ flex: 1 }}
+                style={styles.modalActionButton}
               />
             )}
-            <EducationalButton title={primaryLabel} onPress={onPrimary} style={{ flex: 1 }} />
+            <EducationalButton title={primaryLabel} onPress={onPrimary} style={styles.modalActionButton} />
           </View>
         </View>
       </SafeAreaView>
@@ -416,17 +465,17 @@ export const educationalStyles = StyleSheet.create({
   panel: { backgroundColor: colors.white, borderRadius: 8, padding: 16, borderWidth: 1, borderColor: colors.lightBorder, marginBottom: 14 },
   label: { color: colors.text, fontSize: 13, fontWeight: '900', marginBottom: 7 },
   value: { color: colors.text, fontSize: 14, fontWeight: '700', lineHeight: 20 },
-  muted: { color: colors.mutedText, fontSize: 13, fontWeight: '700', lineHeight: 18 },
+  muted: { color: '#5F6C80', fontSize: 13, fontWeight: '700', lineHeight: 18 },
   input: { backgroundColor: colors.white, borderWidth: 1, borderColor: 'rgba(16,33,61,0.16)', borderRadius: 8, minHeight: 48, paddingHorizontal: 13, color: colors.text, fontSize: 15, fontWeight: '700', marginBottom: 14 },
   multiline: { minHeight: 96, paddingTop: 12, textAlignVertical: 'top' },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
-  chip: { minHeight: 40, borderRadius: 8, borderWidth: 1, borderColor: 'rgba(16,33,61,0.14)', backgroundColor: colors.white, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
+  chip: { minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(16,33,61,0.14)', backgroundColor: colors.white, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
   chipActive: { borderColor: colors.coral, backgroundColor: colors.coralSoft },
-  chipText: { color: colors.mutedText, fontSize: 13, fontWeight: '800' },
+  chipText: { color: '#5F6C80', fontSize: 13, fontWeight: '800' },
   chipTextActive: { color: colors.coral },
   selectedRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: colors.lightBorder },
   selectedName: { color: colors.text, fontWeight: '900', fontSize: 14 },
-  selectedId: { color: colors.mutedText, fontWeight: '700', fontSize: 12, marginTop: 2 },
+  selectedId: { color: '#5F6C80', fontWeight: '700', fontSize: 12.5, marginTop: 2 },
   fieldPair: { flexDirection: 'row', gap: 10 },
   fieldHalf: { flex: 1 },
   stepper: { flexDirection: 'row', alignItems: 'stretch', gap: 8, marginBottom: 14 },
@@ -441,16 +490,16 @@ export const educationalStyles = StyleSheet.create({
   sessionStats: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
   sessionStat: { minWidth: 62, flexGrow: 1, borderRadius: 6, backgroundColor: colors.cream, paddingHorizontal: 8, paddingVertical: 9 },
   sessionStatValue: { color: colors.text, fontSize: 15, fontWeight: '900', textAlign: 'center' },
-  sessionStatLabel: { color: colors.mutedText, fontSize: 10, fontWeight: '800', textAlign: 'center', marginTop: 2 },
+  sessionStatLabel: { color: '#5F6C80', fontSize: 11.5, fontWeight: '800', textAlign: 'center', marginTop: 2 },
   attendanceConfirmed: { flexDirection: 'row', alignItems: 'center', gap: 9, borderRadius: 8, backgroundColor: colors.sageSoft, padding: 12, marginTop: 10 },
   attendanceConfirmedTitle: { color: colors.text, fontSize: 14, fontWeight: '900' },
 });
 
 const styles = StyleSheet.create({
   tabs: { flexDirection: 'row', gap: 5, padding: 4, borderRadius: 8, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.lightBorder, marginBottom: 16 },
-  tab: { flex: 1, minHeight: 42, paddingHorizontal: 5, alignItems: 'center', justifyContent: 'center', borderRadius: 6 },
+  tab: { flex: 1, minHeight: 46, paddingHorizontal: 5, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
   tabActive: { backgroundColor: colors.navy },
-  tabText: { color: colors.mutedText, fontSize: 12, fontWeight: '900', textAlign: 'center' },
+  tabText: { color: '#5F6C80', fontSize: 12.5, fontWeight: '900', textAlign: 'center' },
   tabTextActive: { color: colors.white },
   card: { position: 'relative', overflow: 'hidden', backgroundColor: colors.white, borderRadius: 20, padding: 16, paddingLeft: 19, borderWidth: 1, borderColor: colors.lightBorder, marginBottom: 12, ...shadow.soft },
   cardAccent: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 4 },
@@ -458,7 +507,7 @@ const styles = StyleSheet.create({
   cardAccentOptional: { backgroundColor: colors.sage },
   cardTop: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
   cardTitle: { color: colors.text, fontSize: 17, fontWeight: '900', lineHeight: 22 },
-  cardMeta: { color: colors.mutedText, fontSize: 13, fontWeight: '700', marginTop: 5 },
+  cardMeta: { color: '#5F6C80', fontSize: 13, fontWeight: '700', marginTop: 5 },
   badge: { paddingHorizontal: 9, paddingVertical: 6, borderRadius: 999 },
   mandatoryBadge: { backgroundColor: colors.coralSoft },
   optionalBadge: { backgroundColor: colors.sageSoft },
@@ -467,7 +516,7 @@ const styles = StyleSheet.create({
   optionalText: { color: colors.sage },
   metaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginTop: 13 },
   metaItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  metaText: { color: colors.mutedText, fontSize: 12, fontWeight: '800' },
+  metaText: { color: '#5F6C80', fontSize: 12.5, fontWeight: '800' },
   cardAction: { color: colors.coral, fontSize: 13, fontWeight: '900', marginTop: 13 },
   registrationStrip: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 14, padding: 11, marginTop: 13, borderWidth: 1 },
   registrationOpen: { backgroundColor: '#F2F8FF', borderColor: '#D8E9FF' },
@@ -480,7 +529,7 @@ const styles = StyleSheet.create({
   registrationWaitlistIcon: { backgroundColor: colors.amber },
   registrationClosedIcon: { backgroundColor: colors.red },
   registrationTitle: { color: colors.text, fontSize: 13, fontWeight: '900' },
-  registrationDetail: { color: colors.mutedText, fontSize: 11, fontWeight: '700', lineHeight: 15, marginTop: 2 },
+  registrationDetail: { color: '#5F6C80', fontSize: 12, fontWeight: '700', lineHeight: 16, marginTop: 2 },
   studioShell: { minHeight: 112, borderRadius: 22, overflow: 'hidden', flexDirection: 'row', alignItems: 'center', gap: 13, padding: 16, marginBottom: 14, ...shadow.soft },
   studioOrb: { position: 'absolute', width: 140, height: 140, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.06)', right: -42, top: -68 },
   studioIcon: { width: 48, height: 48, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.14)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },
@@ -493,11 +542,22 @@ const styles = StyleSheet.create({
   loading: { minHeight: 180, alignItems: 'center', justifyContent: 'center' },
   errorState: { alignItems: 'center', justifyContent: 'center', minHeight: 190, backgroundColor: colors.white, borderRadius: 8, borderWidth: 1, borderColor: colors.lightBorder, padding: 20 },
   errorStateTitle: { color: colors.text, fontSize: 15, fontWeight: '900', textAlign: 'center', lineHeight: 21, marginTop: 10 },
-  modalBackdrop: { flex: 1, justifyContent: 'center', paddingHorizontal: 24, backgroundColor: 'rgba(6,27,53,0.58)' },
-  modalCard: { width: '100%', maxWidth: 440, alignSelf: 'center', backgroundColor: colors.white, borderRadius: 8, padding: 20, ...shadow.soft },
-  modalTitle: { color: colors.text, fontSize: 19, fontWeight: '900', lineHeight: 24 },
-  modalMessage: { color: colors.mutedText, fontSize: 14, fontWeight: '700', lineHeight: 21, marginTop: 10 },
-  modalActions: { flexDirection: 'row', gap: 10, marginTop: 18 },
+  modalBackdrop: { flex: 1, justifyContent: 'center', paddingHorizontal: 20, paddingVertical: 24, backgroundColor: 'rgba(6,27,53,0.64)' },
+  modalCard: { width: '100%', maxWidth: 460, maxHeight: '100%', alignSelf: 'center', backgroundColor: '#FFFDFC', borderRadius: 28, borderWidth: 1, borderColor: 'rgba(16,33,61,0.10)', padding: 18, overflow: 'hidden', ...shadow.soft },
+  modalAccentRail: { position: 'absolute', left: 30, right: 30, top: 0, height: 3, borderBottomLeftRadius: 999, borderBottomRightRadius: 999, overflow: 'hidden', backgroundColor: 'rgba(16,33,61,0.04)' },
+  modalAccentRailFill: { flex: 1, opacity: 0.9 },
+  modalBodyScroll: { flexShrink: 1 },
+  modalBodyContent: { flexGrow: 0, paddingTop: 4 },
+  modalHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingTop: 4 },
+  modalVisualStage: { width: 72, height: 72, borderRadius: 23, borderWidth: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0 },
+  modalVisualOrb: { position: 'absolute', width: 66, height: 66, borderRadius: 999, borderWidth: 1, right: -29, top: -25 },
+  modalVisualDot: { position: 'absolute', width: 8, height: 8, borderRadius: 999, left: 11, top: 11, opacity: 0.82 },
+  modalIconWrap: { width: 46, height: 46, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.88)', borderWidth: 1 },
+  modalKicker: { fontSize: 11.5, fontWeight: '900', letterSpacing: 0.9, marginBottom: 4 },
+  modalTitle: { color: colors.text, fontSize: 21, fontWeight: '900', lineHeight: 27, letterSpacing: -0.3 },
+  modalMessage: { color: '#5F6B7C', fontSize: 15, fontWeight: '700', lineHeight: 22, marginTop: 16, paddingHorizontal: 2 },
+  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 20 },
+  modalActionButton: { minWidth: 112, minHeight: 48, borderRadius: 15, marginTop: 0 },
   button: { minHeight: 48, borderRadius: 8, backgroundColor: colors.navy, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   buttonDisabled: { opacity: 0.45 },
   skeletonCard: { backgroundColor: colors.white, borderRadius: 14, padding: 17, borderWidth: 1, borderColor: colors.lightBorder, marginBottom: 14, overflow: 'hidden' },

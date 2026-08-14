@@ -13,6 +13,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
+import { keyboardAwareScrollProps } from './layout/keyboardAwareScroll';
 import SemanticTextInput from './components/SemanticTextInput';
 import { formatLocalIsoDate } from './schedulingEngine/schedulingPeriodUtils';
 import { canOwnerPreviewSchedulingEngine } from './schedulingEngine/features';
@@ -222,8 +223,8 @@ export default function SchedulingOwnerWorkflowScreen({ navigation, route }: any
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
       <ScrollView
+        {...keyboardAwareScrollProps}
         contentContainerStyle={[s.scrollContent, { paddingBottom: Math.max(insets.bottom + 128, 160) }]}
-        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
         <AppHeader title={meta.title} subtitle={meta.subtitle} user={user} />

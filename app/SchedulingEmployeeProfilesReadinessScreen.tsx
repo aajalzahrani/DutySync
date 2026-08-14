@@ -18,6 +18,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
+import { keyboardAwareScrollProps } from './layout/keyboardAwareScroll';
 import {
   buildBulkActionPreview,
   buildPrepareStaffRepairPlan,
@@ -526,6 +527,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
         </View>
       </Modal>
       <ScrollView
+        {...keyboardAwareScrollProps}
         contentContainerStyle={[s.scrollContent, { paddingBottom: Math.max(insets.bottom + 120, 152) }]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"

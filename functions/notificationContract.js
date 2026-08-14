@@ -19,6 +19,7 @@ const CANONICAL_NOTIFICATION_TYPES = Object.freeze([
   "orientee_matching_review",
   "management",
   "broadcast",
+  "load_stats_reminder",
   "schedule_sync",
 ]);
 
@@ -50,6 +51,8 @@ const TYPE_ALIASES = Object.freeze({
   orientee_matching_review: "orientee_matching_review",
   management: "management",
   broadcast: "broadcast",
+  load_stats_reminder: "load_stats_reminder",
+  load_stats: "load_stats_reminder",
   schedule_sync: "schedule_sync",
   schedule_sync_log: "schedule_sync",
   roster_sync: "schedule_sync",
@@ -75,6 +78,7 @@ const ALLOWED_ROUTES_BY_TYPE = Object.freeze({
   orientee_matching_review: ["Alerts"],
   management: ["EmployeeManagement"],
   broadcast: ["Alerts"],
+  load_stats_reminder: ["LoadStats"],
   schedule_sync: [],
 });
 

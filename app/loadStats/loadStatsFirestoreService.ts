@@ -1,7 +1,8 @@
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp } from 'firebase/firestore';
 
 import { db } from '../firebaseConfig';
 import { createLoadStatsService } from './loadStatsService';
+import { setDoc } from '../viewAs/guardedFirestore';
 
 const firestoreLoadStatsService = createLoadStatsService({
   async readDocument(collectionName, documentId) {

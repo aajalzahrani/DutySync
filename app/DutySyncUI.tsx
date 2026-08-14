@@ -128,14 +128,19 @@ export function SectionTitle({ title, action, onPress }: any) {
   );
 }
 
-export function StatusBadge({ status }: { status?: string }) {
+export function StatusBadge({ status, highContrast = false }: { status?: string; highContrast?: boolean }) {
   const value = String(status || 'Pending');
   const lower = value.toLowerCase();
-  let cfg = { bg: colors.amberSoft, color: colors.amber };
-  if (lower.includes('approved') || lower.includes('confirmed')) cfg = { bg: colors.sageSoft, color: colors.sage };
-  if (lower.includes('rejected') || lower.includes('cancelled')) cfg = { bg: colors.redSoft, color: colors.red };
+  const readable = {
+    amber: '#8F5A00',
+    sage: '#2B7655',
+    red: '#B9443A',
+  };
+  let cfg = { bg: colors.amberSoft, color: highContrast ? readable.amber : colors.amber };
+  if (lower.includes('approved') || lower.includes('confirmed')) cfg = { bg: colors.sageSoft, color: highContrast ? readable.sage : colors.sage };
+  if (lower.includes('rejected') || lower.includes('cancelled')) cfg = { bg: colors.redSoft, color: highContrast ? readable.red : colors.red };
   if (lower.includes('sent')) cfg = { bg: colors.purpleSoft, color: colors.purple };
-  return <View style={[ui.statusBadge, { backgroundColor: cfg.bg }]}><Text style={[ui.statusText, { color: cfg.color }]}>{value}</Text></View>;
+  return <View style={[ui.statusBadge, { backgroundColor: cfg.bg }]}><Text style={[ui.statusText, { color: cfg.color, fontSize: highContrast ? 13 : 12 }]}>{value}</Text></View>;
 }
 
 export function FieldRow({ label, value }: { label: string; value: any }) {
@@ -178,7 +183,7 @@ export function EmptyBox({ title, subtitle }: { title: string; subtitle?: string
 
 export const ui = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream, paddingTop: Platform.OS === 'ios' ? 12 : 0 },
-  scroll: { paddingHorizontal: 18, paddingTop: Platform.OS === 'ios' ? 14 : 16, paddingBottom: 120 },
+  scroll: { paddingHorizontal: 18, paddingTop: Platform.OS === 'ios' ? 14 : 16, paddingBottom: 32 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, gap: 12 },
   headerBack: { width: 44, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.white, ...shadow.soft },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 },
@@ -201,7 +206,7 @@ export const ui = StyleSheet.create({
   fieldValue: { color: colors.text, fontSize: 13, fontWeight: '900', textAlign: 'right', flex: 1.3 },
   actionTile: { flex: 1, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 24, padding: 18, ...shadow.soft },
   actionIcon: { width: 44, height: 44, borderRadius: 17, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
-  actionTitle: { color: colors.text, fontSize: 17, fontWeight: '900' },
+  actionTitle: { color: colors.text, fontSize: 17, fontWeight: '900', flexShrink: 1 },
   actionSub: { color: colors.mutedText, fontSize: 13, fontWeight: '700', marginTop: 5, lineHeight: 18 },
   emptyTitle: { color: colors.text, fontSize: 16, fontWeight: '900' },
   emptySub: { color: colors.mutedText, fontSize: 13, fontWeight: '700', textAlign: 'center', marginTop: 6 },

@@ -17,6 +17,7 @@ import {
   cancelEducationalEnrollment,
   cancelEducationalSession,
   decideEducationalAttendanceRequest,
+  deleteEducationalActivityDraft,
   formatEducationalDate,
   formatEducationalDateTime,
   formatEducationalTimeRange,
@@ -35,6 +36,7 @@ import {
 import {
   educationalSessionAwaitingClosure,
   normalizeEducationalAttendanceStatus,
+  normalizeEducationalRole,
 } from './educationalActivities/educationalActivityGovernance';
 import {
   educationalReportGeneratedLabel,
@@ -66,6 +68,10 @@ import {
   EducationalTabs,
   educationalStyles,
 } from './educationalActivities/EducationalActivitiesUI';
+import {
+  EducationalActivityCommandHero,
+  EducationalOverviewPanel,
+} from './educationalActivities/EducationalManagementUI';
 
 type LoadState = 'loading' | 'refreshing' | 'success' | 'error';
 type ActionRefreshScope = 'bookings' | 'requests' | 'both' | false;
@@ -78,7 +84,7 @@ type ActionRunOptions = {
 
 export default function EducationalActivityManagementDetailsScreen({ navigation, route }: any) {
   const appSession = useAppSession();
-  const user = appSession.currentUser || route?.params?.user || {};
+  const user = appSession.viewerUser || appSession.currentUser || route?.params?.user || {};
   const activityId = String(route?.params?.activityId || '');
   const routeActivityPreview = route?.params?.activityPreview
     && typeof route.params.activityPreview === 'object'
@@ -94,7 +100,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
   const [bookingTotals, setBookingTotals] = useState<EducationalSessionBookingTotals | null>(null);
   const [requestTotals, setRequestTotals] = useState<EducationalSessionRequestTotals | null>(null);
   const [operationsSearch, setOperationsSearch] = useState('');
-  const [activeTab, setActiveTab] = useState('sessions');
+  const [activeTab, setActiveTab] = useState('overview');
   const [loadState, setLoadState] = useState<LoadState>(routeActivityPreview ? 'refreshing' : 'loading');
   const [loadingOperations, setLoadingOperations] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -125,6 +131,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
   const notRegisteredCoverageTokenRef = useRef('');
 
   const policy = educationalPolicyDefaults(activity || {});
+  const owner = normalizeEducationalRole(user?.role) === 'owner';
   const manager = permissions.canManage;
   const speaker = permissions.isSpeaker;
   const organizer = permissions.isOrganizer;
@@ -312,8 +319,9 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
   }, [activeTab, loadOperations]);
 
   const tabs = useMemo(() => [
+    { key: 'overview', label: 'Overview' },
     { key: 'sessions', label: 'Sessions' },
-    { key: 'attendees', label: `Attendees${bookingTotals ? ` (${bookingTotals.active})` : ''}` },
+    { key: 'attendees', label: `People${bookingTotals ? ` (${bookingTotals.active})` : ''}` },
     { key: 'requests', label: `Requests${requestTotals ? ` (${requestTotals.total})` : ''}` },
     ...(permissions.canViewReport ? [{ key: 'report', label: 'Report' }] : []),
   ], [bookingTotals, permissions.canViewReport, requestTotals]);
@@ -439,6 +447,37 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
         ),
       },
     ]);
+  }
+
+  function confirmDeleteDraft() {
+    Alert.alert(
+      'Delete Activity Draft?',
+      'This permanently deletes the Draft and its generated Sessions. Published or operational Activities cannot be deleted.',
+      [
+        { text: 'Keep Draft', style: 'cancel' },
+        {
+          text: 'Delete Draft',
+          style: 'destructive',
+          onPress: () => {
+            if (busyRef.current) return;
+            busyRef.current = 'delete_draft';
+            setBusy('delete_draft');
+            void deleteEducationalActivityDraft(activityId, user)
+              .then(() => navigation.replace('EducationalActivityManagement', { user }))
+              .catch((actionError: any) => {
+                setNotice({
+                  title: 'Draft could not be deleted',
+                  message: actionError?.message || 'The Draft could not be deleted.',
+                });
+              })
+              .finally(() => {
+                if (busyRef.current === 'delete_draft') busyRef.current = '';
+                setBusy((current) => current === 'delete_draft' ? '' : current);
+              });
+          },
+        },
+      ],
+    );
   }
 
   function confirmActivityStatus(status: 'completed' | 'cancelled') {
@@ -588,66 +627,12 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
             : !operationalAccess ? <EducationalEmpty title="Access restricted" /> : (
           <>
             {!!error && <Text style={educationalStyles.error}>{error}</Text>}
-            <View style={educationalStyles.panel}>
-              <FieldRow label="Status" value={activity.status.replace(/_/g, ' ')} />
-              <FieldRow label="Type" value={activity.activityType === 'mandatory' ? 'Mandatory' : 'Optional'} />
-              <FieldRow label="Delivery" value={activity.deliveryMode === 'blended' ? 'Blended' : activity.deliveryMode === 'online' ? 'Online' : 'Physical'} />
-              <FieldRow label="Speaker Type" value={activity.speakerType === 'external' ? 'External' : 'Internal'} />
-              <FieldRow label="Speakers" value={activity.speakerType === 'external'
-                ? activity.externalSpeakers.map((item) => item.name).join(', ')
-                : activity.speakers.map((item) => item.fullName).join(', ')} />
-              <FieldRow label="Organizer" value={activity.organizer?.fullName || 'Not assigned'} />
-              <FieldRow label="Structure" value={policy.structureMode === 'multi_session_course' ? 'Multi-session Course' : 'Repeated Offering'} />
-              <FieldRow label="Registration" value={policy.registrationMode === 'auto_enroll' ? 'Auto Enroll' : policy.registrationMode === 'manager_assignment' ? 'Manager Assignment' : 'Self Booking'} />
-              <FieldRow label="Capacity Policy" value={policy.capacityPolicy === 'waitlist' ? 'Waitlist' : policy.capacityPolicy === 'strict_capacity' ? 'Strict Capacity' : `Approved Extra · Max ${policy.maxExtraAttendees}`} />
-              <FieldRow label="Attendance Policy" value={policy.attendancePolicy === 'fixed_time_window' ? `Fixed QR (${policy.attendanceOpenMinutesBefore} before / ${policy.attendanceCloseMinutesAfter} after)` : 'Manual Open / Close'} />
-              <FieldRow label="Sessions" value={sessions.length || activity.sessionCount || 0} />
-              {policy.structureMode === 'multi_session_course' && (
-                <FieldRow
-                  label="Registered Employees"
-                  value={activity.registeredEmployeeCount || 0}
-                />
-              )}
-              {policy.registrationMode === 'auto_enroll' && (
-                <>
-                  <FieldRow
-                    label="Auto Enrollment"
-                    value={(activity.autoEnrollmentState || 'pending').replace(/_/g, ' ')}
-                  />
-                  <FieldRow
-                    label="Enrollment Progress"
-                    value={`${activity.autoEnrollmentProcessedEmployeeCount || 0} processed · ${activity.autoEnrollmentFailedEmployeeCount || 0} failed`}
-                  />
-                </>
-              )}
-              {activity.audienceSnapshotRevision ? (
-                <FieldRow
-                  label="Audience Revision"
-                  value={`#${activity.audienceSnapshotRevision} · ${activity.audienceSnapshotCount || 0} employees`}
-                />
-              ) : null}
-            </View>
-            {manager && activity.status !== 'draft' && targetAudienceCount > 0 && (
-              <RegistrationCoverageCard
-                targetAudienceCount={targetAudienceCount}
-                registeredCount={registeredTargetCount}
-                notRegisteredCount={notRegisteredCount}
-                waitlistedCount={waitlistedCount}
-                registrationRate={registrationRate}
-                audienceRevision={Number(operationalOverview?.audienceRevision || activity.audienceSnapshotRevision || 1)}
-                loading={loadingOperationalOverview}
-                onOpenNotRegistered={openNotRegistered}
-                onOpenWaitlist={openNotRegistered}
-              />
-            )}
-            {manager && activity.status !== 'draft' && (
-              <EducationalOperationalStatusCard
-                overview={operationalOverview}
-                loading={loadingOperationalOverview}
-                activityType={activity.activityType}
-                registrationMode={policy.registrationMode}
-              />
-            )}
+            <EducationalActivityCommandHero
+              activity={activity}
+              sessions={sessions}
+              audienceCount={manager ? targetAudienceCount : undefined}
+              registeredCount={manager && targetAudienceCount > 0 ? registeredTargetCount : undefined}
+            />
             {manager && !readOnly && (activity.status !== 'draft' || permissions.canCreateDraft) && (
               <View style={educationalStyles.actionRow}>
                 <EducationalButton title="Edit" icon="create-outline" onPress={() => navigation.navigate('EducationalActivityEditor', { user, activityId })} secondary style={{ flex: 1 }} />
@@ -659,6 +644,16 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
                   style={{ flex: 1 }}
                 />}
               </View>
+            )}
+            {owner && activity.status === 'draft' && (
+              <EducationalButton
+                title={busy === 'delete_draft' ? 'Deleting Draft...' : 'Delete Draft'}
+                icon="trash-outline"
+                onPress={confirmDeleteDraft}
+                disabled={!!busy && busy !== 'delete_draft'}
+                loading={busy === 'delete_draft'}
+                destructive
+              />
             )}
             {manager
               && activity.status === 'published'
@@ -698,47 +693,106 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
                 disabled={busy === 'completed'}
               />
             )}
-
-            {manager
-              && activityOperational
-              && policy.structureMode === 'multi_session_course'
-              && policy.registrationMode === 'manager_assignment'
-              && (
-                <View style={educationalStyles.panel}>
-                  <Text style={educationalStyles.sectionTitle}>Manager Assignment</Text>
-                  <Text style={educationalStyles.muted}>
-                    Assigning an employee creates one linked booking for every future required Session.
-                  </Text>
-                  <Text style={educationalStyles.muted}>
-                    Selected: {assignmentPeople.length}
-                  </Text>
-                  <View style={educationalStyles.actionRow}>
-                    <EducationalButton
-                      title="Select Employees"
-                      icon="people-outline"
-                      onPress={() => setAssignmentPickerVisible(true)}
-                      secondary
-                      style={{ flex: 1 }}
-                    />
-                    <EducationalButton
-                      title="Assign to Course"
-                      onPress={() => void assignParticipants()}
-                      disabled={!assignmentPeople.length || busy === 'assign_participants'}
-                      style={{ flex: 1 }}
-                    />
-                  </View>
-                </View>
-              )}
-
-            {!activityOperational && activity.status === 'draft' && (
-              <View style={educationalStyles.panel}>
-                <Text style={educationalStyles.muted}>
-                  Publish this Activity before starting Sessions or recording attendance.
-                </Text>
-              </View>
-            )}
             <View style={{ height: 14 }} />
             <EducationalTabs tabs={tabs} active={activeTab} onChange={setActiveTab} />
+            {activeTab === 'overview' && (
+              <>
+                <EducationalOverviewPanel
+                  title="Activity setup"
+                  subtitle="Core learning, delivery and policy settings"
+                  icon="options-outline"
+                >
+                  <FieldRow label="Status" value={activity.status.replace(/_/g, ' ')} />
+                  <FieldRow label="Type" value={activity.activityType === 'mandatory' ? 'Mandatory' : 'Optional'} />
+                  <FieldRow label="Delivery" value={activity.deliveryMode === 'blended' ? 'Blended' : activity.deliveryMode === 'online' ? 'Online' : 'Physical'} />
+                  <FieldRow label="Speaker Type" value={activity.speakerType === 'external' ? 'External' : 'Internal'} />
+                  <FieldRow label="Speakers" value={activity.speakerType === 'external'
+                    ? activity.externalSpeakers.map((item) => item.name).join(', ')
+                    : activity.speakers.map((item) => item.fullName).join(', ')} />
+                  <FieldRow label="Organizer" value={activity.organizer?.fullName || 'Not assigned'} />
+                  <FieldRow label="Structure" value={policy.structureMode === 'multi_session_course' ? 'Multi-session Course' : 'Repeated Offering'} />
+                  <FieldRow label="Registration" value={policy.registrationMode === 'auto_enroll' ? 'Auto Enroll' : policy.registrationMode === 'manager_assignment' ? 'Manager Assignment' : 'Self Booking'} />
+                  <FieldRow label="Capacity Policy" value={policy.capacityPolicy === 'waitlist' ? 'Waitlist' : policy.capacityPolicy === 'strict_capacity' ? 'Strict Capacity' : `Approved Extra · Max ${policy.maxExtraAttendees}`} />
+                  <FieldRow label="Attendance Policy" value={policy.attendancePolicy === 'fixed_time_window' ? `Fixed QR (${policy.attendanceOpenMinutesBefore} before / ${policy.attendanceCloseMinutesAfter} after)` : 'Manual Open / Close'} />
+                  <FieldRow label="Sessions" value={sessions.length || activity.sessionCount || 0} />
+                  {policy.structureMode === 'multi_session_course' && (
+                    <FieldRow label="Registered Employees" value={activity.registeredEmployeeCount || 0} />
+                  )}
+                  {policy.registrationMode === 'auto_enroll' && (
+                    <>
+                      <FieldRow label="Auto Enrollment" value={(activity.autoEnrollmentState || 'pending').replace(/_/g, ' ')} />
+                      <FieldRow label="Enrollment Progress" value={`${activity.autoEnrollmentProcessedEmployeeCount || 0} processed · ${activity.autoEnrollmentFailedEmployeeCount || 0} failed`} />
+                    </>
+                  )}
+                  {activity.audienceSnapshotRevision ? (
+                    <FieldRow label="Audience Revision" value={`#${activity.audienceSnapshotRevision} · ${activity.audienceSnapshotCount || 0} employees`} />
+                  ) : null}
+                </EducationalOverviewPanel>
+
+                {manager && activity.status !== 'draft' && targetAudienceCount > 0 && (
+                  <RegistrationCoverageCard
+                    targetAudienceCount={targetAudienceCount}
+                    registeredCount={registeredTargetCount}
+                    notRegisteredCount={notRegisteredCount}
+                    waitlistedCount={waitlistedCount}
+                    registrationRate={registrationRate}
+                    audienceRevision={Number(operationalOverview?.audienceRevision || activity.audienceSnapshotRevision || 1)}
+                    loading={loadingOperationalOverview}
+                    onOpenNotRegistered={openNotRegistered}
+                    onOpenWaitlist={openNotRegistered}
+                  />
+                )}
+                {manager && activity.status !== 'draft' && (
+                  <EducationalOperationalStatusCard
+                    overview={operationalOverview}
+                    loading={loadingOperationalOverview}
+                    activityType={activity.activityType}
+                    registrationMode={policy.registrationMode}
+                  />
+                )}
+
+                {manager
+                  && activityOperational
+                  && policy.structureMode === 'multi_session_course'
+                  && policy.registrationMode === 'manager_assignment'
+                  && (
+                    <EducationalOverviewPanel
+                      title="Manager assignment"
+                      subtitle="Assign employees across every future required session"
+                      icon="people-outline"
+                    >
+                      <Text style={educationalStyles.muted}>Selected: {assignmentPeople.length}</Text>
+                      <View style={educationalStyles.actionRow}>
+                        <EducationalButton
+                          title="Select Employees"
+                          icon="people-outline"
+                          onPress={() => setAssignmentPickerVisible(true)}
+                          secondary
+                          style={{ flex: 1 }}
+                        />
+                        <EducationalButton
+                          title="Assign to Course"
+                          onPress={() => void assignParticipants()}
+                          disabled={!assignmentPeople.length || busy === 'assign_participants'}
+                          style={{ flex: 1 }}
+                        />
+                      </View>
+                    </EducationalOverviewPanel>
+                  )}
+
+                {!activityOperational && activity.status === 'draft' && (
+                  <EducationalOverviewPanel
+                    title="Draft activity"
+                    subtitle="Operational tools unlock after publication"
+                    icon="create-outline"
+                  >
+                    <Text style={educationalStyles.muted}>
+                      Publish this Activity before starting Sessions or recording attendance.
+                    </Text>
+                  </EducationalOverviewPanel>
+                )}
+              </>
+            )}
             {activeTab === 'sessions' && loadState === 'refreshing' && !sessions.length && (
               <EducationalHubSkeleton count={2} />
             )}
@@ -1612,6 +1666,7 @@ function actionProgressLabel(label: string): string {
   if (label === 'announce') return 'Refreshing notification campaign';
   if (label === 'completed') return 'Completing activity';
   if (label === 'cancelled') return 'Cancelling activity';
+  if (label === 'delete_draft') return 'Deleting activity Draft';
   if (label.startsWith('start_')) return 'Starting session';
   if (label.startsWith('end_')) return 'Ending session and finalizing attendance';
   if (label.startsWith('cancel_')) return 'Updating session status';
@@ -1627,6 +1682,7 @@ function actionErrorTitle(label: string): string {
   if (label.startsWith('attendance_')) return 'Attendance unavailable';
   if (label === 'publish') return 'Could not publish activity';
   if (label === 'announce') return 'Notification unavailable';
+  if (label === 'delete_draft') return 'Draft could not be deleted';
   return 'Request unavailable';
 }
 

@@ -15,12 +15,13 @@ import {
   View,
 } from 'react-native';
 import DateTimePicker from './components/SemanticDateTimePicker';
+import DutySyncDateRangeCalendar from './components/DutySyncDateRangeCalendar';
 import SemanticTextInput from './components/SemanticTextInput';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
+import { LinearGradient } from 'expo-linear-gradient';
 import {
   Timestamp,
-  addDoc,
   collection,
   doc,
   getDoc,
@@ -32,12 +33,14 @@ import {
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { AppHeader, EmptyBox, FieldRow, PremiumCard, formatHumanDate, roleKey, ui } from './DutySyncUI';
+import { EmptyBox, FieldRow, PremiumCard, formatHumanDate, roleKey, ui } from './DutySyncUI';
+import AdaptiveGrid from './components/AdaptiveGrid';
 import { loadManagedEmployeeIds, refreshManagedEmployeeIds } from './managerScope';
 import { classifyScheduleCode, isOrienteeCode as isCanonicalOrienteeCode } from './scheduleCodeContract';
 import { isDemoUser } from './demoData';
-import { APP_HOME_FALLBACK } from './navigation/navigationBackPolicy';
+import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { useAppSession } from './session/AppSessionContext';
+import { getTabScreenContentBottomPadding } from './layout/responsiveLayout';
 import {
   DEFAULT_EVENT_FILTERS,
   EVENT_AREA_OPTIONS,
@@ -45,6 +48,7 @@ import {
   SUPPORT_EVENT_TYPES,
   type EventDateRange,
   type EventDecision,
+  type EventSection,
   type EventFilters,
   type EventRangePreset,
   type ShiftEvent,
@@ -59,19 +63,24 @@ import {
   eventOverlapsRange,
   eventDateRangeLabel,
   resolveEventRange,
-  riyadhDateKey,
+  millisecondsUntilNextOperationalBoundary,
+  riyadhOperationalContext,
+  type EventsOperationalContext,
 } from './events/eventDateRange';
 import {
   activeTodayCount,
   applyEventFilters,
   dedupeEvents,
+  eventOperationalSlotForSection,
+  operationalSlotOrdinal,
+  selectEventsForSection,
   sortHistoryEvents,
   sortOperationalEvents,
   sortPendingEvents,
   updateTodayEventCache,
+  type EventOperationalSlot,
   type TodayEventCache,
 } from './events/eventFilters';
-import { belongsInHistory } from './events/eventStatus';
 import {
   applyEventDecisionTransaction,
   EVENT_PAGE_SIZE,
@@ -91,6 +100,7 @@ import {
   canViewEvent,
   createEventActionGuard,
   createEventDeepLinkGuard,
+  initialEventWorkflowState,
   isActionableEvent,
   resolveDeepLinkedEvent,
   selectActionableEvents,
@@ -106,13 +116,17 @@ import {
   updateEventDetailsRoute,
 } from './events/eventDetailsRouteStore';
 import { validateEventDraft } from './events/eventValidation';
+import { loadEmployeeRosterScheduleContext, loadEventScheduleContext, type EventScheduleContext, type EffectiveEmployeeAssignment } from './events/eventScheduleContext';
+import { buildAssignableShiftCodeTargets, isNoOpCodeChange, selectAvailableShiftCodeTargets, selectCodeChangeEligibilityAssignments, shiftCodeAreaLabel, type ShiftCodeTarget } from './events/shiftCodeAvailability';
+import { eventExperienceColors, eventShiftIdentityColors } from './events/eventExperienceTokens';
 import { EventCard } from './events/components/EventCard';
 import { EventDetailsModal } from './events/components/EventDetailsModal';
 import { EventsFilterModal } from './events/components/EventsFilterModal';
 import { EventsPeriodSelector } from './events/components/EventsPeriodSelector';
+import { addDoc } from './viewAs/guardedFirestore';
 
 type ShiftKey = 'day' | 'night';
-type AreaKey = 'all' | 'cc' | 'gc' | 'er' | 'ambulatory' | 'admin' | 'education' | 'other';
+type AreaKey = 'all' | 'cc' | 'gc' | 'er' | 'cctt_bronch' | 'ambulatory' | 'admin' | 'education' | 'other';
 
 type EmployeeOption = {
   employeeId: string;
@@ -134,10 +148,62 @@ const DATE_FORMAT: Intl.DateTimeFormatOptions = { weekday: 'short', month: 'shor
 const HIT_SLOP_10 = { top: 10, bottom: 10, left: 10, right: 10 };
 const HIT_SLOP_8 = { top: 8, bottom: 8, left: 8, right: 8 };
 
+function defaultEventSectionForRole(role: string): EventSection {
+  return role === 'owner' || role === 'operation' || role === 'line_manager' ? 'pending' : 'events';
+}
+
+type EventTimelineRelation = 'current' | 'earlier' | 'upcoming' | 'history';
+type EventTimelineRow =
+  | { kind: 'event'; key: string; item: ShiftEvent }
+  | { kind: 'slot'; key: string; slot: EventOperationalSlot; relation: EventTimelineRelation };
+
+function formatOperationalTimelineDate(serviceDate: string) {
+  const date = new Date(`${serviceDate}T12:00:00`);
+  if (Number.isNaN(date.getTime())) return serviceDate;
+  return date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+}
+
+function buildOperationalTimelineRows(
+  rows: ShiftEvent[],
+  section: EventSection,
+  context: EventsOperationalContext,
+): EventTimelineRow[] {
+  const timelineSection = section === 'history' ? 'history' : 'events';
+  const currentOrdinal = operationalSlotOrdinal(context);
+  const output: EventTimelineRow[] = [];
+  let previousSlotKey = '';
+
+  for (const item of rows) {
+    const slot = eventOperationalSlotForSection(item, timelineSection, context);
+    if (slot) {
+      const slotKey = `${slot.serviceDate}:${slot.shift}`;
+      if (slotKey !== previousSlotKey) {
+        const slotOrdinal = operationalSlotOrdinal(slot);
+        const relation: EventTimelineRelation = section === 'history'
+          ? 'history'
+          : slotOrdinal === currentOrdinal
+            ? 'current'
+            : slotOrdinal < currentOrdinal
+              ? 'earlier'
+              : 'upcoming';
+        output.push({ kind: 'slot', key: `slot:${slotKey}:${relation}`, slot, relation });
+        previousSlotKey = slotKey;
+      }
+    }
+    output.push({ kind: 'event', key: `event:${item.id}`, item });
+  }
+
+  return output;
+}
+
 export default function EventsScreen({ navigation, route }: any) {
+  const insets = useSafeAreaInsets();
   const session = useAppSession();
-  const user = route?.params?.user || session.currentUser || {};
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const isPortalPresentation = route?.params?.presentation === 'web';
+  const tabContentBottom = route?.name === 'EventsTab' && !isPortalPresentation
+    ? getTabScreenContentBottomPadding({ bottomInset: insets.bottom, includesBottomSafeArea: true })
+    : 32;
   const currentRole = roleKey(user?.role);
   const demo = isDemoUser(user);
   const canOpenEvents = demo || ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
@@ -160,17 +226,19 @@ export default function EventsScreen({ navigation, route }: any) {
 
   const [rangeEvents, setRangeEvents] = useState<ShiftEvent[]>([]);
   const [todayCache, setTodayCache] = useState<TodayEventCache>({ events: [], authoritative: false });
+  const [operationalContext, setOperationalContext] = useState<EventsOperationalContext>(() => riyadhOperationalContext());
+  const initialSection = defaultEventSectionForRole(currentRole);
   const [pendingEvents, setPendingEvents] = useState<ShiftEvent[]>([]);
-  const [section, setSection] = useState<'events' | 'pending' | 'history'>('events');
+  const [section, setSection] = useState<EventSection>(initialSection);
   const [rangePreset, setRangePreset] = useState<EventRangePreset>('today');
   const [range, setRange] = useState<EventDateRange>(() => resolveEventRange('today'));
   const [customStart, setCustomStart] = useState(range.startDate);
   const [customEnd, setCustomEnd] = useState(range.endDate);
-  const [customPicker, setCustomPicker] = useState<'start' | 'end' | 'review' | null>(null);
+  const [customPicker, setCustomPicker] = useState<'start' | 'end' | null>(null);
   const [filters, setFilters] = useState<EventFilters>({ ...DEFAULT_EVENT_FILTERS });
   const [filtersVisible, setFiltersVisible] = useState(false);
   const [loading, setLoading] = useState(canOpenEvents);
-  const [pendingLoading, setPendingLoading] = useState(false);
+  const [pendingLoading, setPendingLoading] = useState(initialSection === 'pending' && canOpenEvents);
   const [pendingLoaded, setPendingLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -229,6 +297,30 @@ export default function EventsScreen({ navigation, route }: any) {
   }, []);
 
   useEffect(() => {
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleNextBoundary = () => {
+      timer = setTimeout(() => {
+        if (disposed) return;
+        const next = riyadhOperationalContext();
+        setOperationalContext((current) => current.serviceDate === next.serviceDate && current.shift === next.shift ? current : next);
+        scheduleNextBoundary();
+      }, millisecondsUntilNextOperationalBoundary());
+    };
+    scheduleNextBoundary();
+    return () => {
+      disposed = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (rangePreset === 'custom') return;
+    const next = resolveEventRange(rangePreset);
+    setRange((current) => current.startDate === next.startDate && current.endDate === next.endDate && current.preset === next.preset ? current : next);
+  }, [operationalContext.serviceDate, rangePreset]);
+
+  useEffect(() => {
     let active = true;
     const sessionIdentity = [
       currentRole,
@@ -241,6 +333,7 @@ export default function EventsScreen({ navigation, route }: any) {
       eventDiagnosticsEnabledRef.current = false;
       setEventDiagnosticsEnabled(false);
       setEventDiagnosticTrace([]);
+      setSection(defaultEventSectionForRole(currentRole));
     }
     rangeLoadSequenceRef.current += 1;
     pendingLoadSequenceRef.current += 1;
@@ -251,7 +344,7 @@ export default function EventsScreen({ navigation, route }: any) {
     setTodayCache({ events: [], authoritative: false });
     setPendingEvents([]);
     setPendingLoaded(false);
-    setPendingLoading(false);
+    setPendingLoading(defaultEventSectionForRole(currentRole) === 'pending' && canOpenEvents);
     setRangeCanLoadMore(false);
     setPendingCanLoadMore(false);
     setScopeError('');
@@ -280,6 +373,11 @@ export default function EventsScreen({ navigation, route }: any) {
     if (!scopeReady) return;
     void loadRangeDataset(false, 'reset');
   }, [range.startDate, range.endDate, currentRole, user?.employeeId, scopeReady, managedEmployeeIds.join('|')]);
+
+  useEffect(() => {
+    if (section !== 'pending' || currentRole === 'supervisor' || !scopeReady) return;
+    void loadPendingDataset(false, 'reset');
+  }, [section, currentRole, user?.employeeId, scopeReady, managedEmployeeIds.join('|')]);
 
   useEffect(() => {
     if (!canCreateEvent || !eventPrefill) return;
@@ -400,6 +498,7 @@ export default function EventsScreen({ navigation, route }: any) {
       page: entry.events,
       mode: 'reset',
       canLoadMore: entry.canLoadMore,
+      operationalContext,
     }));
   }
 
@@ -421,6 +520,7 @@ export default function EventsScreen({ navigation, route }: any) {
         page: rows,
         mode,
         canLoadMore: false,
+        operationalContext,
       }));
       setLoading(false);
       return;
@@ -529,7 +629,7 @@ export default function EventsScreen({ navigation, route }: any) {
         pagination: result.pagination,
         canLoadMore: result.canLoadMore,
         events: mode === 'more' && previous
-          ? sortPendingEvents(dedupeEvents([...previous.events, ...actionable]))
+          ? sortPendingEvents(dedupeEvents([...previous.events, ...actionable]), operationalContext)
           : actionable,
       };
       if (requestIdentity !== sessionIdentityRef.current) return;
@@ -567,11 +667,8 @@ export default function EventsScreen({ navigation, route }: any) {
     else await loadRangeDataset(false, 'more');
   }
 
-  function selectSection(next: 'events' | 'pending' | 'history') {
+  function selectSection(next: EventSection) {
     setSection(next);
-    if (next === 'pending' && currentRole !== 'supervisor' && scopeReady) {
-      void loadPendingDataset(false, 'reset');
-    }
   }
 
   async function retryManagedScope() {
@@ -596,7 +693,7 @@ export default function EventsScreen({ navigation, route }: any) {
         actionMessage: 'This action is already in progress.',
         actionOutcome: 'error',
       });
-      return;
+      return false;
     }
     activeEventActionRef.current = decision;
     recordEventDiagnostic('guard acquired', '', decision);
@@ -628,7 +725,7 @@ export default function EventsScreen({ navigation, route }: any) {
           actionOutcome: 'success',
         });
         recordEventDiagnostic('UI state committed', 'demo local action', decision);
-        return;
+        return true;
       }
       recordEventDiagnostic('Firebase call started', '', decision);
       const result = await applyEventDecisionTransaction({
@@ -665,7 +762,7 @@ export default function EventsScreen({ navigation, route }: any) {
 
       if (!screenMountedRef.current) {
         recordEventDiagnostic('UI state skipped because unmounted', 'cache reconciled', decision);
-        return;
+        return true;
       }
 
       setLoading(false);
@@ -683,11 +780,12 @@ export default function EventsScreen({ navigation, route }: any) {
         actionOutcome: 'success',
       });
       recordEventDiagnostic('UI state committed', 'decision result', decision);
+      return true;
     } catch (err: any) {
       recordEventDiagnostic('Firebase call rejected', err instanceof EventDecisionError ? err.code : 'unclassified', decision);
       if (!screenMountedRef.current) {
         recordEventDiagnostic('UI state skipped because unmounted', 'error result', decision);
-        return;
+        return false;
       }
       if (err instanceof EventDecisionError && err.code === 'conflict') {
         setActionMessage('This Event was already updated.');
@@ -710,6 +808,7 @@ export default function EventsScreen({ navigation, route }: any) {
         });
       }
       recordEventDiagnostic('UI state committed', 'inline error', decision);
+      return false;
     } finally {
       actionGuard.release(item.id);
       recordEventDiagnostic('guard released', '', decision);
@@ -731,10 +830,10 @@ export default function EventsScreen({ navigation, route }: any) {
       setRangeEvents((rows) => dedupeEvents([created, ...rows]));
     }
     if (pendingLoaded && pendingEligible) {
-      setPendingEvents((rows) => sortPendingEvents(dedupeEvents([created, ...rows])));
+      setPendingEvents((rows) => sortPendingEvents(dedupeEvents([created, ...rows]), operationalContext));
     }
-    const today = riyadhDateKey();
-    if (eventOverlapsRange(created, { startDate: today, endDate: today })) {
+    const serviceDate = operationalContext.serviceDate;
+    if (eventOverlapsRange(created, { startDate: serviceDate, endDate: serviceDate })) {
       setTodayCache((current) => current.authoritative
         ? { ...current, events: dedupeEvents([created, ...current.events]) }
         : current);
@@ -754,9 +853,7 @@ export default function EventsScreen({ navigation, route }: any) {
         canCancel: !demo && canCancelProductionEvent(item as any, currentRole),
         reviewMode: currentRole === 'line_manager' ? 'line_manager' : 'operation',
         openedFromNotification: fromNotification,
-        runDecision: async (latestEvent, decision) => {
-          await performDecision(latestEvent, decision);
-        },
+        runDecision: (latestEvent, decision) => performDecision(latestEvent, decision),
       });
       navigation?.navigate?.('IosEventDetails', { eventId: item.id });
       return;
@@ -765,21 +862,24 @@ export default function EventsScreen({ navigation, route }: any) {
   }
 
   const sectionRows = useMemo(() => {
-    if (section === 'pending') return sortPendingEvents(applyEventFilters(pendingEvents as any, filters)) as ShiftEvent[];
-    const ranged = rangeEvents.filter((event) => {
-      if (section === 'history') return belongsInHistory(event as any);
-      if (filters.presentationStatus !== 'all') return true;
-      return !belongsInHistory(event as any);
-    });
-    const filtered = applyEventFilters(ranged as any, section === 'history' ? { ...filters, includeCancelled: true } : filters) as ShiftEvent[];
-    return section === 'history' ? sortHistoryEvents(filtered as any) as ShiftEvent[] : sortOperationalEvents(filtered as any, range) as ShiftEvent[];
-  }, [section, rangeEvents, pendingEvents, filters, range.startDate, range.endDate]);
+    if (section === 'pending') return sortPendingEvents(applyEventFilters(pendingEvents as any, filters), operationalContext) as ShiftEvent[];
+    const ranged = selectEventsForSection(rangeEvents as any, section === 'history' ? 'history' : 'events', range, operationalContext) as ShiftEvent[];
+    const filtered = applyEventFilters(ranged as any, filters) as ShiftEvent[];
+    return section === 'history'
+      ? sortHistoryEvents(filtered as any, operationalContext) as ShiftEvent[]
+      : sortOperationalEvents(filtered as any, range, operationalContext) as ShiftEvent[];
+  }, [section, rangeEvents, pendingEvents, filters, range.startDate, range.endDate, operationalContext.serviceDate, operationalContext.shift]);
+
+  const timelineRows = useMemo(
+    () => buildOperationalTimelineRows(sectionRows, section, operationalContext),
+    [sectionRows, section, operationalContext.serviceDate, operationalContext.shift],
+  );
 
   const totalFilteredRange = useMemo(
     () => applyEventFilters(rangeEvents as any, filters).length,
     [rangeEvents, filters]
   );
-  const activeToday = useMemo(() => activeTodayCount(todayCache), [todayCache]);
+  const activeToday = useMemo(() => activeTodayCount(todayCache, operationalContext), [todayCache, operationalContext.serviceDate, operationalContext.shift]);
   const activeTodayValue: number | string = activeToday ?? '—';
   const filteredRangeValue: number | string = rangeCanLoadMore ? `${totalFilteredRange}+` : totalFilteredRange;
   const pendingValue: number | string = pendingLoaded
@@ -787,7 +887,7 @@ export default function EventsScreen({ navigation, route }: any) {
     : '—';
   const isSectionLoading = section === 'pending' ? pendingLoading : loading;
   const sectionError = scopeError || (section === 'pending' ? pendingError : error);
-  const emptyTitle = section === 'pending' ? 'No Events need your review' : section === 'history' ? 'No History results' : 'No Events';
+  const emptyTitle = section === 'pending' ? 'You are all caught up' : section === 'history' ? 'No History results' : 'No Ongoing Events';
   const activeFilterCount = [
     filters.eventType !== 'all',
     filters.presentationStatus !== 'all',
@@ -801,22 +901,24 @@ export default function EventsScreen({ navigation, route }: any) {
   const emptySubtitle = filters.search || filters.eventType !== 'all' || filters.presentationStatus !== 'all' || filters.duration !== 'all'
     ? 'No Events match the current filters.'
     : section === 'pending'
-      ? 'Events requiring a decision from your role will appear here.'
-      : `No Events overlap ${eventDateRangeLabel(range)}.`;
+      ? 'Nothing currently requires an action from your role across any date.'
+      : `No Events overlap ${eventDateRangeLabel(range)} for the current operational timeline.`;
 
   return (
     <SafeAreaView style={ui.screen} edges={isPortalPresentation ? [] : ['top', 'bottom']}>
       <FlatList
-        data={isSectionLoading || sectionError || !canOpenEvents ? [] : sectionRows}
-        keyExtractor={(item) => item.id}
-        renderItem={({ item }) => (
+        data={isSectionLoading || sectionError || !canOpenEvents ? [] : timelineRows}
+        keyExtractor={(row) => row.key}
+        renderItem={({ item: row }) => row.kind === 'slot' ? (
+          <OperationalSlotHeader slot={row.slot} relation={row.relation} section={section} />
+        ) : (
           <EventCard
-            item={item}
-            actionRequired={isActionableEvent(item as any, currentRole)}
-            onPress={() => openEventDetails(item)}
+            item={row.item}
+            actionRequired={isActionableEvent(row.item as any, currentRole)}
+            onPress={() => openEventDetails(row.item)}
           />
         )}
-        contentContainerStyle={ui.scroll}
+        contentContainerStyle={[ui.scroll, { paddingBottom: tabContentBottom }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => refreshWorkspace()} />}
@@ -826,26 +928,53 @@ export default function EventsScreen({ navigation, route }: any) {
         removeClippedSubviews={Platform.OS === 'android'}
         ListHeaderComponent={(
           <>
-            {!isPortalPresentation && <AppHeader
-              title="Shift Events"
-              subtitle={canOpenEvents ? 'Operational Event workflow' : requestedEventId ? 'Event notification' : 'Not available for this role'}
-              user={user}
-              navigation={navigation}
-              backFallback={APP_HOME_FALLBACK}
-              showBack={route?.name === 'Events'}
-            />}
+            {!isPortalPresentation && (
+              <EventWorkspaceHero
+                navigation={navigation}
+                showBack={route?.name === 'Events'}
+                canCreate={canCreateEvent}
+                onNewEvent={openNewEventModal}
+                rangeValue={filteredRangeValue}
+                pendingValue={pendingValue}
+                todayValue={activeTodayValue}
+                operationalContext={operationalContext}
+              />
+            )}
 
             {!canOpenEvents && !requestedEventId ? (
               <EmptyBox title="Not available" subtitle="Events are available for supervisors, line managers, Operation, and Owner." />
             ) : (
               <>
-                <PremiumCard>
+                <View style={s.workspaceCard}>
+                  <View style={s.segmentedTabs}>
+                    {[
+                      { key: 'events', label: 'Ongoing' },
+                      ...(currentRole === 'supervisor' ? [] : [{
+                        key: 'pending',
+                        label: pendingLoaded
+                          ? `My Actions (${pendingEvents.length}${pendingCanLoadMore ? '+' : ''})`
+                          : 'My Actions',
+                      }]),
+                      { key: 'history', label: 'History' },
+                    ].map((item) => (
+                      <TouchableOpacity
+                        key={item.key}
+                        style={[s.segmentedTab, section === item.key && s.segmentedTabActive]}
+                        onPress={() => selectSection(item.key as any)}
+                        activeOpacity={0.86}
+                        hitSlop={HIT_SLOP_8}
+                      >
+                        <Text style={[s.segmentedTabText, section === item.key && s.segmentedTabTextActive]}>{item.label}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+
                   <View style={s.filterHead}>
                     <TouchableOpacity style={s.dateButton} onPress={() => setFiltersVisible(true)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
                       <Ionicons name="options-outline" size={18} color={colors.coral} />
                       <Text style={s.dateButtonText}>{activeFilterCount ? `Filters (${activeFilterCount})` : 'Filters'}</Text>
                     </TouchableOpacity>
-                    {canCreateEvent && (
+                    {isPortalPresentation && canCreateEvent && (
                       <TouchableOpacity style={s.newButton} onPress={openNewEventModal} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
                         <Ionicons name="add" size={18} color="#fff" />
                         <Text style={s.newButtonText}>New Event</Text>
@@ -853,50 +982,61 @@ export default function EventsScreen({ navigation, route }: any) {
                     )}
                   </View>
 
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRow}>
-                    {[
-                      { key: 'events', label: 'Events' },
-                      ...(currentRole === 'supervisor' ? [] : [{
-                        key: 'pending',
-                        label: pendingLoaded
-                          ? `Needs My Review (${pendingEvents.length}${pendingCanLoadMore ? '+' : ''})`
-                          : 'Needs My Review (Not loaded)',
-                      }]),
-                      { key: 'history', label: 'History' },
-                    ].map((item) => (
-                      <FilterChip key={item.key} label={item.label} active={section === item.key} onPress={() => selectSection(item.key as any)} />
-                    ))}
-                  </ScrollView>
-
-                  <EventsPeriodSelector
-                    selected={rangePreset}
-                    onSelect={(preset) => {
-                      if (preset === 'custom') {
-                        setCustomStart(range.startDate);
-                        setCustomEnd(range.endDate);
-                        setCustomPicker('start');
-                        return;
-                      }
-                      setRangePreset(preset);
-                      setRange(resolveEventRange(preset));
-                    }}
-                  />
-                  <Text style={s.rangeLabel}>{eventDateRangeLabel(range)} | Asia/Riyadh</Text>
-                  <TextInput
-                    style={s.searchInput}
-                    value={filters.search}
-                    onChangeText={(search) => setFilters((current) => ({ ...current, search }))}
-                    placeholder="Search Event details"
-                    placeholderTextColor={colors.mutedText}
-                    autoCapitalize="none"
-                  />
-                </PremiumCard>
-
-                <View style={s.summaryRow}>
-                  <SummaryItem label="Filtered loaded" value={filteredRangeValue} />
-                  <SummaryItem label={pendingLoaded ? 'Needs my review' : 'Review queue not loaded'} value={pendingValue} />
-                  <SummaryItem label={todayCache.authoritative ? 'Active Today' : 'Active Today unavailable'} value={activeTodayValue} />
+                  {section === 'pending' ? (
+                    <View style={s.actionableScope}>
+                      <View style={s.actionableScopeIcon}><Ionicons name="flash-outline" size={16} color={eventExperienceColors.coralText} /></View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <View style={s.actionableScopeTop}>
+                          <Text style={s.actionableScopeTitle}>All actionable dates</Text>
+                          <ShiftIdentityChip shift={operationalContext.shift} current compact />
+                        </View>
+                        <Text style={s.actionableScopeSub}>Service date · {formatOperationalTimelineDate(operationalContext.serviceDate)}</Text>
+                      </View>
+                    </View>
+                  ) : (
+                    <>
+                      <EventsPeriodSelector
+                        selected={rangePreset}
+                        onSelect={(preset) => {
+                          if (preset === 'custom') {
+                            setCustomStart(range.startDate);
+                            setCustomEnd(range.endDate);
+                            setCustomPicker('start');
+                            return;
+                          }
+                          setRangePreset(preset);
+                          setRange(resolveEventRange(preset));
+                        }}
+                      />
+                      <View style={s.rangeSearchRow}>
+                        <View style={s.rangePill}>
+                          <Ionicons name="calendar-outline" size={15} color={colors.navy} />
+                          <Text style={s.rangeLabel}>{eventDateRangeLabel(range)}</Text>
+                          <ShiftIdentityChip shift={operationalContext.shift} compact />
+                        </View>
+                      </View>
+                    </>
+                  )}
+                  <View style={s.searchShell}>
+                    <Ionicons name="search-outline" size={17} color={colors.mutedText} />
+                    <TextInput
+                      style={s.searchInput}
+                      value={filters.search}
+                      onChangeText={(search) => setFilters((current) => ({ ...current, search }))}
+                      placeholder="Search employee, type, creator or reason"
+                      placeholderTextColor={colors.mutedText}
+                      autoCapitalize="none"
+                    />
+                  </View>
                 </View>
+
+                {isPortalPresentation && (
+                  <View style={s.summaryRow}>
+                    <SummaryItem label="Filtered loaded" value={filteredRangeValue} />
+                    <SummaryItem label={pendingLoaded ? 'Needs my review' : 'Review queue not loaded'} value={pendingValue} />
+                    <SummaryItem label={todayCache.authoritative ? 'Active Today' : 'Active Today unavailable'} value={activeTodayValue} />
+                  </View>
+                )}
 
                 {!!actionMessage && <EmptyBox title="Review updated" subtitle={actionMessage} />}
                 {deepLinkState === 'loading' && <EmptyBox title="Opening Event" subtitle="Loading the Event from your notification." />}
@@ -984,9 +1124,9 @@ export default function EventsScreen({ navigation, route }: any) {
           setOpenedFromNotification(false);
           setActionMessage('');
         }}
-        onApprove={(item) => void performDecision(item, 'approve')}
-        onReject={(item) => void performDecision(item, 'reject')}
-        onCancel={(item) => void performDecision(item, 'cancel')}
+        onApprove={(item) => performDecision(item, 'approve')}
+        onReject={(item) => performDecision(item, 'reject')}
+        onCancel={(item) => performDecision(item, 'cancel')}
         onDiagnosticsEnabledChange={changeEventDiagnosticsEnabled}
         onDiagnosticTrace={recordEventDiagnostic}
         reviewMode={currentRole === 'line_manager' ? 'line_manager' : 'operation'}
@@ -1006,45 +1146,30 @@ export default function EventsScreen({ navigation, route }: any) {
         <Modal transparent animationType="fade" visible onRequestClose={() => setCustomPicker(null)}>
           <View style={s.modalOverlay}>
             <View style={s.customRangeSheet}>
-              <Text style={s.sheetTitle}>Custom range</Text>
-              <Text style={s.inputLabel}>{customPicker === 'start' ? 'Start date' : 'End date'}</Text>
-              {customPicker !== 'review' && (
-                <DateTimePicker
-                  value={parseIsoDate(customPicker === 'start' ? customStart : customEnd)}
-                  mode="date"
-                  display={Platform.OS === 'ios' ? 'inline' : 'default'}
-                  onChange={(_, picked) => {
-                    if (picked) {
-                      const value = toIsoDate(picked);
-                      if (customPicker === 'start') setCustomStart(value);
-                      else setCustomEnd(value);
-                    }
-                    if (Platform.OS !== 'ios') setCustomPicker(customPicker === 'start' ? 'end' : 'review');
-                  }}
-                />
-              )}
-              <FieldRow label="Start" value={customStart} />
-              <FieldRow label="End" value={customEnd} />
-              <View style={s.sheetActions}>
-                <TouchableOpacity style={s.secondaryButton} onPress={() => setCustomPicker(customPicker === 'start' ? 'end' : 'start')}>
-                  <Text style={s.secondaryButtonText}>{customPicker === 'start' ? 'Set End' : 'Set Start'}</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={s.primaryButton}
-                  onPress={() => {
-                    try {
-                      const next = resolveEventRange('custom', new Date(), { startDate: customStart, endDate: customEnd });
-                      setRangePreset('custom');
-                      setRange(next);
-                      setCustomPicker(null);
-                    } catch {
-                      Alert.alert('Invalid range', 'End date must be on or after start date.');
-                    }
-                  }}
-                >
-                  <Text style={s.primaryButtonText}>Apply</Text>
-                </TouchableOpacity>
-              </View>
+              <DutySyncDateRangeCalendar
+                key={`events-custom-range:${customPicker}:${customStart}:${customEnd}`}
+                mode="range"
+                title="Custom Event Range"
+                subtitle="Choose the full reporting window in one calendar."
+                startDate={parseIsoDate(customStart)}
+                endDate={parseIsoDate(customEnd)}
+                fallbackDate={parseIsoDate(customStart || range.startDate)}
+                initialField={customPicker}
+                startLabel="From"
+                endLabel="To"
+                applyLabel="Apply Range"
+                onApplyRange={(startDate, endDate) => {
+                  const nextStart = toIsoDate(startDate);
+                  const nextEnd = toIsoDate(endDate);
+                  const next = resolveEventRange('custom', new Date(), { startDate: nextStart, endDate: nextEnd });
+                  setCustomStart(nextStart);
+                  setCustomEnd(nextEnd);
+                  setRangePreset('custom');
+                  setRange(next);
+                  setCustomPicker(null);
+                }}
+                onClose={() => setCustomPicker(null)}
+              />
             </View>
           </View>
         </Modal>
@@ -1065,12 +1190,13 @@ function NewEventModal({
   onSaved,
 }: any) {
   const insets = useSafeAreaInsets();
+  const initialOperationalContextRef = useRef<EventsOperationalContext>(riyadhOperationalContext());
   const [step, setStep] = useState(0);
   const [eventType, setEventType] = useState('sick_leave');
-  const [startDate, setStartDate] = useState(parseIsoDate(riyadhDateKey()));
+  const [startDate, setStartDate] = useState(parseIsoDate(initialOperationalContextRef.current.serviceDate));
   const [showStartPicker, setShowStartPicker] = useState(false);
   const [durationDays, setDurationDays] = useState('1');
-  const [shift, setShift] = useState<ShiftKey>('day');
+  const [shift, setShift] = useState<ShiftKey>(initialOperationalContextRef.current.shift);
   const [area, setArea] = useState<AreaKey>('all');
   const [suggestions, setSuggestions] = useState<EmployeeOption[]>([]);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
@@ -1079,6 +1205,10 @@ function NewEventModal({
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupWarning, setLookupWarning] = useState('');
   const [showEmployeeSearch, setShowEmployeeSearch] = useState(true);
+  const [scheduleContext, setScheduleContext] = useState<EventScheduleContext | null>(null);
+  const [scheduleContextLoading, setScheduleContextLoading] = useState(false);
+  const [scheduleContextError, setScheduleContextError] = useState('');
+  const [codePickerMode, setCodePickerMode] = useState<'code_change' | 'support' | null>(null);
   const [originalShiftCode, setOriginalShiftCode] = useState('');
   const [newShiftCode, setNewShiftCode] = useState('');
   const [code, setCode] = useState('');
@@ -1086,15 +1216,18 @@ function NewEventModal({
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const [discardConfirmationVisible, setDiscardConfirmationVisible] = useState(false);
   const [touchedFields, setTouchedFields] = useState<Set<string>>(new Set());
   const appliedPrefillKey = useRef('');
-  const initialStartIsoRef = useRef(riyadhDateKey());
-  const closeConfirmationOpen = useRef(false);
+  const initialStartIsoRef = useRef(initialOperationalContextRef.current.serviceDate);
+  const initialShiftRef = useRef<ShiftKey>(initialOperationalContextRef.current.shift);
   const suggestionCacheRef = useRef(new Map<string, EmployeeOption[]>());
   const coverageDocumentCacheRef = useRef(new Map<string, any | null>());
   const employeeLookupCacheRef = useRef(new Map<string, EmployeeOption | null>());
+  const scheduleContextCacheRef = useRef(new Map<string, EventScheduleContext>());
   const suggestionSequenceRef = useRef(0);
   const employeeLookupSequenceRef = useRef(0);
+  const scheduleContextSequenceRef = useRef(0);
   const createCacheIdentityRef = useRef('');
 
   const selectedType = PRODUCTION_EVENT_TYPES.find((item) => item.key === eventType) || PRODUCTION_EVENT_TYPES[0];
@@ -1109,11 +1242,42 @@ function NewEventModal({
     reason,
     notes,
     code,
+    newShiftCode,
     hours,
     shift,
     area,
-  }), [selectedEmployee?.employeeId, eventType, startIso, durationDays, reason, notes, code, hours, shift, area]);
+  }), [selectedEmployee?.employeeId, eventType, startIso, durationDays, reason, notes, code, newShiftCode, hours, shift, area]);
   const endIso = draftValidation.normalized?.endDate || '';
+  const effectiveDurationDays = eventType === 'code_change' ? 1 : Math.max(1, Number(durationDays) || 1);
+  const eventDates = useMemo(() => affectedDateKeys(startIso, effectiveDurationDays), [startIso, effectiveDurationDays]);
+  const requiresShiftAvailability = eventType === 'code_change' || isSupportEvent;
+  const scheduleDates = requiresShiftAvailability ? eventDates : [startIso];
+  const demoAssignments = useMemo(() => demo
+    ? eventDates.map((date) => demoEffectiveAssignment(date, selectedEmployee?.shiftCode, selectedEmployee?.area))
+    : [], [demo, eventDates, selectedEmployee?.shiftCode, selectedEmployee?.area]);
+  const effectiveAssignments = useMemo(() => demo
+    ? demoAssignments
+    : selectCodeChangeEligibilityAssignments(scheduleContext, eventDates), [demo, demoAssignments, eventDates, scheduleContext]);
+  const operationalAssignments = useMemo(() => demo
+    ? demoAssignments
+    : eventDates.map((date) => scheduleContext?.effectiveAssignments?.[date]).filter(Boolean) as EffectiveEmployeeAssignment[], [demo, demoAssignments, eventDates, scheduleContext]);
+  const currentAssignment = demo ? demoAssignments[0] || null : scheduleContext?.assignments?.[startIso] || null;
+  const availableShiftTargets = useMemo(() => {
+    if (demo) {
+      const targets = buildAssignableShiftCodeTargets(shift);
+      return eventType === 'code_change' ? targets.filter((target) => !isNoOpCodeChange(operationalAssignments, target)) : targets;
+    }
+    if (!scheduleContext || !requiresShiftAvailability) return [];
+    const targets = selectAvailableShiftCodeTargets({
+      days: scheduleContext.days,
+      shift,
+      excludedEmployeeId: eventType === 'code_change' ? selectedEmployee?.employeeId : '',
+    });
+    return eventType === 'code_change' ? targets.filter((target) => !isNoOpCodeChange(operationalAssignments, target)) : targets;
+  }, [demo, scheduleContext, requiresShiftAvailability, shift, eventType, selectedEmployee?.employeeId, operationalAssignments]);
+  const codeChangeGuardError = useMemo(() => eventType === 'code_change'
+    ? codeChangeAssignmentError(effectiveAssignments, eventDates, shift, demo ? false : scheduleContextLoading, demo ? '' : scheduleContextError)
+    : '', [eventType, effectiveAssignments, eventDates, shift, demo, scheduleContextLoading, scheduleContextError]);
   const fieldError = (field: string) => (
     touchedFields.has(field) || step === 4 ? draftValidation.errors[field] || '' : ''
   );
@@ -1125,8 +1289,10 @@ function NewEventModal({
     suggestionCacheRef.current.clear();
     coverageDocumentCacheRef.current.clear();
     employeeLookupCacheRef.current.clear();
+    scheduleContextCacheRef.current.clear();
     suggestionSequenceRef.current += 1;
     employeeLookupSequenceRef.current += 1;
+    scheduleContextSequenceRef.current += 1;
   }, [user?.employeeId]);
 
   useEffect(() => {
@@ -1173,13 +1339,86 @@ function NewEventModal({
   }, [visible, prefill, sessionKey]);
 
   useEffect(() => {
-    if (eventType === 'death_leave') setDurationDays('5');
+    if (eventType === 'code_change') setDurationDays('1');
+    else if (eventType === 'death_leave') setDurationDays('5');
     if (eventType !== 'code_change') setNewShiftCode('');
     if (!SUPPORT_EVENT_TYPES.has(eventType)) {
       setCode('');
       setHours('');
     }
   }, [eventType]);
+
+
+  useEffect(() => {
+    const employeeId = String(selectedEmployee?.employeeId || '').trim();
+    if (!visible || !employeeId) {
+      scheduleContextSequenceRef.current += 1;
+      setScheduleContext(null);
+      setScheduleContextLoading(false);
+      setScheduleContextError('');
+      setOriginalShiftCode('');
+      setCodePickerMode(null);
+      return;
+    }
+    if (demo) {
+      setOriginalShiftCode(String(selectedEmployee?.shiftCode || '').trim().toUpperCase());
+      setScheduleContext(null);
+      setScheduleContextLoading(false);
+      setScheduleContextError('');
+      return;
+    }
+
+    const sequence = ++scheduleContextSequenceRef.current;
+    const cacheKey = `${requiresShiftAvailability ? 'availability' : 'roster'}|${normalizeCanonicalEmployeeId(employeeId)}|${scheduleDates.join(',')}`;
+    const applyContext = (context: EventScheduleContext) => {
+      if (sequence !== scheduleContextSequenceRef.current) return;
+      setScheduleContext(context);
+      setScheduleContextError('');
+      const first = context.assignments?.[startIso];
+      setOriginalShiftCode(String(first?.code || '').trim());
+      if (eventType === 'code_change') {
+        const assignments = eventDates.map((date) => context.assignments?.[date]).filter(Boolean) as EffectiveEmployeeAssignment[];
+        const workingShifts = Array.from(new Set(assignments.filter((item) => item.isWorking && item.shift).map((item) => item.shift)));
+        if (assignments.length === eventDates.length && assignments.every((item) => item.isWorking) && workingShifts.length === 1) setShift(workingShifts[0] as ShiftKey);
+      }
+    };
+    const cached = scheduleContextCacheRef.current.get(cacheKey);
+    if (cached) {
+      applyContext(cached);
+      setScheduleContextLoading(false);
+      return;
+    }
+    setScheduleContextLoading(true);
+    setScheduleContextError('');
+    const loadSchedule = requiresShiftAvailability ? loadEventScheduleContext : loadEmployeeRosterScheduleContext;
+    void coalesceRequest(`event-schedule:${createCacheIdentityRef.current}:${cacheKey}`, () => loadSchedule({ employeeId, dates: scheduleDates }))
+      .then((value: any) => {
+        const context = value as EventScheduleContext;
+        if (sequence !== scheduleContextSequenceRef.current) return;
+        setBoundedLocalCache(scheduleContextCacheRef.current, cacheKey, context, 12);
+        applyContext(context);
+      })
+      .catch((error: any) => {
+        console.log('Event schedule context load error:', error);
+        if (sequence !== scheduleContextSequenceRef.current) return;
+        setScheduleContext(null);
+        setScheduleContextError('Could not verify the employee schedule for the selected date.');
+        setOriginalShiftCode('');
+      })
+      .finally(() => {
+        if (sequence === scheduleContextSequenceRef.current) setScheduleContextLoading(false);
+      });
+  }, [visible, demo, selectedEmployee?.employeeId, selectedEmployee?.shiftCode, startIso, scheduleDates.join('|'), eventType, requiresShiftAvailability]);
+
+  useEffect(() => {
+    if (!demo && !scheduleContext) return;
+    const selectedCode = eventType === 'code_change' ? newShiftCode : isSupportEvent ? code : '';
+    if (!selectedCode) return;
+    const selectedKey = `${area}|${String(selectedCode).trim().toUpperCase()}`;
+    if (availableShiftTargets.some((target) => target.key === selectedKey)) return;
+    if (eventType === 'code_change') setNewShiftCode('');
+    if (isSupportEvent) setCode('');
+  }, [demo, scheduleContext, availableShiftTargets, eventType, isSupportEvent, area, newShiftCode, code]);
 
   async function loadSuggestions() {
     const sequence = ++suggestionSequenceRef.current;
@@ -1273,7 +1512,8 @@ function NewEventModal({
   }
 
   async function saveEvent() {
-    setTouchedFields(new Set(['employeeId', 'eventType', 'startDate', 'durationDays', 'reason', 'code', 'hours']));
+    if (saving) return;
+    setTouchedFields(new Set(['employeeId', 'eventType', 'startDate', ...(eventType === 'code_change' ? [] : ['durationDays']), 'code', 'newShiftCode', 'hours']));
     const validation = validateEventDraft({
       employeeId: selectedEmployee?.employeeId,
       eventType,
@@ -1282,6 +1522,7 @@ function NewEventModal({
       reason,
       notes,
       code,
+      newShiftCode,
       hours,
       shift,
       area,
@@ -1291,6 +1532,7 @@ function NewEventModal({
       Alert.alert('Review Event details', first);
       return;
     }
+    const initialWorkflow = initialEventWorkflowState(eventType);
     if (demo) {
       const employeeName = selectedEmployee.employeeName || selectedEmployee.employeeId;
       const createdEvent = normalizeEvent(`DEMO-EVENT-LOCAL-${Date.now()}`, {
@@ -1299,14 +1541,20 @@ function NewEventModal({
         employeeName,
         eventType,
         eventTypeLabel: selectedType.label,
-        status: 'pending_operation_review',
+        status: initialWorkflow.status,
         startDate: validation.normalized.startDate,
         endDate: validation.normalized.endDate,
         durationDays: validation.normalized.durationDays,
         shift: validation.normalized.shift,
         area: area === 'all' ? normalizeEventAreaKey(selectedEmployee?.area || 'other') : area,
+        originalShiftCode: originalShiftCode.trim() || selectedEmployee.shiftCode || '',
+        newShiftCode: validation.normalized.newShiftCode,
+        code: validation.normalized.code,
+        hours: validation.normalized.hours,
         reason: validation.normalized.reason,
         notes: validation.normalized.notes,
+        affectsCoverage: eventType !== 'early_leave' && eventType !== 'late_coming',
+        requiresOperationApproval: initialWorkflow.requiresOperationApproval,
         createdAt: new Date().toISOString(),
         createdByName: user?.fullName || user?.employeeName || 'Demo Line Manager',
       });
@@ -1317,6 +1565,35 @@ function NewEventModal({
 
     try {
       setSaving(true);
+      if (eventType === 'code_change' || isSupportEvent) {
+        const freshDates = affectedDateKeys(validation.normalized.startDate, validation.normalized.durationDays);
+        const freshContext = await loadEventScheduleContext({ employeeId: validation.normalized.employeeId, dates: freshDates });
+        if (eventType === 'code_change') {
+          const freshAssignments = selectCodeChangeEligibilityAssignments(freshContext, freshDates);
+          const eligibilityError = codeChangeAssignmentError(freshAssignments, freshDates, validation.normalized.shift as ShiftKey, false, '');
+          if (eligibilityError) {
+            Alert.alert('Code Change unavailable', eligibilityError);
+            return;
+          }
+        }
+        const freshTargets = selectAvailableShiftCodeTargets({
+          days: freshContext.days,
+          shift: validation.normalized.shift as ShiftKey,
+          excludedEmployeeId: eventType === 'code_change' ? validation.normalized.employeeId : '',
+        });
+        const freshOperationalAssignments = freshDates.map((date) => freshContext.effectiveAssignments?.[date]).filter(Boolean) as EffectiveEmployeeAssignment[];
+        const selectedCode = eventType === 'code_change' ? validation.normalized.newShiftCode : validation.normalized.code;
+        const selectedKey = `${validation.normalized.area}|${String(selectedCode || '').trim().toUpperCase()}`;
+        const selectedTarget = freshTargets.find((target) => target.key === selectedKey);
+        if (eventType === 'code_change' && selectedTarget && isNoOpCodeChange(freshOperationalAssignments, selectedTarget)) {
+          Alert.alert('No change selected', 'Choose a different assignment before saving.');
+          return;
+        }
+        if (!selectedTarget) {
+          Alert.alert('Shift code unavailable', eventType === 'code_change' ? 'The selected code is no longer available for this shift. Choose another code.' : 'The selected code is no longer available for every selected day. Choose another code.');
+          return;
+        }
+      }
       const now = Timestamp.now();
       const closure = closureForEventType(eventType);
       const employeeName = selectedEmployee.employeeName || selectedEmployee.employeeId;
@@ -1330,7 +1607,7 @@ function NewEventModal({
         lineManagerName: selectedEmployee.lineManagerName || '',
         eventType,
         eventTypeLabel: selectedType.label,
-        status: 'pending_operation_review',
+        status: initialWorkflow.status,
         startDate: validation.normalized.startDate,
         endDate: validation.normalized.endDate,
         affectedDates: affectedDateKeys(validation.normalized.startDate, validation.normalized.durationDays),
@@ -1338,13 +1615,13 @@ function NewEventModal({
         shift: validation.normalized.shift,
         area: eventArea,
         originalShiftCode: originalShiftCode.trim() || selectedEmployee.shiftCode || '',
-        newShiftCode: newShiftCode.trim(),
+        newShiftCode: validation.normalized.newShiftCode,
         code: validation.normalized.code,
         hours: validation.normalized.hours,
         reason: validation.normalized.reason,
         notes: validation.normalized.notes,
         affectsCoverage: eventType !== 'early_leave' && eventType !== 'late_coming',
-        requiresOperationApproval: true,
+        requiresOperationApproval: initialWorkflow.requiresOperationApproval,
         requiresHrEntry: closure.requiresHrEntry,
         hrEntryStatus: closure.requiresHrEntry ? 'pending' : 'not_required',
         closurePath: closure.closurePath,
@@ -1371,41 +1648,48 @@ function NewEventModal({
   }
 
   function resetForm() {
-    const initialStart = parseIsoDate(riyadhDateKey());
-    initialStartIsoRef.current = riyadhDateKey();
+    const initialContext = riyadhOperationalContext();
+    const initialStart = parseIsoDate(initialContext.serviceDate);
+    initialStartIsoRef.current = initialContext.serviceDate;
+    initialShiftRef.current = initialContext.shift;
     setStep(0);
     setEventType('sick_leave');
     setStartDate(initialStart);
     setDurationDays('1');
-    setShift('day');
+    setShift(initialContext.shift);
     setArea('all');
     setSuggestions([]);
     setSelectedEmployee(null);
     setEmployeeLookup('');
     setLookupWarning('');
     setShowEmployeeSearch(true);
+    setScheduleContext(null);
+    setScheduleContextLoading(false);
+    setScheduleContextError('');
+    setCodePickerMode(null);
     setOriginalShiftCode('');
     setNewShiftCode('');
     setCode('');
     setHours('');
     setReason('');
     setNotes('');
+    setDiscardConfirmationVisible(false);
     setTouchedFields(new Set());
   }
 
   function closeWithoutSaving() {
-    closeConfirmationOpen.current = false;
+    setDiscardConfirmationVisible(false);
     resetForm();
     appliedPrefillKey.current = '';
     onClose?.();
   }
 
-  const steps = ['Type', 'Date', 'Employee', 'Details', 'Review'];
+  const steps = ['Type', 'When', 'Employee', 'Details', 'Review'];
   const isDirty = step > 0
     || eventType !== 'sick_leave'
     || startIso !== initialStartIsoRef.current
     || durationDays !== '1'
-    || shift !== 'day'
+    || shift !== initialShiftRef.current
     || area !== 'all'
     || !!selectedEmployee
     || !!employeeLookup.trim()
@@ -1416,27 +1700,28 @@ function NewEventModal({
     || !!notes.trim();
 
   function handleClose() {
-    if (saving || closeConfirmationOpen.current) return;
+    if (saving) return;
+    if (codePickerMode) {
+      setCodePickerMode(null);
+      return;
+    }
+    if (discardConfirmationVisible) {
+      setDiscardConfirmationVisible(false);
+      return;
+    }
     if (!isDirty) {
       closeWithoutSaving();
       return;
     }
-    closeConfirmationOpen.current = true;
-    Alert.alert('Discard event?', 'The event details you entered will be lost.', [
-      { text: 'Keep editing', style: 'cancel', onPress: () => { closeConfirmationOpen.current = false; } },
-      { text: 'Discard', style: 'destructive', onPress: closeWithoutSaving },
-    ], {
-      cancelable: true,
-      onDismiss: () => { closeConfirmationOpen.current = false; },
-    });
+    setDiscardConfirmationVisible(true);
   }
 
   function advanceStep() {
     const fieldsByStep = [
       ['eventType'],
-      ['startDate', 'durationDays'],
+      eventType === 'code_change' ? ['startDate'] : ['startDate', 'durationDays'],
       ['employeeId'],
-      ['reason', 'code', 'hours'],
+      ['code', 'newShiftCode', 'hours'],
     ];
     setTouchedFields((current) => new Set([...current, ...(fieldsByStep[step] || [])]));
     goToStep(Math.min(4, step + 1));
@@ -1453,15 +1738,24 @@ function NewEventModal({
     <Modal visible={visible} transparent animationType="slide" onRequestClose={handleClose}>
       <KeyboardAvoidingView style={s.modalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={[s.sheet, { paddingTop: Math.max(18, insets.top + 8), paddingBottom: Math.max(18, insets.bottom + 12) }]}>
-          <View style={s.sheetHeader}>
-            <View>
-              <Text style={s.sheetTitle}>New Shift Event</Text>
-              <Text style={s.sheetSub}>Create a shift event</Text>
+          <LinearGradient
+            colors={[colors.navy3, colors.navy, '#173E74']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={s.createHero}
+          >
+            <View style={s.createHeroOrb} />
+            <View style={s.sheetHeader}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={s.createKicker}>GUIDED ENTRY</Text>
+                <Text style={s.createTitle}>New Shift Event</Text>
+                <Text style={s.createSub}>Clear inputs. Simple review. No hidden steps.</Text>
+              </View>
+              <TouchableOpacity style={s.createCloseButton} onPress={handleClose} activeOpacity={0.86} hitSlop={HIT_SLOP_10} accessibilityRole="button" accessibilityLabel="Close event form">
+                <Ionicons name="close" size={23} color={colors.white} />
+              </TouchableOpacity>
             </View>
-            <TouchableOpacity style={s.closeButton} onPress={handleClose} activeOpacity={0.86} hitSlop={HIT_SLOP_10} accessibilityRole="button" accessibilityLabel="Close event form">
-              <Ionicons name="close" size={24} color={colors.text} />
-            </TouchableOpacity>
-          </View>
+          </LinearGradient>
 
           <View style={s.stepRow}>
             {steps.map((label, index) => (
@@ -1480,14 +1774,19 @@ function NewEventModal({
           >
             {step === 0 && (
               <>
-                <View style={s.optionGrid}>
+                <AdaptiveGrid minItemWidth={130} maxColumns={2} gap={10} style={s.optionGrid}>
                   {PRODUCTION_EVENT_TYPES.map((item) => (
                     <TouchableOpacity key={item.key} style={[s.typeTile, eventType === item.key && s.typeTileActive]} onPress={() => setEventType(item.key)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
-                      <Ionicons name={item.icon as any} size={22} color={eventType === item.key ? colors.coral : colors.mutedText} />
-                      <Text style={s.typeTileText}>{item.label}</Text>
+                      <View style={[s.typeIconWrap, eventType === item.key && s.typeIconWrapActive]}>
+                        <Ionicons name={item.icon as any} size={22} color={eventType === item.key ? colors.coral : colors.navy} />
+                      </View>
+                      {eventType === item.key && (
+                        <View style={s.typeSelectedMark}><Ionicons name="checkmark" size={12} color={colors.white} /></View>
+                      )}
+                      <Text style={[s.typeTileText, eventType === item.key && s.typeTileTextActive]}>{item.label}</Text>
                     </TouchableOpacity>
                   ))}
-                </View>
+                </AdaptiveGrid>
                 <InlineFieldError message={fieldError('eventType')} />
               </>
             )}
@@ -1497,7 +1796,7 @@ function NewEventModal({
                 <TouchableOpacity style={s.dateWideButton} onPress={() => setShowStartPicker(true)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
                   <Ionicons name="calendar-outline" size={20} color={colors.coral} />
                   <View>
-                    <Text style={s.fieldMiniLabel}>Start date</Text>
+                    <Text style={s.fieldMiniLabel}>Start service date</Text>
                     <Text style={s.dateWideText}>{formatHumanDate(startIso, DATE_FORMAT)}</Text>
                   </View>
                 </TouchableOpacity>
@@ -1517,33 +1816,35 @@ function NewEventModal({
                   </>
                 )}
 
-                <Text style={s.inputLabel}>Duration days</Text>
-                <SemanticTextInput
-                  semanticType="number"
-                  minimum={1}
-                  step={1}
-                  style={s.input}
-                  value={durationDays}
-                  keyboardType="number-pad"
-                  onChangeText={setDurationDays}
-                  onBlur={() => setTouchedFields((current) => new Set([...current, 'durationDays']))}
-                  placeholder="1"
-                  placeholderTextColor={colors.mutedText}
-                />
-                <InlineFieldError message={fieldError('durationDays')} />
+                {eventType !== 'code_change' && (
+                  <>
+                    <Text style={s.inputLabel}>Duration</Text>
+                    <View style={s.durationStepper}>
+                      <TouchableOpacity style={[s.durationStepButton, Number(durationDays) <= 1 && s.durationStepButtonDisabled]} onPress={() => setDurationDays(String(Math.max(1, (Number(durationDays) || 1) - 1)))} disabled={Number(durationDays) <= 1} activeOpacity={0.86} hitSlop={HIT_SLOP_8} accessibilityRole="button" accessibilityLabel="Decrease duration">
+                        <Ionicons name="remove" size={22} color={Number(durationDays) <= 1 ? colors.mutedText : colors.navy} />
+                      </TouchableOpacity>
+                      <View style={s.durationValueWrap}><Text style={s.durationValue}>{Math.max(1, Number(durationDays) || 1)}</Text><Text style={s.durationUnit}>{Math.max(1, Number(durationDays) || 1) === 1 ? 'Day' : 'Days'}</Text></View>
+                      <TouchableOpacity style={s.durationStepButton} onPress={() => setDurationDays(String((Number(durationDays) || 1) + 1))} activeOpacity={0.86} hitSlop={HIT_SLOP_8} accessibilityRole="button" accessibilityLabel="Increase duration">
+                        <Ionicons name="add" size={22} color={colors.navy} />
+                      </TouchableOpacity>
+                    </View>
+                    <InlineFieldError message={fieldError('durationDays')} />
+                  </>
+                )}
                 {showShift && (
                   <>
                     <Text style={s.inputLabel}>Shift</Text>
                     <View style={s.segment}>
-                      <SegmentButton label="Day" active={shift === 'day'} onPress={() => setShift('day')} />
-                      <SegmentButton label="Night" active={shift === 'night'} onPress={() => setShift('night')} />
+                      <SegmentButton label="Day" active={shift === 'day'} onPress={() => setShift('day')} shiftTone="day" />
+                      <SegmentButton label="Night" active={shift === 'night'} onPress={() => setShift('night')} shiftTone="night" />
                     </View>
                   </>
                 )}
-                <Text style={s.inputLabel}>Area</Text>
-                <View style={s.areaGrid}>
-                  {EVENT_AREA_OPTIONS.map((item) => <SegmentButton key={item.key} label={item.label} active={area === item.key} onPress={() => setArea(item.key as AreaKey)} />)}
-                </View>
+                {eventType === 'code_change' || isSupportEvent ? (
+                  <View style={s.autoAreaNote}><Ionicons name="sparkles-outline" size={17} color={colors.purple} /><Text style={s.autoAreaNoteText}>Area will be set automatically from the shift code you choose.</Text></View>
+                ) : (
+                  <><Text style={s.inputLabel}>Area</Text><View style={s.areaGrid}>{EVENT_AREA_OPTIONS.map((item) => <SegmentButton key={item.key} label={item.label} active={area === item.key} onPress={() => setArea(item.key as AreaKey)} />)}</View></>
+                )}
               </>
             )}
 
@@ -1620,56 +1921,81 @@ function NewEventModal({
 
             {step === 3 && (
               <>
-                <Text style={s.inputLabel}>Current shift</Text>
-                <TextInput style={s.input} value={originalShiftCode} onChangeText={setOriginalShiftCode} placeholder={selectedEmployee?.shiftCode || 'Optional'} placeholderTextColor={colors.mutedText} />
+                <Text style={s.inputLabel}>Current assignment</Text>
+                <PremiumCard style={s.assignmentCard}>
+                  <View style={s.assignmentHead}><View style={s.assignmentIcon}><Ionicons name="calendar-outline" size={19} color={colors.navy} /></View><View style={{ flex: 1, minWidth: 0 }}><Text style={s.assignmentCode}>{scheduleContextLoading ? 'Checking schedule...' : (currentAssignment?.code || 'Schedule unavailable')}</Text><Text style={s.assignmentLabel}>{scheduleContextLoading ? 'Reading the employee schedule' : (currentAssignment?.label || scheduleContextError || 'Verified assignment not available')}</Text></View>{scheduleContextLoading ? <ActivityIndicator color={colors.coral} size="small" /> : <Ionicons name={currentAssignment?.isWorking ? 'checkmark-circle' : 'information-circle-outline'} size={22} color={currentAssignment?.isWorking ? colors.sage : colors.amber} />}</View>
+                  {effectiveAssignments.length > 1 && <View style={s.assignmentDays}>{effectiveAssignments.slice(0, 6).map((item) => <View key={item.date} style={s.assignmentDayPill}><Text style={s.assignmentDayText}>{item.date.slice(5)} · {item.code || 'N/A'}</Text></View>)}{effectiveAssignments.length > 6 && <Text style={s.assignmentMore}>+{effectiveAssignments.length - 6} more</Text>}</View>}
+                  {!!scheduleContextError && <Text style={s.warningText}>{scheduleContextError}</Text>}
+                </PremiumCard>
                 {eventType === 'code_change' && (
                   <>
+                    {!!codeChangeGuardError && !scheduleContextLoading && <View style={s.codeGuard}><Ionicons name="alert-circle-outline" size={18} color={colors.coral} /><Text style={s.codeGuardText}>{codeChangeGuardError}</Text></View>}
                     <Text style={s.inputLabel}>New shift code</Text>
-                    <TextInput style={s.input} value={newShiftCode} onChangeText={setNewShiftCode} placeholder="New code" placeholderTextColor={colors.mutedText} autoCapitalize="characters" />
+                    <ShiftCodeSelectionButton label="New assignment" code={newShiftCode} area={area} loading={scheduleContextLoading} disabled={!!codeChangeGuardError || scheduleContextLoading || !!scheduleContextError} onPress={() => setCodePickerMode('code_change')} />
+                    <InlineFieldError message={fieldError('newShiftCode')} />
                   </>
                 )}
                 {isSupportEvent && (
                   <>
                     <Text style={s.inputLabel}>{selectedType.label} code</Text>
-                    <TextInput style={s.input} value={code} onChangeText={setCode} placeholder="Code" placeholderTextColor={colors.mutedText} autoCapitalize="characters" />
+                    <ShiftCodeSelectionButton label={`${selectedType.label} assignment`} code={code} area={area} loading={scheduleContextLoading} disabled={scheduleContextLoading || !!scheduleContextError} onPress={() => setCodePickerMode('support')} />
                     <InlineFieldError message={fieldError('code')} />
                     <Text style={s.inputLabel}>Hours</Text>
                     <SemanticTextInput semanticType="number" minimum={0} step="0.25" style={s.input} value={hours} onChangeText={setHours} placeholder="0.00" placeholderTextColor={colors.mutedText} keyboardType="decimal-pad" />
                     <InlineFieldError message={fieldError('hours')} />
                   </>
                 )}
-                <Text style={s.inputLabel}>Reason</Text>
-                <TextInput style={[s.input, s.textArea]} value={reason} onChangeText={setReason} placeholder="Short reason" placeholderTextColor={colors.mutedText} multiline />
-                <InlineFieldError message={fieldError('reason')} />
+                <Text style={s.inputLabel}>Reason <Text style={s.optionalLabel}>(optional)</Text></Text>
+                <TextInput style={[s.input, s.textArea]} value={reason} onChangeText={setReason} placeholder="Add context if helpful" placeholderTextColor={colors.mutedText} multiline />
                 <Text style={s.inputLabel}>Notes</Text>
                 <TextInput style={[s.input, s.textArea]} value={notes} onChangeText={setNotes} placeholder="Optional notes" placeholderTextColor={colors.mutedText} multiline />
               </>
             )}
 
             {step === 4 && (
-              <PremiumCard>
-                <Text style={s.cardMiniTitle}>Review</Text>
-                <FieldRow label="Type" value={selectedType.label} />
-                <FieldRow label="Employee" value={selectedEmployee ? `${selectedEmployee.employeeName} (${selectedEmployee.employeeId})` : 'Not selected'} />
-                <FieldRow label="Date" value={endIso ? `${formatHumanDate(startIso)} - ${formatHumanDate(endIso)}` : 'Incomplete'} />
-                <FieldRow label="Duration" value={draftValidation.normalized ? `${draftValidation.normalized.durationDays} day(s)` : 'Incomplete'} />
-                <FieldRow label="Shift" value={capitalize(shift)} />
-                <FieldRow label="Area" value={formatArea(area === 'all' ? selectedEmployee?.area : area)} />
-                <FieldRow label="Status after submit" value="Awaiting Operation Review" />
+              <>
+                <View style={s.reviewSummaryCard}>
+                  <View style={s.reviewSummaryHead}>
+                    <View style={s.reviewSummaryIcon}>
+                      <Ionicons name={selectedType.icon as any} size={22} color={colors.purple} />
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={s.reviewSummaryKicker}>REVIEW BEFORE SUBMIT</Text>
+                      <Text style={s.reviewSummaryTitle}>{selectedType.label}</Text>
+                      <Text style={s.reviewSummarySub} numberOfLines={2}>
+                        {selectedEmployee?.employeeName || 'Employee not selected'} · {formatHumanDate(startIso)} · {formatArea(area === 'all' ? selectedEmployee?.area : area)}
+                      </Text>
+                    </View>
+                  </View>
+                  <FieldRow label="Employee" value={selectedEmployee ? `${selectedEmployee.employeeName} (${selectedEmployee.employeeId})` : 'Not selected'} />
+                  {eventType === 'code_change' ? (
+                    <FieldRow label="Date" value={formatHumanDate(startIso)} />
+                  ) : (
+                    <>
+                      <FieldRow label="Period" value={endIso ? `${formatHumanDate(startIso)} – ${formatHumanDate(endIso)}` : 'Incomplete'} />
+                      <FieldRow label="Duration" value={draftValidation.normalized ? `${draftValidation.normalized.durationDays} day(s)` : 'Incomplete'} />
+                    </>
+                  )}
+                  <FieldRow label="Shift" value={capitalize(shift)} />
+                  <FieldRow label="Area" value={formatArea(area === 'all' ? selectedEmployee?.area : area)} />
+                  {!!originalShiftCode && <FieldRow label="Current Code" value={originalShiftCode} />}
+                  {!!draftValidation.normalized?.newShiftCode && <FieldRow label="New Code" value={draftValidation.normalized.newShiftCode} />}
+                </View>
+
                 {!draftValidation.valid && (
                   <View style={s.reviewErrors}>
                     <Text style={s.reviewErrorsTitle}>Complete these fields before submitting:</Text>
                     {Object.values(draftValidation.errors).map((message) => <Text key={message} style={s.fieldErrorText}>• {message}</Text>)}
                   </View>
                 )}
-                <Text style={s.reviewNote}>This event will be reflected in the schedule after you submit it.</Text>
-              </PremiumCard>
+              </>
             )}
+
           </ScrollView>
 
           <View style={s.sheetActions}>
-            <TouchableOpacity style={s.secondaryButton} onPress={() => goToStep(Math.max(0, step - 1))} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
-              <Text style={s.secondaryButtonText}>Back</Text>
+            <TouchableOpacity style={s.secondaryButton} onPress={step === 0 ? handleClose : () => goToStep(step - 1)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+              <Text style={s.secondaryButtonText}>{step === 0 ? 'Cancel' : 'Back'}</Text>
             </TouchableOpacity>
             {step < 4 ? (
               <TouchableOpacity style={s.primaryButton} onPress={advanceStep} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
@@ -1682,9 +2008,46 @@ function NewEventModal({
             )}
           </View>
         </View>
+
+        <ShiftCodePickerOverlay visible={!!codePickerMode} mode={codePickerMode || 'code_change'} targets={availableShiftTargets} selectedCode={codePickerMode === 'support' ? code : newShiftCode} selectedArea={area} shift={shift} dateCount={eventDates.length} onClose={() => setCodePickerMode(null)} onSelect={(target) => { setArea(target.area as AreaKey); if (codePickerMode === 'support') setCode(target.code); else setNewShiftCode(target.code); setCodePickerMode(null); }} />
+
+        {discardConfirmationVisible && (
+          <View style={[StyleSheet.absoluteFillObject, s.inlineModalOverlay, s.inlineModalOverlayTop]} accessibilityViewIsModal>
+            <SafeAreaView style={s.inlineConfirmSafe} edges={['top', 'bottom']}>
+              <View style={s.discardCard}>
+                <View style={s.discardIcon}>
+                  <Ionicons name="warning-outline" size={24} color={colors.coral} />
+                </View>
+                <Text style={s.discardTitle}>Discard event?</Text>
+                <Text style={s.discardText}>The event details you entered will be lost.</Text>
+                <View style={s.discardActions}>
+                  <TouchableOpacity style={s.secondaryButton} onPress={() => setDiscardConfirmationVisible(false)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+                    <Text style={s.secondaryButtonText}>Keep Editing</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={[s.primaryButton, s.discardButton]} onPress={closeWithoutSaving} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+                    <Text style={s.primaryButtonText}>Discard</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </SafeAreaView>
+          </View>
+        )}
       </KeyboardAvoidingView>
     </Modal>
   );
+}
+
+function ShiftCodeSelectionButton({ label, code, area, loading, disabled, onPress }: { label: string; code: string; area: string; loading: boolean; disabled: boolean; onPress: () => void }) {
+  return <TouchableOpacity style={[s.shiftCodeSelector, disabled && s.buttonDisabled]} onPress={onPress} disabled={disabled} activeOpacity={0.88} hitSlop={HIT_SLOP_8}><View style={s.shiftCodeSelectorIcon}><Ionicons name="grid-outline" size={19} color={colors.purple} /></View><View style={{ flex: 1, minWidth: 0 }}><Text style={s.shiftCodeSelectorLabel}>{label}</Text><Text style={[s.shiftCodeSelectorValue, !code && s.shiftCodeSelectorPlaceholder]}>{loading ? 'Checking availability...' : code ? `${code} · ${shiftCodeAreaLabel(area)}` : 'Select an available shift code'}</Text></View>{loading ? <ActivityIndicator color={colors.coral} size="small" /> : <Ionicons name="chevron-forward" size={19} color={colors.mutedText} />}</TouchableOpacity>;
+}
+
+function ShiftCodePickerOverlay({ visible, mode, targets, selectedCode, selectedArea, shift, dateCount, onClose, onSelect }: { visible: boolean; mode: 'code_change' | 'support'; targets: ShiftCodeTarget[]; selectedCode: string; selectedArea: string; shift: ShiftKey; dateCount: number; onClose: () => void; onSelect: (target: ShiftCodeTarget) => void }) {
+  const [search, setSearch] = useState('');
+  useEffect(() => { if (!visible) setSearch(''); }, [visible]);
+  const filtered = useMemo(() => { const needle = search.trim().toLowerCase(); return needle ? targets.filter((target) => `${target.code} ${target.areaLabel}`.toLowerCase().includes(needle)) : targets; }, [targets, search]);
+  const groups = useMemo(() => ['cc', 'gc', 'er', 'cctt_bronch'].map((area) => ({ area, label: shiftCodeAreaLabel(area), items: filtered.filter((target) => target.area === area) })).filter((group) => group.items.length), [filtered]);
+  if (!visible) return null;
+  return <View style={[StyleSheet.absoluteFillObject, s.codePickerOverlay, s.inlineModalOverlay]} accessibilityViewIsModal><SafeAreaView style={s.codePickerSheet} edges={['bottom']}><View style={s.codePickerHandle} /><View style={s.codePickerHeader}><View style={{ flex: 1 }}><Text style={s.codePickerKicker}>{mode === 'code_change' ? 'NEW ASSIGNMENT' : 'SUPPORT ASSIGNMENT'}</Text><Text style={s.codePickerTitle}>Available {shift === 'night' ? 'Night' : 'Day'} Codes</Text><Text style={s.codePickerSub}>{dateCount === 1 ? 'Available on the selected date' : `Available across all ${dateCount} selected days`}</Text></View><TouchableOpacity style={s.codePickerClose} onPress={onClose} hitSlop={HIT_SLOP_10}><Ionicons name="close" size={22} color={colors.text} /></TouchableOpacity></View><View style={s.codePickerSearch}><Ionicons name="search-outline" size={18} color={colors.mutedText} /><TextInput value={search} onChangeText={setSearch} placeholder="Search code or area" placeholderTextColor={colors.mutedText} style={s.codePickerSearchInput} autoCapitalize="characters" /></View><ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>{groups.length ? groups.map((group) => <View key={group.area} style={s.codeGroup}><View style={s.codeGroupHead}><Text style={s.codeGroupTitle}>{group.label}</Text><Text style={s.codeGroupCount}>{group.items.length} available</Text></View><View style={s.codeGrid}>{group.items.map((target) => { const active = target.code === String(selectedCode || '').trim().toUpperCase() && target.area === selectedArea; return <TouchableOpacity key={target.key} style={[s.codeTile, active && s.codeTileActive]} onPress={() => onSelect(target)} activeOpacity={0.86} hitSlop={HIT_SLOP_8}><Text style={[s.codeTileText, active && s.codeTileTextActive]}>{target.code}</Text>{active && <Ionicons name="checkmark-circle" size={16} color={colors.sage} />}</TouchableOpacity>; })}</View></View>) : <EmptyBox title="No available codes" subtitle={mode === 'code_change' ? 'No shift code is free for the selected shift.' : 'No shift code is free across every selected day.'} />}</ScrollView></SafeAreaView></View>;
 }
 
 function EmployeeOptionRow({ item, active, onPress }: { item: EmployeeOption; active: boolean; onPress: () => void }) {
@@ -1697,6 +2060,95 @@ function EmployeeOptionRow({ item, active, onPress }: { item: EmployeeOption; ac
       </View>
       <Ionicons name={active ? 'checkmark-circle' : 'chevron-forward'} size={20} color={active ? colors.sage : colors.mutedText} />
     </TouchableOpacity>
+  );
+}
+
+function EventWorkspaceHero({
+  navigation,
+  showBack,
+  canCreate,
+  onNewEvent,
+  rangeValue,
+  pendingValue,
+  todayValue,
+  operationalContext,
+}: {
+  navigation: any;
+  showBack: boolean;
+  canCreate: boolean;
+  onNewEvent: () => void;
+  rangeValue: number | string;
+  pendingValue: number | string;
+  todayValue: number | string;
+  operationalContext: EventsOperationalContext;
+}) {
+  const isNight = operationalContext.shift === 'night';
+  return (
+    <LinearGradient
+      colors={[colors.navy3, colors.navy, '#173E74']}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={s.eventsHero}
+    >
+      <View style={[s.heroOrbLarge, isNight ? s.heroOrbLargeNight : s.heroOrbLargeDay]} />
+      <View style={[s.heroOrbSmall, isNight ? s.heroOrbSmallNight : s.heroOrbSmallDay]} />
+      <View style={s.heroNav}>
+        {showBack ? (
+          <TouchableOpacity
+            style={s.heroNavButton}
+            onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+            activeOpacity={0.84}
+            hitSlop={HIT_SLOP_10}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+          >
+            <Ionicons name="arrow-back" size={21} color={colors.white} />
+          </TouchableOpacity>
+        ) : <View style={s.heroNavPlaceholder} />}
+        <View style={s.heroBrandPill}>
+          <View style={s.heroBrandMark}><Text style={s.heroBrandMarkText}>DS</Text></View>
+          <Text style={s.heroBrandText}>DutySync</Text>
+        </View>
+        <View style={s.heroNavPlaceholder} />
+      </View>
+
+      <Text style={s.heroKicker}>OPERATIONS CONTROL</Text>
+      <Text style={s.heroTitle}>Shift Events</Text>
+      <Text style={s.heroSubtitle}>Operational changes, approvals & staff coverage</Text>
+      <View style={s.heroDutyRow}>
+        <ShiftIdentityChip shift={operationalContext.shift} current />
+        <Text style={s.heroDutyDate}>Service date · {formatOperationalTimelineDate(operationalContext.serviceDate)}</Text>
+      </View>
+
+      <View style={s.heroMetrics}>
+        <HeroMetric icon="layers-outline" label="In Range" value={rangeValue} tone="sage" />
+        <HeroMetric icon="flash-outline" label="My Actions" value={pendingValue} tone="coral" />
+        <HeroMetric icon="today-outline" label="Active Today" value={todayValue} tone="blue" />
+      </View>
+
+      {canCreate && (
+        <TouchableOpacity style={s.heroCreateButton} onPress={onNewEvent} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+          <View style={s.heroCreateIcon}><Ionicons name="add" size={20} color={colors.white} /></View>
+          <View style={{ flex: 1 }}>
+            <Text style={s.heroCreateTitle}>New Event</Text>
+            <Text style={s.heroCreateSubtitle}>Create with guided operational context</Text>
+          </View>
+          <Ionicons name="arrow-forward" size={18} color={colors.white} />
+        </TouchableOpacity>
+      )}
+    </LinearGradient>
+  );
+}
+
+function HeroMetric({ icon, label, value, tone }: { icon: any; label: string; value: number | string; tone: 'sage' | 'coral' | 'blue' }) {
+  const toneStyle = tone === 'sage' ? s.heroMetricSage : tone === 'coral' ? s.heroMetricCoral : s.heroMetricBlue;
+  const toneColor = tone === 'sage' ? '#B9F0D1' : tone === 'coral' ? '#FF9C8F' : '#A9D8FF';
+  return (
+    <View style={s.heroMetric}>
+      <View style={[s.heroMetricIcon, toneStyle]}><Ionicons name={icon} size={16} color={toneColor} /></View>
+      <Text style={s.heroMetricLabel}>{label}</Text>
+      <Text style={[s.heroMetricValue, { color: toneColor }]}>{value}</Text>
+    </View>
   );
 }
 
@@ -1721,10 +2173,79 @@ function FilterChip({ label, active, onPress }: { label: string; active: boolean
   );
 }
 
-function SegmentButton({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+function ShiftIdentityChip({ shift, current = false, compact = false }: { shift: ShiftKey; current?: boolean; compact?: boolean }) {
+  const night = shift === 'night';
+  const shiftColors = night ? eventShiftIdentityColors.night : eventShiftIdentityColors.day;
   return (
-    <TouchableOpacity style={[s.segmentButton, active && s.segmentButtonActive]} onPress={onPress} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
-      <Text style={[s.segmentButtonText, active && s.segmentButtonTextActive]}>{label}</Text>
+    <View style={[
+      s.shiftIdentityChip,
+      night ? s.shiftIdentityNight : s.shiftIdentityDay,
+      compact && s.shiftIdentityCompact,
+    ]}>
+      <Ionicons name={night ? 'moon-outline' : 'sunny-outline'} size={compact ? 13 : 14} color={shiftColors.icon} />
+      <Text style={[s.shiftIdentityText, night ? s.shiftIdentityTextNight : s.shiftIdentityTextDay]}>
+        {night ? 'Night' : 'Day'}
+      </Text>
+      {current && <View style={s.currentMiniChip}><Text style={s.currentMiniChipText}>CURRENT</Text></View>}
+    </View>
+  );
+}
+
+function OperationalSlotHeader({
+  slot,
+  relation,
+  section,
+}: {
+  slot: EventOperationalSlot;
+  relation: EventTimelineRelation;
+  section: EventSection;
+}) {
+  const night = slot.shift === 'night';
+  const shiftColors = night ? eventShiftIdentityColors.night : eventShiftIdentityColors.day;
+  return (
+    <View style={[s.timelineSlotHeader, night ? s.timelineSlotHeaderNight : s.timelineSlotHeaderDay]}>
+      <View style={[s.timelineSlotIcon, night ? s.timelineSlotIconNight : s.timelineSlotIconDay]}>
+        <Ionicons name={night ? 'moon-outline' : 'sunny-outline'} size={17} color={shiftColors.icon} />
+      </View>
+      <View style={s.timelineSlotText}>
+        <Text style={[s.timelineSlotKicker, night ? s.timelineSlotKickerNight : s.timelineSlotKickerDay]}>
+          {night ? 'NIGHT SHIFT' : 'DAY SHIFT'}
+        </Text>
+        <Text style={s.timelineSlotDate}>{formatOperationalTimelineDate(slot.serviceDate)}</Text>
+      </View>
+      {relation === 'current' && <View style={s.timelineCurrentChip}><Text style={s.timelineCurrentChipText}>CURRENT</Text></View>}
+      {section !== 'history' && relation === 'earlier' && <View style={s.timelineEarlierChip}><Text style={s.timelineEarlierChipText}>UNRESOLVED</Text></View>}
+    </View>
+  );
+}
+
+function SegmentButton({ label, active, onPress, shiftTone }: { label: string; active: boolean; onPress: () => void; shiftTone?: ShiftKey }) {
+  const isDay = shiftTone === 'day';
+  const isNight = shiftTone === 'night';
+  const shiftColors = isNight ? eventShiftIdentityColors.night : eventShiftIdentityColors.day;
+  return (
+    <TouchableOpacity
+      style={[
+        s.segmentButton,
+        isDay && s.segmentButtonDay,
+        isNight && s.segmentButtonNight,
+        active && s.segmentButtonActive,
+        active && isDay && s.segmentButtonDayActive,
+        active && isNight && s.segmentButtonNightActive,
+      ]}
+      onPress={onPress}
+      activeOpacity={0.88}
+      hitSlop={HIT_SLOP_8}
+    >
+      {!!shiftTone && <Ionicons name={isNight ? 'moon-outline' : 'sunny-outline'} size={16} color={shiftColors.icon} />}
+      <Text style={[
+        s.segmentButtonText,
+        isDay && s.segmentButtonTextDay,
+        isNight && s.segmentButtonTextNight,
+        active && s.segmentButtonTextActive,
+        active && isDay && s.segmentButtonTextDayActive,
+        active && isNight && s.segmentButtonTextNightActive,
+      ]}>{label}</Text>
     </TouchableOpacity>
   );
 }
@@ -1817,7 +2338,7 @@ function closureForEventType(eventType: string) {
 }
 
 const COVERAGE_ROSTER_TYPES = ['admin', 'cc', 'gc', 'ambulatory', 'er', 'education'];
-const KNOWN_EVENT_AREAS = ['cc', 'gc', 'er', 'ambulatory', 'admin', 'education', 'other'];
+const KNOWN_EVENT_AREAS = ['cc', 'gc', 'er', 'cctt_bronch', 'ambulatory', 'admin', 'education', 'other'];
 
 function rosterTypesForArea(area: AreaKey) {
   if (area === 'all') return COVERAGE_ROSTER_TYPES;
@@ -1898,6 +2419,7 @@ function normalizeAreaSignal(value: any) {
   if (text === 'general_care' || text === 'general care' || text === 'gc') return 'gc';
   if (text === 'ambulatory' || text === 'amb' || text === 'clinic' || text === 'clinics' || text === 'pft' || text === 'pr' || text === 'bronch' || text === 'bronchoscopy') return 'ambulatory';
   if (text === 'er' || text === 'emergency' || text === 'emergency room') return 'er';
+  if (text === 'cctt_bronch' || text === 'cctt bronch' || text === 'cctt+bronch' || text === 'cctt + bronch') return 'cctt_bronch';
   if (text === 'admin' || text === 'administration' || text === 'admin-on call' || text === 'admin on call') return 'admin';
   if (text === 'education' || text === 'educator' || text === 'educator9d' || text === '9d') return 'education';
   return text;
@@ -1905,7 +2427,7 @@ function normalizeAreaSignal(value: any) {
 
 function inferMemberAreaFromCode(value: any) {
   const result = classifyScheduleCode(value);
-  if (['cc', 'gc', 'er', 'ambulatory', 'education'].includes(String(result.area || ''))) return result.area || '';
+  if (['cc', 'gc', 'er', 'cctt_bronch', 'ambulatory', 'education'].includes(String(result.area || ''))) return result.area || '';
   if (result.category === 'admin_day' || result.classification === 'short_day') return 'admin';
   return '';
 }
@@ -2041,12 +2563,39 @@ function dedupeEmployees(rows: EmployeeOption[]) {
   });
 }
 
+function demoEffectiveAssignment(date: string, value: any, fallbackArea: any): EffectiveEmployeeAssignment {
+  const code = String(value || 'OFF').trim().toUpperCase() || 'OFF';
+  const classified = classifyScheduleCode(code, { rosterType: String(fallbackArea || '').trim().toLowerCase() });
+  return {
+    date,
+    code,
+    label: String(classified.displayLabel || code),
+    area: String(classified.area || fallbackArea || '').trim().toLowerCase(),
+    shift: classified.shift === 'night' ? 'night' : classified.shift === 'day' ? 'day' : '',
+    isWorking: classified.isWorking === true,
+    isOff: classified.classification === 'off',
+    source: 'employee_roster',
+  };
+}
+
+function codeChangeAssignmentError(assignments: EffectiveEmployeeAssignment[], dates: string[], shift: ShiftKey, loading: boolean, loadError: string) {
+  if (loading) return '';
+  if (loadError) return loadError;
+  if (!dates.length || assignments.length !== dates.length) return 'The employee schedule could not be verified for the selected date.';
+  if (assignments.some((item) => !item.isWorking)) return 'Code Change is only available when the employee is working on the selected date. OFF, leave, and unavailable days must use the appropriate event instead.';
+  const shifts = Array.from(new Set(assignments.map((item) => item.shift).filter(Boolean)));
+  if (shifts.length !== 1) return 'The scheduled shift could not be resolved for the selected date.';
+  if (shifts[0] !== shift) return `The employee is scheduled on the ${shifts[0] === 'night' ? 'Night' : 'Day'} shift for this date.`;
+  return '';
+}
+
 function formatArea(value: any) {
   const raw = String(value || '').trim().toLowerCase();
   if (raw === 'all') return 'All';
   if (raw === 'cc') return 'Critical Care';
   if (raw === 'gc') return 'General Care';
   if (raw === 'er') return 'ER';
+  if (raw === 'cctt_bronch') return 'CCTT + Bronch';
   if (raw === 'ambulatory' || raw === 'amb') return 'Ambulatory / ED / Tech';
   if (raw === 'admin') return 'Admin / On Call';
   if (raw === 'education' || raw === 'educator9d') return 'Education';
@@ -2074,9 +2623,94 @@ function parseIsoDate(value: string) {
 }
 
 const s = StyleSheet.create({
+  eventsHero: { borderRadius: 30, padding: 16, marginBottom: 14, overflow: 'hidden', ...shadow.soft },
+  heroOrbLarge: { position: 'absolute', width: 220, height: 220, borderRadius: 110, right: -96, top: -112 },
+  heroOrbLargeDay: { backgroundColor: 'rgba(245,166,35,0.22)' },
+  heroOrbLargeNight: { backgroundColor: 'rgba(102,81,199,0.28)' },
+  heroOrbSmall: { position: 'absolute', width: 150, height: 150, borderRadius: 75, left: -82, bottom: -82 },
+  heroOrbSmallDay: { backgroundColor: 'rgba(255,111,97,0.17)' },
+  heroOrbSmallNight: { backgroundColor: 'rgba(80,130,220,0.18)' },
+  heroNav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  heroNavButton: { width: 42, height: 42, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.1)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' },
+  heroNavPlaceholder: { width: 42, height: 42 },
+  heroBrandPill: { flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 6, backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
+  heroBrandMark: { width: 24, height: 24, borderRadius: 9, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center' },
+  heroBrandMarkText: { color: colors.white, fontSize: 10.5, fontWeight: '900' },
+  heroBrandText: { color: colors.white, fontSize: 12, fontWeight: '900' },
+  heroKicker: { color: '#FFB1A7', fontSize: 10.5, fontWeight: '900', letterSpacing: 1.05, marginTop: 18 },
+  heroTitle: { color: colors.white, fontSize: 34, lineHeight: 39, fontWeight: '900', letterSpacing: -1.1, marginTop: 3 },
+  heroSubtitle: { color: 'rgba(255,255,255,0.84)', fontSize: 13, lineHeight: 18, fontWeight: '700', marginTop: 4 },
+  heroDutyRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 12 },
+  heroDutyDate: { color: 'rgba(255,255,255,0.76)', fontSize: 11.5, lineHeight: 16, fontWeight: '800' },
+  heroMetrics: { flexDirection: 'row', gap: 8, marginTop: 18 },
+  heroMetric: { flex: 1, minHeight: 94, borderRadius: 20, padding: 10, backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
+  heroMetricIcon: { width: 29, height: 29, borderRadius: 11, alignItems: 'center', justifyContent: 'center', marginBottom: 7 },
+  heroMetricSage: { backgroundColor: 'rgba(60,155,115,0.2)' },
+  heroMetricCoral: { backgroundColor: 'rgba(255,111,97,0.2)' },
+  heroMetricBlue: { backgroundColor: 'rgba(37,99,235,0.2)' },
+  heroMetricLabel: { color: 'rgba(255,255,255,0.76)', fontSize: 10.5, lineHeight: 13, fontWeight: '800' },
+  heroMetricValue: { fontSize: 22, lineHeight: 25, fontWeight: '900', marginTop: 2 },
+  heroCreateButton: { minHeight: 58, borderRadius: 20, backgroundColor: 'rgba(255,111,97,0.94)', paddingHorizontal: 12, marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  heroCreateIcon: { width: 34, height: 34, borderRadius: 13, backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' },
+  heroCreateTitle: { color: colors.white, fontSize: 14.5, fontWeight: '900' },
+  heroCreateSubtitle: { color: 'rgba(255,255,255,0.82)', fontSize: 11.5, lineHeight: 15, fontWeight: '700', marginTop: 2 },
+  workspaceCard: { backgroundColor: colors.white, borderRadius: 26, borderWidth: 1, borderColor: colors.lightBorder, padding: 13, marginBottom: 18, ...shadow.soft },
+  segmentedTabs: { flexDirection: 'row', gap: 5, borderRadius: 19, backgroundColor: colors.cream2, padding: 4, marginBottom: 16 },
+  segmentedTab: { flex: 1, minHeight: 44, borderRadius: 15, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  segmentedTabActive: { backgroundColor: colors.navy, ...shadow.soft },
+  segmentedTabText: { color: eventExperienceColors.mutedText, fontSize: 13.5, fontWeight: '900', textAlign: 'center' },
+  segmentedTabTextActive: { color: colors.white },
+  rangeSearchRow: { flexDirection: 'row', marginTop: 8 },
+  rangePill: { minHeight: 38, borderRadius: 15, paddingHorizontal: 11, backgroundColor: colors.cream2, flexDirection: 'row', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
+  shiftIdentityChip: { alignSelf: 'flex-start', minHeight: 30, borderRadius: 999, borderWidth: 1, paddingHorizontal: 9, paddingVertical: 5, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  shiftIdentityCompact: { minHeight: 27, paddingHorizontal: 8, paddingVertical: 4 },
+  shiftIdentityDay: { backgroundColor: eventShiftIdentityColors.day.background, borderColor: eventShiftIdentityColors.day.border },
+  shiftIdentityNight: { backgroundColor: eventShiftIdentityColors.night.background, borderColor: eventShiftIdentityColors.night.border },
+  shiftIdentityText: { fontSize: 11.5, fontWeight: '900' },
+  shiftIdentityTextDay: { color: eventShiftIdentityColors.day.text },
+  shiftIdentityTextNight: { color: eventShiftIdentityColors.night.text },
+  currentMiniChip: { borderRadius: 999, backgroundColor: colors.navy, paddingHorizontal: 6, paddingVertical: 2, marginLeft: 1 },
+  currentMiniChipText: { color: colors.white, fontSize: 8.5, lineHeight: 11, fontWeight: '900', letterSpacing: 0.45 },
+  timelineSlotHeader: { minHeight: 58, borderRadius: 19, borderWidth: 1, paddingHorizontal: 11, paddingVertical: 9, marginTop: 7, marginBottom: 9, flexDirection: 'row', alignItems: 'center', gap: 9 },
+  timelineSlotHeaderDay: { backgroundColor: eventShiftIdentityColors.day.surfaceBackground, borderColor: eventShiftIdentityColors.day.surfaceBorder },
+  timelineSlotHeaderNight: { backgroundColor: eventShiftIdentityColors.night.surfaceBackground, borderColor: eventShiftIdentityColors.night.surfaceBorder },
+  timelineSlotIcon: { width: 36, height: 36, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
+  timelineSlotIconDay: { backgroundColor: eventShiftIdentityColors.day.activeBackground },
+  timelineSlotIconNight: { backgroundColor: eventShiftIdentityColors.night.activeBackground },
+  timelineSlotText: { flex: 1, minWidth: 0 },
+  timelineSlotKicker: { fontSize: 9.5, lineHeight: 12, fontWeight: '900', letterSpacing: 0.75 },
+  timelineSlotKickerDay: { color: eventShiftIdentityColors.day.text },
+  timelineSlotKickerNight: { color: eventShiftIdentityColors.night.text },
+  timelineSlotDate: { color: colors.text, fontSize: 13.5, lineHeight: 18, fontWeight: '900', marginTop: 2 },
+  timelineCurrentChip: { borderRadius: 999, backgroundColor: colors.navy, paddingHorizontal: 9, paddingVertical: 5 },
+  timelineCurrentChipText: { color: colors.white, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.5 },
+  timelineEarlierChip: { borderRadius: 999, backgroundColor: colors.coralSoft, paddingHorizontal: 8, paddingVertical: 5 },
+  timelineEarlierChipText: { color: eventExperienceColors.coralText, fontSize: 9, fontWeight: '900', letterSpacing: 0.35 },
+  actionableScope: { minHeight: 58, borderRadius: 16, backgroundColor: '#FFF8F5', borderWidth: 1, borderColor: 'rgba(255,111,97,0.1)', padding: 10, flexDirection: 'row', alignItems: 'center', gap: 9 },
+  actionableScopeTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  actionableScopeIcon: { width: 32, height: 32, borderRadius: 11, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
+  actionableScopeTitle: { color: colors.text, fontSize: 13, fontWeight: '900' },
+  actionableScopeSub: { color: eventExperienceColors.mutedText, fontSize: 11.5, lineHeight: 16, fontWeight: '700', marginTop: 2 },
+  searchShell: { minHeight: 46, borderRadius: 16, backgroundColor: colors.cream, borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 12 },
+  createHero: { borderRadius: 26, padding: 16, overflow: 'hidden' },
+  createHeroOrb: { position: 'absolute', width: 150, height: 150, borderRadius: 75, right: -60, top: -70, backgroundColor: 'rgba(255,111,97,0.17)' },
+  createKicker: { color: '#FF9C8F', fontSize: 10, fontWeight: '900', letterSpacing: 1.1 },
+  createTitle: { color: colors.white, fontSize: 27, lineHeight: 31, fontWeight: '900', letterSpacing: -0.6, marginTop: 3 },
+  createSub: { color: 'rgba(255,255,255,0.84)', fontSize: 13, lineHeight: 18, fontWeight: '700', marginTop: 3 },
+  createCloseButton: { width: 42, height: 42, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.1)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', alignItems: 'center', justifyContent: 'center' },
+  typeIconWrap: { width: 42, height: 42, borderRadius: 16, backgroundColor: colors.cream2, alignItems: 'center', justifyContent: 'center' },
+  typeIconWrapActive: { backgroundColor: colors.purpleSoft },
+  typeSelectedMark: { position: 'absolute', top: 10, right: 10, width: 22, height: 22, borderRadius: 11, backgroundColor: colors.purple, alignItems: 'center', justifyContent: 'center' },
+  typeTileTextActive: { color: colors.purple },
+  reviewSummaryCard: { backgroundColor: colors.white, borderRadius: 22, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, marginBottom: 12, ...shadow.soft },
+  reviewSummaryHead: { flexDirection: 'row', alignItems: 'center', gap: 11, marginBottom: 10 },
+  reviewSummaryIcon: { width: 44, height: 44, borderRadius: 16, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center' },
+  reviewSummaryKicker: { color: colors.purple, fontSize: 9, fontWeight: '900', letterSpacing: 0.9 },
+  reviewSummaryTitle: { color: colors.text, fontSize: 15.5, lineHeight: 19, fontWeight: '900', marginTop: 2 },
+  reviewSummarySub: { color: eventExperienceColors.mutedText, fontSize: 12.5, lineHeight: 18, fontWeight: '700', marginTop: 2 },
   filterHead: { flexDirection: 'row', gap: 10, alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
   dateButton: { flex: 1, minHeight: 48, borderRadius: 18, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  dateButtonText: { color: colors.text, fontSize: 13, fontWeight: '900', flexShrink: 1 },
+  dateButtonText: { color: colors.text, fontSize: 12.5, fontWeight: '900', flexShrink: 1 },
   newButton: { minHeight: 48, borderRadius: 18, backgroundColor: colors.navy, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6 },
   newButtonText: { color: '#fff', fontSize: 13, fontWeight: '900' },
   operationalLabel: { flexDirection: 'row', alignItems: 'stretch', backgroundColor: colors.cream2, borderRadius: 18, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, marginBottom: 10 },
@@ -2102,8 +2736,8 @@ const s = StyleSheet.create({
   eventFoot: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.lightBorder },
   eventFootText: { color: colors.mutedText, fontSize: 11, lineHeight: 16, fontWeight: '800' },
   actionNeededText: { color: colors.coral, fontSize: 11, fontWeight: '900' },
-  rangeLabel: { color: colors.text, fontSize: 13, lineHeight: 19, fontWeight: '900', marginTop: 8 },
-  searchInput: { minHeight: 48, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 14, color: colors.text, fontSize: 14, fontWeight: '800', marginTop: 12 },
+  rangeLabel: { color: colors.text, fontSize: 12.5, lineHeight: 17, fontWeight: '900' },
+  searchInput: { flex: 1, minHeight: 44, paddingHorizontal: 0, color: colors.text, fontSize: 14, fontWeight: '800' },
   summaryRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
   summaryItem: { flex: 1, minHeight: 76, backgroundColor: '#fff', borderRadius: 8, borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', padding: 8, ...shadow.soft },
   summaryValue: { color: colors.text, fontSize: 24, fontWeight: '900' },
@@ -2121,51 +2755,112 @@ const s = StyleSheet.create({
   includeCancelledRow: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14 },
   includeCancelledText: { color: colors.text, fontSize: 14, fontWeight: '900' },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(7,20,38,0.42)', justifyContent: 'flex-end' },
-  sheet: { height: '92%', backgroundColor: colors.cream, borderTopLeftRadius: 30, borderTopRightRadius: 30, padding: 18, borderWidth: 1, borderColor: colors.lightBorder },
-  sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 12 },
+  sheet: { height: '94%', backgroundColor: colors.cream, borderTopLeftRadius: 32, borderTopRightRadius: 32, padding: 16, borderWidth: 1, borderColor: colors.lightBorder },
+  sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   sheetScroll: { flex: 1, minHeight: 0 },
-  sheetTitle: { color: colors.text, fontSize: 26, fontWeight: '900', letterSpacing: -0.4 },
-  sheetSub: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 4 },
+  sheetTitle: { color: colors.text, fontSize: 27, lineHeight: 31, fontWeight: '900', letterSpacing: -0.55 },
+  sheetSub: { color: eventExperienceColors.mutedText, fontSize: 13, lineHeight: 18, fontWeight: '700', marginTop: 3 },
   closeButton: { width: 52, height: 52, borderRadius: 18, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.lightBorder, ...shadow.soft },
-  stepRow: { flexDirection: 'row', gap: 7, marginBottom: 12 },
-  stepDot: { flex: 1, minHeight: 36, borderRadius: 14, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  stepRow: { flexDirection: 'row', gap: 6, marginBottom: 12, marginTop: 12 },
+  stepDot: { flex: 1, minHeight: 38, borderRadius: 15, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
   stepDotActive: { backgroundColor: colors.navy, borderColor: colors.navy },
   stepText: { color: colors.mutedText, fontSize: 10, fontWeight: '900' },
   stepTextActive: { color: '#fff' },
-  optionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  typeTile: { width: '48%', minHeight: 84, borderRadius: 20, padding: 14, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, justifyContent: 'space-between' },
-  typeTileActive: { borderColor: colors.coral, backgroundColor: colors.coralSoft },
-  typeTileText: { color: colors.text, fontSize: 13, fontWeight: '900' },
+  optionGrid: {},
+  typeTile: { width: '100%', minHeight: 112, borderRadius: 22, padding: 13, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.lightBorder, justifyContent: 'space-between', position: 'relative', ...shadow.soft },
+  typeTileActive: { borderColor: 'rgba(102,81,199,0.65)', backgroundColor: '#FBFAFF' },
+  typeTileText: { color: colors.text, fontSize: 14, lineHeight: 17, fontWeight: '900', marginTop: 10 },
   dateWideButton: { minHeight: 68, borderRadius: 20, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 },
-  fieldMiniLabel: { color: colors.mutedText, fontSize: 12, fontWeight: '900' },
-  dateWideText: { color: colors.text, fontSize: 16, fontWeight: '900', marginTop: 2 },
-  inputLabel: { color: colors.mutedText, fontSize: 13, fontWeight: '900', marginBottom: 7, marginTop: 8 },
-  input: { minHeight: 52, borderRadius: 18, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: '#fff', paddingHorizontal: 14, color: colors.text, fontSize: 15, fontWeight: '800' },
+  fieldMiniLabel: { color: eventExperienceColors.mutedText, fontSize: 11.5, fontWeight: '900', letterSpacing: 0.35 },
+  dateWideText: { color: colors.text, fontSize: 14.5, lineHeight: 18, fontWeight: '900', marginTop: 2 },
+  inputLabel: { color: eventExperienceColors.mutedText, fontSize: 11.5, fontWeight: '900', letterSpacing: 0.45, textTransform: 'uppercase', marginBottom: 7, marginTop: 8 },
+  optionalLabel: { color: eventExperienceColors.mutedText, fontSize: 12.5, fontWeight: '800' },
+  input: { minHeight: 50, borderRadius: 17, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: colors.cream, paddingHorizontal: 12, color: colors.text, fontSize: 14, fontWeight: '700' },
+  durationStepper: { minHeight: 70, borderRadius: 22, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, ...shadow.soft },
+  durationStepButton: { width: 50, height: 50, borderRadius: 17, backgroundColor: colors.cream2, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.lightBorder },
+  durationStepButtonDisabled: { opacity: 0.4 },
+  durationValueWrap: { minWidth: 92, alignItems: 'center', justifyContent: 'center' },
+  durationValue: { color: colors.text, fontSize: 22, fontWeight: '900' },
+  durationUnit: { color: eventExperienceColors.mutedText, fontSize: 11.5, fontWeight: '900', marginTop: 1 },
+  autoAreaNote: { marginTop: 14, borderRadius: 18, borderWidth: 1, borderColor: 'rgba(102,81,199,0.18)', backgroundColor: '#F5F2FF', padding: 12, flexDirection: 'row', alignItems: 'center', gap: 9 },
+  autoAreaNoteText: { flex: 1, color: colors.purple, fontSize: 12, lineHeight: 17, fontWeight: '900' },
+  assignmentCard: { padding: 14, marginBottom: 10 },
+  assignmentHead: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  assignmentIcon: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.cream2, alignItems: 'center', justifyContent: 'center' },
+  assignmentCode: { color: colors.text, fontSize: 15.5, fontWeight: '900' },
+  assignmentLabel: { color: eventExperienceColors.mutedText, fontSize: 12.5, lineHeight: 18, fontWeight: '700', marginTop: 2 },
+  assignmentDays: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 12 },
+  assignmentDayPill: { borderRadius: 999, backgroundColor: colors.cream2, paddingHorizontal: 9, paddingVertical: 5 },
+  assignmentDayText: { color: colors.text, fontSize: 10, fontWeight: '900' },
+  assignmentMore: { color: colors.mutedText, fontSize: 10, fontWeight: '900', alignSelf: 'center' },
+  codeGuard: { borderRadius: 18, backgroundColor: colors.coralSoft, padding: 12, flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginBottom: 8 },
+  codeGuardText: { flex: 1, color: colors.coral, fontSize: 12, lineHeight: 17, fontWeight: '900' },
+  shiftCodeSelector: { minHeight: 66, borderRadius: 20, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 13, ...shadow.soft },
+  shiftCodeSelectorIcon: { width: 40, height: 40, borderRadius: 14, backgroundColor: '#F5F2FF', alignItems: 'center', justifyContent: 'center' },
+  shiftCodeSelectorLabel: { color: colors.mutedText, fontSize: 10, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 0.4 },
+  shiftCodeSelectorValue: { color: colors.text, fontSize: 14, fontWeight: '900', marginTop: 2 },
+  shiftCodeSelectorPlaceholder: { color: colors.mutedText },
+  inlineModalOverlay: { zIndex: 90, elevation: 50 },
+  inlineModalOverlayTop: { backgroundColor: 'rgba(7,20,38,0.54)', justifyContent: 'center' },
+  inlineConfirmSafe: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 },
+  discardCard: { width: '100%', maxWidth: 460, borderRadius: 26, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 20, ...shadow.soft },
+  discardIcon: { width: 48, height: 48, borderRadius: 16, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+  discardTitle: { color: colors.text, fontSize: 20, lineHeight: 25, fontWeight: '900' },
+  discardText: { color: eventExperienceColors.mutedText, fontSize: 13, lineHeight: 19, fontWeight: '700', marginTop: 6 },
+  discardActions: { flexDirection: 'row', gap: 10, marginTop: 18 },
+  discardButton: { backgroundColor: colors.coral },
+  codePickerOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(7,20,38,0.48)' },
+  codePickerSheet: { maxHeight: '86%', backgroundColor: colors.cream, borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingHorizontal: 16, paddingTop: 10, borderWidth: 1, borderColor: colors.lightBorder },
+  codePickerHandle: { width: 42, height: 5, borderRadius: 999, backgroundColor: colors.lightBorder, alignSelf: 'center', marginBottom: 12 },
+  codePickerHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  codePickerKicker: { color: colors.coral, fontSize: 10, fontWeight: '900', letterSpacing: 1.2 },
+  codePickerTitle: { color: colors.text, fontSize: 23, fontWeight: '900', marginTop: 3 },
+  codePickerSub: { color: colors.mutedText, fontSize: 12, lineHeight: 17, fontWeight: '800', marginTop: 3 },
+  codePickerClose: { width: 44, height: 44, borderRadius: 15, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.lightBorder },
+  codePickerSearch: { minHeight: 50, borderRadius: 18, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, marginTop: 14, marginBottom: 10 },
+  codePickerSearchInput: { flex: 1, color: colors.text, fontSize: 14, fontWeight: '800', paddingVertical: 0 },
+  codeGroup: { marginTop: 10, marginBottom: 8 },
+  codeGroupHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  codeGroupTitle: { color: colors.text, fontSize: 15, fontWeight: '900' },
+  codeGroupCount: { color: colors.mutedText, fontSize: 10, fontWeight: '900' },
+  codeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  codeTile: { minWidth: 70, minHeight: 46, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
+  codeTileActive: { borderColor: colors.sage, backgroundColor: colors.sageSoft },
+  codeTileText: { color: colors.text, fontSize: 13, fontWeight: '900' },
+  codeTileTextActive: { color: colors.sage },
   textArea: { minHeight: 86, paddingTop: 12, textAlignVertical: 'top' },
   segment: { flexDirection: 'row', gap: 10 },
   areaGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  segmentButton: { flex: 1, minWidth: '45%', minHeight: 48, borderRadius: 18, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+  segmentButton: { flex: 1, minWidth: '45%', minHeight: 48, borderRadius: 18, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+  segmentButtonDay: { backgroundColor: eventShiftIdentityColors.day.surfaceBackground, borderColor: eventShiftIdentityColors.day.surfaceBorder },
+  segmentButtonNight: { backgroundColor: eventShiftIdentityColors.night.surfaceBackground, borderColor: eventShiftIdentityColors.night.surfaceBorder },
   segmentButtonActive: { backgroundColor: colors.navy, borderColor: colors.navy },
+  segmentButtonDayActive: { backgroundColor: eventShiftIdentityColors.day.activeBackground, borderColor: eventShiftIdentityColors.day.activeBorder },
+  segmentButtonNightActive: { backgroundColor: eventShiftIdentityColors.night.activeBackground, borderColor: eventShiftIdentityColors.night.activeBorder },
   segmentButtonText: { color: colors.mutedText, fontSize: 13, fontWeight: '900' },
+  segmentButtonTextDay: { color: eventShiftIdentityColors.day.text },
+  segmentButtonTextNight: { color: eventShiftIdentityColors.night.text },
   segmentButtonTextActive: { color: '#fff' },
+  segmentButtonTextDayActive: { color: eventShiftIdentityColors.day.activeText },
+  segmentButtonTextNightActive: { color: eventShiftIdentityColors.night.activeText },
   lookupCard: { padding: 14 },
   selectedEmployeeCard: { padding: 16, marginBottom: 12 },
-  selectedEmployeeName: { color: colors.text, fontSize: 22, fontWeight: '900', marginTop: 6 },
-  selectedEmployeeMeta: { color: colors.mutedText, fontSize: 13, fontWeight: '900', lineHeight: 20, marginTop: 4 },
+  selectedEmployeeName: { color: colors.text, fontSize: 20, lineHeight: 24, fontWeight: '900', letterSpacing: -0.35, marginTop: 6 },
+  selectedEmployeeMeta: { color: eventExperienceColors.mutedText, fontSize: 12.5, fontWeight: '800', lineHeight: 18, marginTop: 4 },
   changeEmployeeButton: { marginTop: 12, flex: 0 },
   cardMiniTitle: { color: colors.text, fontSize: 16, fontWeight: '900', marginBottom: 10 },
   suggestionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2, marginBottom: 8 },
   employeeRow: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 20, padding: 14, marginBottom: 10 },
   employeeRowActive: { borderColor: colors.sage, backgroundColor: colors.sageSoft },
-  employeeName: { color: colors.text, fontSize: 15, fontWeight: '900' },
-  employeeMeta: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 4 },
+  employeeName: { color: colors.text, fontSize: 14, lineHeight: 17, fontWeight: '900' },
+  employeeMeta: { color: eventExperienceColors.mutedText, fontSize: 12.5, fontWeight: '700', marginTop: 3 },
   warningText: { color: colors.coral, fontSize: 12, fontWeight: '900', marginTop: 8, lineHeight: 17 },
-  reviewNote: { color: colors.mutedText, fontSize: 13, fontWeight: '800', lineHeight: 19, marginTop: 12 },
+  reviewNote: { color: eventExperienceColors.mutedText, fontSize: 12.5, fontWeight: '700', lineHeight: 18, marginTop: 12 },
   sheetActions: { flexShrink: 0, flexDirection: 'row', gap: 10, paddingTop: 12 },
-  primaryButton: { flex: 1, minHeight: 54, borderRadius: 20, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center' },
-  primaryButtonText: { color: '#fff', fontSize: 15, fontWeight: '900' },
-  secondaryButton: { flex: 1, minHeight: 54, borderRadius: 20, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center' },
-  secondaryButtonText: { color: colors.text, fontSize: 15, fontWeight: '900' },
+  primaryButton: { flex: 1, minHeight: 50, borderRadius: 17, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center', ...shadow.soft },
+  primaryButtonText: { color: '#fff', fontSize: 14.5, fontWeight: '900' },
+  secondaryButton: { flex: 1, minHeight: 50, borderRadius: 17, backgroundColor: colors.cream, borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center' },
+  secondaryButtonText: { color: colors.navy, fontSize: 13, fontWeight: '900' },
   rejectButton: { backgroundColor: colors.redSoft, borderColor: colors.redSoft },
   rejectButtonText: { color: colors.red, fontSize: 15, fontWeight: '900' },
   detailsHead: { marginBottom: 8 },

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {
-  educationalProfileDestination,
+  canSeeEducationalManagementEntry,
   scopedEducationalAssignment,
 } from '../app/educationalActivities/educationalActivityGovernance';
 
@@ -13,13 +13,12 @@ function check(value: unknown, message: string) {
   assertions += 1;
 }
 
-check(educationalProfileDestination('employee') === 'hidden', 'Employee Profile entry is hidden.');
-check(educationalProfileDestination('orientee') === 'hidden', 'Orientee Profile entry is hidden.');
-check(educationalProfileDestination('line_manager') === 'management', 'Line Manager opens management.');
-check(educationalProfileDestination('operation') === 'management', 'Operation opens management.');
-check(educationalProfileDestination('owner') === 'management', 'Owner opens management.');
-check(educationalProfileDestination('supervisor') === 'employee_hub', 'Supervisor opens the employee-facing hub.');
-check(educationalProfileDestination('speaker') === 'employee_hub', 'A non-management eligible role opens the employee-facing hub.');
+check(!canSeeEducationalManagementEntry('employee'), 'Employee Profile entry is hidden.');
+check(!canSeeEducationalManagementEntry('orientee'), 'Orientee Profile entry is hidden.');
+check(!canSeeEducationalManagementEntry('supervisor'), 'Supervisor Profile entry is hidden.');
+check(canSeeEducationalManagementEntry('line_manager'), 'Line Manager sees the Profile management entry.');
+check(canSeeEducationalManagementEntry('operation'), 'Operation sees the Profile management entry.');
+check(canSeeEducationalManagementEntry('owner'), 'Owner sees the Profile management entry.');
 
 const activity = {
   speakers: [{
@@ -44,7 +43,7 @@ check(
     employeeIdExact: '00123',
     identitySchemaVersion: 2,
   }) === 'speaker',
-  'Speaker assignment is scoped and does not grant management.',
+  'Speaker assignment remains scoped and does not grant management.',
 );
 check(
   scopedEducationalAssignment(activity, {
@@ -53,7 +52,7 @@ check(
     employeeIdExact: '123',
     identitySchemaVersion: 2,
   }) === 'organizer',
-  'Organizer assignment is scoped and does not grant management.',
+  'Organizer assignment remains scoped and does not grant management.',
 );
 check(
   scopedEducationalAssignment(activity, {
@@ -65,12 +64,26 @@ check(
   'Matching a weaker exact ID cannot override stored stable organizer identity.',
 );
 
+const profile = fs.readFileSync(
+  path.resolve(__dirname, '..', 'app', 'ProfileScreen.tsx'),
+  'utf8',
+);
 const profileGroup = fs.readFileSync(
   path.resolve(__dirname, '..', 'app', 'ProfileGroupDetailScreen.tsx'),
   'utf8',
 );
-check(profileGroup.includes('educationalProfileDestination'), 'Profile navigation uses the production destination helper.');
-check(profileGroup.includes("'EducationalActivityManagement'"), 'Management destination remains wired.');
-check(profileGroup.includes("'EducationalActivities'"), 'Employee-facing destination remains wired.');
+const management = fs.readFileSync(
+  path.resolve(__dirname, '..', 'app', 'EducationalActivityManagementScreen.tsx'),
+  'utf8',
+);
+
+check(profile.includes("key: 'education'"), 'Educational Activities is a direct Profile row.');
+check(/const canViewEducationManagement = verifiedForManagement\s*&& canSeeEducationalManagementEntry\(user\?\.role\)/.test(profile), 'Direct Profile row derives visibility from the canonical role gate.');
+check(profile.includes("visible: canViewEducationManagement"), 'Direct Profile row uses the verified management gate.');
+check(profile.includes("navigation.navigate('EducationalActivityManagement', { user, entrySource: 'profile' })"), 'Direct Profile row opens management with Profile source context.');
+check(profile.includes("session.viewerUser || session.currentUser"), 'Profile visibility continues to respect View As identity.');
+check(!profileGroup.includes("key: 'educational-activities'"), 'Educational Activities is removed from Management Tools.');
+check(management.includes("entrySource === 'profile'"), 'Management back fallback recognizes direct Profile entry.');
+check(management.includes("name: 'MainTabs', params: { screen: 'Profile' }"), 'Profile entry fallback returns to the Profile tab.');
 
 console.log(`Educational Activities Profile routing smoke passed: ${assertions} assertions.`);

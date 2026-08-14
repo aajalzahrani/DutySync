@@ -61,7 +61,7 @@ function run() {
   assertIncludes(inbox, "respondToSwap(item.id, 'accept')", "Swap response callable integration");
   assert(!inbox.includes("updateDoc(doc(db, 'swaps'"), "SwapInboxScreen must not write swaps directly");
   assertIncludes(service, "getSwapAutoApprovalSettings", "Owner settings callable");
-  assertIncludes(approvals, "Recent swap history", "Operation history");
+  assertIncludes(approvals, "Recent Swap History", "Operation history");
   assertIncludes(approvals, "Swap Auto Approval", "Owner Auto Approval control");
   assertIncludes(approvals, "presentation === 'web'", "Web presentation support");
   assertIncludes(approvals, "orderBy('updatedAt', 'desc')", "Recent operation history ordering");
@@ -77,6 +77,11 @@ function run() {
   assertIncludes(suggestions, "dutysync:swap-suggestions:v5", "Smart Suggestions cache version");
   assertIncludes(suggestions, "doc(db, 'systemSignals', 'scheduleChanges')", "Smart Suggestions live refresh signal");
   assertIncludes(suggestions, "scheduleChangeSignalInitializedRef", "Smart Suggestions first schedule signal handling");
+  assertIncludes(suggestions, "requesterShift !== candidateShift", "Smart Suggestions same-shift guard");
+  assertIncludes(suggestions, "loadRequestRef", "Smart Suggestions stale-query guard");
+  assertIncludes(request, "smartShiftType", "Smart Shifter roster-derived shift group");
+  assertIncludes(request, "suggestionDate", "Smart Shifter query gating");
+  assertIncludes(read("functions/swapAutoApproval.js"), "smartShiftGroupMatch", "Server Smart Shifter same-shift guard");
 
   [
     "exports.createSwapRequest",

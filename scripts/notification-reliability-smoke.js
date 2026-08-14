@@ -161,8 +161,6 @@ test("app-created canonical notifications provide createdAt before canonicalizat
     "app/BookingsScreen.tsx",
     "app/OperationsPortalScreen.tsx",
     "app/RequestsScreen.tsx",
-    "app/SwapInboxScreen.tsx",
-    "app/SwapRequestScreen.tsx",
   ];
   const writeMarkers = [
     "addDoc(collection(db, 'notifications')",
@@ -226,8 +224,15 @@ test("notification provider owns one canonical live listener", () => {
   const provider = source("app/notifications/NotificationProvider.tsx");
   assert.equal((provider.match(/onSnapshot\(/g) || []).length, 1);
   assert.equal((provider.match(/buildCanonicalNotificationQuery\(db, notificationIdentity, pageLimit\)/g) || []).length, 2);
-  assert(provider.includes("where('employeeIdNormalized', '==', employeeId)"));
-  assert(provider.includes("limit(3)"));
+
+  const identityStart = provider.indexOf("const notificationEmployeeId = viewerEmployeeId || employeeId");
+  const identityEnd = provider.indexOf("const publish = useCallback", identityStart);
+  assert(identityStart >= 0 && identityEnd > identityStart, "notification identity-safety block must remain present");
+  const identityBlock = provider.slice(identityStart, identityEnd);
+  assert(identityBlock.includes("where('employeeIdNormalized', '==', notificationEmployeeId)"));
+  assert(identityBlock.includes("limit(3)"));
+  assert.equal((identityBlock.match(/collection\(db, 'employees'\)/g) || []).length, 1);
+
   assert(provider.includes("const unsubscribe = onSnapshot(liveQuery"));
   assert(provider.includes("return unsubscribe"));
   assert(provider.includes("refresh({ includeCanonical: false })"));

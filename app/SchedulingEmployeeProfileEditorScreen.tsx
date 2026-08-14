@@ -15,6 +15,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
+import { keyboardAwareScrollProps } from './layout/keyboardAwareScroll';
 import type {
   EmployeeSchedulingProfile,
   EmployeeRole,
@@ -216,8 +217,8 @@ export default function SchedulingEmployeeProfileEditorScreen({ navigation, rout
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
       <ScrollView
+        {...keyboardAwareScrollProps}
         contentContainerStyle={[s.scrollContent, { paddingBottom: Math.max(insets.bottom + 120, 152) }]}
-        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
         <AppHeader title="Profile Editor" subtitle="Staff Directory connected Scheduling Profiles" user={user} />

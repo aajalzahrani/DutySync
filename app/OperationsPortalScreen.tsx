@@ -14,19 +14,16 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
-import { httpsCallable } from 'firebase/functions';
+import { httpsCallable } from './viewAs/guardedFunctions';
 import {
   Timestamp,
-  addDoc,
   collection,
   doc,
   getDocs,
   limit,
   orderBy,
   query,
-  updateDoc,
   where,
-  writeBatch,
 } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth, cloudFunctions, db } from './firebaseConfig';
@@ -41,6 +38,7 @@ import RosterImport from './components/RosterImport';
 import SemanticTextInput from './components/SemanticTextInput';
 import { BOOKING_LEAVE_TYPES, normalizeLeaveTypeName } from './leaveTypes';
 import { buildClientNotificationDocument } from './notifications/notificationDocument';
+import { addDoc, updateDoc, writeBatch } from './viewAs/guardedFirestore';
 
 type PortalQueueKey = 'requests' | 'bookings' | 'swaps' | 'access';
 
@@ -159,8 +157,9 @@ async function waitForPortalAuthReady(timeoutMs = 4000) {
 }
 
 export default function OperationsPortalScreen({ navigation, route }: any) {
-  const { currentUser, signOutSafely, verificationStatus } = useAppSession();
-  const user = currentUser || route?.params?.user || {};
+  const session = useAppSession();
+  const { signOutSafely, verificationStatus } = session;
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const currentRole = roleKey(user?.role);
   const isOwner = verificationStatus === 'verified' && OWNER_ACCESS.includes(currentRole);
   const allowed = verificationStatus === 'verified' && PORTAL_ACCESS.includes(currentRole);
@@ -583,6 +582,10 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
   }
 
   async function handleSignOut() {
+    if (session.isViewAsActive) {
+      Alert.alert('View As is read-only', 'Exit View As before signing out of your real account.');
+      return;
+    }
     await signOutSafely();
     navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
   }

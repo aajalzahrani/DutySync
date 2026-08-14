@@ -52,6 +52,11 @@ export type NotificationItem = {
   eventId: string;
   activityId: string;
   sessionId: string;
+  loadStatsDate: string;
+  loadStatsShift: string;
+  loadStatsGroup: string;
+  loadStatsReminderStage: string;
+  loadStatsReminderRun: string;
   entityId: string;
   entityType: string;
   targetId: string;
@@ -108,6 +113,11 @@ function normalizeNotification(id: string, raw: any): NotificationItem {
     eventId,
     activityId,
     sessionId,
+    loadStatsDate: String(raw?.loadStatsDate || ''),
+    loadStatsShift: String(raw?.loadStatsShift || '').toUpperCase(),
+    loadStatsGroup: String(raw?.loadStatsGroup || '').toLowerCase(),
+    loadStatsReminderStage: String(raw?.loadStatsReminderStage || '').toLowerCase(),
+    loadStatsReminderRun: String(raw?.loadStatsReminderRun || ''),
     entityId,
     entityType: String(raw?.entityType || raw?.targetType || raw?.type || ''),
     targetId: String(raw?.targetId || entityId),
@@ -131,6 +141,9 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     currentUser,
     employeeId,
     authUid,
+    viewerUser,
+    viewerEmployeeId,
+    isViewAsActive,
     verificationStatus,
     isDemo,
   } = useAppSession();
@@ -147,22 +160,27 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
   const legacyRowsRef = useRef<NotificationItem[]>([]);
   const promptInFlightRef = useRef(false);
 
-  const cacheKey = `${CACHE_PREFIX}:${authUid || employeeId || 'signed-out'}`;
+  const notificationUser = viewerUser || currentUser;
+  const notificationEmployeeId = viewerEmployeeId || employeeId;
+  const notificationAuthUid = isViewAsActive ? String(notificationUser?.authUid || '').trim() : authUid;
+  const cacheKey = isViewAsActive
+    ? `${CACHE_PREFIX}:view-as:${notificationUser?.employeeDocumentId || notificationUser?.id || notificationEmployeeId || 'preview'}`
+    : `${CACHE_PREFIX}:${authUid || employeeId || 'signed-out'}`;
   const identitySourceKey = [
-    authUid,
-    currentUser?.employeeDocumentId || currentUser?.employeeDocId || currentUser?.documentId || currentUser?.id || '',
-    currentUser?.employeeIdExact || currentUser?.employeeIdRaw || currentUser?.staffProfile?.employeeId || currentUser?.employeeId || '',
-    employeeId,
-    isDemo ? 'demo' : 'production',
+    notificationAuthUid,
+    notificationUser?.employeeDocumentId || notificationUser?.employeeDocId || notificationUser?.documentId || notificationUser?.id || '',
+    notificationUser?.employeeIdExact || notificationUser?.employeeIdRaw || notificationUser?.staffProfile?.employeeId || notificationUser?.employeeId || '',
+    notificationEmployeeId,
+    isViewAsActive ? 'view-as' : (isDemo ? 'demo' : 'production'),
   ].join('|');
 
   useEffect(() => {
     let active = true;
-    if (!employeeId || !currentUser) {
+    if (!notificationEmployeeId || !notificationUser) {
       setNotificationIdentity(null);
       return () => { active = false; };
     }
-    const base = buildNotificationIdentityContext(currentUser, authUid, employeeId, isDemo);
+    const base = buildNotificationIdentityContext(notificationUser, notificationAuthUid, notificationEmployeeId, isDemo);
     if (isDemo) {
       setNotificationIdentity(base);
       return () => { active = false; };
@@ -171,7 +189,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     const performance = startPerformancePhase('notifications', 'identity-safety-check');
     void getDocs(query(
       collection(db, 'employees'),
-      where('employeeIdNormalized', '==', employeeId),
+      where('employeeIdNormalized', '==', notificationEmployeeId),
       limit(3),
     )).then((snapshot) => {
       if (!active) return;
@@ -206,11 +224,11 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     setNotifications(merged);
     setHasMore(canonical.length >= pageLimit || legacy.length >= pageLimit);
     setLoading(false);
-    if (!isDemo) AsyncStorage.setItem(cacheKey, JSON.stringify({ rows: merged, cachedAt: Date.now() })).catch(() => null);
-  }, [cacheKey, isDemo, pageLimit]);
+    if (!isDemo && !isViewAsActive) AsyncStorage.setItem(cacheKey, JSON.stringify({ rows: merged, cachedAt: Date.now() })).catch(() => null);
+  }, [cacheKey, isDemo, isViewAsActive, pageLimit]);
 
   const refresh = useCallback(async (options?: { includeCanonical?: boolean }) => {
-    if (!employeeId || !notificationIdentity || Platform.OS === 'web') return;
+    if (!notificationEmployeeId || !notificationIdentity || Platform.OS === 'web') return;
     if (isDemo) {
       const rows = demoMode.state.notifications
         .filter((item) => item.employeeId === demoMode.activeUser.employeeId)
@@ -262,10 +280,10 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       console.log('Notification refresh error:', refreshError);
       setError(dataLoadErrorMessage(refreshError, 'Could not refresh notifications. Pull to retry.'));
     }
-  }, [demoMode.activeUser.employeeId, demoMode.state.notifications, employeeId, isDemo, notificationIdentity, pageLimit, publish]);
+  }, [demoMode.activeUser.employeeId, demoMode.state.notifications, isDemo, notificationEmployeeId, notificationIdentity, pageLimit, publish]);
 
   const refreshCurrentDevice = useCallback(async (requestPermission = false, tokenChangeKey = '') => {
-    if (!currentUser || isDemo || verificationStatus !== 'verified') return null;
+    if (isViewAsActive || !currentUser || isDemo || verificationStatus !== 'verified') return null;
     const accountId = String(auth.currentUser?.uid || '').trim();
     const state = await registerCurrentNotificationDevice(currentUser, {
       requestPermission,
@@ -274,14 +292,14 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     });
     if (accountId && String(auth.currentUser?.uid || '').trim() === accountId) setCurrentDeviceState(state);
     return state;
-  }, [currentUser, isDemo, verificationStatus]);
+  }, [currentUser, isDemo, isViewAsActive, verificationStatus]);
 
   const setDeviceEnabled = useCallback(async (enabled: boolean) => {
-    if (!currentUser || isDemo || verificationStatus !== 'verified') return null;
+    if (isViewAsActive || !currentUser || isDemo || verificationStatus !== 'verified') return null;
     const state = await setCurrentNotificationDeviceEnabled(currentUser, enabled);
     setCurrentDeviceState(state);
     return state;
-  }, [currentUser, isDemo, verificationStatus]);
+  }, [currentUser, isDemo, isViewAsActive, verificationStatus]);
 
   useEffect(() => {
     canonicalRowsRef.current = [];
@@ -289,7 +307,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     legacyRowsRef.current = [];
     setPageLimit(PAGE_SIZE);
     setError('');
-    if (!employeeId) {
+    if (!notificationEmployeeId) {
       setNotifications([]);
       setLoading(false);
       setCurrentDeviceState(null);
@@ -305,6 +323,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       return;
     }
     setLoading(true);
+    if (isViewAsActive) return;
     let active = true;
     const performance = startPerformancePhase('notifications', 'cache-read');
     AsyncStorage.getItem(cacheKey).then((raw) => {
@@ -326,10 +345,10 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
   // Reset only when the account changes. Depending on publish would reset
   // pagination whenever pageLimit changes.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cacheKey, demoMode.activeUser.employeeId, demoMode.state.notifications, employeeId, isDemo, publish]);
+  }, [cacheKey, demoMode.activeUser.employeeId, demoMode.state.notifications, isDemo, isViewAsActive, notificationEmployeeId, publish]);
 
   useEffect(() => {
-    if (!employeeId || !notificationIdentity || isDemo || Platform.OS === 'web') return;
+    if (!notificationEmployeeId || !notificationIdentity || isDemo || Platform.OS === 'web') return;
     const performance = startPerformancePhase('notifications', 'canonical-listener-initial');
     let initialSettled = false;
     const liveQuery = buildCanonicalNotificationQuery(db, notificationIdentity, pageLimit);
@@ -354,10 +373,10 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     });
     void refresh({ includeCanonical: false });
     return unsubscribe;
-  }, [employeeId, isDemo, notificationIdentity, pageLimit, publish, refresh]);
+  }, [isDemo, notificationEmployeeId, notificationIdentity, pageLimit, publish, refresh]);
 
   useEffect(() => {
-    if (!currentUser || isDemo || verificationStatus !== 'verified' || Platform.OS === 'web') return;
+    if (isViewAsActive || !currentUser || isDemo || verificationStatus !== 'verified' || Platform.OS === 'web') return;
     let active = true;
     async function prepareDevice() {
       const explained = await hasSeenNotificationPermissionExplanation();
@@ -371,7 +390,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         promptInFlightRef.current = true;
         Alert.alert(
           'Enable notifications?',
-          'Receive RCA updates, equipment tracking, request and swap updates.',
+          'Receive DutySync requests, schedule updates, swaps, and operational reminders such as Load Stats handover alerts.',
           [
             { text: 'Not Now', style: 'cancel', onPress: () => { void markNotificationPermissionExplanationSeen(); promptInFlightRef.current = false; } },
             { text: 'Continue', onPress: () => { void markNotificationPermissionExplanationSeen().then(() => refreshCurrentDevice(true)); promptInFlightRef.current = false; } },
@@ -390,16 +409,23 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       void refreshCurrentDevice(false, notificationTokenChangeKey(token?.data));
     });
     return () => { active = false; subscription.remove(); tokenSubscription.remove(); };
-  }, [currentUser, isDemo, refreshCurrentDevice, verificationStatus]);
+  }, [currentUser, isDemo, isViewAsActive, refreshCurrentDevice, verificationStatus]);
 
   const unreadCount = useMemo(() => notifications.filter((item) => !item.isRead).length, [notifications]);
-  useEffect(() => { void Notifications.setBadgeCountAsync(unreadCount).catch(() => false); }, [unreadCount]);
+  useEffect(() => {
+    if (isViewAsActive) return;
+    void Notifications.setBadgeCountAsync(unreadCount).catch(() => false);
+  }, [isViewAsActive, unreadCount]);
 
   const markRead = useCallback(async (notificationId: string) => {
     const target = notifications.find((item) => item.id === notificationId);
     if (!target || target.isRead) return true;
     if (isDemo) {
       demoMode.dispatch({ type: 'mark_notification_read', notificationId });
+      return true;
+    }
+    if (isViewAsActive) {
+      setNotifications((current) => current.map((item) => item.id === notificationId ? { ...item, isRead: true } : item));
       return true;
     }
     setNotifications((current) => current.map((item) => item.id === notificationId ? { ...item, isRead: true } : item));
@@ -414,7 +440,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       setError('Could not mark this notification as read. Tap to retry.');
       return false;
     }
-  }, [demoMode, isDemo, notifications]);
+  }, [demoMode, isDemo, isViewAsActive, notifications]);
 
   const loadMore = useCallback(() => setPageLimit((current) => current + PAGE_SIZE), []);
   const value = useMemo<NotificationContextValue>(() => ({ notifications, unreadCount, loading, error, hasMore, currentDeviceState, markRead, loadMore, refresh, refreshCurrentDevice, setDeviceEnabled }), [currentDeviceState, error, hasMore, loadMore, loading, markRead, notifications, refresh, refreshCurrentDevice, setDeviceEnabled, unreadCount]);

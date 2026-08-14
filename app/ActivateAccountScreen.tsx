@@ -13,7 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
 import SemanticTextInput from './components/SemanticTextInput';
-import { httpsCallable } from 'firebase/functions';
+import { httpsCallable } from './viewAs/guardedFunctions';
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { signInWithEmailAndPassword } from 'firebase/auth';
 

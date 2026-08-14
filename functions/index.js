@@ -77,6 +77,10 @@ const {
 } = require('./eventNotificationContract');
 const { createEducationalActivitiesFunctions } = require('./educationalActivities');
 const { createAppControlHandlers } = require('./appControl');
+const { createOperationsPulseReadModel } = require('./operationsPulseReadModel');
+const { createPlanBaselineService } = require('./planBaselineService');
+const { createLoadStatsReminderFunctions } = require('./loadStatsReminder');
+const { createNotificationHealthHandler } = require('./notificationHealth');
 const {
   createAccessPrincipalHandlers,
   syncAccessPrincipalForEmployee,
@@ -117,8 +121,61 @@ const accessPrincipalHandlers = createAccessPrincipalHandlers({
   todayIsoRiyadh,
 });
 
+const planBaselineService = createPlanBaselineService({
+  functions,
+  functionsV1,
+  admin,
+  db,
+  normalizeRole,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+  normalizeCallableInvocation,
+});
+
+const operationsPulseReadModel = createOperationsPulseReadModel({
+  functions,
+  functionsV1,
+  admin,
+  db,
+  normalizeRole,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+  normalizeCallableInvocation,
+  planBaseline: planBaselineService.helpers,
+});
+
+const loadStatsReminderFunctions = createLoadStatsReminderFunctions({
+  functionsV1,
+  db,
+  admin,
+});
+
+const notificationHealthHandler = createNotificationHealthHandler({
+  functions,
+  db,
+  resolveCaller: resolveAuthenticatedEmployee,
+  normalizeRole,
+});
+
 Object.entries(educationalActivityFunctions).forEach(([name, handler]) => {
   exports[name] = handler;
+});
+
+Object.entries(planBaselineService.exports).forEach(([name, handler]) => {
+  exports[name] = handler;
+});
+
+Object.entries(operationsPulseReadModel.exports).forEach(([name, handler]) => {
+  exports[name] = handler;
+});
+
+Object.entries(loadStatsReminderFunctions).forEach(([name, handler]) => {
+  exports[name] = handler;
+});
+
+exports.getNotificationHealth = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return notificationHealthHandler(payload, context);
 });
 
 const appControlCallableExports = {
@@ -2512,6 +2569,11 @@ exports.sendPushOnNotificationCreated = functionsV1.firestore.document("notifica
       activityId: String(notification.activityId || ""),
       sessionId: String(notification.sessionId || ""),
       status: String(notification.status || ""),
+      loadStatsDate: String(notification.loadStatsDate || ""),
+      loadStatsShift: String(notification.loadStatsShift || ""),
+      loadStatsGroup: String(notification.loadStatsGroup || ""),
+      loadStatsReminderStage: String(notification.loadStatsReminderStage || ""),
+      loadStatsReminderRun: String(notification.loadStatsReminderRun || ""),
     };
     const pushContent = pushContentForNotification(notification, title, body);
     const messages = targets.map((target) => ({

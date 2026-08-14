@@ -1,4 +1,4 @@
-import { collection, doc, documentId, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, startAfter, where } from 'firebase/firestore';
+import { collection, doc, documentId, getDoc, getDocs, limit, orderBy, query, serverTimestamp, startAfter, where } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { assertNoUndefinedSchedulingData, sanitizeSchedulingFirestoreData } from './schedulingFirestoreSerialization';
@@ -28,6 +28,7 @@ import { loadSchedulingDraft, loadSchedulingVersionRecord } from './schedulingOw
 import { collectPaginatedResults } from './schedulingEngine/production/schedulingPagination';
 import { buildPreviousContextFromSyncedRosters, type SyncedEmployeeRosterDocument, type SyncedRosterUploadSummary } from './schedulingEngine/production/schedulingSyncedRosterContext';
 import { getPeriodsForYear } from './usePeriodCalculation';
+import { setDoc } from './viewAs/guardedFirestore';
 
 function stringValue(value: unknown): string {
   return String(value ?? '').trim();

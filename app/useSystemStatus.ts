@@ -1,9 +1,11 @@
 // app/useSystemStatus.ts
 import { useEffect, useState } from 'react';
 import {
-  doc, onSnapshot, updateDoc, Timestamp,
+  doc, onSnapshot, Timestamp,
 } from 'firebase/firestore';
 import { db } from './firebaseConfig';
+import { updateDoc } from './viewAs/guardedFirestore';
+import { isViewAsActive } from './viewAs/viewAsRuntime';
 
 export interface SystemStatus {
   isOpen:      boolean;          // true = accepting requests
@@ -40,7 +42,12 @@ export function useSystemStatus() {
         if (!data.isOpen && data.reopenAt) {
           const now = new Date().getTime();
           if (data.reopenAt.toDate().getTime() <= now) {
-            updateDoc(ref, { isOpen: true, closedAt: null, reopenAt: null });
+            if (isViewAsActive()) {
+              setStatus({ ...data, isOpen: true, closedAt: null, reopenAt: null });
+              setLoading(false);
+              return;
+            }
+            void updateDoc(ref, { isOpen: true, closedAt: null, reopenAt: null });
             return;
           }
         }

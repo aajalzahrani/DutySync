@@ -1,6 +1,6 @@
 ﻿import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Application from 'expo-application';
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
@@ -13,6 +13,9 @@ import { isDemoUser } from './demoData';
 import { useAppSession } from './session/AppSessionContext';
 import { useDemoMode } from './demo/DemoModeContext';
 import { canSeeEducationalManagementEntry } from './educationalActivities/educationalActivityGovernance';
+import ViewAsSheet from './viewAs/ViewAsSheet';
+import OperationsPulseContent from './operationsPulse/OperationsPulseContent';
+import { getTabScreenContentBottomPadding } from './layout/responsiveLayout';
 
 type GroupRow = {
   key: string;
@@ -20,14 +23,15 @@ type GroupRow = {
   subtitle: string;
   icon: keyof typeof Ionicons.glyphMap;
   visible: boolean;
+  featured?: boolean;
 };
 
 const TAP_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 } as const;
 
 const SECTION_DEFS = [
   { title: 'Personal', keys: ['myProfile', 'notifications'] },
-  { title: 'Work Tools', keys: ['communicationDirectory', 'myTools', 'management'] },
-  { title: 'Administration', keys: ['operation', 'schedulingEngine', 'owner'] },
+  { title: 'Work Tools', keys: ['communicationDirectory', 'education', 'myTools', 'management'] },
+  { title: 'Administration', keys: ['viewAs', 'operation', 'schedulingEngine', 'owner'] },
   { title: 'Support', keys: ['resetDemo', 'policies', 'about'] },
 ];
 
@@ -41,9 +45,12 @@ function formatRoleLabel(role?: string) {
 }
 
 export default function ProfileScreen({ navigation, route }: any) {
-  const { currentUser, signOutSafely, verificationStatus } = useAppSession();
+  const session = useAppSession();
+  const { signOutSafely, verificationStatus } = session;
   const demoMode = useDemoMode();
-  const user = currentUser || route?.params?.user || {};
+  const [viewAsOpen, setViewAsOpen] = useState(false);
+  const [profileView, setProfileView] = useState<'profile' | 'pulse'>('profile');
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const demo = isDemoUser(user);
   const insets = useSafeAreaInsets();
   const normalizedRole = roleKey(user?.role);
@@ -51,10 +58,11 @@ export default function ProfileScreen({ navigation, route }: any) {
   const ownerOrOperation = verifiedForManagement && ['owner', 'operation'].includes(normalizedRole);
   const ownerOnly = verifiedForManagement && normalizedRole === 'owner';
   const showSchedulingEngine = canUseMobileSchedulingOperations(ownerOrOperation);
+  const canViewEducationManagement = verifiedForManagement
+    && canSeeEducationalManagementEntry(user?.role);
   const canViewManagement = verifiedForManagement && (
     ownerOrOperation
     || canViewStaffPersonnelFiles(user?.role)
-    || canSeeEducationalManagementEntry(user?.role)
   );
 
   const groups = useMemo<GroupRow[]>(
@@ -81,6 +89,14 @@ export default function ProfileScreen({ navigation, route }: any) {
         visible: true,
       },
       {
+        key: 'education',
+        title: 'Educational Activities',
+        subtitle: 'Plan, manage and run learning activities.',
+        icon: 'school-outline',
+        visible: canViewEducationManagement,
+        featured: true,
+      },
+      {
         key: 'myTools',
         title: 'My Tools',
         subtitle: 'Helpful Tools and App Tour.',
@@ -95,9 +111,16 @@ export default function ProfileScreen({ navigation, route }: any) {
         visible: canViewManagement,
       },
       {
+        key: 'viewAs',
+        title: 'View As',
+        subtitle: 'Preview DutySync by role or employee in read-only mode.',
+        icon: 'eye-outline',
+        visible: session.canUseViewAs && !session.isViewAsActive,
+      },
+      {
         key: 'operation',
         title: 'Operation',
-        subtitle: 'Portal, schedule upload, settings, and reports.',
+        subtitle: 'Portal, schedule upload, and operational settings.',
         icon: 'layers-outline',
         visible: ownerOrOperation,
       },
@@ -139,7 +162,7 @@ export default function ProfileScreen({ navigation, route }: any) {
         visible: true,
       },
     ],
-    [canViewManagement, demo, ownerOnly, ownerOrOperation, showSchedulingEngine],
+    [canViewEducationManagement, canViewManagement, demo, ownerOnly, ownerOrOperation, session.canUseViewAs, session.isViewAsActive, showSchedulingEngine],
   );
 
   const groupByKey = useMemo(
@@ -169,7 +192,47 @@ export default function ProfileScreen({ navigation, route }: any) {
     Application.nativeBuildVersion || '1'
   })`;
 
+  useEffect(() => {
+    if (!ownerOrOperation && profileView === 'pulse') setProfileView('profile');
+  }, [ownerOrOperation, profileView]);
+
+  function renderProfileTabs() {
+    if (!ownerOrOperation) return null;
+    return (
+      <View style={s.profileTabs} accessibilityRole="tablist">
+        <TouchableOpacity
+          style={[s.profileTab, profileView === 'profile' && s.profileTabActive]}
+          onPress={() => setProfileView('profile')}
+          activeOpacity={0.86}
+          hitSlop={TAP_HIT_SLOP}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: profileView === 'profile' }}
+          accessibilityLabel="Profile view"
+        >
+          <Ionicons name="person-outline" size={18} color={profileView === 'profile' ? colors.white : colors.mutedText} />
+          <Text style={[s.profileTabText, profileView === 'profile' && s.profileTabTextActive]}>Profile</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[s.profileTab, profileView === 'pulse' && s.profileTabActive]}
+          onPress={() => setProfileView('pulse')}
+          activeOpacity={0.86}
+          hitSlop={TAP_HIT_SLOP}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: profileView === 'pulse' }}
+          accessibilityLabel="Operations Pulse report"
+        >
+          <Ionicons name="pulse-outline" size={18} color={profileView === 'pulse' ? colors.white : colors.coral} />
+          <Text style={[s.profileTabText, profileView === 'pulse' && s.profileTabTextActive]}>Pulse</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
   function openGroup(group: GroupRow) {
+    if (group.key === 'viewAs') {
+      setViewAsOpen(true);
+      return;
+    }
     if (group.key === 'resetDemo') {
       Alert.alert('Reset Demo Data?', 'This restores the original Demo records.', [
         { text: 'Cancel', style: 'cancel' },
@@ -181,11 +244,19 @@ export default function ProfileScreen({ navigation, route }: any) {
       navigation.navigate('ScheduleBuilder', { user });
       return;
     }
+    if (group.key === 'education') {
+      navigation.navigate('EducationalActivityManagement', { user, entrySource: 'profile' });
+      return;
+    }
 
     navigation.navigate('ProfileGroupDetail', { groupKey: group.key, user });
   }
 
   async function handleLogout() {
+    if (session.isViewAsActive) {
+      Alert.alert('View As is read-only', 'Exit View As before signing out of your real account.');
+      return;
+    }
     await signOutSafely();
     navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
   }
@@ -193,21 +264,41 @@ export default function ProfileScreen({ navigation, route }: any) {
   function renderGroupRow(group: GroupRow) {
     return (
       <TouchableOpacity
-        style={s.hubRow}
+        style={[s.hubRow, group.featured && s.hubRowFeatured]}
         activeOpacity={0.88}
         delayPressIn={0}
         hitSlop={TAP_HIT_SLOP}
         onPress={() => openGroup(group)}
       >
-        <View style={s.hubIconWrap}>
-          <Ionicons name={group.icon} size={21} color={colors.coral} />
+        <View style={[s.hubIconWrap, group.featured && s.hubIconWrapFeatured]}>
+          <Ionicons name={group.icon} size={21} color={group.featured ? colors.purple : colors.coral} />
         </View>
         <View style={s.hubBody}>
           <Text style={s.hubTitle}>{group.title}</Text>
           <Text style={s.hubSubtitle}>{group.subtitle}</Text>
         </View>
-        <Ionicons name="chevron-forward" size={21} color={colors.mutedText} />
+        <Ionicons name="chevron-forward" size={21} color={group.featured ? colors.purple : colors.mutedText} />
       </TouchableOpacity>
+    );
+  }
+
+  if (profileView === 'pulse' && ownerOrOperation) {
+    return (
+      <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
+        <View style={s.pulseHeaderWrap}>
+          <AppHeader title="Profile" subtitle="Account and operations intelligence" user={user} />
+          {renderProfileTabs()}
+        </View>
+        <View style={s.pulseBody}>
+          <OperationsPulseContent
+            user={user}
+            navigation={navigation}
+            embedded
+            contentBottomPadding={getTabScreenContentBottomPadding({ bottomInset: insets.bottom, includesBottomSafeArea: true })}
+          />
+        </View>
+        <ViewAsSheet visible={viewAsOpen} onClose={() => setViewAsOpen(false)} />
+      </SafeAreaView>
     );
   }
 
@@ -216,11 +307,12 @@ export default function ProfileScreen({ navigation, route }: any) {
       <ScrollView
         contentContainerStyle={[
           s.scrollContent,
-          { paddingBottom: Math.max(insets.bottom + 120, 152) },
+          { paddingBottom: getTabScreenContentBottomPadding({ bottomInset: insets.bottom, includesBottomSafeArea: true }) },
         ]}
         showsVerticalScrollIndicator={false}
       >
         <AppHeader title="Profile" subtitle="Account and tools" user={user} />
+        {renderProfileTabs()}
 
         <PremiumCard style={s.identityCard}>
           <View style={s.identityTop}>
@@ -279,11 +371,52 @@ export default function ProfileScreen({ navigation, route }: any) {
           <Text style={s.logoutText}>Log out</Text>
         </TouchableOpacity>
       </ScrollView>
+      <ViewAsSheet visible={viewAsOpen} onClose={() => setViewAsOpen(false)} />
     </SafeAreaView>
   );
 }
 
 const s = StyleSheet.create({
+  pulseHeaderWrap: {
+    paddingHorizontal: 18,
+    paddingTop: 14,
+  },
+  pulseBody: {
+    flex: 1,
+  },
+  profileTabs: {
+    minHeight: 58,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 6,
+    marginBottom: 14,
+    borderRadius: 22,
+    backgroundColor: 'rgba(255,255,255,0.94)',
+    borderWidth: 1,
+    borderColor: colors.lightBorder,
+    ...shadow.soft,
+  },
+  profileTab: {
+    flex: 1,
+    minHeight: 46,
+    borderRadius: 17,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+  },
+  profileTabActive: {
+    backgroundColor: colors.navy,
+  },
+  profileTabText: {
+    color: colors.mutedText,
+    fontSize: 13.5,
+    fontWeight: '900',
+  },
+  profileTabTextActive: {
+    color: colors.white,
+  },
   scrollContent: {
     paddingHorizontal: 18,
     paddingTop: 14,
@@ -388,6 +521,15 @@ const s = StyleSheet.create({
     minHeight: 58,
     paddingVertical: 10,
   },
+  hubRowFeatured: {
+    marginVertical: 4,
+    marginHorizontal: -4,
+    paddingHorizontal: 10,
+    borderRadius: 19,
+    backgroundColor: '#F7F4FF',
+    borderWidth: 1,
+    borderColor: '#E2DBFF',
+  },
   hubIconWrap: {
     width: 42,
     height: 42,
@@ -395,6 +537,11 @@ const s = StyleSheet.create({
     backgroundColor: colors.coralSoft,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  hubIconWrapFeatured: {
+    backgroundColor: '#ECE7FF',
+    borderWidth: 1,
+    borderColor: '#DCD3FF',
   },
   hubBody: {
     flex: 1,

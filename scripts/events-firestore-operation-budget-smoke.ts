@@ -632,8 +632,9 @@ async function run() {
   check(!/Promise\.all\(plans\.map/.test(paginationSource), 'stream priming must not start every query through unbounded Promise.all');
   check(/EVENT_QUERY_CONCURRENCY_LIMIT = 6/.test(paginationSource) && /runWithConcurrencyLimit/.test(paginationSource), 'production stream loading must enforce the six-query concurrency runner');
   check(!/LINE_MANAGER_LEAVE_TYPES|pending:leave:[^`]*eventType/.test(paginationSource), 'old five Leave streams per chunk must be removed');
-  check(!/useEffect\([\s\S]{0,500}loadPendingDataset\(false, 'reset'\)/.test(screen), 'Pending Review must not load from a mount effect');
-  check(/function selectSection[\s\S]*?next === 'pending'[\s\S]*?loadPendingDataset/.test(screen), 'Pending Review must load only from section intent');
+  check(/function defaultEventSectionForRole\(role: string\): EventSection[\s\S]*?role === 'owner'[\s\S]*?role === 'operation'[\s\S]*?role === 'line_manager'[\s\S]*?\? 'pending' : 'events'/.test(screen), 'Owner Operation and Line Manager must default to My Actions while Supervisor defaults to Ongoing');
+  check(/useEffect\(\(\) => \{\s*if \(section !== 'pending' \|\| currentRole === 'supervisor' \|\| !scopeReady\) return;\s*void loadPendingDataset\(false, 'reset'\);\s*\}, \[section, currentRole, user\?\.employeeId, scopeReady, managedEmployeeIds\.join\('\|'\)\]\);/.test(screen), 'My Actions must load from one guarded section effect');
+  check(/function selectSection\(next: EventSection\) \{\s*setSection\(next\);\s*\}/.test(screen), 'section intent must not issue a duplicate Pending load outside the guarded effect');
   check(!/useEffect\(\(\) => \{[\s\S]{0,250}loadSuggestions\(\)[\s\S]{0,150}\}, \[visible, eventType, startIso, shift, area/.test(screen), 'create-form field changes must not auto-query suggestions');
   check(/function goToStep[\s\S]*?nextStep === 2[\s\S]*?loadSuggestions/.test(screen), 'employee suggestions must load only on explicit Employee-step intent');
   check(/coalesceRequest\([\s\S]{0,120}`create-suggestions:/.test(screen) && /setBoundedLocalCache\(suggestionCacheRef\.current/.test(screen), 'employee suggestions must use the shared request registry and bounded local cache');
@@ -641,7 +642,7 @@ async function run() {
   check(/coalesceRequest\([\s\S]{0,120}`create-employee:/.test(screen) && /setBoundedLocalCache\(employeeLookupCacheRef\.current/.test(screen), 'explicit employee lookup must coalesce and cache repeated IDs');
   check(/if \(currentRole !== 'line_manager' \|\| demo\)/.test(screen), 'Supervisor and other roles must not resolve manager scope');
   check(/if \(!canOpenEvents \|\| currentRole === 'supervisor'\)/.test(screen), 'Supervisor must execute zero Pending queries');
-  check(/if \(requestIdentity !== sessionIdentityRef\.current\) return;[\s\S]*?sessionCacheRef\.current\.setRange/.test(screen), 'stale range responses must not cache after identity changes');
+  check(/requestIdentity !== sessionIdentityRef\.current[\s\S]{0,220}\) return;[\s\S]{0,120}sessionCacheRef\.current\.setRange/.test(screen), 'stale range responses must not cache after identity changes');
   check(/if \(requestIdentity !== sessionIdentityRef\.current\) return;[\s\S]*?sessionCacheRef\.current\.setPending/.test(screen), 'stale Pending responses must not cache after identity changes');
   check(/if \(section === 'pending'\)[\s\S]*?invalidatePending[\s\S]*?loadPendingDataset\(true, 'reset'\)[\s\S]*?else[\s\S]*?invalidateRange[\s\S]*?loadRangeDataset\(true, 'reset'\)/.test(screen), 'pull-to-refresh must invalidate only the active dataset');
   check(/if \(before\) return null;/.test(eventTrigger), 'Event updates must have an explicit early return');

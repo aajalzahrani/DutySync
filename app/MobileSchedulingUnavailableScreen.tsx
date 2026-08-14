@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { roleKey } from './DutySyncUI';
 import {
@@ -32,11 +33,11 @@ export default function MobileSchedulingUnavailableScreen({ navigation, route }:
   }, [navigation, route?.name, user]);
 
   return (
-    <View style={s.screen}>
+    <SafeAreaView style={s.screen} edges={['top', 'bottom']}>
       <ActivityIndicator color={colors.coral} />
       <Text style={s.title}>{MOBILE_SCHEDULING_DISABLED_TITLE}</Text>
       <Text style={s.message}>{MOBILE_SCHEDULING_DISABLED_MESSAGE}</Text>
-    </View>
+    </SafeAreaView>
   );
 }
 

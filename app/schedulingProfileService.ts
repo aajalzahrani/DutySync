@@ -1,4 +1,4 @@
-import { collection, doc, documentId, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, startAfter, writeBatch } from 'firebase/firestore';
+import { collection, doc, documentId, getDoc, getDocs, limit, orderBy, query, serverTimestamp, startAfter } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import {
@@ -55,6 +55,7 @@ import type {
   SchedulingPeriodParticipation,
 } from './schedulingEngine/types';
 import { collectPaginatedResults, executeSchedulingWriteBatches } from './schedulingEngine/production/schedulingPagination';
+import { setDoc, writeBatch } from './viewAs/guardedFirestore';
 
 export type SchedulingProfileEditorBundle = {
   staff: StaffDirectoryRecord;

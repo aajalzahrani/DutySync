@@ -47,7 +47,7 @@ function educationalInitialTab(value: any): EducationalTab {
 
 export default function EducationalActivitiesScreen({ navigation, route }: any) {
   const session = useAppSession();
-  const user = session.currentUser || route?.params?.user || {};
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const initialCacheRef = useRef<ReturnType<typeof peekEducationalActivitiesCache> | null>(null);
   if (!initialCacheRef.current) initialCacheRef.current = peekEducationalActivitiesCache(user);
   const initialCache = initialCacheRef.current;

@@ -22,6 +22,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { EmptyBox, FieldRow, PremiumCard, formatDateTime, ui } from './DutySyncUI';
 import { colors, shadow } from './theme';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { useAppSession } from './session/AppSessionContext';
 import EquipmentPlateScannerModal from './components/EquipmentPlateScannerModal';
 import {
   findDemoEquipment,
@@ -217,7 +218,8 @@ function logDetailText(log: any): string {
 }
 
 export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const session = useAppSession();
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const demo = isDemoUser(user);
   const demoMode = useDemoMode();
   const insets = useSafeAreaInsets();

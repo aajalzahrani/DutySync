@@ -243,13 +243,17 @@ export function AppControlRuntimeProvider({ children }: PropsWithChildren) {
       setRecommendedDismissed(false);
       return;
     }
+    if (session.isViewAsActive) {
+      setRecommendedDismissed(false);
+      return;
+    }
     void AsyncStorage.getItem(recommendedDismissalKey(accountKey, revision)).then((value) => {
       if (active) setRecommendedDismissed(value === 'dismissed');
     }).catch(() => null);
     return () => {
       active = false;
     };
-  }, [accountKey, decision.kind, decision.policy?.revision]);
+  }, [accountKey, decision.kind, decision.policy?.revision, session.isViewAsActive]);
 
   const runMandatoryOta = useCallback(async () => {
     if (decision.kind !== 'mandatory_ota' || !decision.policy) return;
@@ -292,6 +296,7 @@ export function AppControlRuntimeProvider({ children }: PropsWithChildren) {
   async function dismissRecommended() {
     const revision = Number(decision.policy?.revision || 0);
     setRecommendedDismissed(true);
+    if (session.isViewAsActive) return;
     if (accountKey && revision) await AsyncStorage.setItem(recommendedDismissalKey(accountKey, revision), 'dismissed').catch(() => null);
   }
 

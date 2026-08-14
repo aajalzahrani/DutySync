@@ -1,7 +1,13 @@
+import { getOperationalShiftSlotsForCalendarClock } from '../shiftTiming';
 import type { EventDateRange, EventRangePreset, ShiftEvent } from './eventTypes';
 
 export const EVENTS_TIMEZONE = 'Asia/Riyadh' as const;
 export const EVENTS_WEEK_STARTS_ON = 'sunday' as const;
+
+export type EventsOperationalContext = {
+  serviceDate: string;
+  shift: 'day' | 'night';
+};
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -13,15 +19,48 @@ export function isCanonicalIsoDate(value: any) {
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
-export function riyadhDateKey(now = new Date()) {
+function riyadhDateTimeParts(now = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: EVENTS_TIMEZONE,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
   }).formatToParts(now);
   const read = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value || '';
-  return `${read('year')}-${read('month')}-${read('day')}`;
+  return {
+    calendarDate: `${read('year')}-${read('month')}-${read('day')}`,
+    hour: Number(read('hour') || 0),
+    minute: Number(read('minute') || 0),
+    second: Number(read('second') || 0),
+  };
+}
+
+export function riyadhDateKey(now = new Date()) {
+  return riyadhDateTimeParts(now).calendarDate;
+}
+
+export function riyadhOperationalContext(now = new Date()): EventsOperationalContext {
+  const clock = riyadhDateTimeParts(now);
+  const current = getOperationalShiftSlotsForCalendarClock(clock).current;
+  return {
+    serviceDate: current.date,
+    shift: current.shift === 'NIGHT' ? 'night' : 'day',
+  };
+}
+
+export function millisecondsUntilNextOperationalBoundary(now = new Date()) {
+  const clock = riyadhDateTimeParts(now);
+  const currentSeconds = clock.hour * 3600 + clock.minute * 60 + clock.second;
+  const nextBoundarySeconds = clock.hour < 7
+    ? 7 * 3600
+    : clock.hour < 19
+      ? 19 * 3600
+      : (24 + 7) * 3600;
+  return Math.max(1000, (nextBoundarySeconds - currentSeconds) * 1000 - now.getMilliseconds() + 250);
 }
 
 export function isoDateToUtcMs(value: string) {
@@ -76,7 +115,7 @@ export function eventOverlapsRange(event: Pick<ShiftEvent, 'startDate' | 'endDat
 }
 
 export function resolveEventRange(preset: EventRangePreset, now = new Date(), custom?: { startDate?: string; endDate?: string }): EventDateRange {
-  const today = riyadhDateKey(now);
+  const serviceDate = riyadhOperationalContext(now).serviceDate;
   if (preset === 'custom') {
     const startDate = String(custom?.startDate || '').trim();
     const endDate = String(custom?.endDate || '').trim();
@@ -86,21 +125,21 @@ export function resolveEventRange(preset: EventRangePreset, now = new Date(), cu
     return { preset, startDate, endDate };
   }
   if (preset === 'this_week') {
-    const day = isoDayOfWeek(today);
-    const startDate = addIsoDays(today, -day);
+    const day = isoDayOfWeek(serviceDate);
+    const startDate = addIsoDays(serviceDate, -day);
     return { preset, startDate, endDate: addIsoDays(startDate, 6) };
   }
-  if (preset === 'next_7') return { preset, startDate: today, endDate: addIsoDays(today, 6) };
-  if (preset === 'next_30') return { preset, startDate: today, endDate: addIsoDays(today, 29) };
-  if (preset === 'previous_30') return { preset, startDate: addIsoDays(today, -29), endDate: today };
+  if (preset === 'next_7') return { preset, startDate: serviceDate, endDate: addIsoDays(serviceDate, 6) };
+  if (preset === 'next_30') return { preset, startDate: serviceDate, endDate: addIsoDays(serviceDate, 29) };
+  if (preset === 'previous_30') return { preset, startDate: addIsoDays(serviceDate, -29), endDate: serviceDate };
   if (preset === 'this_month') {
-    const startDate = `${today.slice(0, 8)}01`;
+    const startDate = `${serviceDate.slice(0, 8)}01`;
     const nextMonth = new Date(isoDateToUtcMs(startDate));
     nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
     const nextMonthKey = nextMonth.toISOString().slice(0, 10);
     return { preset, startDate, endDate: addIsoDays(nextMonthKey, -1) };
   }
-  return { preset: 'today', startDate: today, endDate: today };
+  return { preset: 'today', startDate: serviceDate, endDate: serviceDate };
 }
 
 export function eventDateRangeLabel(range: EventDateRange) {

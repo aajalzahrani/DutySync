@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -11,6 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import DateTimePicker from './components/SemanticDateTimePicker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
@@ -19,21 +20,37 @@ import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { db } from './firebaseConfig';
 import DutySyncAdBanner from './DutySyncAdBanner';
 import { colors, shadow } from './theme';
-import { AppHeader, PremiumCard, FieldRow, formatHumanDate, ui } from './DutySyncUI';
+import { formatHumanDate, ui } from './DutySyncUI';
 import { useEmployees } from './useEmployees';
 import EmployeeSearchPicker from './components/EmployeeSearchPicker';
 import type { Employee } from './useEmployees';
 import { SwapCandidate, useSwapSuggestions } from './useSwapSuggestions';
 import { normalizeEmployeeId } from './useRoster';
+import { classifyScheduleCode } from './scheduleCodeContract';
 import { getDemoEmployees, isDemoUser } from './demoData';
 import { dispatchDemoAction } from './demo/demoStore';
 import { checkPersonnelFileRequestAllowed } from './personnelFileService';
 import { APP_HOME_FALLBACK, goBackOrFallback, useUnsavedChangesGuard } from './navigation/navigationBackPolicy';
 import { createSwapRequest } from './swapDecisionService';
+import { useAppSession } from './session/AppSessionContext';
+import { requestExperienceColors, REQUEST_TOUCH_HIT_SLOP } from './requests/requestExperienceTokens';
 
 type ShiftType = 'Day' | 'Night';
 type SwapMode = 'manual' | 'smart';
+type ScheduleSnapshot = {
+  codeOnDate: string;
+  shiftType: ShiftType | null;
+  isWorking: boolean;
+  hasSupervisorShift: boolean;
+};
+
 const SUPERVISOR_SHIFT_CODES = new Set(['NS', 'PN', 'AN', 'DS', 'AD', 'PD']);
+const EMPTY_SNAPSHOT: ScheduleSnapshot = {
+  codeOnDate: '',
+  shiftType: null,
+  isWorking: false,
+  hasSupervisorShift: false,
+};
 
 function formatDate(date: Date): string {
   const y = date.getFullYear();
@@ -42,8 +59,67 @@ function formatDate(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+function isSupervisorShiftCode(value: any) {
+  return SUPERVISOR_SHIFT_CODES.has(String(value || '').replace(/\s+/g, '').trim().toUpperCase());
+}
+
+function readableArea(value?: string) {
+  const clean = String(value || '').trim();
+  if (!clean) return '';
+  if (/^[a-z]{2,4}$/i.test(clean)) return clean.toUpperCase();
+  return clean.charAt(0).toUpperCase() + clean.slice(1);
+}
+
+async function loadEmployeeScheduleSnapshot(employeeId: string, date: string): Promise<ScheduleSnapshot> {
+  const normalized = normalizeEmployeeId(employeeId);
+  if (!normalized || !date) return EMPTY_SNAPSHOT;
+
+  const snap = await getDocs(query(collection(db, 'employeeRosters'), where('employeeIdNormalized', '==', normalized), limit(10)));
+  let selected: ScheduleSnapshot = { ...EMPTY_SNAPSHOT };
+  let hasSupervisorShift = false;
+
+  snap.docs.forEach((docSnap) => {
+    const data: any = docSnap.data() || {};
+    const shifts = data.shifts || {};
+
+    Object.values(shifts).forEach((shift: any) => {
+      if (isSupervisorShiftCode(shift?.codeKey || shift?.code)) hasSupervisorShift = true;
+    });
+
+    const dayShift = shifts[date];
+    if (!dayShift) return;
+
+    const code = String(dayShift.codeKey || dayShift.code || '').trim();
+    const analysis = classifyScheduleCode(code, {
+      rosterType: dayShift?.rosterType || data.rosterType || '',
+      sourceRosterType: dayShift?.sourceRosterType || data.rosterType || '',
+      sourceSheetName: dayShift?.sourceSheetName || '',
+      sourceShift: dayShift?.sourceShift || '',
+    });
+
+    if (analysis.isWorking && analysis.shift) {
+      selected = {
+        codeOnDate: code,
+        shiftType: analysis.shift === 'night' ? 'Night' : 'Day',
+        isWorking: true,
+        hasSupervisorShift,
+      };
+    } else if (!selected.isWorking) {
+      selected = {
+        codeOnDate: code,
+        shiftType: null,
+        isWorking: false,
+        hasSupervisorShift,
+      };
+    }
+  });
+
+  return { ...selected, hasSupervisorShift };
+}
+
 export default function SwapRequestScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const session = useAppSession();
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const demo = isDemoUser(user);
   const demoEmployees = useMemo(() => demo ? getDemoEmployees() as Employee[] : undefined, [demo]);
   const { employees } = useEmployees(true, demoEmployees);
@@ -58,6 +134,12 @@ export default function SwapRequestScreen({ navigation, route }: any) {
   const [showColPicker, setShowColPicker] = useState(false);
   const [note, setNote] = useState('');
   const [loading, setLoading] = useState(false);
+  const [mySchedule, setMySchedule] = useState<ScheduleSnapshot>(EMPTY_SNAPSHOT);
+  const [theirSchedule, setTheirSchedule] = useState<ScheduleSnapshot>(EMPTY_SNAPSHOT);
+  const [loadingMySchedule, setLoadingMySchedule] = useState(false);
+  const [loadingTheirSchedule, setLoadingTheirSchedule] = useState(false);
+  const myScheduleRequestRef = useRef(0);
+  const theirScheduleRequestRef = useRef(0);
   const [initialDates] = useState(() => {
     const today = formatDate(new Date());
     return { your: today, colleague: today };
@@ -65,28 +147,106 @@ export default function SwapRequestScreen({ navigation, route }: any) {
 
   const yourDateTxt = useMemo(() => formatDate(yourShiftDate), [yourShiftDate]);
   const colDateTxt = useMemo(() => formatDate(colleagueShiftDate), [colleagueShiftDate]);
+  const smartShiftType = demo ? yourShiftType : mySchedule.shiftType;
+  const suggestionDate = mode === 'smart' && smartShiftType && (demo || mySchedule.isWorking) ? colDateTxt : '';
+  const suggestionShift = smartShiftType || 'Day';
+  const { candidates, loading: loadingSuggestions, fromCache: suggestionsFromCache } = useSwapSuggestions(
+    suggestionDate,
+    suggestionShift,
+    mode === 'smart' ? (user?.employeeId || '') : '',
+    mode === 'smart' ? yourDateTxt : '',
+  );
+
   const swapIsDirty = !!colleague
     || mode !== 'smart'
     || yourDateTxt !== initialDates.your
     || colDateTxt !== initialDates.colleague
-    || yourShiftType !== 'Day'
-    || colleagueShiftType !== 'Day'
     || !!note.trim();
   const { allowNextExit } = useUnsavedChangesGuard(navigation, swapIsDirty);
-  const { candidates, loading: loadingSuggestions, fromCache: suggestionsFromCache } = useSwapSuggestions(colDateTxt, colleagueShiftType, user?.employeeId || '', yourDateTxt);
+
+  useEffect(() => {
+    setColleague(null);
+  }, [yourDateTxt, colDateTxt, mode]);
+
+  useEffect(() => {
+    if (demo || !user?.employeeId) return;
+    const requestId = ++myScheduleRequestRef.current;
+    setLoadingMySchedule(true);
+    setMySchedule(EMPTY_SNAPSHOT);
+
+    loadEmployeeScheduleSnapshot(user.employeeId, yourDateTxt)
+      .then((snapshot) => {
+        if (myScheduleRequestRef.current !== requestId) return;
+        setMySchedule(snapshot);
+        if (snapshot.shiftType) {
+          setYourShiftType(snapshot.shiftType);
+          if (mode === 'smart') setColleagueShiftType(snapshot.shiftType);
+        }
+      })
+      .catch((error) => {
+        console.log('My swap shift lookup error:', error);
+        if (myScheduleRequestRef.current === requestId) setMySchedule(EMPTY_SNAPSHOT);
+      })
+      .finally(() => {
+        if (myScheduleRequestRef.current === requestId) setLoadingMySchedule(false);
+      });
+  }, [demo, mode, user?.employeeId, yourDateTxt]);
+
+  useEffect(() => {
+    if (demo || mode !== 'manual' || !colleague?.employeeId) {
+      setTheirSchedule(EMPTY_SNAPSHOT);
+      setLoadingTheirSchedule(false);
+      return;
+    }
+
+    const requestId = ++theirScheduleRequestRef.current;
+    setLoadingTheirSchedule(true);
+    setTheirSchedule(EMPTY_SNAPSHOT);
+
+    loadEmployeeScheduleSnapshot(colleague.employeeId, colDateTxt)
+      .then((snapshot) => {
+        if (theirScheduleRequestRef.current !== requestId) return;
+        setTheirSchedule(snapshot);
+        if (snapshot.shiftType) setColleagueShiftType(snapshot.shiftType);
+      })
+      .catch((error) => {
+        console.log('Colleague swap shift lookup error:', error);
+        if (theirScheduleRequestRef.current === requestId) setTheirSchedule(EMPTY_SNAPSHOT);
+      })
+      .finally(() => {
+        if (theirScheduleRequestRef.current === requestId) setLoadingTheirSchedule(false);
+      });
+  }, [colDateTxt, colleague?.employeeId, demo, mode]);
+
+  useEffect(() => {
+    if (mode !== 'smart' || !colleague) return;
+    const stillValid = candidates.some((candidate) => normalizeEmployeeId(candidate.employeeId) === normalizeEmployeeId(colleague.employeeId));
+    if (!stillValid) setColleague(null);
+  }, [candidates, colleague, mode]);
 
   function openSmartMode() {
     setMode('smart');
     setColleague(null);
-    setColleagueShiftType(yourShiftType);
+    const next = demo ? yourShiftType : mySchedule.shiftType;
+    if (next) setColleagueShiftType(next);
   }
 
-  function updateYourShiftType(nextType: ShiftType) {
+  function openManualMode() {
+    setMode('manual');
+    setColleague(null);
+    setTheirSchedule(EMPTY_SNAPSHOT);
+  }
+
+  function updateDemoShiftType(nextType: ShiftType) {
     setYourShiftType(nextType);
     if (mode === 'smart') setColleagueShiftType(nextType);
+    setColleague(null);
   }
 
   function applySuggestion(candidate: SwapCandidate) {
+    const candidateType: ShiftType = candidate.shift === 'night' ? 'Night' : 'Day';
+    if (smartShiftType && candidateType !== smartShiftType) return;
+
     const fullName = candidate.employeeName || candidate.fullName || candidate.employeeId;
     setColleague({
       id: candidate.employeeId,
@@ -96,33 +256,8 @@ export default function SwapRequestScreen({ navigation, route }: any) {
       role: 'employee' as any,
       isActive: true,
     });
-    setColleagueShiftType(candidate.shift === 'night' ? 'Night' : 'Day');
+    setColleagueShiftType(candidateType);
     setMode('smart');
-  }
-
-  function isSupervisorShiftCode(value: any) {
-    return SUPERVISOR_SHIFT_CODES.has(String(value || '').replace(/\s+/g, '').trim().toUpperCase());
-  }
-
-  async function loadEmployeeScheduleSnapshot(employeeId: string, date: string) {
-    const normalized = normalizeEmployeeId(employeeId);
-    if (!normalized) return { codeOnDate: '', hasSupervisorShift: false };
-
-    const snap = await getDocs(query(collection(db, 'employeeRosters'), where('employeeIdNormalized', '==', normalized), limit(10)));
-    let codeOnDate = '';
-    let hasSupervisorShift = false;
-
-    snap.docs.forEach((docSnap) => {
-      const data: any = docSnap.data() || {};
-      const shifts = data.shifts || {};
-      Object.values(shifts).forEach((shift: any) => {
-        if (isSupervisorShiftCode(shift?.codeKey || shift?.code)) hasSupervisorShift = true;
-      });
-      const dayShift = shifts[date];
-      if (dayShift?.code || dayShift?.codeKey) codeOnDate = String(dayShift.codeKey || dayShift.code || '');
-    });
-
-    return { codeOnDate, hasSupervisorShift };
   }
 
   async function supervisorSwapAllowed() {
@@ -137,12 +272,12 @@ export default function SwapRequestScreen({ navigation, route }: any) {
     const theirShiftIsSupervisor = isSupervisorShiftCode(theirs.codeOnDate);
 
     if (myShiftIsSupervisor && !theirs.hasSupervisorShift) {
-      Alert.alert('Supervisor swap only', 'This supervisor shift can only be swapped with an employee who has worked a supervisor shift in the current schedule.');
+      Alert.alert('Supervisor Swap Only', 'This supervisor shift can only be swapped with an employee who has worked a supervisor shift in the current schedule.');
       return false;
     }
 
     if (theirShiftIsSupervisor && !mine.hasSupervisorShift) {
-      Alert.alert('Supervisor swap only', 'You can receive a supervisor shift only if you have worked a supervisor shift in the current schedule.');
+      Alert.alert('Supervisor Swap Only', 'You can receive a supervisor shift only if you have worked a supervisor shift in the current schedule.');
       return false;
     }
 
@@ -151,13 +286,29 @@ export default function SwapRequestScreen({ navigation, route }: any) {
 
   async function handleSubmit() {
     if (!user?.employeeId) {
-      Alert.alert('Missing user', 'User information is missing.');
+      Alert.alert('Missing User', 'User information is missing.');
       return;
     }
     if (!colleague) {
-      Alert.alert(mode === 'smart' ? 'Select a match' : 'Select employee', mode === 'smart' ? 'Please select one of the smart suggestions first.' : 'Please select the employee you want to swap with.');
+      Alert.alert(mode === 'smart' ? 'Select a Match' : 'Select Employee', mode === 'smart' ? 'Select one of the current Smart Matches first.' : 'Select the employee you want to swap with.');
       return;
     }
+
+    if (!demo && !mySchedule.isWorking) {
+      Alert.alert('No Working Shift', 'No working shift was found for your selected date.');
+      return;
+    }
+
+    if (mode === 'smart') {
+      const selectedCandidate = candidates.find((candidate) => normalizeEmployeeId(candidate.employeeId) === normalizeEmployeeId(colleague.employeeId));
+      const selectedType: ShiftType | null = selectedCandidate ? (selectedCandidate.shift === 'night' ? 'Night' : 'Day') : null;
+      if (!selectedCandidate || !smartShiftType || selectedType !== smartShiftType) {
+        Alert.alert('Match Changed', 'Select a current Smart Match before sending this swap.');
+        setColleague(null);
+        return;
+      }
+    }
+
     if (demo) {
       dispatchDemoAction({
         type: 'create_swap',
@@ -169,7 +320,7 @@ export default function SwapRequestScreen({ navigation, route }: any) {
         colleagueShiftType,
         note: note.trim(),
       });
-      Alert.alert('Request sent', 'The employee will be notified first. You can track this request from Shift Swap Inbox.', [
+      Alert.alert('Request Sent', 'Your swap request was sent. Track it in Swap Inbox.', [
         {
           text: 'Open Inbox',
           onPress: () => {
@@ -212,53 +363,136 @@ export default function SwapRequestScreen({ navigation, route }: any) {
       });
       const swapId = String(result?.swapId || result?.swap?.id || '').trim();
 
-      Alert.alert('Request sent', 'The employee will be notified first. You can track this request from Shift Swap Inbox.', [
+      Alert.alert('Request Sent', 'Your swap request was sent. Track it in Swap Inbox.', [
         { text: 'Open Inbox', onPress: () => {
           allowNextExit();
           navigation?.replace?.('SwapInbox', { user, swapId });
         } },
       ]);
-    } catch (error) {
+    } catch (error: any) {
       console.log('Submit swap error:', error);
-      Alert.alert('Error', 'Could not submit the shift swap request.');
+      const message = String(error?.message || '');
+      if (message.toLowerCase().includes('same shift group')) {
+        Alert.alert('Smart Match Changed', 'Smart Shifter only matches the same shift group. Refresh the matches and try again.');
+      } else {
+        Alert.alert('Error', 'Could not submit the shift swap request.');
+      }
     } finally {
       setLoading(false);
     }
   }
 
+  const myShiftDisplay = demo
+    ? `${yourShiftType} Shift`
+    : loadingMySchedule
+      ? 'Checking...'
+      : mySchedule.isWorking
+        ? (mySchedule.codeOnDate || `${mySchedule.shiftType} Shift`)
+        : 'Off Duty';
+
+  const selectedSmartCandidate = mode === 'smart' && colleague
+    ? candidates.find((candidate) => normalizeEmployeeId(candidate.employeeId) === normalizeEmployeeId(colleague.employeeId))
+    : null;
+
+  const targetShiftDisplay = mode === 'smart'
+    ? selectedSmartCandidate?.shiftCode || (smartShiftType ? `${smartShiftType} Match` : 'Waiting')
+    : loadingTheirSchedule
+      ? 'Checking...'
+      : theirSchedule.isWorking
+        ? (theirSchedule.codeOnDate || `${theirSchedule.shiftType} Shift`)
+        : colleague
+          ? 'Off Duty'
+          : 'Select Colleague';
+
+  const targetName = mode === 'smart'
+    ? (colleague?.fullName || 'Smart Match')
+    : (colleague?.fullName || 'Colleague');
+
+  const canSubmit = !loading
+    && !!colleague
+    && (demo || mySchedule.isWorking)
+    && (mode === 'manual' || !!selectedSmartCandidate);
+
   return (
-    <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
+    <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 54 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <View style={s.topRow}>
+        <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <View style={s.headerRow}>
             <TouchableOpacity
               style={s.backBtn}
+              hitSlop={REQUEST_TOUCH_HIT_SLOP}
               onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
               activeOpacity={0.85}
               accessibilityRole="button"
               accessibilityLabel="Go back"
             >
-              <Ionicons name="arrow-back" size={22} color={colors.text} />
+              <Ionicons name="arrow-back" size={21} color={colors.text} />
             </TouchableOpacity>
-            <View style={{ flex: 1 }}>
-              <AppHeader title="Shift Swap" subtitle="" user={user} />
+            <View style={s.headerTextWrap}>
+              <Text style={s.kicker}>DutySync</Text>
+              <Text style={s.headerTitle}>Shift Swap</Text>
+            </View>
+            <View style={s.headerMark}>
+              <Ionicons name="swap-horizontal" size={20} color={colors.coral} />
             </View>
           </View>
 
-          <PremiumCard style={s.infoCard}>
-            <Text style={s.infoTitle}>Workflow</Text>
-            <Text style={s.infoText}>The request goes to the selected employee first. Operation is notified only if the employee accepts.</Text>
-          </PremiumCard>
+          <LinearGradient colors={[colors.navy, colors.navy2]} style={s.exchangeHero}>
+            <View style={s.heroGlowOne} />
+            <View style={s.heroGlowTwo} />
+            <View style={s.heroShiftMini}>
+              <Ionicons name="calendar-outline" size={15} color="#fff" />
+              <Text style={s.heroMiniText}>MY SHIFT</Text>
+            </View>
+            <View style={s.heroOrbit}>
+              <View style={s.heroOrbitLine} />
+              <View style={s.heroCore}>
+                <Ionicons name="swap-horizontal" size={20} color="#fff" />
+              </View>
+            </View>
+            <View style={[s.heroShiftMini, s.heroShiftMiniRight]}>
+              <Ionicons name={mode === 'smart' ? 'sparkles-outline' : 'person-outline'} size={15} color="#fff" />
+              <Text style={s.heroMiniText}>{mode === 'smart' ? 'MATCH' : 'COLLEAGUE'}</Text>
+            </View>
+          </LinearGradient>
 
           <View style={s.modeTabs}>
-            <ModeTab label="Manual" icon="person-outline" active={mode === 'manual'} onPress={() => setMode('manual')} />
             <ModeTab label="Smart Shifter" icon="sparkles-outline" active={mode === 'smart'} onPress={openSmartMode} />
+            <ModeTab label="Manual Swap" icon="person-outline" active={mode === 'manual'} onPress={openManualMode} />
           </View>
 
-          <PremiumCard>
-            <Text style={s.sectionTitle}>My Shift</Text>
-            <DateField label="Date" date={yourShiftDate} onPress={() => setShowYourPicker(true)} />
-            {showYourPicker && (
+          <View style={s.exchangeBoard}>
+            <ShiftToken
+              eyebrow="MY SHIFT"
+              name={user?.fullName || user?.employeeName || 'My Shift'}
+              date={yourDateTxt}
+              shift={myShiftDisplay}
+              shiftType={demo ? yourShiftType : mySchedule.shiftType}
+              onPress={() => setShowYourPicker(true)}
+              loading={loadingMySchedule && !demo}
+            />
+
+            <View style={s.exchangeConnector}>
+              <View style={s.connectorLine} />
+              <View style={s.exchangeButton}>
+                <Ionicons name="swap-horizontal" size={18} color="#fff" />
+              </View>
+              <View style={s.connectorLine} />
+            </View>
+
+            <ShiftToken
+              eyebrow={mode === 'smart' ? 'TARGET' : 'THEIR SHIFT'}
+              name={targetName}
+              date={colDateTxt}
+              shift={targetShiftDisplay}
+              shiftType={mode === 'smart' ? smartShiftType : theirSchedule.shiftType}
+              onPress={() => setShowColPicker(true)}
+              loading={mode === 'manual' && loadingTheirSchedule}
+            />
+          </View>
+
+          {showYourPicker && (
+            <View style={s.pickerShell}>
               <DateTimePicker
                 value={yourShiftDate}
                 mode="date"
@@ -268,15 +502,12 @@ export default function SwapRequestScreen({ navigation, route }: any) {
                   if (d) setYourShiftDate(d);
                 }}
               />
-            )}
-            {Platform.OS === 'ios' && showYourPicker && <DoneButton onPress={() => setShowYourPicker(false)} />}
-            <ShiftToggle value={yourShiftType} onChange={updateYourShiftType} />
-          </PremiumCard>
+              {Platform.OS === 'ios' && <DoneButton onPress={() => setShowYourPicker(false)} />}
+            </View>
+          )}
 
-          <PremiumCard>
-            <Text style={s.sectionTitle}>{mode === 'manual' ? 'Selected Employee Shift' : 'Target Shift'}</Text>
-            <DateField label="Date" date={colleagueShiftDate} onPress={() => setShowColPicker(true)} />
-            {showColPicker && (
+          {showColPicker && (
+            <View style={s.pickerShell}>
               <DateTimePicker
                 value={colleagueShiftDate}
                 mode="date"
@@ -286,92 +517,120 @@ export default function SwapRequestScreen({ navigation, route }: any) {
                   if (d) setColleagueShiftDate(d);
                 }}
               />
-            )}
-            {Platform.OS === 'ios' && showColPicker && <DoneButton onPress={() => setShowColPicker(false)} />}
-            <ShiftToggle value={colleagueShiftType} onChange={setColleagueShiftType} />
-          </PremiumCard>
+              {Platform.OS === 'ios' && <DoneButton onPress={() => setShowColPicker(false)} />}
+            </View>
+          )}
 
-          {mode === 'manual' ? (
-            <PremiumCard>
-              <Text style={s.sectionTitle}>Swap With</Text>
-              <EmployeeSearchPicker
-                employees={employees}
-                selected={colleague}
-                onSelect={setColleague}
-                excludeId={user?.employeeId}
-                placeholder="Search by employee name"
-              />
-              {!!colleague && (
-                <View style={s.selectedBox}>
-                  <Ionicons name="checkmark-circle" size={19} color={colors.sage} />
-                  <Text style={s.selectedText}>{colleague.fullName}  {colleague.employeeId}</Text>
+          {demo && (
+            <View style={s.demoToggleWrap}>
+              <ShiftToggle value={yourShiftType} onChange={updateDemoShiftType} />
+            </View>
+          )}
+
+          {!demo && !loadingMySchedule && !mySchedule.isWorking && (
+            <View style={s.inlineAlert}>
+              <Ionicons name="calendar-outline" size={18} color={colors.coral} />
+              <Text style={s.inlineAlertText}>No working shift on {formatHumanDate(yourDateTxt)}.</Text>
+            </View>
+          )}
+
+          {mode === 'smart' ? (
+            <View style={s.compactSection}>
+              <View style={s.sectionHead}>
+                <View style={s.sectionTitleRow}>
+                  <View style={s.sparkDot}><Ionicons name="sparkles-outline" size={14} color={colors.purple} /></View>
+                  <Text style={s.sectionTitle}>Smart Matches</Text>
                 </View>
-              )}
-            </PremiumCard>
-          ) : (
-            <PremiumCard>
-              <View style={s.suggestHead}>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.sectionTitleNoMargin}>Smart Shifter</Text>
-                  <Text style={s.suggestSub}>{suggestionsFromCache ? 'Saved suggestions while updating' : ''}</Text>
+                <View style={s.sectionMetaRow}>
+                  {suggestionsFromCache && <Text style={s.cacheLabel}>Saved</Text>}
+                  {!!smartShiftType && <Text style={s.shiftGuardLabel}>{smartShiftType}</Text>}
+                  {loadingSuggestions && <ActivityIndicator color={colors.coral} size="small" />}
                 </View>
-                {loadingSuggestions && <ActivityIndicator color={colors.coral} size="small" />}
               </View>
+
               {candidates.length ? (
                 <View style={s.smartList}>
                   {candidates.map((candidate) => {
-                    const selected = colleague?.employeeId === candidate.employeeId;
+                    const selected = normalizeEmployeeId(colleague?.employeeId) === normalizeEmployeeId(candidate.employeeId);
+                    const area = readableArea(candidate.area || candidate.rosterType);
                     return (
                       <TouchableOpacity
                         key={`${candidate.employeeId}_${candidate.date}_${candidate.shiftCode}`}
-                        style={[s.smartCard, selected && s.smartCardOn]}
+                        style={[s.smartRow, selected && s.smartRowOn]}
                         onPress={() => applySuggestion(candidate)}
-                        activeOpacity={0.85}
+                        activeOpacity={0.86}
+                        disabled={loadingSuggestions}
                       >
-                        <View style={{ flex: 1, minWidth: 0 }}>
-                          <Text style={s.suggestName}>{candidate.employeeName || candidate.employeeId}</Text>
-                          <Text style={s.suggestMeta}>{candidate.employeeId}</Text>
+                        <View style={s.avatarDot}>
+                          <Text style={s.avatarText}>{String(candidate.employeeName || candidate.employeeId).trim().charAt(0).toUpperCase()}</Text>
                         </View>
-                        <View style={s.smartShiftPill}>
-                          <Text style={s.suggestShift}>{candidate.shiftCode || candidate.shiftLabel || colleagueShiftType}</Text>
+                        <View style={s.smartIdentity}>
+                          <Text numberOfLines={1} style={s.smartName}>{candidate.employeeName || candidate.employeeId}</Text>
+                          <Text numberOfLines={1} style={s.smartMeta}>{candidate.employeeId}{area ? `  •  ${area}` : ''}</Text>
                         </View>
-                        {selected && <Ionicons name="checkmark-circle" size={20} color={colors.sage} />}
+                        <View style={s.smartShiftBlock}>
+                          <Text style={s.smartShiftCode}>{candidate.shiftCode || candidate.shiftLabel || smartShiftType}</Text>
+                          <Text style={s.smartShiftDate}>{formatHumanDate(candidate.date || colDateTxt, { month: 'short', day: 'numeric' })}</Text>
+                        </View>
+                        <Ionicons name={selected ? 'checkmark-circle' : 'chevron-forward'} size={19} color={selected ? colors.sage : colors.mutedText} />
                       </TouchableOpacity>
                     );
                   })}
                 </View>
               ) : (
-                <View style={s.noSuggestBox}>
-                  <Ionicons name="information-circle-outline" size={18} color={colors.mutedText} />
-                  <Text style={s.noSuggestText}>No smart matches for this date and shift yet.</Text>
+                <View style={s.emptySmart}>
+                  <Ionicons name={loadingSuggestions ? 'hourglass-outline' : 'sparkles-outline'} size={18} color={colors.mutedText} />
+                  <Text style={s.emptySmartText}>{loadingSuggestions ? 'Checking current matches...' : 'No matches for this shift and date.'}</Text>
                 </View>
               )}
-            </PremiumCard>
+            </View>
+          ) : (
+            <View style={s.compactSection}>
+              <View style={s.sectionHead}>
+                <View style={s.sectionTitleRow}>
+                  <View style={[s.sparkDot, { backgroundColor: colors.sageSoft }]}><Ionicons name="person-outline" size={14} color={colors.sage} /></View>
+                  <Text style={s.sectionTitle}>Swap With</Text>
+                </View>
+              </View>
+              <EmployeeSearchPicker
+                employees={employees}
+                selected={colleague}
+                onSelect={setColleague}
+                excludeId={user?.employeeId}
+                placeholder="Search employee"
+              />
+              {!!colleague && (
+                <View style={s.manualSelected}>
+                  <Ionicons name="checkmark-circle" size={18} color={colors.sage} />
+                  <Text numberOfLines={1} style={s.manualSelectedName}>{colleague.fullName}</Text>
+                  <Text style={s.manualSelectedId}>{colleague.employeeId}</Text>
+                </View>
+              )}
+            </View>
           )}
 
-          <PremiumCard>
-            <Text style={s.sectionTitle}>Notes / Reason</Text>
+          <View style={s.noteCard}>
+            <Ionicons name="create-outline" size={17} color={colors.mutedText} />
             <TextInput
               value={note}
               onChangeText={setNote}
-              placeholder="Add notes if needed"
-              placeholderTextColor={colors.mutedText}
+              placeholder="Note (optional)"
+              placeholderTextColor={requestExperienceColors.mutedText}
               multiline
               textAlignVertical="top"
               style={s.notesInput}
             />
-          </PremiumCard>
+          </View>
 
-          <PremiumCard>
-            <Text style={s.sectionTitle}>Summary</Text>
-            <FieldRow label="My Shift" value={`${yourShiftType}  ${formatHumanDate(yourDateTxt)}`} />
-            <FieldRow label="Their Shift" value={`${colleagueShiftType}  ${formatHumanDate(colDateTxt)}`} />
-            <FieldRow label="Swap With" value={colleague?.fullName || (mode === 'smart' ? 'Select a smart match' : 'Not selected')} />
-            <FieldRow label="Next Step" value="Employee response" />
-          </PremiumCard>
-
-          <TouchableOpacity style={[s.submitBtn, loading && { opacity: 0.65 }]} onPress={handleSubmit} disabled={loading} activeOpacity={0.85}>
-            {loading ? <ActivityIndicator color="#fff" /> : <Text style={s.submitText}>Submit Shift Swap</Text>}
+          <TouchableOpacity style={[s.submitBtn, !canSubmit && s.submitBtnDisabled]} onPress={handleSubmit} disabled={!canSubmit} activeOpacity={0.86}>
+            {loading ? (
+              <ActivityIndicator color="#fff" />
+            ) : (
+              <>
+                <Text style={s.submitText}>Send Swap Request</Text>
+                <Ionicons name="arrow-forward" size={18} color="#fff" />
+              </>
+            )}
           </TouchableOpacity>
 
           <DutySyncAdBanner placement="default" />
@@ -383,21 +642,44 @@ export default function SwapRequestScreen({ navigation, route }: any) {
 
 function ModeTab({ label, icon, active, onPress }: { label: string; icon: any; active: boolean; onPress: () => void }) {
   return (
-    <TouchableOpacity style={[s.modeTab, active && s.modeTabOn]} onPress={onPress} activeOpacity={0.86}>
-      <Ionicons name={icon} size={17} color={active ? '#fff' : colors.mutedText} />
+    <TouchableOpacity style={[s.modeTab, active && s.modeTabOn]} onPress={onPress} accessibilityRole="button" accessibilityState={{ selected: active }} activeOpacity={0.86}>
+      <Ionicons name={icon} size={16} color={active ? '#fff' : colors.mutedText} />
       <Text style={[s.modeText, active && s.modeTextOn]}>{label}</Text>
     </TouchableOpacity>
   );
 }
 
-function DateField({ label, date, onPress }: { label: string; date: Date; onPress: () => void }) {
+function ShiftToken({
+  eyebrow,
+  name,
+  date,
+  shift,
+  shiftType,
+  onPress,
+  loading,
+}: {
+  eyebrow: string;
+  name: string;
+  date: string;
+  shift: string;
+  shiftType: ShiftType | null;
+  onPress: () => void;
+  loading?: boolean;
+}) {
   return (
-    <TouchableOpacity style={s.dateBtn} onPress={onPress} activeOpacity={0.85}>
-      <View>
-        <Text style={s.dateLabel}>{label}</Text>
-        <Text style={s.dateValue}>{formatHumanDate(formatDate(date), { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</Text>
+    <TouchableOpacity style={s.shiftToken} onPress={onPress} activeOpacity={0.88}>
+      <View style={s.tokenTopRow}>
+        <Text style={s.tokenEyebrow}>{eyebrow}</Text>
+        <Ionicons name="calendar-outline" size={14} color={colors.coral} />
       </View>
-      <Ionicons name="calendar-outline" size={22} color={colors.coral} />
+      <Text numberOfLines={1} style={s.tokenName}>{name}</Text>
+      <View style={s.tokenShiftRow}>
+        {loading ? <ActivityIndicator color={colors.coral} size="small" /> : (
+          <Ionicons name={shiftType === 'Night' ? 'moon-outline' : 'sunny-outline'} size={16} color={shiftType === 'Night' ? colors.purple : colors.amber} />
+        )}
+        <Text numberOfLines={1} style={s.tokenShift}>{shift}</Text>
+      </View>
+      <Text style={s.tokenDate}>{formatHumanDate(date, { month: 'short', day: 'numeric', year: 'numeric' })}</Text>
     </TouchableOpacity>
   );
 }
@@ -406,9 +688,9 @@ function ShiftToggle({ value, onChange }: { value: ShiftType; onChange: (v: Shif
   return (
     <View style={s.toggleRow}>
       {(['Day', 'Night'] as ShiftType[]).map((type) => (
-        <TouchableOpacity key={type} style={[s.toggleBtn, value === type && s.toggleOn]} onPress={() => onChange(type)} activeOpacity={0.85}>
-          <Ionicons name={type === 'Day' ? 'sunny-outline' : 'moon-outline'} size={17} color={value === type ? '#fff' : colors.mutedText} />
-          <Text style={[s.toggleText, value === type && s.toggleTextOn]}>{type} Shift</Text>
+        <TouchableOpacity key={type} style={[s.toggleBtn, value === type && s.toggleOn]} accessibilityRole="button" accessibilityState={{ selected: value === type }} onPress={() => onChange(type)} activeOpacity={0.85}>
+          <Ionicons name={type === 'Day' ? 'sunny-outline' : 'moon-outline'} size={16} color={value === type ? '#fff' : colors.mutedText} />
+          <Text style={[s.toggleText, value === type && s.toggleTextOn]}>{type}</Text>
         </TouchableOpacity>
       ))}
     </View>
@@ -417,51 +699,92 @@ function ShiftToggle({ value, onChange }: { value: ShiftType; onChange: (v: Shif
 
 function DoneButton({ onPress }: { onPress: () => void }) {
   return (
-    <TouchableOpacity style={s.doneBtn} onPress={onPress}>
+    <TouchableOpacity style={s.doneBtn} onPress={onPress} hitSlop={REQUEST_TOUCH_HIT_SLOP}>
       <Text style={s.doneText}>Done</Text>
     </TouchableOpacity>
   );
 }
 
 const s = StyleSheet.create({
-  topRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', marginTop: 4, ...shadow.soft },
-  infoCard: { backgroundColor: colors.navy },
-  infoTitle: { color: '#fff', fontSize: 17, fontWeight: '900' },
-  infoText: { color: 'rgba(255,255,255,0.72)', fontSize: 13, fontWeight: '700', lineHeight: 19, marginTop: 7 },
-  sectionTitle: { color: colors.text, fontSize: 17, fontWeight: '900', marginBottom: 12 },
-  sectionTitleNoMargin: { color: colors.text, fontSize: 17, fontWeight: '900' },
-  modeTabs: { flexDirection: 'row', gap: 10, marginBottom: 14 },
-  modeTab: { flex: 1, minHeight: 48, borderRadius: 17, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, ...shadow.soft },
-  modeTabOn: { backgroundColor: colors.navy, borderColor: colors.navy },
-  modeText: { color: colors.mutedText, fontSize: 13, fontWeight: '900' },
+  scroll: { paddingHorizontal: 16, paddingTop: Platform.OS === 'ios' ? 10 : 14, paddingBottom: 54 },
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 },
+  headerTextWrap: { flex: 1 },
+  kicker: { color: requestExperienceColors.coralText, fontSize: 12.5, fontWeight: '900', letterSpacing: 0.65 },
+  headerTitle: { color: colors.text, fontSize: 25, fontWeight: '900', letterSpacing: -0.6, marginTop: 1 },
+  backBtn: { width: 44, height: 44, borderRadius: 15, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
+  headerMark: { width: 38, height: 38, borderRadius: 15, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
+
+  exchangeHero: { height: 104, borderRadius: 24, marginBottom: 10, overflow: 'hidden', position: 'relative', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
+  heroGlowOne: { position: 'absolute', width: 110, height: 110, borderRadius: 55, backgroundColor: 'rgba(255,111,97,0.22)', left: -22, top: -30 },
+  heroGlowTwo: { position: 'absolute', width: 130, height: 130, borderRadius: 65, backgroundColor: 'rgba(102,81,199,0.23)', right: -34, bottom: -58 },
+  heroShiftMini: { position: 'absolute', left: 20, top: 33, minWidth: 86, height: 38, borderRadius: 15, borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)', backgroundColor: 'rgba(255,255,255,0.10)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 10 },
+  heroShiftMiniRight: { left: undefined, right: 20 },
+  heroMiniText: { color: '#fff', fontSize: 11, fontWeight: '900', letterSpacing: 0.5 },
+  heroOrbit: { width: 92, height: 58, alignItems: 'center', justifyContent: 'center' },
+  heroOrbitLine: { position: 'absolute', width: 82, height: 36, borderRadius: 18, borderWidth: 1, borderColor: 'rgba(255,255,255,0.26)' },
+  heroCore: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coral, borderWidth: 4, borderColor: 'rgba(255,255,255,0.16)' },
+
+  modeTabs: { flexDirection: 'row', backgroundColor: 'rgba(16,33,61,0.055)', borderRadius: 17, padding: 4, gap: 4, marginBottom: 10 },
+  modeTab: { flex: 1, minHeight: 44, borderRadius: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  modeTabOn: { backgroundColor: colors.navy, ...shadow.soft },
+  modeText: { color: requestExperienceColors.mutedText, fontSize: 13.5, fontWeight: '900' },
   modeTextOn: { color: '#fff' },
-  suggestHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, marginBottom: 12 },
-  suggestSub: { color: colors.mutedText, fontSize: 11, fontWeight: '800', marginTop: 3 },
-  suggestList: { gap: 10, paddingRight: 4 },
-  suggestCard: { width: 138, minHeight: 92, borderRadius: 18, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, justifyContent: 'space-between' },
-  smartList: { gap: 9 },
-  smartCard: { minHeight: 64, borderRadius: 18, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  smartCardOn: { borderColor: colors.sage, backgroundColor: colors.sageSoft },
-  smartShiftPill: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 7, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder },
-  suggestName: { color: colors.text, fontSize: 13, fontWeight: '900', lineHeight: 18, flexWrap: 'wrap' },
-  suggestMeta: { color: colors.mutedText, fontSize: 11, fontWeight: '800', marginTop: 3 },
-  suggestShift: { color: colors.purple, fontSize: 12, fontWeight: '900', marginTop: 8 },
-  noSuggestBox: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.cream2, borderRadius: 16, padding: 12 },
-  noSuggestText: { color: colors.mutedText, fontSize: 12, fontWeight: '800', flex: 1 },
-  selectedBox: { marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.sageSoft, borderRadius: 16, padding: 12 },
-  selectedText: { color: colors.sage, fontSize: 13, fontWeight: '900', flex: 1 },
-  dateBtn: { minHeight: 64, borderRadius: 20, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
-  dateLabel: { color: colors.mutedText, fontSize: 12, fontWeight: '900' },
-  dateValue: { color: colors.text, fontSize: 15, fontWeight: '900', marginTop: 4 },
-  doneBtn: { alignSelf: 'flex-end', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, backgroundColor: colors.coralSoft, marginBottom: 10 },
-  doneText: { color: colors.coral, fontWeight: '900' },
-  toggleRow: { flexDirection: 'row', gap: 10 },
-  toggleBtn: { flex: 1, minHeight: 48, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6 },
+
+  exchangeBoard: { flexDirection: 'row', alignItems: 'stretch', backgroundColor: '#fff', borderRadius: 22, borderWidth: 1, borderColor: colors.lightBorder, padding: 10, marginBottom: 10, ...shadow.soft },
+  shiftToken: { flex: 1, minHeight: 118, borderRadius: 17, backgroundColor: colors.cream2, padding: 11, justifyContent: 'space-between' },
+  tokenTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 5 },
+  tokenEyebrow: { color: requestExperienceColors.mutedText, fontSize: 11.5, fontWeight: '900', letterSpacing: 0.6 },
+  tokenName: { color: colors.text, fontSize: 13.5, fontWeight: '900', marginTop: 7 },
+  tokenShiftRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, minHeight: 20 },
+  tokenShift: { color: colors.text, fontSize: 15, fontWeight: '900', flex: 1 },
+  tokenDate: { color: requestExperienceColors.mutedText, fontSize: 12.5, fontWeight: '800', marginTop: 5 },
+  exchangeConnector: { width: 42, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
+  connectorLine: { width: 1, flex: 1, backgroundColor: 'rgba(16,33,61,0.09)' },
+  exchangeButton: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center', marginVertical: 5, ...shadow.soft },
+
+  pickerShell: { backgroundColor: '#fff', borderRadius: 20, borderWidth: 1, borderColor: colors.lightBorder, padding: 10, marginBottom: 10, ...shadow.soft },
+  doneBtn: { alignSelf: 'flex-end', minHeight: 40, paddingHorizontal: 13, paddingVertical: 7, borderRadius: 11, backgroundColor: colors.coralSoft, marginTop: 4 },
+  doneText: { color: requestExperienceColors.coralText, fontWeight: '900', fontSize: 13 },
+
+  demoToggleWrap: { marginBottom: 10 },
+  toggleRow: { flexDirection: 'row', gap: 7 },
+  toggleBtn: { flex: 1, minHeight: 44, borderRadius: 14, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6 },
   toggleOn: { backgroundColor: colors.navy, borderColor: colors.navy },
-  toggleText: { color: colors.mutedText, fontSize: 13, fontWeight: '900' },
+  toggleText: { color: requestExperienceColors.mutedText, fontSize: 13.5, fontWeight: '900' },
   toggleTextOn: { color: '#fff' },
-  notesInput: { minHeight: 118, borderRadius: 20, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, padding: 14, color: colors.text, fontWeight: '800' },
-  submitBtn: { minHeight: 56, borderRadius: 20, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center', ...shadow.soft },
+
+  inlineAlert: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.coralSoft, borderRadius: 15, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 10 },
+  inlineAlertText: { color: colors.text, fontSize: 13, lineHeight: 18, fontWeight: '800', flex: 1 },
+
+  compactSection: { backgroundColor: '#fff', borderRadius: 22, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, marginBottom: 10, ...shadow.soft },
+  sectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 9 },
+  sectionTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 7, flex: 1 },
+  sparkDot: { width: 28, height: 28, borderRadius: 10, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center' },
+  sectionTitle: { color: colors.text, fontSize: 16, fontWeight: '900' },
+  sectionMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  cacheLabel: { color: requestExperienceColors.mutedText, fontSize: 11.5, fontWeight: '900', backgroundColor: colors.cream2, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4 },
+  shiftGuardLabel: { color: colors.purple, fontSize: 11.5, fontWeight: '900', backgroundColor: colors.purpleSoft, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4 },
+  smartList: { gap: 6 },
+  smartRow: { minHeight: 58, borderRadius: 16, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 9, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  smartRowOn: { backgroundColor: colors.sageSoft, borderColor: 'rgba(60,155,115,0.34)' },
+  avatarDot: { width: 34, height: 34, borderRadius: 13, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.lightBorder },
+  avatarText: { color: colors.navy, fontSize: 13, fontWeight: '900' },
+  smartIdentity: { flex: 1, minWidth: 0 },
+  smartName: { color: colors.text, fontSize: 14, fontWeight: '900' },
+  smartMeta: { color: requestExperienceColors.mutedText, fontSize: 12.5, fontWeight: '800', marginTop: 2 },
+  smartShiftBlock: { minWidth: 50, alignItems: 'flex-end' },
+  smartShiftCode: { color: colors.purple, fontSize: 13, fontWeight: '900' },
+  smartShiftDate: { color: requestExperienceColors.mutedText, fontSize: 12.5, fontWeight: '800', marginTop: 2 },
+  emptySmart: { minHeight: 52, borderRadius: 15, backgroundColor: colors.cream2, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 11 },
+  emptySmartText: { color: requestExperienceColors.mutedText, fontSize: 13.5, lineHeight: 18, fontWeight: '800', flex: 1 },
+
+  manualSelected: { marginTop: 8, minHeight: 42, borderRadius: 14, backgroundColor: colors.sageSoft, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 7 },
+  manualSelectedName: { color: colors.text, fontSize: 13.5, fontWeight: '900', flex: 1 },
+  manualSelectedId: { color: requestExperienceColors.sageText, fontSize: 12.5, fontWeight: '900' },
+
+  noteCard: { minHeight: 64, borderRadius: 18, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingHorizontal: 12, paddingVertical: 11, marginBottom: 10 },
+  notesInput: { flex: 1, minHeight: 42, maxHeight: 90, color: colors.text, fontSize: 14, lineHeight: 19, fontWeight: '800', padding: 0 },
+  submitBtn: { minHeight: 52, borderRadius: 18, backgroundColor: colors.coral, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 8, ...shadow.soft },
+  submitBtnDisabled: { opacity: 0.42 },
   submitText: { color: '#fff', fontSize: 15, fontWeight: '900' },
 });

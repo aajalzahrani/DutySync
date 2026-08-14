@@ -84,6 +84,25 @@ check(backend.publishedImmutableFieldsChanged(validDraft, { ...validDraft, speak
 check(!backend.publishedImmutableFieldsChanged(validDraft, { ...validDraft, title: 'Updated title' }), 'Published descriptive edits remain allowed.');
 check(backend.ATTENDANCE_STATUSES.has('no_show'), 'No Show is accepted by backend attendance validation.');
 check(backend.MAX_SESSIONS_PER_ACTIVITY === 100, 'The server session maximum is exactly 100.');
+check(
+  backend.educationalDraftDeletionBlockReason({ role: 'employee', status: 'draft' })
+    === 'Only the Owner can delete an Activity Draft.',
+  'Draft deletion rejects non-Owners.',
+);
+check(
+  backend.educationalDraftDeletionBlockReason({ role: 'owner', status: 'published' })
+    === 'Only Draft Activities can be deleted. Cancel published Activities instead.',
+  'Draft deletion rejects published Activities.',
+);
+check(
+  backend.educationalDraftDeletionBlockReason({ role: 'owner', status: 'draft', hasOperationalHistory: true })
+    === 'This Draft has operational history and cannot be deleted.',
+  'Draft deletion rejects unexpected operational history.',
+);
+check(
+  backend.educationalDraftDeletionBlockReason({ role: 'owner', status: 'draft' }) === '',
+  'A clean Owner Draft is eligible for deletion.',
+);
 
 const tooManyDates = [];
 for (let cursor = Date.parse('2026-01-01T00:00:00Z'); tooManyDates.length < 101; cursor += 24 * 60 * 60 * 1000) {

@@ -1,4 +1,4 @@
-import { httpsCallable } from 'firebase/functions';
+import { httpsCallable } from './viewAs/guardedFunctions';
 
 import { auth, cloudFunctions } from './firebaseConfig';
 import type { SessionVerificationStatus } from './session/AppSessionContext';

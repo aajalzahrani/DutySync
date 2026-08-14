@@ -23,6 +23,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { EmptyBox, FieldRow, PremiumCard, ui } from './DutySyncUI';
 import { colors, shadow } from './theme';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { useAppSession } from './session/AppSessionContext';
 import EquipmentPlateScannerModal from './components/EquipmentPlateScannerModal';
 import { EquipmentIdentifierMatch, findEquipmentByUniversalIdentifier, normalizeEquipmentIdentifier } from './equipmentIdentifierUtils';
 import { EquipmentLookupRow, EquipmentLookupState, clearEquipmentLookupState, createEquipmentLookupState, updateEquipmentLookupInput } from './equipmentLookupState';
@@ -81,7 +82,8 @@ function matchLabel(match: EquipmentIdentifierMatch<RespiratoryDevice>) {
 }
 
 export default function RespiratoryEquipmentAdminScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const session = useAppSession();
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const insets = useSafeAreaInsets();
   const [permission, requestPermission] = useCameraPermissions();
   const allowed = canManageRespiratoryEquipment(user?.role);

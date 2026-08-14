@@ -81,6 +81,7 @@ export function NotificationResponseCoordinator({ navigationRef }: { navigationR
     employeeId,
     authUid,
     canonicalRole,
+    isViewAsActive,
     verificationStatus,
   } = useAppSession();
   const processingRef = useRef(false);
@@ -89,7 +90,7 @@ export function NotificationResponseCoordinator({ navigationRef }: { navigationR
   const processPendingRef = useRef<((pending: PendingNotificationResponse) => Promise<void>) | null>(null);
 
   const processPending = useCallback(async (pending: PendingNotificationResponse) => {
-    if (!pending?.responseId) return;
+    if (isViewAsActive || !pending?.responseId) return;
     if (processingRef.current) {
       if (activeResponseIdRef.current !== pending.responseId) {
         queuedResponseRef.current = pending;
@@ -147,9 +148,9 @@ export function NotificationResponseCoordinator({ navigationRef }: { navigationR
         });
       }
       if (!responseBelongsToUser) {
-        await persistPending(pending);
+        await removePendingIfResponse(pending.responseId);
+        await markResponseHandled(pending.responseId);
         await (Notifications as any).clearLastNotificationResponseAsync?.().catch?.(() => null);
-        navigationRef.navigate('Alerts', { safeMessage: 'This notification belongs to another account.' });
         return;
       }
 
@@ -202,11 +203,12 @@ export function NotificationResponseCoordinator({ navigationRef }: { navigationR
         void processPendingRef.current?.(queued);
       }
     }
-  }, [authUid, canonicalRole, currentUser, employeeId, navigationRef, verificationStatus]);
+  }, [authUid, canonicalRole, currentUser, employeeId, isViewAsActive, navigationRef, verificationStatus]);
 
   processPendingRef.current = processPending;
 
   useEffect(() => {
+    if (isViewAsActive) return undefined;
     const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
       void processPending(minimalPendingResponse(response));
     });
@@ -214,12 +216,12 @@ export function NotificationResponseCoordinator({ navigationRef }: { navigationR
       if (response) void processPending(minimalPendingResponse(response));
     }).catch(() => null);
     return () => subscription.remove();
-  }, [processPending]);
+  }, [isViewAsActive, processPending]);
 
   useEffect(() => {
-    if (!employeeId || verificationStatus !== 'verified') return;
+    if (isViewAsActive || !employeeId || verificationStatus !== 'verified') return;
     void loadPending().then((pending) => { if (pending) void processPending(pending); });
-  }, [employeeId, processPending, verificationStatus]);
+  }, [employeeId, isViewAsActive, processPending, verificationStatus]);
 
   return null;
 }

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, serverTimestamp } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
@@ -11,6 +11,7 @@ import { POLICY_VERSION, PRIVACY_POLICY_TEXT, USER_POLICY_TEXT } from './policy'
 import { hasCompletedOnboarding } from './onboarding';
 import { useAppSession } from './session/AppSessionContext';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { setDoc } from './viewAs/guardedFirestore';
 
 export default function PrivacyPolicyScreen({ navigation, route, user: propUser, requireAccept = false, onAccept }: any) {
   const { currentUser, setSessionUser } = useAppSession();

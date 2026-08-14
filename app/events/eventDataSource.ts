@@ -8,7 +8,6 @@ import {
   limit,
   orderBy,
   query,
-  runTransaction,
   startAfter,
   where,
 } from 'firebase/firestore';
@@ -26,6 +25,7 @@ import {
 } from './eventQueryPagination';
 import { normalizeEvent } from './eventTypes';
 import { executeEventDecision } from './eventWorkflow';
+import { runTransaction } from '../viewAs/guardedFirestore';
 import {
   NOOP_EVENT_OPERATION_RECORDER,
   type EventOperationRecorder,

@@ -1,10 +1,11 @@
 // app/useAuditLog.ts
 import { useEffect, useState } from 'react';
 import {
-  collection, addDoc, query,
+  collection, query,
   where, orderBy, onSnapshot, Timestamp,
 } from 'firebase/firestore';
 import { db } from './firebaseConfig';
+import { addDoc } from './viewAs/guardedFirestore';
 
 export type AuditAction = 'created' | 'approved' | 'rejected' | 'edited' | 'cancelled';
 

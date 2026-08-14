@@ -20,6 +20,7 @@ import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
+import { roleKey } from './DutySyncUI';
 import {
   emailOfficialExport,
   generateOfficialScheduleExport,
@@ -71,6 +72,7 @@ const FORMAT_OPTIONS: Array<{ label: string; value: OfficialExportFormat }> = [
 ];
 
 export default function OfficialScheduleExportModal({ visible, onClose, user, defaultArea = 'all', defaultShift = 'both' }: Props) {
+  const canExportOfficialSchedule = ['owner', 'operation'].includes(roleKey(user?.role));
   const today = useMemo(() => toIsoDate(new Date()), []);
   const [startDate, setStartDate] = useState(today);
   const [endDate, setEndDate] = useState(toIsoDate(addDays(new Date(), 6)));
@@ -93,15 +95,22 @@ export default function OfficialScheduleExportModal({ visible, onClose, user, de
   const [result, setResult] = useState<OfficialScheduleExportResult | null>(null);
 
   useEffect(() => {
-    if (!visible) return;
+    if (visible && !canExportOfficialSchedule) onClose();
+  }, [canExportOfficialSchedule, onClose, visible]);
+
+  useEffect(() => {
+    if (!visible || !canExportOfficialSchedule) return;
     setArea(defaultArea);
     setShift(defaultShift);
     setPreparedBy(personFromUser(user));
+    setPickerTarget(null);
+    setEmployeeSearch('');
+    setDateTarget(null);
     setResult(null);
-  }, [visible, defaultArea, defaultShift, user?.employeeId, user?.employeeName, user?.fullName]);
+  }, [visible, canExportOfficialSchedule, defaultArea, defaultShift, user?.employeeId, user?.employeeName, user?.fullName]);
 
   useEffect(() => {
-    if (!visible || employees.length) return;
+    if (!visible || !canExportOfficialSchedule || employees.length) return;
     let mounted = true;
     async function loadEmployees() {
       try {
@@ -130,7 +139,7 @@ export default function OfficialScheduleExportModal({ visible, onClose, user, de
     return () => {
       mounted = false;
     };
-  }, [visible, employees.length]);
+  }, [visible, canExportOfficialSchedule, employees.length]);
 
   const filteredEmployees = useMemo(() => {
     const search = normalizeSearch(employeeSearch);
@@ -175,6 +184,10 @@ export default function OfficialScheduleExportModal({ visible, onClose, user, de
   }
 
   async function generate() {
+    if (!canExportOfficialSchedule) {
+      onClose();
+      return;
+    }
     const validation = validateOfficialScheduleExport(options);
     if (validation) {
       Alert.alert('Review export', validation);
@@ -200,6 +213,19 @@ export default function OfficialScheduleExportModal({ visible, onClose, user, de
     setEmployeeSearch('');
   }
 
+  function closeEmployeePicker() {
+    setPickerTarget(null);
+    setEmployeeSearch('');
+  }
+
+  function handleRequestClose() {
+    if (pickerTarget) {
+      closeEmployeePicker();
+      return;
+    }
+    onClose();
+  }
+
   function onDateChange(_: any, nextDate?: Date) {
     if (Platform.OS !== 'ios') setDateTarget(null);
     if (!nextDate || !dateTarget) return;
@@ -212,15 +238,17 @@ export default function OfficialScheduleExportModal({ visible, onClose, user, de
     setEndDate(iso);
   }
 
+  if (!canExportOfficialSchedule) return null;
+
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={handleRequestClose}>
       <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={styles.header}>
             <View style={{ flex: 1 }}>
               <Text style={styles.title}>Export Official Schedule</Text>
             </View>
-            <TouchableOpacity style={styles.closeButton} onPress={onClose} activeOpacity={0.82} hitSlop={HIT_SLOP_10}>
+            <TouchableOpacity style={styles.closeButton} onPress={handleRequestClose} activeOpacity={0.82} hitSlop={HIT_SLOP_10}>
               <Ionicons name="close" size={28} color={colors.text} />
             </TouchableOpacity>
           </View>
@@ -319,10 +347,7 @@ export default function OfficialScheduleExportModal({ visible, onClose, user, de
             loading={loadingEmployees}
             onChangeSearch={setEmployeeSearch}
             onSelect={selectEmployee}
-            onClose={() => {
-              setPickerTarget(null);
-              setEmployeeSearch('');
-            }}
+            onClose={closeEmployeePicker}
           />
         </KeyboardAvoidingView>
       </SafeAreaView>
@@ -411,8 +436,10 @@ function EmployeePicker({
 }) {
   const insets = useSafeAreaInsets();
 
+  if (!visible) return null;
+
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+    <View style={[StyleSheet.absoluteFillObject, styles.inlinePickerOverlay]} accessibilityViewIsModal>
       <KeyboardAvoidingView style={[styles.pickerOverlay, { paddingTop: insets.top + 8 }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={[styles.pickerSheet, { paddingBottom: Math.max(16, insets.bottom + 14) }]}>
           <View style={styles.pickerHeader}>
@@ -452,7 +479,7 @@ function EmployeePicker({
           )}
         </View>
       </KeyboardAvoidingView>
-    </Modal>
+    </View>
   );
 }
 
@@ -536,6 +563,7 @@ const styles = StyleSheet.create({
   actionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
   actionButton: { flexGrow: 1, minHeight: 44, borderRadius: 15, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   actionText: { color: colors.text, fontSize: 12, fontWeight: '900' },
+  inlinePickerOverlay: { zIndex: 90, elevation: 50 },
   pickerOverlay: { flex: 1, backgroundColor: 'rgba(14,28,49,0.45)', justifyContent: 'flex-end' },
   pickerSheet: { maxHeight: '82%', borderTopLeftRadius: 26, borderTopRightRadius: 26, backgroundColor: colors.cream, padding: 16 },
   pickerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 12 },

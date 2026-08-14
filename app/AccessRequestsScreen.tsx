@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
-import { httpsCallable } from 'firebase/functions';
+import { httpsCallable } from './viewAs/guardedFunctions';
 import { collection, getDocs, limit, orderBy, query } from 'firebase/firestore';
 
 import { auth, cloudFunctions, db } from './firebaseConfig';
@@ -20,6 +20,7 @@ import { EmptyBox, PremiumCard, StatusBadge, formatDateTime, roleKey, ui } from 
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { dataLoadErrorMessage } from './dataLoading/dataLoadingCore';
 import { startPerformancePhase } from './performance/performanceLogger';
+import { useAppSession } from './session/AppSessionContext';
 
 const PRIMARY_OWNER_EMPLOYEE_ID = '7838';
 
@@ -54,7 +55,8 @@ function normalizeRequest(id: string, raw: any): AccessRequestRow {
 }
 
 export default function AccessRequestsScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const session = useAppSession();
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const isPortalPresentation = route?.params?.presentation === 'web';
   const isOwner = roleKey(user?.role) === 'owner';
   const isPrimaryOwner = normalizeEmployeeIdForSafety(user?.employeeId || user?.id) === PRIMARY_OWNER_EMPLOYEE_ID;

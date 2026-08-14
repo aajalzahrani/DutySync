@@ -15,7 +15,7 @@ import {
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as XLSX from 'xlsx';
-import { httpsCallable } from 'firebase/functions';
+import { httpsCallable } from '../viewAs/guardedFunctions';
 import {
   collection,
   doc,
@@ -29,9 +29,7 @@ import {
   query,
   limit,
   where,
-  writeBatch,
   serverTimestamp,
-  setDoc,
 } from 'firebase/firestore';
 
 import { auth, cloudFunctions, db } from '../firebaseConfig';
@@ -52,6 +50,7 @@ import {
 } from '../useRoster';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radius, spacing, typography } from '../theme';
+import { setDoc, writeBatch } from '../viewAs/guardedFirestore';
 
 type Props = {
   visible: boolean;

@@ -276,7 +276,7 @@ function uiImporterAnalysis(code: string, rosterType: RosterType): string {
 function eventsArea(code: string): string {
   const value = normalizeCode(code).replace(/\s+/g, '');
   const number = Number((value.match(/\d+/) || [''])[0]);
-  if (Number.isFinite(number) && number >= 40 && number <= 45) return 'er';
+  if (Number.isFinite(number) && ((number >= 40 && number <= 45) || number === 50)) return 'er';
   if (/^9D\d+/.test(value) || value === 'ED') return 'education';
   if (/^[96]/.test(value)) return 'admin';
   if (/^CC|^DC|^NC/.test(value)) return 'cc';
@@ -294,7 +294,7 @@ function exportArea(code: string, hint = ''): string {
   const match = value.match(/^[DN](\d{1,2})$/);
   if (match) {
     const number = Number(match[1]);
-    if (number >= 40 && number <= 45) return 'er';
+    if ((number >= 40 && number <= 45) || number === 50) return 'er';
     return hint === 'gc' ? 'gc' : 'cc';
   }
   if (value === 'CC') return 'cc';
@@ -334,7 +334,7 @@ function classifyBucket(bucket: CodeBucket) {
   if (event && inferredArea.length && !inferredArea.includes(event) && !(event === 'education' && inferredShift.includes('day'))) conflicts.push(`Events area=${event}; rosterSync area=${inferredArea.join('/') || 'none'}`);
   const exportConcrete = exported.filter(Boolean);
   if (exportConcrete.length && inferredArea.length && !exportConcrete.some((area) => inferredArea.includes(area)) && !exportConcrete.includes('education') && !exportConcrete.includes('orientee')) conflicts.push(`official export area=${exportConcrete.join('/')}; rosterSync area=${inferredArea.join('/')}`);
-  if (/^[DN](?:46|47|48|49|50)$/.test(code)) conflicts.push('rosterSync treats code >=40 as ER; Events/export ER range stops at 45');
+  if (/^[DN](?:46|47|48|49)$/.test(code)) conflicts.push('Legacy audit heuristic treats code >=40 as ER; production ER contract excludes 46-49');
   if (['DGC', 'NGC', 'DCC', 'NCC'].includes(code)) conflicts.push('rosterSync has explicit composite handling; RosterImport lacks the same exact branches');
 
   const ambiguityNotes: string[] = [];

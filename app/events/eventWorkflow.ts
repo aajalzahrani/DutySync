@@ -26,6 +26,24 @@ export function isOwnerOrOperation(role: EventRole) {
   return role === 'owner' || role === 'operation';
 }
 
+export type InitialEventWorkflowState = Readonly<{
+  status: StoredEventStatus;
+  requiresOperationApproval: boolean;
+}>;
+
+export function initialEventWorkflowState(eventType: unknown): InitialEventWorkflowState {
+  if (normalizeEventType(eventType) === 'code_change') {
+    return {
+      status: 'approved_schedule_pending_update',
+      requiresOperationApproval: false,
+    };
+  }
+  return {
+    status: 'pending_operation_review',
+    requiresOperationApproval: true,
+  };
+}
+
 export function isActionableEvent(event: ShiftEvent, role: EventRole) {
   const status = normalizeEventStatus(event.status);
   const type = normalizeEventType(event.eventType);

@@ -25,7 +25,7 @@ import {
 
 export default function EducationalActivityQrDisplayScreen({ navigation, route }: any) {
   const appSession = useAppSession();
-  const user = appSession.currentUser || route?.params?.user || {};
+  const user = appSession.viewerUser || appSession.currentUser || route?.params?.user || {};
   const sessionId = String(route?.params?.sessionId || '');
   const [payload, setPayload] = useState('');
   const [activity, setActivity] = useState<EducationalActivity | null>(null);

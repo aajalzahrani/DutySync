@@ -1,7 +1,9 @@
 // app/useLeaveBalances.ts
 import { useEffect, useState, useCallback } from 'react';
-import { doc, updateDoc, onSnapshot, Timestamp } from 'firebase/firestore';
+import { doc, onSnapshot, Timestamp } from 'firebase/firestore';
+import { updateDoc } from './viewAs/guardedFirestore';
 import { db } from './firebaseConfig';
+import { isViewAsActive } from './viewAs/viewAsRuntime';
 
 export interface LeaveBalance {
   total: number;
@@ -47,7 +49,7 @@ export function useLeaveBalances(employeeId: string) {
       if (!snap.exists()) { setLoading(false); return; }
       const stored = snap.data()?.leaveBalances as LeaveBalances | undefined;
       if (!stored) {
-        updateDoc(ref, { leaveBalances: DEFAULT_BALANCES });
+        if (!isViewAsActive()) void updateDoc(ref, { leaveBalances: DEFAULT_BALANCES });
         setBalances(DEFAULT_BALANCES);
       } else {
         // Ensure accrualRate exists (migration for old docs)
@@ -76,7 +78,11 @@ export function useLeaveBalances(employeeId: string) {
       annual: { ...balances.annual, accrued: newAccrued, remaining: newRemain, lastUpdated: Timestamp.now() },
       lastMonthlyUpdate: thisMonth,
     };
-    updateDoc(doc(db, 'employees', employeeId), { leaveBalances: updated });
+    if (isViewAsActive()) {
+      setBalances(updated);
+      return;
+    }
+    void updateDoc(doc(db, 'employees', employeeId), { leaveBalances: updated });
   }, [balances?.lastMonthlyUpdate, employeeId]);
 
   //  Deduct days after approval 

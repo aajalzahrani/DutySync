@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { EmptyBox, PremiumCard, formatDateTime, ui } from './DutySyncUI';
 import { colors, shadow } from './theme';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { useAppSession } from './session/AppSessionContext';
 import { canUseMobileSchedulingOperations } from './mobileSchedulingOperations';
 import { isDemoUser } from './demoData';
 import { useDemoMode } from './demo/DemoModeContext';
@@ -33,7 +34,8 @@ function formatIsoDateForDisplay(value: any) {
 }
 
 export default function StaffDirectoryScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const session = useAppSession();
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const isPortalPresentation = route?.params?.presentation === 'web';
   const demoMode = useDemoMode();
   const demo = isDemoUser(user);

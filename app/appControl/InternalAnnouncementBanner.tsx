@@ -31,7 +31,7 @@ export default function InternalAnnouncementBanner({ placement }: { placement: s
   const session = useAppSession();
   const runtime = useAppControlRuntime();
   const accountKey = String(session.authUid || '').trim();
-  const role = String(session.canonicalRole || '').trim().toLowerCase();
+  const role = String(session.viewerCanonicalRole || session.canonicalRole || '').trim().toLowerCase();
   const platform = platformKey();
   const routingRevision = Number(runtime.policy?.advertisementRoutingRevision || 0);
   const ids = useMemo(
@@ -59,6 +59,11 @@ export default function InternalAnnouncementBanner({ placement }: { placement: s
       const now = Date.now();
       const candidates = sortInternalAnnouncements(rows.filter((row) => isEligibleInternalAnnouncement(row, { role, platform, placement, now })));
       for (const candidate of candidates) {
+        if (session.isViewAsActive) {
+          setAdvertisement(candidate);
+          setDisplayState('visible');
+          return;
+        }
         const raw = await AsyncStorage.getItem(localStateKey(accountKey, candidate)).catch(() => null);
         if (!active || requestId !== requestRef.current) return;
         let local = { dismissed: false, impressions: 0 };
@@ -79,10 +84,10 @@ export default function InternalAnnouncementBanner({ placement }: { placement: s
     return () => {
       active = false;
     };
-  }, [accountKey, ids, placement, platform, role, routingRevision, session.verificationStatus]);
+  }, [accountKey, ids, placement, platform, role, routingRevision, session.isViewAsActive, session.verificationStatus]);
 
   useEffect(() => {
-    if (!advertisement || displayState !== 'visible') return;
+    if (session.isViewAsActive || !advertisement || displayState !== 'visible') return;
     const impressionKey = localStateKey(accountKey, advertisement);
     if (impressionRef.current === impressionKey) return;
     impressionRef.current = impressionKey;
@@ -96,7 +101,7 @@ export default function InternalAnnouncementBanner({ placement }: { placement: s
       }
       return AsyncStorage.setItem(impressionKey, JSON.stringify({ ...value, impressions: value.impressions + 1 }));
     }).catch(() => null);
-  }, [accountKey, advertisement, displayState]);
+  }, [accountKey, advertisement, displayState, session.isViewAsActive]);
 
   if (displayState !== 'visible' || !advertisement) return null;
   const title = advertisement.titleEn || advertisement.titleAr;
@@ -107,6 +112,7 @@ export default function InternalAnnouncementBanner({ placement }: { placement: s
   async function dismiss() {
     if (!advertisement) return;
     setDisplayState('hidden');
+    if (session.isViewAsActive) return;
     const key = localStateKey(accountKey, advertisement);
     const raw = await AsyncStorage.getItem(key).catch(() => null);
     let impressions = 0;

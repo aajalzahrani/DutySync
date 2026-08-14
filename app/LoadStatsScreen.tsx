@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, Touc
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
 import SemanticTextInput from './components/SemanticTextInput';
+import AdaptiveGrid from './components/AdaptiveGrid';
 import { doc, getDoc } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
@@ -10,6 +11,8 @@ import { colors, shadow } from './theme';
 import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
 import { getOperationalShiftSlots } from './shiftTiming';
 import { APP_HOME_FALLBACK } from './navigation/navigationBackPolicy';
+import { keyboardAwareScrollProps } from './layout/keyboardAwareScroll';
+import { useAppSession } from './session/AppSessionContext';
 import {
   CC_AREA_ORDER,
   DEFAULT_IDEAL_HOURS,
@@ -40,7 +43,8 @@ type ShiftCode = 'DAY' | 'NIGHT';
 type ShiftPeriod = 'this' | 'next';
 
 export default function LoadStatsScreen({ route, navigation }: any) {
-  const user = route?.params?.user || {};
+  const session = useAppSession();
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const currentRole = roleKey(user?.role);
   const canEdit = canEditLoadStats(currentRole);
   const canPickGroup = canEdit;
@@ -229,7 +233,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
 
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
-      <ScrollView contentContainerStyle={ui.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+      <ScrollView {...keyboardAwareScrollProps} contentContainerStyle={ui.scroll} showsVerticalScrollIndicator={false}>
         <AppHeader
           title={`Load Stats · ${group.toUpperCase()}`}
           subtitle={routeContextActive && routeDisplayLabel ? routeDisplayLabel : group === 'clinics' ? 'Enter clinic staffing needs' : 'Enter shift working hours'}
@@ -281,7 +285,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
           {loading ? (
             <ActivityIndicator color={colors.coral} style={{ marginVertical: 24 }} />
           ) : (
-            <View style={s.areaInputGrid}>
+            <AdaptiveGrid minItemWidth={134} maxColumns={2} gap={10} style={s.areaInputGrid}>
               {areas.map((area) => (
                 <View key={area} style={s.inputTile}>
                   <Text style={s.areaName}>{group === 'clinics' ? clinicAreaLabel(area) : area}</Text>
@@ -304,7 +308,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
                   </Text>
                 </View>
               ))}
-            </View>
+            </AdaptiveGrid>
           )}
         </PremiumCard>
 
@@ -453,8 +457,8 @@ const s = StyleSheet.create({
   shiftSummaryText: { color: colors.text, fontSize: 13, fontWeight: '900' },
   lastUpdated: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 8 },
   loadErrorText: { color: colors.coral, fontSize: 12, fontWeight: '900', marginTop: 6 },
-  areaInputGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  inputTile: { width: '48%', borderRadius: 18, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, padding: 10, minHeight: 128 },
+  areaInputGrid: {},
+  inputTile: { width: '100%', borderRadius: 18, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, padding: 10, minHeight: 128 },
   areaName: { color: colors.text, fontSize: 15, fontWeight: '900' },
   requiredText: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 3 },
   input: { width: '100%', minHeight: 44, borderRadius: 14, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, color: colors.text, fontSize: 15, fontWeight: '900', textAlign: 'center', paddingHorizontal: 10, marginTop: 8 },

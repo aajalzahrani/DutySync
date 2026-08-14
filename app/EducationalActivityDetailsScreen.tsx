@@ -43,7 +43,7 @@ import {
 
 export default function EducationalActivityDetailsScreen({ navigation, route }: any) {
   const appSession = useAppSession();
-  const user = appSession.currentUser || route?.params?.user || {};
+  const user = appSession.viewerUser || appSession.currentUser || route?.params?.user || {};
   const activityId = String(route?.params?.activityId || '');
   const targetSessionId = String(route?.params?.sessionId || '');
   const targetBookingId = String(route?.params?.bookingId || '');

@@ -30,7 +30,7 @@ type ScannerState = 'camera' | 'processing' | 'error' | 'success';
 
 export default function EducationalActivityQrScannerScreen({ navigation, route }: any) {
   const appSession = useAppSession();
-  const user = appSession.currentUser || route?.params?.user || {};
+  const user = appSession.viewerUser || appSession.currentUser || route?.params?.user || {};
   const [permission, requestPermission] = useCameraPermissions();
   const [scannerState, setScannerState] = useState<ScannerState>('camera');
   const [scanError, setScanError] = useState<EducationalScanError | null>(null);

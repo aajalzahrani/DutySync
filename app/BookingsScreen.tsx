@@ -2,34 +2,46 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  FlatList,
   KeyboardAvoidingView,
   Modal,
   Platform,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
-import DateTimePicker from './components/SemanticDateTimePicker';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import DutySyncDateRangeCalendar from './components/DutySyncDateRangeCalendar';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from './icons/DutySyncIonicons';
-import { collection, doc, getDoc, getDocs, limit, query, Timestamp, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, query, Timestamp, where } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { AppHeader, EmptyBox, FieldRow, PremiumCard, StatusBadge, formatHumanDate, roleKey, ui } from './DutySyncUI';
+import { PremiumCard, formatHumanDate, getInitials, roleKey, ui } from './DutySyncUI';
 import { getPeriodForDate } from './usePeriodCalculation';
 import { chunkIds, loadManagedEmployeeIds } from './managerScope';
+import { useAppSession } from './session/AppSessionContext';
 import { getDemoBookings, getDemoEmployees, isDemoUser } from './demoData';
-import { APP_HOME_FALLBACK } from './navigation/navigationBackPolicy';
+import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { BOOKING_LEAVE_TYPES, normalizeLeaveTypeName } from './leaveTypes';
 import { buildClientNotificationDocument } from './notifications/notificationDocument';
+import { updateDoc, writeBatch } from './viewAs/guardedFirestore';
+import { getTabScreenContentBottomPadding } from './layout/responsiveLayout';
+import {
+  bookingSegmentPickerReducer,
+  createBookingSegmentId,
+} from './bookings/bookingSegmentPickerState';
 
 type BookingStatus = 'Confirmation Sent' | 'Confirmed' | 'Cancelled';
+type BookingActionKind = 'resend' | 'confirm' | 'cancel';
 type Segment = { vacationType: string; from: string; to: string };
-type SegmentForm = { vacationType: string; fromDate: Date | null; toDate: Date | null; showFrom?: boolean; showTo?: boolean };
+type SegmentForm = { id: string; vacationType: string; fromDate: Date | null; toDate: Date | null };
 type NewConfirmationPayload = { segments: Segment[]; officialSystemEntryDeadline: string };
 type Booking = {
   id: string;
@@ -52,27 +64,67 @@ type RequestPeriodWindow = { label: string; start: string; end: string; period: 
 
 const FILTERS = ['All', 'Confirmation Sent', 'Confirmed', 'Cancelled'];
 const VACATION_TYPES = BOOKING_LEAVE_TYPES;
+const BOOKING_MUTED = '#5F6B7C';
+const BOOKING_CORAL_TEXT = '#B54539';
+const TAP_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 } as const;
+
 export default function BookingsScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const insets = useSafeAreaInsets();
+  const session = useAppSession();
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const isPortalPresentation = route?.params?.presentation === 'web';
   const currentRole = roleKey(user?.role);
+  const bookingViewerKey = `${currentRole}:${String(user?.employeeIdNormalized || user?.employeeId || user?.id || '').trim()}:${isPortalPresentation ? 'web' : 'app'}`;
   const focusBookingId = String(route?.params?.bookingId || '').trim();
   const canManageBookings = ['owner', 'operation', 'line_manager'].includes(currentRole);
   const personalBookingsOnly = !canManageBookings;
+  const { width } = useWindowDimensions();
+  const wideLayout = width >= 760;
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [employees, setEmployees] = useState<EmployeeLite[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('All');
   const [periodFilter, setPeriodFilter] = useState('All Periods');
+  const [periodPickerVisible, setPeriodPickerVisible] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
+  const [detailBooking, setDetailBooking] = useState<Booking | null>(null);
   const [requestPolicy, setRequestPolicy] = useState<any>(null);
+  const [actionBusy, setActionBusy] = useState<Record<string, BookingActionKind | undefined>>({});
+  const pendingConfirmationAlertRef = React.useRef<{ title: string; message?: string } | null>(null);
 
-  useEffect(() => { loadData(); }, []);
+  useEffect(() => { void loadData(); }, [bookingViewerKey]);
 
-  async function loadData() {
+  function flushPendingConfirmationAlert() {
+    const pending = pendingConfirmationAlertRef.current;
+    if (!pending) return;
+    pendingConfirmationAlertRef.current = null;
+    setTimeout(() => Alert.alert(pending.title, pending.message), 0);
+  }
+
+  function closeConfirmationWithAlert(title: string, message?: string) {
+    pendingConfirmationAlertRef.current = { title, message };
+    setModalVisible(false);
+    if (Platform.OS !== 'ios') flushPendingConfirmationAlert();
+  }
+
+  function setBusy(bookingId: string, kind?: BookingActionKind) {
+    setActionBusy((current) => {
+      const next = { ...current };
+      if (kind) next[bookingId] = kind;
+      else delete next[bookingId];
+      return next;
+    });
+  }
+
+  async function loadData(refresh = false) {
     try {
-      setLoading(true);
+      if (refresh) setRefreshing(true);
+      else setLoading(true);
+      setLoadError(false);
+
       if (isDemoUser(user)) {
         setEmployees(getDemoEmployees());
         setBookings(getDemoBookings().map((item: any) => normalizeBooking(item.id, item)));
@@ -140,10 +192,12 @@ export default function BookingsScreen({ navigation, route }: any) {
       setEmployees(ownEmployees);
     } catch (error) {
       console.log('Bookings load error:', error);
+      setLoadError(true);
       setBookings([]);
       setEmployees([]);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }
 
@@ -152,6 +206,7 @@ export default function BookingsScreen({ navigation, route }: any) {
       Alert.alert('Confirmation resent', 'The confirmation notification has been resent to the employee.');
       return;
     }
+    setBusy(item.id, 'resend');
     try {
       const totalBookingPeriod = item.totalBookingPeriod || getTotalPeriod(item.segments);
 
@@ -168,6 +223,8 @@ export default function BookingsScreen({ navigation, route }: any) {
     } catch (error) {
       console.log('Resend confirmation error:', error);
       Alert.alert('Error', 'Could not resend confirmation.');
+    } finally {
+      setBusy(item.id);
     }
   }
 
@@ -182,6 +239,7 @@ export default function BookingsScreen({ navigation, route }: any) {
       {
         text: 'Confirm',
         onPress: async () => {
+          setBusy(item.id, 'confirm');
           try {
             await updateDoc(doc(db, 'bookings', item.id), {
               status: 'Confirmed',
@@ -193,6 +251,8 @@ export default function BookingsScreen({ navigation, route }: any) {
           } catch (error) {
             console.log('Mark confirmed error:', error);
             Alert.alert('Error', 'Could not update booking status.');
+          } finally {
+            setBusy(item.id);
           }
         },
       },
@@ -221,6 +281,7 @@ export default function BookingsScreen({ navigation, route }: any) {
         text: 'Cancel Confirmation',
         style: 'destructive',
         onPress: async () => {
+          setBusy(item.id, 'cancel');
           try {
             const now = Timestamp.now();
             const batch = writeBatch(db);
@@ -245,6 +306,8 @@ export default function BookingsScreen({ navigation, route }: any) {
           } catch (error) {
             console.log('Cancel confirmation error:', error);
             Alert.alert('Error', 'Could not cancel confirmation.');
+          } finally {
+            setBusy(item.id);
           }
         },
       },
@@ -270,8 +333,7 @@ export default function BookingsScreen({ navigation, route }: any) {
         createdAt: new Date().toISOString(),
         officialSystemEntryDeadline: payload.officialSystemEntryDeadline,
       }, ...current]);
-      setModalVisible(false);
-      Alert.alert('Confirmation created');
+      closeConfirmationWithAlert('Confirmation created');
       return;
     }
     if (!employee.employeeId) {
@@ -325,12 +387,10 @@ export default function BookingsScreen({ navigation, route }: any) {
         createdAt: now,
       });
 
-
       await batch.commit();
       const newBooking = normalizeBooking(bookingRef.id, bookingData);
       setBookings((prev) => [newBooking, ...prev]);
-      setModalVisible(false);
-      Alert.alert('Confirmation sent', 'The employee has been notified.');
+      closeConfirmationWithAlert('Confirmation sent', 'The employee has been notified.');
     } catch (error) {
       console.log('Create confirmation error:', error);
       Alert.alert('Error', 'Could not send confirmation.');
@@ -344,122 +404,397 @@ export default function BookingsScreen({ navigation, route }: any) {
   }, [bookings, requestPolicy]);
 
   const filtered = useMemo(() => {
-    const s = search.trim().toLowerCase();
+    const searchValue = search.trim().toLowerCase();
     return bookings.filter((item) => {
       const matchesFilter = filter === 'All' || String(item.status) === filter;
       const matchesPeriod = periodFilter === 'All Periods' || getBookingPeriodLabels(item, requestPolicy).includes(periodFilter);
-      const matchesSearch = !s || item.employeeName.toLowerCase().includes(s) || item.employeeId.toLowerCase().includes(s);
+      const matchesSearch = !searchValue || item.employeeName.toLowerCase().includes(searchValue) || item.employeeId.toLowerCase().includes(searchValue);
       return matchesFilter && matchesPeriod && matchesSearch;
     });
   }, [bookings, filter, periodFilter, requestPolicy, search]);
 
-  return (
-    <SafeAreaView style={ui.screen} edges={isPortalPresentation ? [] : ["top", "bottom"]}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 160 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          {!isPortalPresentation && <AppHeader title="Bookings" subtitle={personalBookingsOnly ? "Your vacation confirmations" : "Vacation confirmations"} user={user} navigation={navigation} backFallback={APP_HOME_FALLBACK} showBack={route?.name === 'Bookings'} />}
+  const visibleBookings = useMemo(() => [...filtered].sort((a, b) => {
+    if (focusBookingId && a.id === focusBookingId) return -1;
+    if (focusBookingId && b.id === focusBookingId) return 1;
+    return sortableTime(b.createdAt) - sortableTime(a.createdAt);
+  }), [filtered, focusBookingId]);
 
-          {canManageBookings && (
-            <TouchableOpacity style={s.newBtn} onPress={() => setModalVisible(true)} activeOpacity={0.85}>
-              <Ionicons name="add-circle-outline" size={20} color="#fff" />
-              <Text style={s.newBtnText}>New Vacation Confirmation</Text>
-            </TouchableOpacity>
-          )}
+  const filtersActive = canManageBookings && (filter !== 'All' || periodFilter !== 'All Periods' || !!search.trim());
 
-          {canManageBookings && (
-            <>
-              <View style={s.searchWrap}>
-                <Ionicons name="search-outline" size={18} color={colors.mutedText} />
-                <TextInput value={search} onChangeText={setSearch} placeholder="Search by employee name, ID" placeholderTextColor={colors.mutedText} style={s.searchInput} autoCorrect={false} />
+  function resetFilters() {
+    setFilter('All');
+    setPeriodFilter('All Periods');
+    setSearch('');
+  }
+
+  const listHeader = (
+    <View>
+      {!isPortalPresentation && (
+        <BookingsHero
+          management={canManageBookings}
+          showBack={route?.name === 'Bookings'}
+          onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+        />
+      )}
+
+      <View style={s.workspaceCard}>
+        {isPortalPresentation && (
+          <View style={s.portalHeading}>
+            <Text style={s.sectionEyebrow}>VACATION CONFIRMATIONS</Text>
+            <Text style={s.portalTitle}>Bookings</Text>
+            <Text style={s.portalSubtitle}>{personalBookingsOnly ? 'Your vacation confirmations and entry deadlines.' : 'Manage vacation confirmations and official entry deadlines.'}</Text>
+          </View>
+        )}
+
+        {canManageBookings ? (
+          <>
+            <View style={[s.workspaceTopRow, wideLayout && s.workspaceTopRowWide]}>
+              <View style={s.workspaceHeadingCopy}>
+                <Text style={s.sectionEyebrow}>CONFIRMATION WORKSPACE</Text>
+                <Text style={s.workspaceTitle}>Vacation Confirmations</Text>
+              </View>
+              <TouchableOpacity
+                style={s.newBtn}
+                onPress={() => setModalVisible(true)}
+                activeOpacity={0.86}
+                accessibilityRole="button"
+                accessibilityLabel="New Vacation Confirmation"
+              >
+                <Ionicons name="add" size={19} color="#fff" />
+                <Text style={s.newBtnText}>New Confirmation</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={s.segmentedTabs} accessibilityRole="tablist">
+              {FILTERS.map((item) => {
+                const selected = filter === item;
+                return (
+                  <TouchableOpacity
+                    key={item}
+                    style={[s.segmentedTab, selected && s.segmentedTabActive]}
+                    onPress={() => setFilter(item)}
+                    activeOpacity={0.86}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected }}
+                    accessibilityLabel={`${bookingFilterLabel(item)} bookings`}
+                  >
+                    <Ionicons name={bookingFilterIcon(item)} size={16} color={selected ? '#fff' : bookingFilterColor(item)} />
+                    <Text style={[s.segmentedTabText, selected && s.segmentedTabTextActive]}>{bookingFilterLabel(item)}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <View style={[s.searchFilterRow, wideLayout && s.searchFilterRowWide]}>
+              <View style={[s.searchWrap, wideLayout && { flex: 1 }]}>
+                <Ionicons name="search-outline" size={19} color={BOOKING_MUTED} />
+                <TextInput
+                  value={search}
+                  onChangeText={setSearch}
+                  placeholder="Search by name or employee ID"
+                  placeholderTextColor={BOOKING_MUTED}
+                  style={s.searchInput}
+                  autoCorrect={false}
+                  accessibilityLabel="Search vacation confirmations"
+                />
+                {!!search && (
+                  <TouchableOpacity
+                    style={s.searchClear}
+                    onPress={() => setSearch('')}
+                    hitSlop={TAP_HIT_SLOP}
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear search"
+                  >
+                    <Ionicons name="close" size={18} color={BOOKING_MUTED} />
+                  </TouchableOpacity>
+                )}
               </View>
 
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipsScroll} contentContainerStyle={s.chipsContent}>
-                {FILTERS.map((item) => (
-                  <TouchableOpacity key={item} style={[s.chip, filter === item && s.chipActive]} onPress={() => setFilter(item)} activeOpacity={0.85}>
-                    <Text style={[s.chipText, filter === item && s.chipTextActive]}>{item}</Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
+              <TouchableOpacity
+                style={[s.periodBtn, wideLayout && s.periodBtnWide]}
+                onPress={() => setPeriodPickerVisible(true)}
+                activeOpacity={0.86}
+                accessibilityRole="button"
+                accessibilityLabel={`Period filter, ${periodFilter}`}
+                accessibilityState={{ expanded: periodPickerVisible }}
+              >
+                <View style={s.periodBtnIcon}><Ionicons name="calendar-outline" size={17} color={colors.navy} /></View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.periodBtnLabel}>Period</Text>
+                  <Text numberOfLines={1} style={s.periodBtnValue}>{periodFilter}</Text>
+                </View>
+                <Ionicons name="chevron-down" size={17} color={BOOKING_MUTED} />
+              </TouchableOpacity>
+            </View>
 
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipsScroll} contentContainerStyle={s.chipsContent}>
-                {availablePeriods.map((item) => (
-                  <TouchableOpacity key={item} style={[s.chip, periodFilter === item && s.chipActive]} onPress={() => setPeriodFilter(item)} activeOpacity={0.85}>
-                    <Text style={[s.chipText, periodFilter === item && s.chipTextActive]}>{item}</Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            </>
-          )}
+            <View style={s.resultSummaryRow}>
+              <Text style={s.resultSummary}>{loading ? 'Loading confirmations...' : loadError ? 'Confirmation list unavailable' : `Showing ${visibleBookings.length} ${visibleBookings.length === 1 ? 'confirmation' : 'confirmations'}`}</Text>
+              {filtersActive && (
+                <TouchableOpacity style={s.clearFiltersButton} onPress={resetFilters} hitSlop={TAP_HIT_SLOP} accessibilityRole="button" accessibilityLabel="Clear booking filters">
+                  <Text style={s.clearFilters}>Clear filters</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          </>
+        ) : (
+          <View style={s.personalHeadingRow}>
+            <View style={s.personalHeadingIcon}><Ionicons name="calendar-outline" size={21} color={colors.sage} /></View>
+            <View style={{ flex: 1 }}>
+              <Text style={s.sectionEyebrow}>MY BOOKINGS</Text>
+              <Text style={s.workspaceTitle}>Your Vacation Confirmations</Text>
+              <Text style={s.personalHeadingSub}>Vacation periods, confirmation status and official entry deadlines.</Text>
+            </View>
+          </View>
+        )}
+      </View>
+    </View>
+  );
 
-          {loading ? (
-            <ActivityIndicator color={colors.coral} style={{ marginTop: 40 }} />
-          ) : filtered.length === 0 ? (
-            <EmptyBox title="No bookings found" subtitle={personalBookingsOnly ? "Your vacation confirmations will appear here." : "Vacation confirmations will appear here."} />
-          ) : (
-            [...filtered].sort((a, b) => {
-              if (focusBookingId && a.id === focusBookingId) return -1;
-              if (focusBookingId && b.id === focusBookingId) return 1;
-              return sortableTime(b.createdAt) - sortableTime(a.createdAt);
-            }).map((item) => <BookingCard key={item.id} item={item} canManage={canManageBookings} periodPolicy={requestPolicy} onMarkConfirmed={() => markAsConfirmed(item)} onResend={() => resendConfirmation(item)} onCancel={() => cancelConfirmation(item)} />)
+  return (
+    <SafeAreaView style={ui.screen} edges={isPortalPresentation ? [] : ['top', 'bottom']}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <FlatList
+          data={loading || loadError ? [] : visibleBookings}
+          keyExtractor={(item) => item.id}
+          renderItem={({ item }) => (
+            <BookingCard
+              item={item}
+              wide={wideLayout}
+              canManage={canManageBookings}
+              personal={personalBookingsOnly}
+              periodPolicy={requestPolicy}
+              focused={focusBookingId === item.id}
+              busy={actionBusy[item.id]}
+              onMarkConfirmed={() => markAsConfirmed(item)}
+              onResend={() => resendConfirmation(item)}
+              onCancel={() => cancelConfirmation(item)}
+              onDetails={() => setDetailBooking(item)}
+            />
           )}
-        </ScrollView>
+          ListHeaderComponent={listHeader}
+          ListEmptyComponent={
+            <View style={s.listStateWrap}>
+              {loading ? (
+                <BookingLoadingState />
+              ) : loadError ? (
+                <BookingErrorState onRetry={() => void loadData()} />
+              ) : (
+                <BookingEmptyState
+                  personal={personalBookingsOnly}
+                  filtered={filtersActive}
+                  onReset={filtersActive ? resetFilters : undefined}
+                />
+              )}
+            </View>
+          }
+          contentContainerStyle={[
+            ui.scroll,
+            s.listContent,
+            isPortalPresentation && s.portalListContent,
+            {
+              paddingBottom: route?.name === 'BookingsTab' && !isPortalPresentation
+                ? getTabScreenContentBottomPadding({ bottomInset: insets.bottom, includesBottomSafeArea: true })
+                : 32,
+            },
+          ]}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          refreshControl={(
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void loadData(true)}
+              tintColor={colors.coral}
+              colors={[colors.coral]}
+            />
+          )}
+        />
 
         <NewConfirmationModal
           visible={modalVisible}
           employees={employees}
           onClose={() => setModalVisible(false)}
+          onDismiss={flushPendingConfirmationAlert}
           onSubmit={createConfirmation}
+        />
+
+        <BookingDetailsModal
+          visible={!!detailBooking}
+          booking={detailBooking}
+          periodPolicy={requestPolicy}
+          onClose={() => setDetailBooking(null)}
+        />
+
+        <PeriodPickerModal
+          visible={periodPickerVisible}
+          values={availablePeriods}
+          selected={periodFilter}
+          onSelect={(value) => {
+            setPeriodFilter(value);
+            setPeriodPickerVisible(false);
+          }}
+          onClose={() => setPeriodPickerVisible(false)}
         />
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
-function NewConfirmationModal({ visible, employees, onClose, onSubmit }: any) {
+function BookingsHero({ management, showBack, onBack }: { management: boolean; showBack: boolean; onBack: () => void }) {
+  return (
+    <LinearGradient
+      colors={[colors.navy3, colors.navy, '#173E74']}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={s.bookingsHero}
+    >
+      <View style={s.heroOrbLarge} />
+      <View style={s.heroOrbSmall} />
+      <View style={s.heroHalo} />
+
+      <View style={s.heroTopRow}>
+        <View style={s.heroTopLeft}>
+          {showBack && (
+            <TouchableOpacity
+              style={s.heroBack}
+              onPress={onBack}
+              activeOpacity={0.86}
+              hitSlop={TAP_HIT_SLOP}
+              accessibilityRole="button"
+              accessibilityLabel="Go back"
+            >
+              <Ionicons name="arrow-back" size={19} color="#fff" />
+            </TouchableOpacity>
+          )}
+          <View style={s.heroBrandPill}>
+            <View style={s.heroBrandMark}><Text style={s.heroBrandMarkText}>DS</Text></View>
+            <Text style={s.heroBrandText}>DutySync</Text>
+          </View>
+        </View>
+        <View style={s.heroRolePill}>
+          <Ionicons name={management ? 'shield-checkmark-outline' : 'person-outline'} size={13} color="#DDEBFF" />
+          <Text style={s.heroRoleText}>{management ? 'Management' : 'My Bookings'}</Text>
+        </View>
+      </View>
+
+      <View style={s.heroContentRow}>
+        <View style={s.heroCopy}>
+          <Text style={s.heroKicker}>VACATION CONFIRMATIONS</Text>
+          <Text style={s.heroTitle}>Bookings</Text>
+          <Text style={s.heroSubtitle}>{management ? 'Confirm vacation plans and official entry deadlines.' : 'Your vacation confirmations and official entry deadlines.'}</Text>
+        </View>
+        <BookingsHeroVisual />
+      </View>
+
+      <View style={s.heroCategoryRail}>
+        <HeroCategory icon="calendar-outline" label="Vacation" tone="sage" />
+        <HeroCategory icon="checkmark-circle-outline" label="Confirm" tone="coral" />
+        <HeroCategory icon="time-outline" label="RMS Deadline" tone="blue" />
+      </View>
+    </LinearGradient>
+  );
+}
+
+function BookingsHeroVisual() {
+  return (
+    <View style={s.heroVisual}>
+      <View style={s.heroVisualOrbitOuter} />
+      <View style={s.heroVisualOrbitInner} />
+      <View style={s.heroCalendarCard}>
+        <View style={s.heroCalendarBindingRow}>
+          <View style={s.heroCalendarBinding} />
+          <View style={s.heroCalendarBinding} />
+        </View>
+        <View style={s.heroCalendarGrid}>
+          <View style={s.heroCalendarCell} />
+          <View style={[s.heroCalendarCell, s.heroCalendarCellSage]} />
+          <View style={[s.heroCalendarCell, s.heroCalendarCellSage]} />
+          <View style={[s.heroCalendarCell, s.heroCalendarCellSage]} />
+          <View style={s.heroCalendarCell} />
+          <View style={s.heroCalendarCell} />
+          <View style={s.heroCalendarCell} />
+          <View style={s.heroCalendarCell} />
+        </View>
+      </View>
+      <View style={s.heroConfirmNode}>
+        <Ionicons name="checkmark" size={23} color="#fff" />
+      </View>
+      <View style={s.heroTimeline}>
+        <View style={s.heroTimelineFill} />
+        <View style={s.heroDeadlineNode}>
+          <Ionicons name="time-outline" size={11} color="#fff" />
+        </View>
+      </View>
+      <View style={s.heroSparkOne} />
+      <View style={s.heroSparkTwo} />
+    </View>
+  );
+}
+
+function HeroCategory({ icon, label, tone }: { icon: any; label: string; tone: 'sage' | 'coral' | 'blue' }) {
+  const toneColor = tone === 'sage' ? '#B9F0D1' : tone === 'coral' ? '#FF9C8F' : '#A9D8FF';
+  const toneBg = tone === 'sage' ? 'rgba(60,155,115,0.18)' : tone === 'coral' ? 'rgba(255,111,97,0.18)' : 'rgba(37,99,235,0.18)';
+  return (
+    <View style={s.heroCategory}>
+      <View style={[s.heroCategoryIcon, { backgroundColor: toneBg }]}><Ionicons name={icon} size={14} color={toneColor} /></View>
+      <Text style={s.heroCategoryText}>{label}</Text>
+    </View>
+  );
+}
+
+function NewConfirmationModal({ visible, employees, onClose, onDismiss, onSubmit }: any) {
+  const segmentSequenceRef = React.useRef(0);
+  const nextSegmentId = () => createBookingSegmentId(++segmentSequenceRef.current);
   const [queryText, setQueryText] = useState('');
   const [selectedEmployee, setSelectedEmployee] = useState<EmployeeLite | null>(null);
-  const [segments, setSegments] = useState<SegmentForm[]>([{ vacationType: 'Annual Leave', fromDate: null, toDate: null }]);
+  const [segments, setSegments] = useState<SegmentForm[]>(() => [{ id: nextSegmentId(), vacationType: 'Annual Leave', fromDate: null, toDate: null }]);
   const [officialSystemEntryDeadline, setOfficialSystemEntryDeadline] = useState<Date | null>(null);
-  const [showDeadline, setShowDeadline] = useState(false);
+  const [activePicker, dispatchPicker] = React.useReducer(bookingSegmentPickerReducer, null);
   const [saving, setSaving] = useState(false);
   const closeConfirmationOpen = React.useRef(false);
 
   useEffect(() => {
+    dispatchPicker({ type: 'close' });
     if (!visible) return;
     setQueryText('');
     setSelectedEmployee(null);
-    setSegments([{ vacationType: 'Annual Leave', fromDate: null, toDate: null }]);
+    setSegments([{ id: nextSegmentId(), vacationType: 'Annual Leave', fromDate: null, toDate: null }]);
     setOfficialSystemEntryDeadline(null);
-    setShowDeadline(false);
     setSaving(false);
   }, [visible]);
 
   const filteredEmployees = useMemo(() => {
     const value = queryText.trim().toLowerCase();
     if (value.length < 2) return [];
-    return employees.filter((e: EmployeeLite) => e.fullName.toLowerCase().includes(value) || e.employeeId.toLowerCase().includes(value)).slice(0, 20);
+    return employees.filter((employee: EmployeeLite) => employee.fullName.toLowerCase().includes(value) || employee.employeeId.toLowerCase().includes(value)).slice(0, 20);
   }, [employees, queryText]);
 
-  function updateSegment(index: number, patch: Partial<SegmentForm>) {
-    setSegments((prev) => prev.map((s, i) => (i === index ? { ...s, ...patch } : s)));
+  function updateSegment(segmentId: string, patch: Partial<Omit<SegmentForm, 'id'>>) {
+    setSegments((prev) => prev.map((segment) => (segment.id === segmentId ? { ...segment, ...patch } : segment)));
+  }
+
+  function removeSegment(segmentId: string) {
+    dispatchPicker({ type: 'remove-segment', segmentId });
+    setSegments((prev) => prev.filter((segment) => segment.id !== segmentId));
   }
 
   function addSegment() {
+    dispatchPicker({ type: 'close' });
+    const segmentId = nextSegmentId();
     setSegments((prev) => {
       const last = prev[prev.length - 1];
       if (!last?.fromDate && !last?.toDate) {
-        return [...prev, { vacationType: 'Annual Leave', fromDate: null, toDate: null }];
+        return [...prev, { id: segmentId, vacationType: 'Annual Leave', fromDate: null, toDate: null }];
       }
 
       const baseDate = last.toDate || last.fromDate;
       if (!baseDate) {
-        return [...prev, { vacationType: 'Annual Leave', fromDate: null, toDate: null }];
+        return [...prev, { id: segmentId, vacationType: 'Annual Leave', fromDate: null, toDate: null }];
       }
 
       const spanDays = getSegmentDurationDays(last);
       const nextStart = addLocalDays(baseDate, 1);
       const nextEnd = addLocalDays(nextStart, Math.max(0, spanDays - 1));
-      return [...prev, { vacationType: 'Annual Leave', fromDate: nextStart, toDate: nextEnd }];
+      return [...prev, { id: segmentId, vacationType: 'Annual Leave', fromDate: nextStart, toDate: nextEnd }];
     });
   }
 
@@ -468,10 +803,10 @@ function NewConfirmationModal({ visible, employees, onClose, onSubmit }: any) {
       Alert.alert('Select employee', 'Please select an employee first.');
       return;
     }
-    const prepared: Segment[] = segments.map((s) => ({
-      vacationType: normalizeLeaveTypeName(s.vacationType) || s.vacationType,
-      from: s.fromDate ? isoDate(s.fromDate) : '',
-      to: s.toDate ? isoDate(s.toDate) : '',
+    const prepared: Segment[] = segments.map((segment) => ({
+      vacationType: normalizeLeaveTypeName(segment.vacationType) || segment.vacationType,
+      from: segment.fromDate ? isoDate(segment.fromDate) : '',
+      to: segment.toDate ? isoDate(segment.toDate) : '',
     }));
     const validationMessage = validateVacationSegments(prepared);
     if (validationMessage) {
@@ -495,6 +830,7 @@ function NewConfirmationModal({ visible, employees, onClose, onSubmit }: any) {
 
   function closeWithoutSaving() {
     closeConfirmationOpen.current = false;
+    dispatchPicker({ type: 'close' });
     onClose();
   }
 
@@ -514,130 +850,234 @@ function NewConfirmationModal({ visible, employees, onClose, onSubmit }: any) {
     });
   }
 
+  const preparedSegments = segments.map(formToSegment);
+  const totalDays = calculateTotalDays(preparedSegments);
+  const totalPeriod = getTotalPeriod(preparedSegments);
+
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={requestClose}>
-      <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onDismiss={onDismiss} onRequestClose={requestClose}>
+      <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 44 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <ScrollView contentContainerStyle={s.modalScroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <View style={s.modalHeader}>
-              <View>
-                <Text style={s.modalTitle}>New Confirmation</Text>
-                <Text style={s.modalSub}>Send vacation confirmation to an employee</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={s.modalEyebrow}>VACATION CONFIRMATION</Text>
+                <Text style={s.modalTitle}>New Vacation Confirmation</Text>
+                <Text style={s.modalSub}>Set the employee, vacation periods and RMS/Mawared entry deadline.</Text>
               </View>
-              <TouchableOpacity style={s.closeBtn} onPress={requestClose} accessibilityRole="button" accessibilityLabel="Close booking form"><Ionicons name="close" size={22} color={colors.text} /></TouchableOpacity>
+              <TouchableOpacity style={s.closeBtn} onPress={requestClose} accessibilityRole="button" accessibilityLabel="Close booking form">
+                <Ionicons name="close" size={22} color={colors.text} />
+              </TouchableOpacity>
             </View>
 
-            <PremiumCard>
-              <Text style={s.blockTitle}>Employee</Text>
+            <View style={s.formProgressRail}>
+              <FormProgressItem number="1" label="Employee" active={!!selectedEmployee} />
+              <View style={s.formProgressLine} />
+              <FormProgressItem number="2" label="Periods" active={segments.some((segment) => !!segment.fromDate && !!segment.toDate)} />
+              <View style={s.formProgressLine} />
+              <FormProgressItem number="3" label="Deadline" active={!!officialSystemEntryDeadline} />
+              <View style={s.formProgressLine} />
+              <FormProgressItem number="4" label="Review" active={!!selectedEmployee && totalDays > 0 && !!officialSystemEntryDeadline} />
+            </View>
+
+            <PremiumCard style={s.formSectionCard}>
+              <SectionHeading icon="person-outline" step="01" title="Employee" subtitle="Choose the employee receiving this confirmation." />
               <View style={s.searchWrapFlat}>
-                <Ionicons name="search-outline" size={18} color={colors.mutedText} />
-                <TextInput value={queryText} onChangeText={setQueryText} placeholder="Search employee name or ID" placeholderTextColor={colors.mutedText} style={s.searchInput} autoCorrect={false} />
+                <Ionicons name="search-outline" size={19} color={BOOKING_MUTED} />
+                <TextInput
+                  value={queryText}
+                  onChangeText={setQueryText}
+                  placeholder="Search employee by name or ID"
+                  placeholderTextColor={BOOKING_MUTED}
+                  style={s.searchInput}
+                  autoCorrect={false}
+                />
               </View>
-              {!!selectedEmployee && <Text style={s.selectedText}>Selected: {selectedEmployee.fullName}  {selectedEmployee.employeeId}</Text>}
-              <View style={{ marginTop: 10 }}>
-                {filteredEmployees.map((emp: EmployeeLite) => (
-                  <TouchableOpacity key={emp.id} style={[s.employeeRow, selectedEmployee?.employeeId === emp.employeeId && s.employeeRowOn]} onPress={() => setSelectedEmployee(emp)}>
-                    <View style={s.employeeAvatar}><Text style={s.employeeAvatarText}>{emp.fullName?.[0] || 'E'}</Text></View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.employeeName}>{emp.fullName}</Text>
-                      <Text style={s.employeeMeta}>Employee ID: {emp.employeeId}</Text>
-                    </View>
-                    {selectedEmployee?.employeeId === emp.employeeId && <Ionicons name="checkmark-circle" size={22} color={colors.sage} />}
-                  </TouchableOpacity>
-                ))}
-              </View>
+
+              {!!selectedEmployee && (
+                <View style={s.selectedEmployeeCard}>
+                  <View style={[s.employeeAvatar, s.employeeAvatarSelected]}>
+                    <Text style={s.employeeAvatarText}>{getInitials(selectedEmployee.fullName)}</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.employeeName}>{selectedEmployee.fullName}</Text>
+                    <Text style={s.employeeMeta}>{selectedEmployee.employeeId}{selectedEmployee.email ? `  •  ${selectedEmployee.email}` : ''}</Text>
+                  </View>
+                  <Ionicons name="checkmark-circle" size={23} color={colors.sage} />
+                </View>
+              )}
+
+              {!!filteredEmployees.length && (
+                <View style={s.employeeResults}>
+                  {filteredEmployees.map((employee: EmployeeLite) => {
+                    const selected = selectedEmployee?.employeeId === employee.employeeId;
+                    return (
+                      <TouchableOpacity
+                        key={employee.id}
+                        style={[s.employeeRow, selected && s.employeeRowOn]}
+                        onPress={() => setSelectedEmployee(employee)}
+                        activeOpacity={0.86}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                      >
+                        <View style={s.employeeAvatar}><Text style={s.employeeAvatarText}>{getInitials(employee.fullName)}</Text></View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={s.employeeName}>{employee.fullName}</Text>
+                          <Text style={s.employeeMeta}>Employee ID: {employee.employeeId}</Text>
+                        </View>
+                        {selected && <Ionicons name="checkmark-circle" size={22} color={colors.sage} />}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              )}
             </PremiumCard>
 
-            <PremiumCard>
-              <Text style={s.blockTitle}>Vacation Details</Text>
-              {segments.map((segment, index) => (
-                <View key={index} style={s.segmentBox}>
-                  <Text style={s.segmentHeader}>Segment {index + 1}</Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 10 }}>
-                    {VACATION_TYPES.map((type) => (
-                      <TouchableOpacity key={type} style={[s.typeChip, segment.vacationType === type && s.typeChipOn]} onPress={() => updateSegment(index, { vacationType: type })}>
-                        <Text style={[s.typeChipText, segment.vacationType === type && s.typeChipTextOn]}>{type}</Text>
+            <PremiumCard style={s.formSectionCard}>
+              <SectionHeading icon="calendar-outline" step="02" title="Vacation Periods" subtitle="Add one or more non-overlapping vacation segments." />
+              {segments.map((segment, index) => {
+                const fromActive = activePicker?.kind === 'segment' && activePicker.segmentId === segment.id && activePicker.field === 'from';
+                const toActive = activePicker?.kind === 'segment' && activePicker.segmentId === segment.id && activePicker.field === 'to';
+                return (
+                  <View key={segment.id} style={s.segmentBox}>
+                  <View style={s.segmentBoxHeader}>
+                    <View>
+                      <Text style={s.segmentEyebrow}>VACATION SEGMENT</Text>
+                      <Text style={s.segmentHeader}>Period {index + 1}</Text>
+                    </View>
+                    {segments.length > 1 && (
+                      <TouchableOpacity
+                        onPress={() => removeSegment(segment.id)}
+                        style={s.removeSegment}
+                        hitSlop={TAP_HIT_SLOP}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove vacation period ${index + 1}`}
+                      >
+                        <Ionicons name="trash-outline" size={17} color={colors.red} />
                       </TouchableOpacity>
-                    ))}
+                    )}
+                  </View>
+
+                  <Text style={s.fieldCaption}>Vacation type</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.typeChipsContent}>
+                    {VACATION_TYPES.map((type) => {
+                      const selected = segment.vacationType === type;
+                      return (
+                        <TouchableOpacity
+                          key={type}
+                          style={[s.typeChip, selected && s.typeChipOn]}
+                          onPress={() => updateSegment(segment.id, { vacationType: type })}
+                          activeOpacity={0.86}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected }}
+                        >
+                          <Text style={[s.typeChipText, selected && s.typeChipTextOn]}>{type}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
                   </ScrollView>
 
-                  <DatePickerButton label="From" date={segment.fromDate} onPress={() => updateSegment(index, { showFrom: true })} />
-                  <DatePickerButton label="To" date={segment.toDate} onPress={() => updateSegment(index, { showTo: true })} />
+                  <View style={s.dateButtonPair}>
+                    <DatePickerButton
+                      label="From"
+                      date={segment.fromDate}
+                      onPress={() => dispatchPicker({ type: 'open-segment', segmentId: segment.id, field: 'from' })}
+                      compact
+                      active={fromActive}
+                    />
+                    <DatePickerButton
+                      label="To"
+                      date={segment.toDate}
+                      onPress={() => dispatchPicker({ type: 'open-segment', segmentId: segment.id, field: 'to' })}
+                      compact
+                      active={toActive}
+                    />
+                  </View>
 
-                  {segment.showFrom && (
-                    <DateTimePicker
-                      value={segment.fromDate || getSegmentPickerFallback(segments, index, 'from') || new Date()}
-                      mode="date"
-                      minimumDate={getSegmentMinimumFromDate(segments, index) || undefined}
-                      display={Platform.OS === 'ios' ? 'inline' : 'default'}
-                      onChange={(_, d) => {
-                        if (Platform.OS !== 'ios') updateSegment(index, { showFrom: false });
-                        if (d) {
-                          const fromDate = cleanLocalDate(d);
-                          const nextPatch: Partial<SegmentForm> = { fromDate };
-                          if (segment.toDate && compareLocalDates(segment.toDate, fromDate) < 0) {
-                            nextPatch.toDate = fromDate;
-                          }
-                          updateSegment(index, nextPatch);
-                        }
+                  {(fromActive || toActive) && activePicker?.kind === 'segment' && (
+                    <DutySyncDateRangeCalendar
+                      key={`${segment.id}:${activePicker.field}`}
+                      mode="range"
+                      title={`Vacation Period ${index + 1}`}
+                      subtitle="Choose the full vacation period in one calendar."
+                      startDate={segment.fromDate}
+                      endDate={segment.toDate}
+                      fallbackDate={segment.fromDate || segment.toDate || getSegmentMinimumFromDate(segments, index)}
+                      minimumDate={getSegmentMinimumFromDate(segments, index)}
+                      initialField={activePicker.field === 'from' ? 'start' : 'end'}
+                      startLabel="From"
+                      endLabel="To"
+                      applyLabel="Apply Vacation Period"
+                      onApplyRange={(fromDate, toDate) => {
+                        updateSegment(segment.id, { fromDate: cleanLocalDate(fromDate), toDate: cleanLocalDate(toDate) });
+                        dispatchPicker({ type: 'close' });
                       }}
+                      onClose={() => dispatchPicker({ type: 'close' })}
                     />
                   )}
-                  {Platform.OS === 'ios' && segment.showFrom && <DoneSmall onPress={() => updateSegment(index, { showFrom: false })} />}
+                  </View>
+                );
+              })}
 
-                  {segment.showTo && (
-                    <DateTimePicker
-                      value={segment.toDate || segment.fromDate || getSegmentPickerFallback(segments, index, 'to') || new Date()}
-                      mode="date"
-                      minimumDate={segment.fromDate || getSegmentPickerFallback(segments, index, 'from') || undefined}
-                      display={Platform.OS === 'ios' ? 'inline' : 'default'}
-                      onChange={(_, d) => {
-                        if (Platform.OS !== 'ios') updateSegment(index, { showTo: false });
-                        if (d) updateSegment(index, { toDate: cleanLocalDate(d) });
-                      }}
-                    />
-                  )}
-                  {Platform.OS === 'ios' && segment.showTo && <DoneSmall onPress={() => updateSegment(index, { showTo: false })} />}
-
-                  {segments.length > 1 && (
-                    <TouchableOpacity onPress={() => setSegments((prev) => prev.filter((_, i) => i !== index))} style={s.removeSegment}>
-                      <Text style={s.removeText}>Remove Segment</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-              ))}
-
-              <TouchableOpacity style={s.addSegment} onPress={addSegment}>
-                <Ionicons name="add" size={18} color={colors.coral} />
-                <Text style={s.addSegmentText}>Add Vacation Segment</Text>
+              <TouchableOpacity style={s.addSegment} onPress={addSegment} activeOpacity={0.86} accessibilityRole="button">
+                <Ionicons name="add" size={18} color={BOOKING_CORAL_TEXT} />
+                <Text style={s.addSegmentText}>Add Another Period</Text>
               </TouchableOpacity>
+            </PremiumCard>
 
-              <View style={s.segmentBox}>
-                <Text style={s.segmentHeader}>Official System Entry Deadline</Text>
-                <DatePickerButton label="RMS/Mawared Deadline" date={officialSystemEntryDeadline} onPress={() => setShowDeadline(true)} />
-                {showDeadline && (
-                  <DateTimePicker
-                    value={officialSystemEntryDeadline || getFirstSegmentStartDate(segments) || new Date()}
-                    mode="date"
-                    display={Platform.OS === 'ios' ? 'inline' : 'default'}
-                    onChange={(_, d) => {
-                      if (Platform.OS !== 'ios') setShowDeadline(false);
-                      if (d) setOfficialSystemEntryDeadline(cleanLocalDate(d));
+            <PremiumCard style={s.formSectionCard}>
+              <SectionHeading icon="time-outline" step="03" title="Official System Entry Deadline" subtitle="Set the RMS/Mawared deadline for this vacation confirmation." />
+              <View style={s.deadlineFormBox}>
+                <DatePickerButton
+                  label="RMS/Mawared Deadline"
+                  date={officialSystemEntryDeadline}
+                  onPress={() => dispatchPicker({ type: 'open-deadline' })}
+                  active={activePicker?.kind === 'deadline'}
+                />
+                {activePicker?.kind === 'deadline' && (
+                  <DutySyncDateRangeCalendar
+                    key="booking-deadline-calendar"
+                    mode="single"
+                    title="Official System Entry Deadline"
+                    subtitle="Set the RMS/Mawared entry deadline."
+                    singleDate={officialSystemEntryDeadline}
+                    fallbackDate={getFirstSegmentStartDate(segments)}
+                    singleLabel="Deadline"
+                    applyLabel="Set Deadline"
+                    onApplyDate={(date) => {
+                      setOfficialSystemEntryDeadline(cleanLocalDate(date));
+                      dispatchPicker({ type: 'close' });
                     }}
+                    onClose={() => dispatchPicker({ type: 'close' })}
                   />
                 )}
-                {Platform.OS === 'ios' && showDeadline && <DoneSmall onPress={() => setShowDeadline(false)} />}
-              </View>
-
-              <View style={s.summaryBox}>
-                <FieldRow label="Total Booking Period" value={getTotalPeriod(segments.map(formToSegment))} />
-                <FieldRow label="Total Days" value={calculateTotalDays(segments.map(formToSegment))} />
               </View>
             </PremiumCard>
 
-            <TouchableOpacity style={[s.sendBtn, saving && { opacity: 0.65 }]} onPress={submit} disabled={saving}>
-              {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.sendBtnText}>Send Confirmation</Text>}
-            </TouchableOpacity>
+            <PremiumCard style={s.formSectionCard}>
+              <SectionHeading icon="checkmark-circle-outline" step="04" title="Confirmation Summary" subtitle="Review the vacation range before sending." />
+              <View style={s.summaryHero}>
+                <View style={s.summaryHeroIcon}><Ionicons name="calendar-outline" size={22} color={colors.navy} /></View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.summaryLabel}>Vacation Period</Text>
+                  <Text style={s.summaryPeriod}>{totalPeriod}</Text>
+                  <Text style={s.summaryDays}>{totalDays} {totalDays === 1 ? 'day' : 'days'}</Text>
+                </View>
+              </View>
+              <View style={s.summaryMiniGrid}>
+                <SummaryMini label="Employee" value={selectedEmployee?.fullName || 'Not selected'} />
+                <SummaryMini label="Deadline" value={officialSystemEntryDeadline ? formatHumanDate(isoDate(officialSystemEntryDeadline), { month: 'short', day: 'numeric', year: 'numeric' }) : 'Not selected'} />
+              </View>
+            </PremiumCard>
+
+            <View style={s.modalActionRow}>
+              <TouchableOpacity style={s.modalCancelBtn} onPress={requestClose} disabled={saving} activeOpacity={0.86} accessibilityRole="button" accessibilityState={{ disabled: saving }}>
+                <Text style={s.modalCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[s.sendBtn, saving && { opacity: 0.65 }]} onPress={submit} disabled={saving} activeOpacity={0.86} accessibilityRole="button" accessibilityState={{ disabled: saving, busy: saving }} accessibilityLabel="Send vacation confirmation">
+                {saving ? <ActivityIndicator color="#fff" /> : <><Ionicons name="send-outline" size={18} color="#fff" /><Text style={s.sendBtnText}>Send Confirmation</Text></>}
+              </TouchableOpacity>
+            </View>
           </ScrollView>
         </KeyboardAvoidingView>
       </SafeAreaView>
@@ -645,74 +1085,465 @@ function NewConfirmationModal({ visible, employees, onClose, onSubmit }: any) {
   );
 }
 
-function DatePickerButton({ label, date, onPress }: { label: string; date: Date | null; onPress: () => void }) {
+function FormProgressItem({ number, label, active }: { number: string; label: string; active: boolean }) {
   return (
-    <TouchableOpacity style={s.datePickBtn} onPress={onPress} activeOpacity={0.85}>
-      <View>
-        <Text style={s.datePickLabel}>{label}</Text>
-        <Text style={s.datePickValue}>{date ? formatHumanDate(isoDate(date), { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : `Select ${label.toLowerCase()} date`}</Text>
+    <View style={s.formProgressItem}>
+      <View style={[s.formProgressNumber, active && s.formProgressNumberActive]}>
+        {active ? <Ionicons name="checkmark" size={14} color="#fff" /> : <Text style={s.formProgressNumberText}>{number}</Text>}
       </View>
-      <Ionicons name="calendar-outline" size={22} color={colors.coral} />
+      <Text numberOfLines={1} style={[s.formProgressLabel, active && s.formProgressLabelActive]}>{label}</Text>
+    </View>
+  );
+}
+
+function SectionHeading({ icon, step, title, subtitle }: { icon: any; step: string; title: string; subtitle: string }) {
+  return (
+    <View style={s.sectionHeadingRow}>
+      <View style={s.sectionHeadingIcon}><Ionicons name={icon} size={20} color={colors.navy} /></View>
+      <View style={{ flex: 1 }}>
+        <Text style={s.sectionHeadingStep}>{step}</Text>
+        <Text style={s.sectionHeadingTitle}>{title}</Text>
+        <Text style={s.sectionHeadingSub}>{subtitle}</Text>
+      </View>
+    </View>
+  );
+}
+
+function SummaryMini({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={s.summaryMini}>
+      <Text style={s.summaryMiniLabel}>{label}</Text>
+      <Text numberOfLines={2} style={s.summaryMiniValue}>{value}</Text>
+    </View>
+  );
+}
+
+function DatePickerButton({ label, date, onPress, compact = false, active = false }: { label: string; date: Date | null; onPress: () => void; compact?: boolean; active?: boolean }) {
+  return (
+    <TouchableOpacity style={[s.datePickBtn, compact && s.datePickBtnCompact, active && s.datePickBtnActive]} onPress={onPress} activeOpacity={0.86} accessibilityRole="button" accessibilityLabel={`${label} date`} accessibilityState={{ selected: active }}>
+      <View style={{ flex: 1 }}>
+        <Text style={s.datePickLabel}>{label}</Text>
+        <Text numberOfLines={1} style={s.datePickValue}>{date ? formatHumanDate(isoDate(date), { month: 'short', day: 'numeric', year: 'numeric' }) : `Select ${label.toLowerCase()}`}</Text>
+      </View>
+      <Ionicons name="calendar-outline" size={20} color={BOOKING_CORAL_TEXT} />
     </TouchableOpacity>
   );
 }
-function DoneSmall({ onPress }: { onPress: () => void }) {
-  return <TouchableOpacity style={s.doneSmall} onPress={onPress}><Text style={s.doneSmallText}>Done</Text></TouchableOpacity>;
-}
 
-function BookingCard({ item, canManage, periodPolicy, onMarkConfirmed, onResend, onCancel }: { item: Booking; canManage: boolean; periodPolicy?: any; onMarkConfirmed: () => void; onResend: () => void; onCancel: () => void }) {
+
+function BookingCard({
+  item,
+  wide,
+  canManage,
+  personal,
+  periodPolicy,
+  focused,
+  busy,
+  onMarkConfirmed,
+  onResend,
+  onCancel,
+  onDetails,
+}: {
+  item: Booking;
+  wide: boolean;
+  canManage: boolean;
+  personal: boolean;
+  periodPolicy?: any;
+  focused: boolean;
+  busy?: BookingActionKind;
+  onMarkConfirmed: () => void;
+  onResend: () => void;
+  onCancel: () => void;
+  onDetails: () => void;
+}) {
   const status = String(item.status || '');
   const isConfirmed = status === 'Confirmed';
   const isCancelled = status === 'Cancelled';
+  const statusMeta = getBookingStatusMeta(status);
+  const totalPeriod = item.totalBookingPeriod || getTotalPeriod(item.segments);
+  const totalDays = item.totalDays ?? calculateTotalDays(item.segments);
+  const periodLabel = getBookingPeriodLabels(item, periodPolicy).join(', ') || 'Not available';
+  const deadline = item.officialSystemEntryDeadline
+    ? formatHumanDate(item.officialSystemEntryDeadline, { month: 'short', day: 'numeric', year: 'numeric' })
+    : 'Not set';
+
   return (
-    <PremiumCard>
-      <View style={s.cardHead}>
-        <View style={{ flex: 1 }}>
-          <Text style={s.employee}>{item.employeeName || 'Employee'}</Text>
-          <Text style={s.employeeId}>Employee ID: {item.employeeId || 'Not available'}</Text>
-        </View>
-        <StatusBadge status={item.status} />
-      </View>
-
-      <View style={s.divider} />
-      <Text style={s.blockTitle}>Vacation Details</Text>
-      {item.segments.length ? item.segments.map((seg, idx) => (
-        <View key={`${item.id}_${idx}`} style={s.segmentRow}>
-          <Text style={s.segmentType}>{seg.vacationType || 'Vacation Segment'}</Text>
-          <Text style={s.segmentPeriod}>{formatSegment(seg)}</Text>
-        </View>
-      )) : <Text style={s.emptyText}>No vacation details added.</Text>}
-
-      <View style={s.divider} />
-      <FieldRow label="Total Booking Period" value={item.totalBookingPeriod || getTotalPeriod(item.segments)} />
-      <FieldRow label="Total Days" value={item.totalDays ?? calculateTotalDays(item.segments)} />
-      <FieldRow label="Period" value={getBookingPeriodLabels(item, periodPolicy).join(', ') || 'Not available'} />
-      <FieldRow label="RMS/Mawared Entry Deadline" value={item.officialSystemEntryDeadline ? formatHumanDate(item.officialSystemEntryDeadline, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Not set'} />
-
-      <View style={s.actions}>
-        {canManage && !isConfirmed && !isCancelled && <ActionButton title={status === 'Confirmation Sent' ? 'Resend Confirmation' : 'Send Confirmation'} icon="send-outline" onPress={onResend} />}
-        <ActionButton title="View Details" icon="eye-outline" onPress={() => Alert.alert(item.employeeName, `${getTotalPeriod(item.segments)}  ${calculateTotalDays(item.segments)} days${item.officialSystemEntryDeadline ? `
-Deadline: ${item.officialSystemEntryDeadline}` : ''}`)} />
-      </View>
-      {canManage && !isCancelled && (
-        <View style={s.actions}>
-          {!isConfirmed && <ActionButton title="Mark as Confirmed" icon="checkmark-circle-outline" onPress={onMarkConfirmed} />}
-          <ActionButton title="Cancel Confirmation" icon="close-circle-outline" onPress={onCancel} />
+    <View style={[s.bookingCard, { borderLeftColor: statusMeta.color }, focused && s.bookingCardFocused]}>
+      {focused && (
+        <View style={s.focusBanner}>
+          <Ionicons name="notifications-outline" size={15} color={colors.navy} />
+          <Text style={s.focusBannerText}>Opened from notification</Text>
         </View>
       )}
-    </PremiumCard>
+
+      <View style={s.bookingCardHeader}>
+        {!personal && (
+          <View style={[s.cardAvatar, { backgroundColor: statusMeta.avatarBg }]}>
+            <Text style={[s.cardAvatarText, { color: statusMeta.avatarFg }]}>{getInitials(item.employeeName || 'Employee')}</Text>
+          </View>
+        )}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          {!personal ? (
+            <>
+              <Text numberOfLines={2} style={s.cardEmployeeName}>{item.employeeName || 'Employee'}</Text>
+              <Text style={s.cardEmployeeMeta}>{item.employeeId || 'Employee ID unavailable'}{item.employeeEmail ? `  •  ${item.employeeEmail}` : ''}</Text>
+            </>
+          ) : (
+            <>
+              <Text style={s.cardPersonalEyebrow}>VACATION CONFIRMATION</Text>
+              <Text style={s.cardPersonalTitle}>{totalPeriod}</Text>
+            </>
+          )}
+        </View>
+        <BookingStatusBadge status={status} />
+      </View>
+
+      <View style={s.cardDivider} />
+
+      {!personal && (
+        <View style={s.periodHeroRow}>
+          <View style={s.periodHeroIcon}><Ionicons name="calendar-outline" size={21} color={colors.navy} /></View>
+          <View style={{ flex: 1 }}>
+            <Text style={s.periodHeroLabel}>Vacation Period</Text>
+            <Text style={s.periodHeroValue}>{totalPeriod}</Text>
+            <Text style={s.periodHeroDays}>{totalDays} {totalDays === 1 ? 'day' : 'days'}</Text>
+          </View>
+          <View style={[s.scheduleImpactPill, { backgroundColor: statusMeta.soft }]}>
+            <Ionicons name={statusMeta.icon} size={14} color={statusMeta.color} />
+            <Text style={[s.scheduleImpactText, { color: statusMeta.color }]}>{statusMeta.impact}</Text>
+          </View>
+        </View>
+      )}
+
+      <View style={[s.cardBodyGrid, wide && s.cardBodyGridWide]}>
+        <View style={[s.segmentsPanel, wide && s.segmentsPanelWide]}>
+          <Text style={s.panelLabel}>VACATION DETAILS</Text>
+          {item.segments.length ? item.segments.map((segment, index) => {
+            const tone = getSegmentTone(index);
+            const segmentDays = calculateDays(segment.from, segment.to);
+            return (
+              <View key={`${item.id}_${index}`} style={s.segmentCompactRow}>
+                <View style={[s.segmentDot, { backgroundColor: tone }]} />
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text numberOfLines={1} style={s.segmentCompactType}>{segment.vacationType || 'Vacation Segment'}</Text>
+                  <Text style={s.segmentCompactPeriod}>{formatSegment(segment)}</Text>
+                </View>
+                {!!segmentDays && <Text style={s.segmentDays}>{segmentDays}d</Text>}
+              </View>
+            );
+          }) : <Text style={s.emptyText}>No vacation details added.</Text>}
+        </View>
+
+        <View style={[s.deadlinePanel, wide && s.deadlinePanelWide]}>
+          <View style={s.deadlinePanelTop}>
+            <View style={s.deadlineIcon}><Ionicons name="time-outline" size={18} color="#2B7655" /></View>
+            <Text style={s.deadlinePanelLabel}>RMS/Mawared Entry Deadline</Text>
+          </View>
+          <Text style={s.deadlineValue}>{deadline}</Text>
+          <Text numberOfLines={2} style={s.deadlinePeriod}>Period: {periodLabel}</Text>
+        </View>
+      </View>
+
+      {personal && (
+        <View style={s.personalPeriodSummary}>
+          <View style={s.personalSummaryItem}>
+            <Text style={s.personalSummaryLabel}>Total</Text>
+            <Text style={s.personalSummaryValue}>{totalDays} {totalDays === 1 ? 'day' : 'days'}</Text>
+          </View>
+          <View style={s.personalSummaryDivider} />
+          <View style={s.personalSummaryItem}>
+            <Text style={s.personalSummaryLabel}>Period</Text>
+            <Text numberOfLines={2} style={s.personalSummaryValue}>{periodLabel}</Text>
+          </View>
+        </View>
+      )}
+
+      <View style={s.actions}>
+        {canManage && !isConfirmed && !isCancelled && (
+          <ActionButton
+            title="Mark as Confirmed"
+            icon="checkmark-circle-outline"
+            tone="primary"
+            onPress={onMarkConfirmed}
+            loading={busy === 'confirm'}
+            disabled={!!busy}
+          />
+        )}
+        {canManage && !isConfirmed && !isCancelled && (
+          <ActionButton
+            title={status === 'Confirmation Sent' ? 'Resend' : 'Send'}
+            icon="send-outline"
+            tone="neutral"
+            onPress={onResend}
+            loading={busy === 'resend'}
+            disabled={!!busy}
+          />
+        )}
+        <ActionButton title="Details" icon="eye-outline" tone="neutral" onPress={onDetails} disabled={!!busy} />
+        {canManage && !isCancelled && (
+          <ActionButton
+            title="Cancel Confirmation"
+            icon="trash-outline"
+            tone="danger"
+            onPress={onCancel}
+            loading={busy === 'cancel'}
+            disabled={!!busy}
+          />
+        )}
+      </View>
+    </View>
   );
 }
 
-function ActionButton({ title, icon, onPress, disabled }: any) {
+function BookingStatusBadge({ status }: { status: string }) {
+  const meta = getBookingStatusMeta(status);
   return (
-    <TouchableOpacity style={[s.actionBtn, disabled && { opacity: 0.45 }]} onPress={onPress} activeOpacity={0.85} disabled={disabled}>
-      <Ionicons name={icon} size={16} color={colors.text} />
-      <Text style={s.actionBtnText}>{title}</Text>
+    <View style={[s.statusBadge, { backgroundColor: meta.soft, borderColor: meta.border }]}>
+      <Ionicons name={meta.icon} size={14} color={meta.color} />
+      <Text style={[s.statusBadgeText, { color: meta.color }]}>{bookingFilterLabel(status).toUpperCase()}</Text>
+    </View>
+  );
+}
+
+function ActionButton({ title, icon, tone, onPress, disabled, loading }: any) {
+  const config = tone === 'primary'
+    ? { bg: '#187A62', border: '#187A62', fg: '#fff' }
+    : tone === 'danger'
+      ? { bg: '#FFF8F7', border: 'rgba(228,82,74,0.3)', fg: '#B9443A' }
+      : { bg: '#fff', border: 'rgba(16,33,61,0.14)', fg: colors.text };
+
+  return (
+    <TouchableOpacity
+      style={[s.actionBtn, { backgroundColor: config.bg, borderColor: config.border }, disabled && s.actionBtnDisabled]}
+      onPress={onPress}
+      activeOpacity={0.86}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !!disabled, busy: !!loading }}
+      accessibilityLabel={title}
+    >
+      {loading ? <ActivityIndicator size="small" color={config.fg} /> : <Ionicons name={icon} size={17} color={config.fg} />}
+      <Text style={[s.actionBtnText, { color: config.fg }]}>{title}</Text>
     </TouchableOpacity>
   );
 }
 
+function BookingDetailsModal({ visible, booking, periodPolicy, onClose }: { visible: boolean; booking: Booking | null; periodPolicy?: any; onClose: () => void }) {
+  if (!booking) return null;
+  const status = String(booking.status || 'Confirmation Sent');
+  const meta = getBookingStatusMeta(status);
+  const totalPeriod = booking.totalBookingPeriod || getTotalPeriod(booking.segments);
+  const totalDays = booking.totalDays ?? calculateTotalDays(booking.segments);
+  const periodLabel = getBookingPeriodLabels(booking, periodPolicy).join(', ') || 'Not available';
+
+  return (
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
+        <ScrollView contentContainerStyle={s.detailsScroll} showsVerticalScrollIndicator={false}>
+          <View style={s.detailsHeader}>
+            <TouchableOpacity style={s.detailsBackBtn} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close booking details">
+              <Ionicons name="chevron-down" size={21} color={colors.text} />
+            </TouchableOpacity>
+            <Text style={s.detailsHeaderTitle}>Booking Details</Text>
+            <View style={s.detailsHeaderSpacer} />
+          </View>
+
+          <View style={[s.detailsStatusHero, { backgroundColor: meta.soft, borderColor: meta.border }]}>
+            <View style={[s.detailsStatusIcon, { backgroundColor: meta.color }]}><Ionicons name={meta.icon} size={21} color="#fff" /></View>
+            <View style={{ flex: 1 }}>
+              <Text style={[s.detailsStatusLabel, { color: meta.color }]}>{bookingFilterLabel(status).toUpperCase()}</Text>
+              <Text style={s.detailsStatusHint}>{meta.hint}</Text>
+            </View>
+          </View>
+
+          <PremiumCard>
+            <View style={s.detailsEmployeeRow}>
+              <View style={s.detailsAvatar}><Text style={s.detailsAvatarText}>{getInitials(booking.employeeName || 'Employee')}</Text></View>
+              <View style={{ flex: 1 }}>
+                <Text style={s.detailsEmployeeName}>{booking.employeeName || 'Employee'}</Text>
+                <Text style={s.detailsEmployeeMeta}>{booking.employeeId || 'Employee ID unavailable'}</Text>
+                {!!booking.employeeEmail && <Text style={s.detailsEmployeeMeta}>{booking.employeeEmail}</Text>}
+              </View>
+            </View>
+
+            <View style={s.cardDivider} />
+            <Text style={s.detailsSectionLabel}>VACATION PERIOD</Text>
+            <Text style={s.detailsPeriod}>{totalPeriod}</Text>
+            <Text style={s.detailsDays}>{totalDays} {totalDays === 1 ? 'day' : 'days'}</Text>
+
+            <View style={s.detailsSegments}>
+              {booking.segments.map((segment, index) => (
+                <View key={`${booking.id}_detail_${index}`} style={s.detailsSegmentRow}>
+                  <View style={[s.segmentDot, { backgroundColor: getSegmentTone(index) }]} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.detailsSegmentType}>{segment.vacationType || 'Vacation Segment'}</Text>
+                    <Text style={s.detailsSegmentDate}>{formatSegment(segment)}</Text>
+                  </View>
+                  <Text style={s.detailsSegmentDays}>{calculateDays(segment.from, segment.to)}d</Text>
+                </View>
+              ))}
+            </View>
+          </PremiumCard>
+
+          <View style={s.detailsDeadlineCard}>
+            <View style={s.detailsDeadlineIcon}><Ionicons name="time-outline" size={20} color="#8F5A00" /></View>
+            <View style={{ flex: 1 }}>
+              <Text style={s.detailsDeadlineLabel}>RMS/Mawared Entry Deadline</Text>
+              <Text style={s.detailsDeadlineValue}>{booking.officialSystemEntryDeadline ? formatHumanDate(booking.officialSystemEntryDeadline, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Not set'}</Text>
+              <Text style={s.detailsDeadlinePeriod}>Period: {periodLabel}</Text>
+            </View>
+          </View>
+
+          <TouchableOpacity style={s.detailsCloseBtn} onPress={onClose} activeOpacity={0.86} accessibilityRole="button">
+            <Text style={s.detailsCloseText}>Close</Text>
+          </TouchableOpacity>
+        </ScrollView>
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
+function PeriodPickerModal({ visible, values, selected, onSelect, onClose }: { visible: boolean; values: string[]; selected: string; onSelect: (value: string) => void; onClose: () => void }) {
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={s.filterOverlay}>
+        <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close period filter" />
+        <View style={s.filterSheet}>
+          <View style={s.filterSheetHandle} />
+          <View style={s.filterSheetHeader}>
+            <View>
+              <Text style={s.filterSheetEyebrow}>FILTER</Text>
+              <Text style={s.filterSheetTitle}>Select Period</Text>
+            </View>
+            <TouchableOpacity style={s.filterSheetClose} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close period filter">
+              <Ionicons name="close" size={20} color={colors.text} />
+            </TouchableOpacity>
+          </View>
+          <ScrollView style={s.filterOptionsScroll} showsVerticalScrollIndicator={false}>
+            {values.map((value) => {
+              const active = value === selected;
+              return (
+                <TouchableOpacity
+                  key={value}
+                  style={[s.filterOption, active && s.filterOptionActive]}
+                  onPress={() => onSelect(value)}
+                  activeOpacity={0.86}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                >
+                  <View style={[s.filterOptionIcon, active && s.filterOptionIconActive]}><Ionicons name="calendar-outline" size={17} color={active ? '#fff' : colors.navy} /></View>
+                  <Text style={[s.filterOptionText, active && s.filterOptionTextActive]}>{value}</Text>
+                  {active && <Ionicons name="checkmark-circle" size={21} color={colors.sage} />}
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+function BookingLoadingState() {
+  return (
+    <View>
+      {[0, 1, 2].map((item) => (
+        <View key={item} style={s.skeletonCard}>
+          <View style={s.skeletonTopRow}><View style={s.skeletonAvatar} /><View style={{ flex: 1, gap: 8 }}><View style={[s.skeletonLine, { width: '54%' }]} /><View style={[s.skeletonLineSmall, { width: '34%' }]} /></View><View style={s.skeletonBadge} /></View>
+          <View style={[s.skeletonLine, { width: '62%', marginTop: 22 }]} />
+          <View style={[s.skeletonLineSmall, { width: '90%', marginTop: 14 }]} />
+          <View style={[s.skeletonLineSmall, { width: '75%', marginTop: 8 }]} />
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function BookingErrorState({ onRetry }: { onRetry: () => void }) {
+  return (
+    <View style={s.stateCard}>
+      <View style={[s.stateIcon, { backgroundColor: colors.redSoft }]}><Ionicons name="cloud-offline-outline" size={25} color={colors.red} /></View>
+      <Text style={s.stateTitle}>Could not load vacation confirmations</Text>
+      <Text style={s.stateSub}>Check your connection and try again.</Text>
+      <TouchableOpacity style={s.stateBtn} onPress={onRetry} activeOpacity={0.86} accessibilityRole="button">
+        <Ionicons name="refresh" size={18} color="#fff" />
+        <Text style={s.stateBtnText}>Retry</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+function BookingEmptyState({ personal, filtered, onReset }: { personal: boolean; filtered: boolean; onReset?: () => void }) {
+  return (
+    <View style={s.stateCard}>
+      <View style={[s.stateIcon, { backgroundColor: colors.blueSoft }]}><Ionicons name="calendar-clear-outline" size={25} color={colors.navy} /></View>
+      <Text style={s.stateTitle}>{filtered ? 'No matching confirmations' : personal ? 'No vacation confirmations yet' : 'No vacation confirmations yet'}</Text>
+      <Text style={s.stateSub}>{filtered ? 'Try a different status, period or employee search.' : personal ? 'Your vacation confirmations will appear here when they are sent.' : 'New vacation confirmations will appear here after they are created.'}</Text>
+      {!!onReset && (
+        <TouchableOpacity style={s.stateSecondaryBtn} onPress={onReset} activeOpacity={0.86} accessibilityRole="button">
+          <Text style={s.stateSecondaryText}>Clear filters</Text>
+        </TouchableOpacity>
+      )}
+    </View>
+  );
+}
+
+function bookingFilterLabel(value: string) {
+  if (value === 'Confirmation Sent') return 'Sent';
+  return value || 'Sent';
+}
+
+function bookingFilterIcon(value: string): any {
+  if (value === 'Confirmed') return 'checkmark-circle-outline';
+  if (value === 'Cancelled') return 'close-circle-outline';
+  if (value === 'Confirmation Sent') return 'paper-plane-outline';
+  return 'layers-outline';
+}
+
+function bookingFilterColor(value: string) {
+  if (value === 'Confirmed') return '#2B7655';
+  if (value === 'Cancelled') return '#B9443A';
+  if (value === 'Confirmation Sent') return '#8F5A00';
+  return colors.navy;
+}
+
+function getBookingStatusMeta(status: string) {
+  if (status === 'Confirmed') return {
+    color: '#2B7655',
+    soft: '#E8F6EE',
+    border: 'rgba(43,118,85,0.18)',
+    avatarBg: '#E8F6EE',
+    avatarFg: '#2B7655',
+    icon: 'checkmark-circle-outline' as any,
+    impact: 'Affects schedule',
+    hint: 'This confirmed vacation is reflected in schedule availability.',
+  };
+  if (status === 'Cancelled') return {
+    color: '#B9443A',
+    soft: '#FFF0EE',
+    border: 'rgba(185,68,58,0.16)',
+    avatarBg: '#FFF0EE',
+    avatarFg: '#B9443A',
+    icon: 'close-circle-outline' as any,
+    impact: 'No schedule impact',
+    hint: 'This vacation confirmation has been cancelled.',
+  };
+  return {
+    color: '#9A5A00',
+    soft: '#FFF5E6',
+    border: 'rgba(154,90,0,0.15)',
+    avatarBg: '#EEF4FF',
+    avatarFg: colors.navy,
+    icon: 'paper-plane-outline' as any,
+    impact: 'Awaiting confirmation',
+    hint: 'The vacation confirmation has been sent and is awaiting confirmation.',
+  };
+}
+
+function getSegmentTone(index: number) {
+  const tones = [colors.sage, colors.purple, colors.blue2, colors.coral];
+  return tones[index % tones.length];
+}
 function normalizeBooking(id: string, raw: any): Booking {
   const segments = Array.isArray(raw?.segments) ? raw.segments : Array.isArray(raw?.vacationDetails) ? raw.vacationDetails : [];
   return {
@@ -810,18 +1641,6 @@ function getSegmentDurationDays(segment: SegmentForm) {
   return Math.max(1, diff);
 }
 
-function getSegmentPickerFallback(segments: SegmentForm[], index: number, target: 'from' | 'to') {
-  const current = segments[index];
-  if (current?.fromDate || current?.toDate) {
-    return target === 'to' ? current.toDate || current.fromDate : current.fromDate || current.toDate;
-  }
-  const previous = segments[index - 1];
-  const baseDate = previous?.toDate || previous?.fromDate;
-  if (!baseDate) return null;
-  const nextStart = addLocalDays(baseDate, 1);
-  if (target === 'from') return nextStart;
-  return addLocalDays(nextStart, Math.max(0, getSegmentDurationDays(previous) - 1));
-}
 function getSegmentMinimumFromDate(segments: SegmentForm[], index: number) {
   if (index <= 0) return null;
   const previous = segments[index - 1];
@@ -967,57 +1786,255 @@ function comparePeriodLabels(a: string, b: string) {
   return pa.year - pb.year || pa.period - pb.period || a.localeCompare(b);
 }
 
+
 const s = StyleSheet.create({
-  newBtn: { minHeight: 52, borderRadius: 20, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, marginBottom: 14, ...shadow.soft },
+  listContent: {},
+  portalListContent: { paddingTop: 8 },
+  listStateWrap: { marginTop: 2 },
+
+  bookingsHero: { borderRadius: 30, padding: 16, marginBottom: 14, minHeight: 246, overflow: 'hidden', ...shadow.soft },
+  heroOrbLarge: { position: 'absolute', width: 228, height: 228, borderRadius: 114, right: -100, top: -118, backgroundColor: 'rgba(255,111,97,0.16)' },
+  heroOrbSmall: { position: 'absolute', width: 158, height: 158, borderRadius: 79, left: -88, bottom: -88, backgroundColor: 'rgba(102,81,199,0.2)' },
+  heroHalo: { position: 'absolute', width: 118, height: 118, borderRadius: 59, right: 21, top: 68, borderWidth: 1, borderColor: 'rgba(169,216,255,0.2)' },
+  heroTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  heroTopLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 0 },
+  heroBack: { width: 38, height: 38, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.09)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.13)', alignItems: 'center', justifyContent: 'center' },
+  heroBrandPill: { flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 6, backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
+  heroBrandMark: { width: 24, height: 24, borderRadius: 9, backgroundColor: BOOKING_CORAL_TEXT, alignItems: 'center', justifyContent: 'center' },
+  heroBrandMarkText: { color: '#fff', fontSize: 10.5, fontWeight: '900' },
+  heroBrandText: { color: '#fff', fontSize: 12, fontWeight: '900' },
+  heroRolePill: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 7, backgroundColor: 'rgba(255,255,255,0.07)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
+  heroRoleText: { color: '#E3ECF8', fontSize: 11.5, fontWeight: '900' },
+  heroContentRow: { minHeight: 128, flexDirection: 'row', alignItems: 'center' },
+  heroCopy: { flex: 1, paddingRight: 5 },
+  heroKicker: { color: '#FFB1A7', fontSize: 10.5, fontWeight: '900', letterSpacing: 1.05 },
+  heroTitle: { color: '#fff', fontSize: 34, lineHeight: 39, fontWeight: '900', letterSpacing: -1.1, marginTop: 3 },
+  heroSubtitle: { color: 'rgba(255,255,255,0.84)', fontSize: 13.5, lineHeight: 19, fontWeight: '700', marginTop: 4, maxWidth: 214 },
+  heroVisual: { width: 137, height: 116, marginRight: -3 },
+  heroVisualOrbitOuter: { position: 'absolute', width: 108, height: 108, borderRadius: 54, right: 1, top: 3, borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },
+  heroVisualOrbitInner: { position: 'absolute', width: 80, height: 80, borderRadius: 40, right: 15, top: 17, borderWidth: 1, borderColor: 'rgba(255,156,143,0.22)' },
+  heroCalendarCard: { position: 'absolute', width: 78, height: 73, borderRadius: 17, right: 27, top: 20, backgroundColor: '#FFF9F2', borderWidth: 1, borderColor: 'rgba(255,255,255,0.5)', paddingHorizontal: 10, paddingTop: 10, ...shadow.soft },
+  heroCalendarBindingRow: { flexDirection: 'row', gap: 8, marginBottom: 9 },
+  heroCalendarBinding: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.navy },
+  heroCalendarGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 5 },
+  heroCalendarCell: { width: 11, height: 11, borderRadius: 4, backgroundColor: 'rgba(16,33,61,0.08)' },
+  heroCalendarCellSage: { backgroundColor: 'rgba(60,155,115,0.5)' },
+  heroConfirmNode: { position: 'absolute', right: 7, top: 45, width: 38, height: 38, borderRadius: 15, backgroundColor: colors.sage, alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: '#173E74', ...shadow.soft },
+  heroTimeline: { position: 'absolute', left: 6, right: 8, bottom: 7, height: 6, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.14)' },
+  heroTimelineFill: { width: '72%', height: 6, borderRadius: 999, backgroundColor: colors.coral },
+  heroDeadlineNode: { position: 'absolute', right: 7, top: -8, width: 22, height: 22, borderRadius: 9, backgroundColor: '#F5A623', alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: '#173E74' },
+  heroSparkOne: { position: 'absolute', width: 6, height: 6, borderRadius: 3, right: 112, top: 15, backgroundColor: '#B9F0D1' },
+  heroSparkTwo: { position: 'absolute', width: 5, height: 5, borderRadius: 3, right: 3, top: 29, backgroundColor: '#FF9C8F' },
+  heroCategoryRail: { flexDirection: 'row', gap: 6, borderRadius: 18, padding: 5, backgroundColor: 'rgba(255,255,255,0.07)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.11)' },
+  heroCategory: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 5, paddingVertical: 5 },
+  heroCategoryIcon: { width: 25, height: 25, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  heroCategoryText: { flexShrink: 1, color: 'rgba(255,255,255,0.92)', fontSize: 11, fontWeight: '900' },
+
+  workspaceCard: { backgroundColor: '#fff', borderRadius: 27, borderWidth: 1, borderColor: colors.lightBorder, padding: 14, marginBottom: 14, ...shadow.soft },
+  portalHeading: { marginBottom: 17 },
+  portalTitle: { color: colors.text, fontSize: 26, lineHeight: 31, fontWeight: '900', letterSpacing: -0.6, marginTop: 2 },
+  portalSubtitle: { color: BOOKING_MUTED, fontSize: 13.5, lineHeight: 19, fontWeight: '700', marginTop: 4 },
+  sectionEyebrow: { color: BOOKING_CORAL_TEXT, fontSize: 11.5, fontWeight: '900', letterSpacing: 0.92 },
+  workspaceTopRow: { gap: 12, marginBottom: 15 },
+  workspaceTopRowWide: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  workspaceHeadingCopy: { flex: 1 },
+  workspaceTitle: { color: colors.text, fontSize: 20, lineHeight: 25, fontWeight: '900', letterSpacing: -0.35, marginTop: 2 },
+  newBtn: { minHeight: 48, borderRadius: 16, backgroundColor: '#187A62', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, paddingHorizontal: 16, alignSelf: 'stretch', ...shadow.soft },
   newBtnText: { color: '#fff', fontSize: 15, fontWeight: '900' },
-  searchWrap: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#fff', borderRadius: 20, paddingHorizontal: 15, height: 52, borderWidth: 1, borderColor: colors.lightBorder, ...shadow.soft },
-  searchWrapFlat: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.cream2, borderRadius: 18, paddingHorizontal: 14, height: 52, borderWidth: 1, borderColor: colors.lightBorder, marginTop: 12 },
-  searchInput: { flex: 1, color: colors.text, fontSize: 15, fontWeight: '800' },
-  chipsScroll: { marginTop: 14, marginBottom: 12, marginHorizontal: -18 },
-  chipsContent: { paddingHorizontal: 18, gap: 9, paddingRight: 30 },
-  chip: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 999, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: '#fff' },
-  chipActive: { backgroundColor: colors.navy, borderColor: colors.navy },
-  chipText: { color: colors.text, fontSize: 13, fontWeight: '900' },
-  chipTextActive: { color: '#fff' },
-  cardHead: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
-  employee: { color: colors.text, fontSize: 18, fontWeight: '900' },
-  employeeId: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 4 },
-  divider: { height: 1, backgroundColor: 'rgba(16,33,61,0.07)', marginVertical: 14 },
-  blockTitle: { color: colors.text, fontSize: 15, fontWeight: '900', marginBottom: 10 },
-  segmentRow: { paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: 'rgba(16,33,61,0.06)' },
-  segmentType: { color: colors.text, fontSize: 14, fontWeight: '900' },
-  segmentPeriod: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 3 },
-  emptyText: { color: colors.mutedText, fontWeight: '800' },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 12 },
-  actionBtn: { minHeight: 42, borderRadius: 16, backgroundColor: colors.cream2, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, paddingHorizontal: 12, flexGrow: 1 },
-  actionBtnText: { color: colors.text, fontSize: 12, fontWeight: '900' },
-  modalHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 16 },
-  modalTitle: { color: colors.text, fontSize: 28, fontWeight: '900', letterSpacing: -0.6 },
-  modalSub: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 4 },
+  segmentedTabs: { flexDirection: 'row', gap: 4, borderRadius: 18, backgroundColor: colors.cream2, padding: 4, marginBottom: 12 },
+  segmentedTab: { flex: 1, minHeight: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 3 },
+  segmentedTabActive: { backgroundColor: colors.navy, ...shadow.soft },
+  segmentedTabText: { color: BOOKING_MUTED, fontSize: 12.5, fontWeight: '900', textAlign: 'center' },
+  segmentedTabTextActive: { color: '#fff' },
+  searchFilterRow: { gap: 10 },
+  searchFilterRowWide: { flexDirection: 'row' },
+  searchWrap: { flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: '#fff', borderRadius: 17, paddingHorizontal: 13, minHeight: 50, borderWidth: 1, borderColor: 'rgba(16,33,61,0.13)' },
+  searchWrapFlat: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.cream2, borderRadius: 17, paddingHorizontal: 14, minHeight: 52, borderWidth: 1, borderColor: colors.lightBorder },
+  searchInput: { flex: 1, color: colors.text, fontSize: 14.5, fontWeight: '800', paddingVertical: 10 },
+  searchClear: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+  periodBtn: { minHeight: 52, borderRadius: 17, borderWidth: 1, borderColor: 'rgba(16,33,61,0.13)', backgroundColor: '#fff', paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  periodBtnWide: { width: 220 },
+  periodBtnIcon: { width: 34, height: 34, borderRadius: 12, backgroundColor: colors.blueSoft, alignItems: 'center', justifyContent: 'center' },
+  periodBtnLabel: { color: BOOKING_MUTED, fontSize: 11.5, fontWeight: '900' },
+  periodBtnValue: { color: colors.text, fontSize: 13.5, fontWeight: '900', marginTop: 1 },
+  resultSummaryRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 11, paddingHorizontal: 2 },
+  resultSummary: { color: BOOKING_MUTED, fontSize: 12.5, fontWeight: '800' },
+  clearFiltersButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
+  clearFilters: { color: BOOKING_CORAL_TEXT, fontSize: 12.5, fontWeight: '900' },
+  personalHeadingRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  personalHeadingIcon: { width: 45, height: 45, borderRadius: 16, backgroundColor: colors.sageSoft, alignItems: 'center', justifyContent: 'center' },
+  personalHeadingSub: { color: BOOKING_MUTED, fontSize: 13, lineHeight: 18, fontWeight: '700', marginTop: 4 },
+
+  bookingCard: { backgroundColor: 'rgba(255,255,255,0.96)', borderRadius: 25, borderWidth: 1, borderLeftWidth: 4, borderColor: colors.lightBorder, padding: 15, marginBottom: 14, ...shadow.soft },
+  bookingCardFocused: { borderColor: 'rgba(26,86,219,0.28)', shadowColor: '#1A56DB', shadowOpacity: 0.14 },
+  focusBanner: { minHeight: 34, borderRadius: 12, backgroundColor: colors.blueSoft, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 10, marginBottom: 12 },
+  focusBannerText: { color: colors.navy, fontSize: 12, fontWeight: '900' },
+  bookingCardHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 11 },
+  cardAvatar: { width: 46, height: 46, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  cardAvatarText: { fontSize: 13.5, fontWeight: '900' },
+  cardEmployeeName: { color: colors.text, fontSize: 17.5, lineHeight: 21, fontWeight: '900' },
+  cardEmployeeMeta: { color: BOOKING_MUTED, fontSize: 12.5, lineHeight: 17, fontWeight: '700', marginTop: 3 },
+  cardPersonalEyebrow: { color: BOOKING_CORAL_TEXT, fontSize: 11.5, fontWeight: '900', letterSpacing: 0.8 },
+  cardPersonalTitle: { color: colors.text, fontSize: 18.5, lineHeight: 23, fontWeight: '900', letterSpacing: -0.25, marginTop: 3 },
+  statusBadge: { minHeight: 32, borderRadius: 999, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, paddingVertical: 6, maxWidth: 150 },
+  statusBadgeText: { flexShrink: 1, fontSize: 11.5, lineHeight: 14, fontWeight: '900', letterSpacing: 0.2 },
+  cardDivider: { height: 1, backgroundColor: 'rgba(16,33,61,0.07)', marginVertical: 13 },
+  periodHeroRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 },
+  periodHeroIcon: { width: 43, height: 43, borderRadius: 15, backgroundColor: colors.blueSoft, alignItems: 'center', justifyContent: 'center' },
+  periodHeroLabel: { color: BOOKING_MUTED, fontSize: 11.5, fontWeight: '900' },
+  periodHeroValue: { color: colors.text, fontSize: 18, lineHeight: 22, fontWeight: '900', letterSpacing: -0.3, marginTop: 1 },
+  periodHeroDays: { color: BOOKING_MUTED, fontSize: 12.5, fontWeight: '800', marginTop: 2 },
+  scheduleImpactPill: { minHeight: 34, maxWidth: 126, borderRadius: 13, paddingHorizontal: 9, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  scheduleImpactText: { flexShrink: 1, fontSize: 11.5, lineHeight: 15, fontWeight: '900' },
+  cardBodyGrid: { gap: 10 },
+  cardBodyGridWide: { flexDirection: 'row', alignItems: 'stretch' },
+  segmentsPanel: { backgroundColor: '#F9FBFD', borderRadius: 17, borderWidth: 1, borderColor: 'rgba(16,33,61,0.06)', padding: 11 },
+  segmentsPanelWide: { flex: 1.45 },
+  panelLabel: { color: BOOKING_MUTED, fontSize: 10.8, fontWeight: '900', letterSpacing: 0.75, marginBottom: 5 },
+  segmentCompactRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 9, borderBottomWidth: 1, borderBottomColor: 'rgba(16,33,61,0.055)' },
+  segmentDot: { width: 8, height: 8, borderRadius: 4 },
+  segmentCompactType: { color: colors.text, fontSize: 13.5, fontWeight: '900' },
+  segmentCompactPeriod: { color: BOOKING_MUTED, fontSize: 12, fontWeight: '700', marginTop: 2 },
+  segmentDays: { color: colors.text, fontSize: 12, fontWeight: '900' },
+  emptyText: { color: BOOKING_MUTED, fontSize: 13, fontWeight: '800', paddingVertical: 10 },
+  deadlinePanel: { backgroundColor: '#ECF8F5', borderRadius: 17, borderWidth: 1, borderColor: 'rgba(43,118,85,0.13)', padding: 12 },
+  deadlinePanelWide: { flex: 0.8, minWidth: 230 },
+  deadlinePanelTop: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  deadlineIcon: { width: 31, height: 31, borderRadius: 11, backgroundColor: '#DDF2EA', alignItems: 'center', justifyContent: 'center' },
+  deadlinePanelLabel: { flex: 1, color: '#356658', fontSize: 11.5, lineHeight: 15, fontWeight: '900' },
+  deadlineValue: { color: colors.text, fontSize: 16, fontWeight: '900', marginTop: 9 },
+  deadlinePeriod: { color: '#53766B', fontSize: 12, lineHeight: 16, fontWeight: '800', marginTop: 3 },
+  personalPeriodSummary: { marginTop: 10, flexDirection: 'row', borderRadius: 16, backgroundColor: colors.cream2, paddingVertical: 10 },
+  personalSummaryItem: { flex: 1, paddingHorizontal: 12 },
+  personalSummaryDivider: { width: 1, backgroundColor: 'rgba(16,33,61,0.08)' },
+  personalSummaryLabel: { color: BOOKING_MUTED, fontSize: 11.5, fontWeight: '900' },
+  personalSummaryValue: { color: colors.text, fontSize: 13.5, lineHeight: 18, fontWeight: '900', marginTop: 2 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 13 },
+  actionBtn: { minHeight: 46, borderRadius: 14, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 12, flexGrow: 1, minWidth: 118 },
+  actionBtnDisabled: { opacity: 0.55 },
+  actionBtnText: { fontSize: 13.5, fontWeight: '900' },
+
+  modalScroll: { width: '100%', maxWidth: 820, alignSelf: 'center', paddingHorizontal: 17, paddingTop: Platform.OS === 'ios' ? 12 : 16, paddingBottom: 38 },
+  modalHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 16 },
+  modalEyebrow: { color: BOOKING_CORAL_TEXT, fontSize: 11.5, fontWeight: '900', letterSpacing: 0.9 },
+  modalTitle: { color: colors.text, fontSize: 27, lineHeight: 32, fontWeight: '900', letterSpacing: -0.65, marginTop: 2 },
+  modalSub: { color: BOOKING_MUTED, fontSize: 13.5, lineHeight: 19, fontWeight: '700', marginTop: 4, maxWidth: 430 },
   closeBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
-  selectedText: { color: colors.sage, fontSize: 13, fontWeight: '900', marginTop: 10 },
-  employeeRow: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: 'rgba(16,33,61,0.06)' },
-  employeeRowOn: { backgroundColor: colors.sageSoft, borderRadius: 16, paddingHorizontal: 8, borderBottomWidth: 0, marginVertical: 4 },
+  formProgressRail: { flexDirection: 'row', alignItems: 'flex-start', backgroundColor: '#fff', borderRadius: 20, borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 10, paddingVertical: 12, marginBottom: 14, ...shadow.soft },
+  formProgressItem: { width: 55, alignItems: 'center' },
+  formProgressNumber: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(16,33,61,0.18)', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  formProgressNumberActive: { backgroundColor: colors.navy, borderColor: colors.navy },
+  formProgressNumberText: { color: BOOKING_MUTED, fontSize: 11.5, fontWeight: '900' },
+  formProgressLabel: { color: BOOKING_MUTED, fontSize: 11.5, lineHeight: 14, fontWeight: '800', marginTop: 5, textAlign: 'center' },
+  formProgressLabelActive: { color: colors.navy },
+  formProgressLine: { flex: 1, height: 1, backgroundColor: 'rgba(16,33,61,0.13)', marginTop: 14, marginHorizontal: -5 },
+  formSectionCard: { padding: 15 },
+  sectionHeadingRow: { flexDirection: 'row', gap: 11, alignItems: 'flex-start', marginBottom: 13 },
+  sectionHeadingIcon: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.blueSoft, alignItems: 'center', justifyContent: 'center' },
+  sectionHeadingStep: { color: colors.coral, fontSize: 10.5, fontWeight: '900', letterSpacing: 0.65 },
+  sectionHeadingTitle: { color: colors.text, fontSize: 17.5, lineHeight: 21, fontWeight: '900', marginTop: 1 },
+  sectionHeadingSub: { color: BOOKING_MUTED, fontSize: 12.5, lineHeight: 17, fontWeight: '700', marginTop: 3 },
+  selectedEmployeeCard: { minHeight: 65, borderRadius: 18, backgroundColor: colors.sageSoft, borderWidth: 1, borderColor: 'rgba(43,118,85,0.13)', flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, marginTop: 10 },
+  employeeResults: { marginTop: 9 },
+  employeeRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 8, borderBottomWidth: 1, borderBottomColor: 'rgba(16,33,61,0.06)' },
+  employeeRowOn: { backgroundColor: colors.sageSoft, borderRadius: 16, borderBottomWidth: 0, marginVertical: 3 },
   employeeAvatar: { width: 40, height: 40, borderRadius: 15, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center' },
-  employeeAvatarText: { color: '#fff', fontWeight: '900' },
+  employeeAvatarSelected: { backgroundColor: '#187A62' },
+  employeeAvatarText: { color: '#fff', fontSize: 12.5, fontWeight: '900' },
   employeeName: { color: colors.text, fontSize: 14, fontWeight: '900' },
-  employeeMeta: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 2 },
-  segmentBox: { backgroundColor: colors.cream2, borderRadius: 20, padding: 12, marginBottom: 12, borderWidth: 1, borderColor: colors.lightBorder },
-  segmentHeader: { color: colors.text, fontSize: 14, fontWeight: '900', marginBottom: 10 },
-  typeChip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder },
+  employeeMeta: { color: BOOKING_MUTED, fontSize: 11.8, lineHeight: 16, fontWeight: '700', marginTop: 2 },
+  segmentBox: { backgroundColor: colors.cream2, borderRadius: 19, padding: 12, marginBottom: 11, borderWidth: 1, borderColor: colors.lightBorder },
+  segmentBoxHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 11 },
+  segmentEyebrow: { color: BOOKING_MUTED, fontSize: 10.5, fontWeight: '900', letterSpacing: 0.7 },
+  segmentHeader: { color: colors.text, fontSize: 15, fontWeight: '900', marginTop: 1 },
+  removeSegment: { width: 44, height: 44, borderRadius: 14, backgroundColor: colors.redSoft, alignItems: 'center', justifyContent: 'center' },
+  fieldCaption: { color: BOOKING_MUTED, fontSize: 11.5, fontWeight: '900', marginBottom: 7 },
+  typeChipsContent: { gap: 7, paddingBottom: 10, paddingRight: 14 },
+  typeChip: { minHeight: 44, paddingHorizontal: 13, borderRadius: 999, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center' },
   typeChipOn: { backgroundColor: colors.navy, borderColor: colors.navy },
-  typeChipText: { color: colors.mutedText, fontSize: 12, fontWeight: '900' },
+  typeChipText: { color: BOOKING_MUTED, fontSize: 12.2, fontWeight: '900' },
   typeChipTextOn: { color: '#fff' },
-  datePickBtn: { minHeight: 58, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
-  datePickLabel: { color: colors.mutedText, fontSize: 12, fontWeight: '900' },
-  datePickValue: { color: colors.text, fontSize: 14, fontWeight: '900', marginTop: 3 },
-  doneSmall: { alignSelf: 'flex-end', backgroundColor: colors.coralSoft, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 8, marginBottom: 8 },
-  doneSmallText: { color: colors.coral, fontWeight: '900' },
-  removeSegment: { alignSelf: 'flex-start', marginTop: 10 },
-  removeText: { color: colors.red, fontWeight: '900' },
-  addSegment: { minHeight: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, backgroundColor: colors.coralSoft, marginTop: 4 },
-  addSegmentText: { color: colors.coral, fontWeight: '900' },
-  summaryBox: { marginTop: 14 },
-  sendBtn: { minHeight: 56, borderRadius: 20, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center', ...shadow.soft },
-  sendBtnText: { color: '#fff', fontSize: 15, fontWeight: '900' },
+  dateButtonPair: { flexDirection: 'row', gap: 8 },
+  datePickBtn: { minHeight: 58, backgroundColor: '#fff', borderWidth: 1, borderColor: 'rgba(16,33,61,0.11)', borderRadius: 16, paddingHorizontal: 13, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 7 },
+  datePickBtnCompact: { flex: 1, minWidth: 0 },
+  datePickBtnActive: { borderColor: 'rgba(6,27,53,0.42)', backgroundColor: '#F7FAFF' },
+  datePickLabel: { color: BOOKING_MUTED, fontSize: 11.5, fontWeight: '900' },
+  datePickValue: { color: colors.text, fontSize: 13.5, fontWeight: '900', marginTop: 3 },
+  addSegment: { minHeight: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, backgroundColor: colors.coralSoft, borderWidth: 1, borderColor: 'rgba(255,111,97,0.13)' },
+  addSegmentText: { color: BOOKING_CORAL_TEXT, fontSize: 13.5, fontWeight: '900' },
+  deadlineFormBox: { backgroundColor: '#ECF8F5', borderRadius: 18, borderWidth: 1, borderColor: 'rgba(43,118,85,0.13)', padding: 10 },
+  summaryHero: { flexDirection: 'row', alignItems: 'center', gap: 11, padding: 12, borderRadius: 18, backgroundColor: colors.blueSoft, borderWidth: 1, borderColor: 'rgba(26,86,219,0.08)' },
+  summaryHeroIcon: { width: 44, height: 44, borderRadius: 15, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  summaryLabel: { color: BOOKING_MUTED, fontSize: 11.5, fontWeight: '900' },
+  summaryPeriod: { color: colors.text, fontSize: 16, lineHeight: 20, fontWeight: '900', marginTop: 2 },
+  summaryDays: { color: BOOKING_MUTED, fontSize: 12.5, fontWeight: '800', marginTop: 2 },
+  summaryMiniGrid: { flexDirection: 'row', gap: 8, marginTop: 8 },
+  summaryMini: { flex: 1, borderRadius: 15, backgroundColor: colors.cream2, padding: 11 },
+  summaryMiniLabel: { color: BOOKING_MUTED, fontSize: 11.5, fontWeight: '900' },
+  summaryMiniValue: { color: colors.text, fontSize: 12.5, lineHeight: 17, fontWeight: '900', marginTop: 3 },
+  modalActionRow: { flexDirection: 'row', gap: 9, marginTop: 2 },
+  modalCancelBtn: { minHeight: 54, minWidth: 105, borderRadius: 17, backgroundColor: '#fff', borderWidth: 1, borderColor: 'rgba(16,33,61,0.14)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 15 },
+  modalCancelText: { color: colors.text, fontSize: 14.5, fontWeight: '900' },
+  sendBtn: { flex: 1, minHeight: 54, borderRadius: 17, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, paddingHorizontal: 15, ...shadow.soft },
+  sendBtnText: { color: '#fff', fontSize: 14.5, fontWeight: '900' },
+
+  detailsScroll: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 17, paddingTop: 12, paddingBottom: 38 },
+  detailsHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
+  detailsBackBtn: { width: 44, height: 44, borderRadius: 15, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
+  detailsHeaderTitle: { color: colors.text, fontSize: 18, fontWeight: '900' },
+  detailsHeaderSpacer: { width: 44, height: 44 },
+  detailsStatusHero: { minHeight: 74, borderRadius: 20, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 11, padding: 12, marginBottom: 14 },
+  detailsStatusIcon: { width: 43, height: 43, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  detailsStatusLabel: { fontSize: 11.5, fontWeight: '900', letterSpacing: 0.7 },
+  detailsStatusHint: { color: colors.text, fontSize: 12.5, lineHeight: 17, fontWeight: '700', marginTop: 3 },
+  detailsEmployeeRow: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  detailsAvatar: { width: 48, height: 48, borderRadius: 18, backgroundColor: '#187A62', alignItems: 'center', justifyContent: 'center' },
+  detailsAvatarText: { color: '#fff', fontSize: 13.5, fontWeight: '900' },
+  detailsEmployeeName: { color: colors.text, fontSize: 17, fontWeight: '900' },
+  detailsEmployeeMeta: { color: BOOKING_MUTED, fontSize: 12.5, lineHeight: 17, fontWeight: '700', marginTop: 2 },
+  detailsSectionLabel: { color: BOOKING_MUTED, fontSize: 11, fontWeight: '900', letterSpacing: 0.75 },
+  detailsPeriod: { color: colors.text, fontSize: 21, lineHeight: 26, fontWeight: '900', letterSpacing: -0.4, marginTop: 4 },
+  detailsDays: { color: BOOKING_MUTED, fontSize: 13.5, fontWeight: '800', marginTop: 2 },
+  detailsSegments: { marginTop: 14, borderRadius: 17, overflow: 'hidden', backgroundColor: '#F9FBFD', borderWidth: 1, borderColor: colors.lightBorder },
+  detailsSegmentRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 11, borderBottomWidth: 1, borderBottomColor: 'rgba(16,33,61,0.06)' },
+  detailsSegmentType: { color: colors.text, fontSize: 13.5, fontWeight: '900' },
+  detailsSegmentDate: { color: BOOKING_MUTED, fontSize: 12, fontWeight: '700', marginTop: 2 },
+  detailsSegmentDays: { color: colors.text, fontSize: 12.5, fontWeight: '900' },
+  detailsDeadlineCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 11, backgroundColor: '#FFF6DF', borderRadius: 20, borderWidth: 1, borderColor: 'rgba(143,90,0,0.12)', padding: 14, marginBottom: 14 },
+  detailsDeadlineIcon: { width: 42, height: 42, borderRadius: 15, backgroundColor: '#FFE9B2', alignItems: 'center', justifyContent: 'center' },
+  detailsDeadlineLabel: { color: '#725224', fontSize: 11.5, lineHeight: 15, fontWeight: '900' },
+  detailsDeadlineValue: { color: colors.text, fontSize: 16.5, fontWeight: '900', marginTop: 4 },
+  detailsDeadlinePeriod: { color: '#7D6A4D', fontSize: 12.5, lineHeight: 17, fontWeight: '800', marginTop: 3 },
+  detailsCloseBtn: { minHeight: 54, borderRadius: 17, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', ...shadow.soft },
+  detailsCloseText: { color: '#fff', fontSize: 14.5, fontWeight: '900' },
+
+  filterOverlay: { flex: 1, backgroundColor: 'rgba(3,15,32,0.34)', justifyContent: 'flex-end' },
+  filterSheet: { width: '100%', maxWidth: 540, alignSelf: 'center', maxHeight: '72%', backgroundColor: colors.cream, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 16, paddingTop: 9, paddingBottom: Platform.OS === 'ios' ? 28 : 18, ...shadow.soft },
+  filterSheetHandle: { alignSelf: 'center', width: 42, height: 5, borderRadius: 999, backgroundColor: 'rgba(16,33,61,0.16)', marginBottom: 12 },
+  filterSheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
+  filterSheetEyebrow: { color: BOOKING_CORAL_TEXT, fontSize: 10.5, fontWeight: '900', letterSpacing: 0.8 },
+  filterSheetTitle: { color: colors.text, fontSize: 21, fontWeight: '900', marginTop: 2 },
+  filterSheetClose: { width: 44, height: 44, borderRadius: 15, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  filterOptionsScroll: { maxHeight: 390 },
+  filterOption: { minHeight: 54, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 11, marginBottom: 7 },
+  filterOptionActive: { borderColor: 'rgba(43,118,85,0.2)', backgroundColor: colors.sageSoft },
+  filterOptionIcon: { width: 34, height: 34, borderRadius: 12, backgroundColor: colors.blueSoft, alignItems: 'center', justifyContent: 'center' },
+  filterOptionIconActive: { backgroundColor: colors.navy },
+  filterOptionText: { flex: 1, color: colors.text, fontSize: 13.5, fontWeight: '900' },
+  filterOptionTextActive: { color: colors.navy },
+
+  skeletonCard: { backgroundColor: '#fff', borderRadius: 24, borderWidth: 1, borderColor: colors.lightBorder, padding: 15, marginBottom: 14 },
+  skeletonTopRow: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  skeletonAvatar: { width: 46, height: 46, borderRadius: 17, backgroundColor: 'rgba(16,33,61,0.08)' },
+  skeletonLine: { height: 13, borderRadius: 7, backgroundColor: 'rgba(16,33,61,0.08)' },
+  skeletonLineSmall: { height: 10, borderRadius: 6, backgroundColor: 'rgba(16,33,61,0.06)' },
+  skeletonBadge: { width: 86, height: 30, borderRadius: 15, backgroundColor: 'rgba(16,33,61,0.07)' },
+  stateCard: { backgroundColor: '#fff', borderRadius: 24, borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', paddingHorizontal: 20, paddingVertical: 27, marginBottom: 14, ...shadow.soft },
+  stateIcon: { width: 52, height: 52, borderRadius: 19, alignItems: 'center', justifyContent: 'center', marginBottom: 11 },
+  stateTitle: { color: colors.text, fontSize: 16.5, fontWeight: '900', textAlign: 'center' },
+  stateSub: { color: BOOKING_MUTED, fontSize: 13, lineHeight: 18, fontWeight: '700', textAlign: 'center', marginTop: 5, maxWidth: 330 },
+  stateBtn: { minHeight: 46, borderRadius: 15, backgroundColor: colors.navy, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 18, marginTop: 14 },
+  stateBtnText: { color: '#fff', fontSize: 13.5, fontWeight: '900' },
+  stateSecondaryBtn: { minHeight: 44, borderRadius: 14, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 17, marginTop: 14 },
+  stateSecondaryText: { color: BOOKING_CORAL_TEXT, fontSize: 13.5, fontWeight: '900' },
 });

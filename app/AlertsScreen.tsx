@@ -32,6 +32,7 @@ function toneForAlert(item: AlertItem) {
   if (item.type === 'booking') return { bg: colors.sageSoft, fg: colors.sage, icon: 'ticket-outline' as const };
   if (item.type === 'swap') return { bg: colors.purpleSoft, fg: colors.purple, icon: 'swap-horizontal-outline' as const };
   if (item.type === 'event') return { bg: colors.coralSoft, fg: colors.coral, icon: 'calendar-number-outline' as const };
+  if (item.type === 'load_stats_reminder') return { bg: '#E7F6FD', fg: '#236887', icon: 'stats-chart-outline' as const };
   if (item.status.includes('reject')) return { bg: colors.redSoft, fg: colors.red, icon: 'close-circle-outline' as const };
   return { bg: colors.coralSoft, fg: colors.coral, icon: 'notifications-outline' as const };
 }
@@ -39,7 +40,7 @@ function toneForAlert(item: AlertItem) {
 export default function AlertsScreen({ navigation, route }: any) {
   const isPortalPresentation = route?.params?.presentation === 'web';
   const session = useAppSession();
-  const user = session.currentUser || {};
+  const user = session.viewerUser || session.currentUser || {};
   const focusAlertId = route?.params?.alertId || route?.params?.notificationId || '';
   const safeMessage = String(route?.params?.safeMessage || '');
   const { notifications: alerts, loading, error, hasMore, markRead, loadMore, refresh } = useNotificationCenter();
@@ -106,12 +107,14 @@ export default function AlertsScreen({ navigation, route }: any) {
   const unreadSummary = useMemo(() => {
     const unread = alerts.filter((item) => !item.isRead);
     const swaps = unread.filter((item) => item.type === 'swap').length;
-    const requests = unread.filter((item) => item.type !== 'swap' && item.type !== 'booking').length;
     const bookings = unread.filter((item) => item.type === 'booking').length;
+    const loadStats = unread.filter((item) => item.type === 'load_stats_reminder').length;
+    const requests = unread.filter((item) => !['swap', 'booking', 'load_stats_reminder'].includes(item.type)).length;
     return [
       swaps ? `${swaps} swap` : '',
       requests ? `${requests} request` : '',
       bookings ? `${bookings} booking` : '',
+      loadStats ? `${loadStats} Load Stats` : '',
     ].filter(Boolean).join(' - ');
   }, [alerts]);
   const visibleAlerts = useMemo(() => {
@@ -217,6 +220,7 @@ export default function AlertsScreen({ navigation, route }: any) {
 function displayType(type: string) {
   if (type === 'swap') return 'Shift Swap';
   if (type === 'booking') return 'Booking';
+  if (type === 'load_stats_reminder') return 'Load Stats';
   if (type.includes('request')) return 'Request';
   return type || 'Alert';
 }

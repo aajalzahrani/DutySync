@@ -58,7 +58,7 @@ export default function AppControlScreen({ navigation }: any) {
   const [adsEnabled, setAdsEnabled] = useState(cached?.adsSettings?.enabled ?? true);
   const requestSequenceRef = useRef(0);
 
-  const authorized = session.verificationStatus === 'verified' && session.effectiveAccess?.allowed && session.canonicalRole === 'owner' && !session.isDemo;
+  const authorized = session.verificationStatus === 'verified' && session.effectiveAccess?.allowed && session.viewerCanonicalRole === 'owner' && !session.isDemo;
 
   const refresh = useCallback(async (force = false) => {
     if (!authorized) return;

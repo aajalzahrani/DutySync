@@ -1,6 +1,7 @@
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from './firebaseConfig';
 import { getCurrentPeriod, getPeriodForDate } from './usePeriodCalculation';
+import { setDoc } from './viewAs/guardedFirestore';
 
 export type RequestPolicy = {
   dayOffOpen: boolean;

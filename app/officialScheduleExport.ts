@@ -2,7 +2,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as MailComposer from 'expo-mail-composer';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
-import { collection, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, query, serverTimestamp, where } from 'firebase/firestore';
 import * as XLSX from 'xlsx';
 
 import { db } from './firebaseConfig';
@@ -10,6 +10,7 @@ import { getOperationalShiftSlots, type OperationalShiftCode } from './shiftTimi
 import { isOrienteeShiftCode } from './orienteeUtils';
 import { loadConfirmedBookingLeaveImpactMap } from './bookingScheduleImpact';
 import { classifyScheduleCode } from './scheduleCodeContract';
+import { setDoc } from './viewAs/guardedFirestore';
 
 const COVERAGE_TYPES = [
   'cc',
@@ -415,14 +416,14 @@ function applyEventImpactsToCoverageDay(day: CoverageDay, events: DashboardEvent
       const updated: OnDutyStaffMember = {
         ...member,
         area: nextArea,
-        areaLabel: nextArea.toUpperCase(),
-        category: isClinicArea(nextArea) ? nextArea : member.category,
-        categoryLabel: isClinicArea(nextArea) ? nextArea.toUpperCase() : member.categoryLabel,
+        areaLabel: coverageStaffAreaLabel(nextArea),
+        category: usesCoverageStaff(nextArea) ? nextArea : (member.category === 'cctt_bronch' ? undefined : member.category),
+        categoryLabel: usesCoverageStaff(nextArea) ? coverageStaffAreaLabel(nextArea) : (member.category === 'cctt_bronch' ? undefined : member.categoryLabel),
         shift,
         shiftCode: nextCode,
         shiftLabel: `${member.shiftCode} -> ${nextCode}`,
       };
-      (isClinicArea(nextArea) ? coverageStaff : sourceList).push(updated);
+      (usesCoverageStaff(nextArea) ? coverageStaff : sourceList).push(updated);
       return;
     }
 
@@ -446,15 +447,15 @@ function applyEventImpactsToCoverageDay(day: CoverageDay, events: DashboardEvent
         employeeName: event.employeeName || 'Employee',
         rosterType: 'event',
         area: nextArea,
-        areaLabel: nextArea.toUpperCase(),
-        category: isClinicArea(nextArea) ? nextArea : undefined,
-        categoryLabel: isClinicArea(nextArea) ? nextArea.toUpperCase() : undefined,
+        areaLabel: coverageStaffAreaLabel(nextArea),
+        category: usesCoverageStaff(nextArea) ? nextArea : undefined,
+        categoryLabel: usesCoverageStaff(nextArea) ? coverageStaffAreaLabel(nextArea) : undefined,
         shift,
         shiftCode: prefix,
         shiftLabel: event.eventTypeLabel,
         adjustmentStatus: 'manual',
       };
-      (isClinicArea(nextArea) ? coverageStaff : (shift === 'night' ? nightStaff : dayStaff)).push(member);
+      (usesCoverageStaff(nextArea) ? coverageStaff : (shift === 'night' ? nightStaff : dayStaff)).push(member);
     }
   });
 
@@ -1556,7 +1557,7 @@ function eventPersonKey(event: DashboardEventImpact, date: string, shift: string
 function inferAreaFromShiftCode(code: any, fallback: string) {
   const base = normalizeEventArea(fallback) || '';
   const result = classifyScheduleCode(code, { rosterType: base });
-  if (['cc', 'gc', 'er', 'ambulatory', 'education'].includes(String(result.area || ''))) return result.area || base;
+  if (['cc', 'gc', 'er', 'cctt_bronch', 'ambulatory', 'education'].includes(String(result.area || ''))) return result.area || base;
   return base;
 }
 
@@ -1571,6 +1572,14 @@ function normalizeEventArea(value: any) {
 
 function isClinicArea(area: string) {
   return ['pft', 'pr', 'bronchoscopy', 'bronch', 'ambulatory', 'educator9d', 'education'].includes(String(area || '').toLowerCase());
+}
+
+function usesCoverageStaff(area: string) {
+  return isClinicArea(area) || String(area || '').toLowerCase() === 'cctt_bronch';
+}
+
+function coverageStaffAreaLabel(area: string) {
+  return String(area || '').toLowerCase() === 'cctt_bronch' ? 'CCTT + Bronch' : String(area || '').toUpperCase();
 }
 
 function normalizeShift(value: any): 'day' | 'night' | '' {

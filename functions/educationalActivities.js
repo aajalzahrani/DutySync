@@ -29,6 +29,7 @@ const {
   sessionEndOperationId,
 } = require('./educationalActivitiesGovernance');
 const { buildCanonicalNotificationFields } = require('./notificationContract');
+const viewAsConfig = require('./shared/viewAsConfig.json');
 const {
   EDUCATIONAL_ACTIVITY_SCHEMA_VERSION,
   attendancePolicyWindowState,
@@ -122,6 +123,13 @@ function taskQueue(queueName) {
 
 function clean(value, max = 1000) {
   return String(value ?? '').trim().slice(0, max);
+}
+
+function educationalDraftDeletionBlockReason({ role, status, hasOperationalHistory = false }) {
+  if (clean(role, 40).toLowerCase() !== 'owner') return 'Only the Owner can delete an Activity Draft.';
+  if (clean(status, 40) !== 'draft') return 'Only Draft Activities can be deleted. Cancel published Activities instead.';
+  if (hasOperationalHistory) return 'This Draft has operational history and cannot be deleted.';
+  return '';
 }
 
 function normalizeEmployeeId(value) {
@@ -913,7 +921,46 @@ function createEducationalActorResolver({
   todayIsoRiyadh,
   HttpsError,
 }) {
-  return async function actorFor(context, payload = {}) {
+  const viewAsOwnerEmail = clean(viewAsConfig?.ownerEmail, 320).toLowerCase();
+  const viewAsRoles = new Set(['employee', 'orientee', 'supervisor', 'line_manager', 'operation', 'owner']);
+
+  function actorFromEmployeeDoc(employeeDoc, authUid = '') {
+    const employee = employeeDoc.data() || {};
+    const access = evaluateEmployeeAccess(employee, todayIsoRiyadh());
+    if (!access.allowed) throw new HttpsError('permission-denied', 'Employee account is not active.');
+    const employeeId = exactEmployeeId(
+      employee.employeeIdExact
+        || employee.employeeIdRaw
+        || employee.employeeId
+        || employeeDoc.id,
+    );
+    const employeeIdLegacyNormalized = legacyEmployeeId(
+      employee.employeeIdNormalized || employee.employeeId || employeeId,
+    );
+    const resolvedAuthUid = clean(authUid || employee.authUid, 200);
+    const employeeIdentity = personIdentity({
+      ...employee,
+      authUid: resolvedAuthUid,
+      employeeDocumentId: employeeDoc.id,
+      employeeIdExact: employeeId,
+      employeeIdLegacyNormalized,
+    });
+    return {
+      uid: resolvedAuthUid,
+      authUid: resolvedAuthUid,
+      employeeDocId: employeeDoc.id,
+      employee: { ...employee, ...employeeIdentity },
+      employeeId,
+      employeeIdExact: employeeId,
+      employeeIdNormalized: employeeId,
+      employeeIdLegacyNormalized,
+      identitySchemaVersion: IDENTITY_SCHEMA_VERSION,
+      fullName: clean(employee.fullName || employee.employeeName, 160),
+      role: normalizeRoleValue(employee.role),
+    };
+  }
+
+  return async function actorFor(context, payload = {}, options = {}) {
     let uid = clean(context?.auth?.uid, 200);
     let tokenEmail = clean(context?.auth?.token?.email, 320).toLowerCase();
     const suppliedToken = clean(payload?.idToken || payload?.authToken, 10000);
@@ -938,39 +985,38 @@ function createEducationalActorResolver({
     }
     if (snap.empty) throw new HttpsError('failed-precondition', 'Your employee profile could not be verified.');
     if (snap.size > 1) throw new HttpsError('failed-precondition', 'Employee account requires review.');
-    const employeeDoc = snap.docs[0];
-    const employee = employeeDoc.data() || {};
-    const access = evaluateEmployeeAccess(employee, todayIsoRiyadh());
-    if (!access.allowed) throw new HttpsError('permission-denied', 'Employee account is not active.');
-    const employeeId = exactEmployeeId(
-      employee.employeeIdExact
-        || employee.employeeIdRaw
-        || employee.employeeId
-        || employeeDoc.id,
-    );
-    const employeeIdLegacyNormalized = legacyEmployeeId(
-      employee.employeeIdNormalized || employee.employeeId || employeeId,
-    );
-    const employeeIdentity = personIdentity({
-      ...employee,
-      authUid: uid,
-      employeeDocumentId: employeeDoc.id,
-      employeeIdExact: employeeId,
-      employeeIdLegacyNormalized,
-    });
-    return {
-      uid,
-      authUid: uid,
-      employeeDocId: employeeDoc.id,
-      employee: { ...employee, ...employeeIdentity },
-      employeeId,
-      employeeIdExact: employeeId,
-      employeeIdNormalized: employeeId,
-      employeeIdLegacyNormalized,
-      identitySchemaVersion: IDENTITY_SCHEMA_VERSION,
-      fullName: clean(employee.fullName || employee.employeeName, 160),
-      role: normalizeRoleValue(employee.role),
-    };
+    const realActor = actorFromEmployeeDoc(snap.docs[0], uid);
+    const preview = payload?.viewAsPreview && typeof payload.viewAsPreview === 'object'
+      ? payload.viewAsPreview
+      : null;
+    if (!preview) return realActor;
+    if (!options.allowViewAs) {
+      throw new HttpsError('failed-precondition', 'View As is read-only.');
+    }
+    if (!viewAsOwnerEmail || tokenEmail !== viewAsOwnerEmail || realActor.role !== 'owner') {
+      throw new HttpsError('permission-denied', 'View As is restricted to the configured Owner account.');
+    }
+    const mode = clean(preview.mode, 30);
+    if (mode === 'role') {
+      const role = clean(preview.role, 40).toLowerCase();
+      if (!viewAsRoles.has(role)) throw new HttpsError('invalid-argument', 'Select a valid View As role.');
+      return {
+        ...realActor,
+        employee: {
+          ...realActor.employee,
+          role,
+        },
+        role,
+      };
+    }
+    if (mode === 'employee') {
+      const employeeDocumentId = clean(preview.employeeDocumentId, 200);
+      if (!employeeDocumentId) throw new HttpsError('invalid-argument', 'Select an employee to preview.');
+      const employeeDoc = await db.collection('employees').doc(employeeDocumentId).get();
+      if (!employeeDoc.exists) throw new HttpsError('not-found', 'Employee profile unavailable.');
+      return actorFromEmployeeDoc(employeeDoc);
+    }
+    throw new HttpsError('invalid-argument', 'Select a valid View As mode.');
   };
 }
 
@@ -2854,7 +2900,7 @@ function createEducationalActivitiesFunctions({
   });
 
   const loadAvailableEducationalSessions = onEducationalCall(async (data, context) => {
-    const actor = await actorFor(context, data);
+    const actor = await actorFor(context, data, { allowViewAs: true });
     const nowMs = Date.now();
     const audienceKeys = buildAudienceKeysForEmployee(actor.employee);
     if (await legacyIdentityIsUnique(actor)) {
@@ -3053,7 +3099,7 @@ function createEducationalActivitiesFunctions({
   });
 
   const loadMyEducationalBookings = onEducationalCall(async (data, context) => {
-    const actor = await actorFor(context, data);
+    const actor = await actorFor(context, data, { allowViewAs: true });
     const pageSize = Math.min(Math.max(Number(data?.pageSize || 100), 1), 100);
     const docs = await loadActorEducationalDocuments({
       collectionName: COLLECTIONS.bookings,
@@ -3721,7 +3767,7 @@ function createEducationalActivitiesFunctions({
   }
 
   const loadEducationalActivityBundle = onEducationalCall(async (data, context) => {
-    const actor = await actorFor(context, data);
+    const actor = await actorFor(context, data, { allowViewAs: true });
     const activity = await getActivity(data?.activityId);
     const mode = clean(data?.mode, 30) === 'management' ? 'management' : 'employee';
     const assignmentLegacyUnique = await operationalLegacyUnique(actor, activity.data);
@@ -3811,7 +3857,7 @@ function createEducationalActivitiesFunctions({
   });
 
   const loadManagedEducationalActivities = onEducationalCall(async (data, context) => {
-    const actor = await actorFor(context, data);
+    const actor = await actorFor(context, data, { allowViewAs: true });
     assertManager(actor);
     const pageSize = 20;
     const cursorMillis = Number(data?.cursorUpdatedAtMillis || 0);
@@ -3886,7 +3932,7 @@ function createEducationalActivitiesFunctions({
   });
 
   const loadSpeakerEducationalActivities = onEducationalCall(async (data, context) => {
-    const actor = await actorFor(context, data);
+    const actor = await actorFor(context, data, { allowViewAs: true });
     const stableKey = personStableKey(actor);
     const legacyUnique = await legacyIdentityIsUnique(actor);
     const [stableSpeakers, legacySpeakers, organizers] = await Promise.all([
@@ -4012,7 +4058,7 @@ function createEducationalActivitiesFunctions({
   }
 
   const loadEducationalOperationalOverview = onEducationalCall(async (data, context) => {
-    const actor = await actorFor(context, data);
+    const actor = await actorFor(context, data, { allowViewAs: true });
     const activity = await getActivity(data?.activityId);
     if (!await canManageActivitySafe(actor, activity.data)) {
       throw new HttpsError('permission-denied', 'Operational metrics are available to the Activity manager.');
@@ -4077,7 +4123,7 @@ function createEducationalActivitiesFunctions({
   });
 
   const loadEducationalNotRegisteredEmployees = onEducationalCall(async (data, context) => {
-    const actor = await actorFor(context, data);
+    const actor = await actorFor(context, data, { allowViewAs: true });
     const activity = await getActivity(data?.activityId);
     if (!await canManageActivitySafe(actor, activity.data)) {
       throw new HttpsError('permission-denied', 'Registration coverage is available to the Activity manager.');
@@ -4108,7 +4154,7 @@ function createEducationalActivitiesFunctions({
   });
 
   const loadEducationalSessionOperations = onEducationalCall(async (data, context) => {
-    const actor = await actorFor(context, data);
+    const actor = await actorFor(context, data, { allowViewAs: true });
     const session = await getSession(data?.sessionId);
     const activity = await getActivity(session.data.activityId);
     await assertOperationalAccessSafe(actor, activity.data);
@@ -6770,7 +6816,7 @@ function createEducationalActivitiesFunctions({
   }
 
   const loadEducationalActivityReport = onEducationalCall(async (data, context) => {
-    const actor = await actorFor(context, data);
+    const actor = await actorFor(context, data, { allowViewAs: true });
     const activity = await getActivity(data?.activityId);
     if (!await canManageActivitySafe(actor, activity.data)) {
       throw new HttpsError('permission-denied', 'Reports are available to the Activity creator, Operation, and Owner.');
@@ -6780,6 +6826,88 @@ function createEducationalActivitiesFunctions({
       if (frozen) return { report: frozen };
     }
     return { report: await buildEducationalReport(activity, { final: false }) };
+  });
+
+  const deleteEducationalActivityDraft = onEducationalCall(async (data, context) => {
+    const actor = await actorFor(context, data);
+    const activityId = clean(data?.activityId, 200);
+    if (!activityId) throw new HttpsError('invalid-argument', 'Activity unavailable.');
+    const roleBlock = educationalDraftDeletionBlockReason({ role: actor.role, status: 'draft' });
+    if (roleBlock) throw new HttpsError('permission-denied', roleBlock);
+
+    const activityRef = db.collection(COLLECTIONS.activities).doc(activityId);
+    const sessionsQuery = db.collection(COLLECTIONS.sessions)
+      .where('activityId', '==', activityId)
+      .limit(MAX_SESSIONS_PER_ACTIVITY + 1);
+    const sessionsForHistory = await sessionsQuery.get();
+    if (sessionsForHistory.size > MAX_SESSIONS_PER_ACTIVITY) {
+      throw new HttpsError(
+        'resource-exhausted',
+        `Activities can contain up to ${MAX_SESSIONS_PER_ACTIVITY} sessions.`,
+      );
+    }
+    const relatedChecks = [
+      db.collection(COLLECTIONS.bookings).where('activityId', '==', activityId).limit(1).get(),
+      db.collection(COLLECTIONS.requests).where('activityId', '==', activityId).limit(1).get(),
+      db.collection(COLLECTIONS.secrets).where('activityId', '==', activityId).limit(1).get(),
+      db.collection(COLLECTIONS.notifications).where('activityId', '==', activityId).limit(1).get(),
+      activityRef.collection('audienceSnapshots').limit(1).get(),
+      activityRef.collection('attendanceHistory').limit(1).get(),
+      activityRef.collection('completionOperations').limit(1).get(),
+      activityRef.collection('reports').limit(1).get(),
+      activityRef.collection('reportChunks').limit(1).get(),
+      ...sessionsForHistory.docs.map((item) => item.ref.collection('endingOperations').limit(1).get()),
+    ];
+    const relatedSnapshots = await Promise.all(relatedChecks);
+    const hasUnexpectedSessionState = sessionsForHistory.docs.some((item) => {
+      const session = item.data() || {};
+      const status = clean(session.status, 40);
+      return (status && status !== 'scheduled')
+        || Number(session.bookedCount || 0) > 0
+        || Number(session.attendedCount || 0) > 0;
+    });
+    const hasOperationalHistory = hasUnexpectedSessionState
+      || relatedSnapshots.some((snapshot) => !snapshot.empty);
+    const historyBlock = educationalDraftDeletionBlockReason({
+      role: actor.role,
+      status: 'draft',
+      hasOperationalHistory,
+    });
+    if (historyBlock) throw new HttpsError('failed-precondition', historyBlock);
+
+    const deletedSessionCount = await db.runTransaction(async (transaction) => {
+      const [freshActivity, sessionsSnap] = await Promise.all([
+        transaction.get(activityRef),
+        transaction.get(sessionsQuery),
+      ]);
+      if (!freshActivity.exists) throw new HttpsError('not-found', 'Activity unavailable.');
+      const activityData = freshActivity.data() || {};
+      const blockReason = educationalDraftDeletionBlockReason({
+        role: actor.role,
+        status: activityData.status,
+        hasOperationalHistory: false,
+      });
+      if (blockReason) {
+        const code = actor.role !== 'owner' ? 'permission-denied' : 'failed-precondition';
+        throw new HttpsError(code, blockReason);
+      }
+      if (sessionsSnap.size > MAX_SESSIONS_PER_ACTIVITY) {
+        throw new HttpsError(
+          'resource-exhausted',
+          `Activities can contain up to ${MAX_SESSIONS_PER_ACTIVITY} sessions.`,
+        );
+      }
+      sessionsSnap.docs.forEach((item) => transaction.delete(item.ref));
+      transaction.delete(activityRef);
+      return sessionsSnap.size;
+    });
+
+    console.log('educational_activity_draft_deleted', {
+      activityId,
+      actor: actor.employeeIdNormalized,
+      deletedSessionCount,
+    });
+    return { activityId, deleted: true, deletedSessionCount };
   });
 
   const updateEducationalActivityStatus = onEducationalCall(async (data, context) => {
@@ -7302,6 +7430,7 @@ function createEducationalActivitiesFunctions({
     checkInEducationalSession,
     updateEducationalManualAttendance,
     sendEducationalMandatoryAnnouncement,
+    deleteEducationalActivityDraft,
     updateEducationalActivityStatus,
     loadEducationalActivityReport,
     cancelEducationalSession,
@@ -7335,6 +7464,7 @@ module.exports = {
   createEducationalV2Callable,
   createEducationalActivitiesFunctions,
   deterministicId,
+  educationalDraftDeletionBlockReason,
   educationalIdentityAliases,
   generateSessions,
   normalizeDraft,

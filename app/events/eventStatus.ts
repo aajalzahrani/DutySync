@@ -1,6 +1,6 @@
 import type { PresentationStatus, ShiftEvent } from './eventTypes';
 import { normalizeEventStatus } from './eventTypes';
-import { eventOverlapsRange, riyadhDateKey } from './eventDateRange';
+import { resolveEventEndDate, riyadhOperationalContext, type EventsOperationalContext } from './eventDateRange';
 
 export const UNDER_REVIEW_STATUSES = new Set([
   'pending_operation_review',
@@ -67,12 +67,54 @@ export function eventWorkflowStatusLabel(value: any, actionRequired = false) {
   return labels[status] || presentationStatusLabel(value);
 }
 
+export function eventWorkflowStatusLabelForType(eventType: unknown, value: any, actionRequired = false) {
+  if (actionRequired) return 'Needs Your Review';
+  const type = String(eventType || '').trim().toLowerCase();
+  const status = normalizeEventStatus(value);
+  if (type === 'code_change' && status === 'approved_schedule_pending_update') return 'Applied · Schedule Pending';
+  if (type === 'absence' && status === 'pending_operation_review') return 'Awaiting Line Manager';
+  return eventWorkflowStatusLabel(value, false);
+}
+
+export function eventWorkflowStatusLabelForEvent(
+  event: Pick<ShiftEvent, 'eventType' | 'status'>,
+  actionRequired = false,
+) {
+  return eventWorkflowStatusLabelForType(event.eventType, event.status, actionRequired);
+}
+
 export function isTerminalEvent(event: Pick<ShiftEvent, 'status'>) {
   const group = presentationStatusFor(event.status);
   return group === 'rejected' || group === 'cancelled' || group === 'closed';
 }
 
-export function belongsInHistory(event: ShiftEvent, today = riyadhDateKey()) {
+export function eventHasStartedByOperationalContext(
+  event: Pick<ShiftEvent, 'startDate' | 'shift'>,
+  context: EventsOperationalContext = riyadhOperationalContext(),
+) {
+  if (event.startDate < context.serviceDate) return true;
+  if (event.startDate > context.serviceDate) return false;
+  const shift = String(event.shift || '').trim().toLowerCase();
+  if (shift === 'night') return context.shift === 'night';
+  return true;
+}
+
+export function eventEndedBeforeOperationalContext(
+  event: Pick<ShiftEvent, 'startDate' | 'endDate' | 'durationDays' | 'shift'>,
+  context: EventsOperationalContext = riyadhOperationalContext(),
+) {
+  const endDate = resolveEventEndDate(event);
+  if (endDate < context.serviceDate) return true;
+  if (endDate > context.serviceDate) return false;
+  const shift = String(event.shift || '').trim().toLowerCase();
+  return shift === 'day' && context.shift === 'night';
+}
+
+export function belongsInHistory(
+  event: ShiftEvent,
+  context: EventsOperationalContext = riyadhOperationalContext(),
+) {
   if (isTerminalEvent(event)) return true;
-  return !eventOverlapsRange(event, { startDate: today, endDate: '9999-12-31' }) && presentationStatusFor(event.status) !== 'under_review';
+  if (presentationStatusFor(event.status) === 'under_review') return false;
+  return eventEndedBeforeOperationalContext(event, context);
 }

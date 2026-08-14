@@ -2,7 +2,7 @@
 import { useEffect, useState, useMemo } from 'react';
 import {
   collection, getDocs, limit, onSnapshot, query, where,
-  addDoc, updateDoc, deleteDoc, doc, Timestamp,
+  doc, Timestamp,
   getDoc,
 } from 'firebase/firestore';
 import { db } from './firebaseConfig';
@@ -11,6 +11,7 @@ import { getCurrentRosterUploadKeys, loadCurrentRosterUploads } from './currentR
 import { getPeriodForDate } from './usePeriodCalculation';
 import { normalizeManagerReferenceFieldsForStorage } from './managerScopeCore';
 import { startPerformancePhase } from './performance/performanceLogger';
+import { addDoc, deleteDoc, updateDoc } from './viewAs/guardedFirestore';
 
 export interface Employee {
   id: string;

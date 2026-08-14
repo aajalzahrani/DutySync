@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
 
@@ -16,6 +16,12 @@ import {
 import { clearManagedEmployeeScopeCache } from '../managerScope';
 import { getRoleCapabilities, normalizeRole, type CanonicalRole, type RoleCapabilities } from '../roles';
 import {
+  isViewAsActive as isViewAsRuntimeActive,
+  isViewAsOwnerEmail,
+  setViewAsRuntimeState,
+  type ViewAsMode,
+} from '../viewAs/viewAsRuntime';
+import {
   clearNotificationAccountState,
   disableCurrentNotificationDeviceForLogout,
 } from '../notifications/deviceRegistration';
@@ -23,6 +29,14 @@ import { startPerformancePhase } from '../performance/performanceLogger';
 import { clearAppControlCache } from '../appControl/appControlService';
 
 export type SessionVerificationStatus = 'loading' | 'verified' | 'stale_offline' | 'signed_out' | 'blocked';
+
+type ViewAsState = {
+  mode: ViewAsMode;
+  role: CanonicalRole;
+  user: any;
+  label: string;
+  employeeDocumentId: string;
+};
 
 type AppSessionValue = {
   currentUser: any | null;
@@ -33,6 +47,15 @@ type AppSessionValue = {
   effectiveAccess: ReturnType<typeof evaluateEffectiveEmployeeAccess> | null;
   verificationStatus: SessionVerificationStatus;
   isDemo: boolean;
+  viewerUser: any | null;
+  viewerEmployeeId: string;
+  viewerCanonicalRole: CanonicalRole;
+  isViewAsActive: boolean;
+  canUseViewAs: boolean;
+  viewAsLabel: string;
+  viewAsKey: string;
+  startViewAsRole: (role: CanonicalRole) => void;
+  startViewAsEmployee: (user: any) => void;
   refreshSession: () => Promise<any | null>;
   setSessionUser: (user: any | null, status?: SessionVerificationStatus) => Promise<void>;
   signOutSafely: () => Promise<void>;
@@ -62,6 +85,7 @@ async function loadEmployeeForSession(cachedUser: any, authUid: string) {
 export function AppSessionProvider({ initialUser, initialStatus, children }: { initialUser?: any; initialStatus?: SessionVerificationStatus; children: React.ReactNode }) {
   const [currentUser, setCurrentUser] = useState<any | null>(initialUser || null);
   const [verificationStatus, setVerificationStatus] = useState<SessionVerificationStatus>(initialStatus || (initialUser ? 'verified' : 'signed_out'));
+  const [viewAsState, setViewAsState] = useState<ViewAsState | null>(null);
   const latestUserRef = useRef(currentUser);
   const refreshInFlightRef = useRef<Promise<any | null> | null>(null);
   const lastForegroundRefreshRef = useRef(initialStatus === 'verified' ? Date.now() : 0);
@@ -69,11 +93,17 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
 
   useEffect(() => { latestUserRef.current = currentUser; }, [currentUser]);
 
+  const exitViewAs = useCallback(() => {
+    setViewAsState(null);
+    setViewAsRuntimeState(null);
+  }, []);
+
   const setSessionUser = useCallback(async (user: any | null, status?: SessionVerificationStatus) => {
     const previousUser = latestUserRef.current;
     const previousAccount = String(previousUser?.authUid || '').trim();
     const nextAccount = String(user?.authUid || '').trim();
     if (!user || (previousAccount && previousAccount !== nextAccount)) clearAppControlCache();
+    if (!user || (previousAccount && previousAccount !== nextAccount)) exitViewAs();
     latestUserRef.current = user;
     setCurrentUser(user);
     setVerificationStatus(status || (user ? 'verified' : 'signed_out'));
@@ -82,7 +112,7 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
     } else if (!user && shouldClearProductionSession(previousUser)) {
       await AsyncStorage.removeItem('currentUser');
     }
-  }, []);
+  }, [exitViewAs]);
 
   const refreshSession = useCallback(async () => {
     if (refreshInFlightRef.current) return refreshInFlightRef.current;
@@ -162,6 +192,10 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
   }, []);
 
   const signOutSafely = useCallback(async () => {
+    if (isViewAsRuntimeActive()) {
+      Alert.alert('View As is read-only', 'Exit View As before signing out of your real account.');
+      return;
+    }
     const user = latestUserRef.current;
     if (isDemoUser(user)) {
       await setSessionUser(null, 'signed_out');
@@ -199,6 +233,7 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
 
   useEffect(() => onAuthStateChanged(auth, (authUser) => {
     if (!authUser) {
+      exitViewAs();
       if (!isDemoUser(latestUserRef.current)) {
         setCurrentUser(null);
         setVerificationStatus('signed_out');
@@ -214,7 +249,7 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
       }
     }
     void refreshSession();
-  }), [initialStatus, refreshSession]);
+  }), [exitViewAs, initialStatus, refreshSession]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
@@ -232,6 +267,76 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
   const canonicalRole = normalizeRole(currentUser?.role);
   const capabilities = getRoleCapabilities(canonicalRole);
   const effectiveAccess = currentUser ? evaluateEffectiveEmployeeAccess(currentUser) : null;
+  const canUseViewAs = verificationStatus === 'verified'
+    && canonicalRole === 'owner'
+    && !isDemoUser(currentUser)
+    && isViewAsOwnerEmail(auth.currentUser?.email);
+
+  const startViewAsRole = useCallback((role: CanonicalRole) => {
+    if (!canUseViewAs || !currentUser) return;
+    const normalizedRole = normalizeRole(role);
+    const user = { ...currentUser, role: normalizedRole };
+    const label = normalizedRole.replace(/_/g, ' ');
+    const next: ViewAsState = {
+      mode: 'role',
+      role: normalizedRole,
+      user,
+      label: label.split(/\s+/).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' '),
+      employeeDocumentId: String(currentUser?.employeeDocumentId || currentUser?.documentId || currentUser?.id || '').trim(),
+    };
+    setViewAsState(next);
+    setViewAsRuntimeState({
+      active: true,
+      mode: next.mode,
+      role: next.role,
+      employeeDocumentId: next.employeeDocumentId,
+      employeeId,
+      label: next.label,
+    });
+  }, [canUseViewAs, currentUser, employeeId]);
+
+  const startViewAsEmployee = useCallback((target: any) => {
+    if (!canUseViewAs || !target) return;
+    let targetEmployeeId = '';
+    try {
+      targetEmployeeId = canonicalEmployeeId(target?.employeeIdNormalized || target?.employeeId || target?.id);
+    } catch {
+      return;
+    }
+    const targetDocumentId = String(target?.employeeDocumentId || target?.documentId || target?.id || '').trim();
+    if (!targetDocumentId || !targetEmployeeId) return;
+    const normalizedRole = normalizeRole(target?.role);
+    const user = {
+      ...target,
+      employeeDocumentId: targetDocumentId,
+      employeeId: targetEmployeeId,
+      employeeIdNormalized: targetEmployeeId,
+      role: normalizedRole,
+    };
+    const label = String(target?.fullName || target?.employeeName || targetEmployeeId).trim();
+    const next: ViewAsState = {
+      mode: 'employee',
+      role: normalizedRole,
+      user,
+      label,
+      employeeDocumentId: targetDocumentId,
+    };
+    setViewAsState(next);
+    setViewAsRuntimeState({
+      active: true,
+      mode: next.mode,
+      role: next.role,
+      employeeDocumentId: next.employeeDocumentId,
+      employeeId: targetEmployeeId,
+      label: next.label,
+    });
+  }, [canUseViewAs]);
+
+  const viewerUser = viewAsState?.user || currentUser;
+  const viewerEmployeeId = useMemo(() => {
+    try { return canonicalEmployeeId(viewerUser?.employeeIdNormalized || viewerUser?.employeeId || viewerUser?.id); } catch { return ''; }
+  }, [viewerUser]);
+  const viewerCanonicalRole = normalizeRole(viewerUser?.role);
   const value = useMemo<AppSessionValue>(() => ({
     currentUser,
     employeeId,
@@ -241,11 +346,20 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
     effectiveAccess,
     verificationStatus,
     isDemo: isDemoUser(currentUser),
+    viewerUser,
+    viewerEmployeeId,
+    viewerCanonicalRole,
+    isViewAsActive: !!viewAsState,
+    canUseViewAs,
+    viewAsLabel: viewAsState?.label || '',
+    viewAsKey: viewAsState ? `view-as:${viewAsState.mode}:${viewAsState.employeeDocumentId}:${viewAsState.role}` : 'real-user',
+    startViewAsRole,
+    startViewAsEmployee,
     refreshSession,
     setSessionUser,
     signOutSafely,
     completeAccountDeletionLocally,
-  }), [canonicalRole, capabilities, completeAccountDeletionLocally, currentUser, effectiveAccess, employeeId, refreshSession, setSessionUser, signOutSafely, verificationStatus]);
+  }), [canUseViewAs, canonicalRole, capabilities, completeAccountDeletionLocally, currentUser, effectiveAccess, employeeId, refreshSession, setSessionUser, signOutSafely, startViewAsEmployee, startViewAsRole, verificationStatus, viewAsState, viewerCanonicalRole, viewerEmployeeId, viewerUser]);
 
   return <AppSessionContext.Provider value={value}>{children}</AppSessionContext.Provider>;
 }

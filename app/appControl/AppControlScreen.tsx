@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors } from '../theme';
 import { useAppSession } from '../session/AppSessionContext';
+import { keyboardAwareScrollProps } from '../layout/keyboardAwareScroll';
 import { APP_CONTROL_POLICY_CONFIRMATION, emptyPolicyDraft, modeLabel } from './appControlPolicy';
 import {
   cachedAppControlSnapshot,
@@ -91,7 +92,7 @@ export default function AppControlScreen({ navigation }: any) {
   });
   const requestSequenceRef = useRef(0);
 
-  const authorized = session.verificationStatus === 'verified' && session.effectiveAccess?.allowed && session.canonicalRole === 'owner' && !session.isDemo;
+  const authorized = session.verificationStatus === 'verified' && session.effectiveAccess?.allowed && session.viewerCanonicalRole === 'owner' && !session.isDemo;
 
   const refresh = useCallback(async (force = false) => {
     if (!authorized) return;
@@ -198,7 +199,7 @@ export default function AppControlScreen({ navigation }: any) {
 
   return (
     <SafeAreaView style={styles.screen}>
-    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <ScrollView {...keyboardAwareScrollProps} contentContainerStyle={styles.content}>
       <View style={styles.topRow}>
         <View style={styles.titleBlock}>
           <Text style={styles.kicker}>OWNER</Text>

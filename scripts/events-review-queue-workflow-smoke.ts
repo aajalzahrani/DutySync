@@ -48,11 +48,11 @@ const eventCard = readFileSync('app/events/components/EventCard.tsx', 'utf8');
 const eventModal = readFileSync('app/events/components/EventDetailsModal.tsx', 'utf8');
 const iosDetails = readFileSync('app/events/components/IosEventDetailsScreen.tsx', 'utf8');
 
-assert.match(eventsScreen, /Needs My Review/);
+assert.match(eventsScreen, /My Actions/);
 assert.doesNotMatch(eventsScreen, /Pending Review \(/);
-assert.match(eventsScreen, /Awaiting Operation Review/);
-assert.match(eventCard, /eventWorkflowStatusLabel\(item\.status, actionRequired\)/);
-assert.match(eventModal, /eventWorkflowStatusLabel\(item\.status, canReview\)/);
-assert.match(iosDetails, /eventWorkflowStatusLabel\(item\.status, snapshot\.canReview\)/);
+assert.doesNotMatch(eventsScreen, /Impact Preview|eventWorkflowStatusLabelForType/);
+assert.match(eventCard, /eventWorkflowStatusLabelForEvent\(item, actionRequired\)/);
+assert.match(eventModal, /<EventDetailHero item=\{item\} actionRequired=\{canReview\} \/>/);
+assert.match(iosDetails, /<EventDetailHero item=\{item\} actionRequired=\{snapshot\.canReview\} \/>/);
 
 console.log('Events review queue workflow smoke passed: 21/21');

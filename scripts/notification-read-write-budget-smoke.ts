@@ -62,14 +62,29 @@ test('direct notification producers use one document builder', () => {
     'app/BookingsScreen.tsx',
     'app/OperationsPortalScreen.tsx',
     'app/RequestsScreen.tsx',
-    'app/SwapInboxScreen.tsx',
-    'app/SwapRequestScreen.tsx',
   ];
   files.forEach((file) => {
     const body = source(file);
     assert(body.includes('buildClientNotificationDocument'), file);
     assert(!body.includes("collection(db, 'notifications'), {\n"), file);
   });
+});
+
+test('swap workflow adds no client-side notification write budget', () => {
+  const files = [
+    'app/SwapInboxScreen.tsx',
+    'app/SwapRequestScreen.tsx',
+    'app/SwapApprovalsScreen.tsx',
+  ];
+  files.forEach((file) => {
+    const body = source(file);
+    assert(body.includes('swapDecisionService'), `${file} must use the callable swap service`);
+    assert(!body.includes('buildClientNotificationDocument'), `${file} must not build swap notifications on the client`);
+    assert(!body.includes("collection(db, 'notifications')"), `${file} must not write swap notifications on the client`);
+  });
+
+  const service = source('app/swapDecisionService.ts');
+  assert.equal((service.match(/httpsCallable\(cloudFunctions,/g) || []).length >= 3, true);
 });
 
 test('device registration single-flight and cooldown implementation is unchanged', () => {

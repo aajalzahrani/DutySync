@@ -1,6 +1,6 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
-import { httpsCallable } from 'firebase/functions';
+import { httpsCallable } from '../viewAs/guardedFunctions';
 
 import { auth, cloudFunctions } from '../firebaseConfig';
 import {
@@ -34,6 +34,7 @@ import {
 } from './educationalActivityTypes';
 import { PublishedEducationalActivityChanges } from './educationalActivityPublishedEdit';
 import { startPerformancePhase } from '../performance/performanceLogger';
+import { viewAsCacheSuffix } from '../viewAs/viewAsRuntime';
 export {
   educationalDateMillis as toMillis,
   formatEducationalDate,
@@ -359,7 +360,8 @@ export async function loadEducationalActivityBundle(
   if (isEducationalDemoUser(user)) return loadDemoEducationalActivityBundle(cleanId, user);
   const authUid = String(auth.currentUser?.uid || '').trim();
   const mode = options.mode === 'management' ? 'management' : 'employee';
-  return singleFlight(`activity:${authUid}:${cleanId}:${mode}`, async () => {
+  const previewCacheSuffix = viewAsCacheSuffix();
+  return singleFlight(`activity:${authUid}:${cleanId}:${mode}${previewCacheSuffix}`, async () => {
     const callableName = 'loadEducationalActivityBundle';
     const result = requireEducationalResponseObject(callableName, await callEducational(
       'loadEducationalActivityBundle',
@@ -418,7 +420,8 @@ export async function loadEducationalOperationalOverview(
     };
   }
   const authUid = String(auth.currentUser?.uid || '').trim();
-  return singleFlight(`operational-overview:${authUid}:${cleanId}`, async () => {
+  const previewCacheSuffix = viewAsCacheSuffix();
+  return singleFlight(`operational-overview:${authUid}:${cleanId}${previewCacheSuffix}`, async () => {
     const callableName = 'loadEducationalOperationalOverview';
     return requireEducationalResponseObject(
       callableName,
@@ -833,6 +836,26 @@ export async function updateEducationalActivityStatus(
   if (isEducationalDemoUser(user)) return updateDemoEducationalActivityStatus(activityId, status);
   const result = await callEducational('updateEducationalActivityStatus', { activityId, status });
   invalidateEducationalActivityCaches({ activityId, user, available: true, bookings: true, managed: true, speaker: true, operational: true });
+  return result;
+}
+
+export async function deleteEducationalActivityDraft(activityId: string, user?: any) {
+  if (isEducationalDemoUser(user)) {
+    return recordDemoEducationalAction(`Demo educational Draft deleted: ${activityId}`);
+  }
+  const result = await callEducational<{ activityId: string; deleted: boolean; deletedSessionCount: number }>(
+    'deleteEducationalActivityDraft',
+    { activityId },
+  );
+  invalidateEducationalActivityCaches({
+    activityId,
+    user,
+    available: true,
+    bookings: true,
+    managed: true,
+    speaker: true,
+    operational: true,
+  });
   return result;
 }
 

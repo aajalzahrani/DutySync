@@ -66,7 +66,7 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
     );
   }, []);
 
-  const access = useMemo(() => resolvePortalAccess(session.canonicalRole), [session.canonicalRole]);
+  const access = useMemo(() => resolvePortalAccess(session.viewerCanonicalRole), [session.viewerCanonicalRole]);
   const authorizedModules = useMemo(
     () => PORTAL_MODULES.filter((module) => hasPortalCapability(access, module.capability)),
     [access],

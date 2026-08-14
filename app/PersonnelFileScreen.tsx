@@ -6,6 +6,7 @@ import Ionicons from './icons/DutySyncIonicons';
 import { colors, shadow } from './theme';
 import { AppHeader, EmptyBox, formatHumanDate, ui } from './DutySyncUI';
 import { APP_HOME_FALLBACK } from './navigation/navigationBackPolicy';
+import { useAppSession } from './session/AppSessionContext';
 import {
   PersonnelFileItem,
   PersonnelFileRecord,
@@ -17,7 +18,8 @@ import {
 type FilterKey = 'all' | 'action' | 'expired' | 'expiring' | 'active' | 'booked';
 
 export default function PersonnelFileScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const session = useAppSession();
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const [record, setRecord] = useState<PersonnelFileRecord | null>(null);
   const [enabled, setEnabled] = useState(true);
   const [loading, setLoading] = useState(true);

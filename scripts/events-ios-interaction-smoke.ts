@@ -58,7 +58,7 @@ async function main() {
   });
 
   await test('Android retains the existing Event Details modal', () => {
-    assert.match(events, /\{Platform\.OS === 'android' && <EventDetailsModal/);
+    assert.match(events, /\{Platform\.OS !== 'ios' && <EventDetailsModal/);
     assert.match(androidDetails, /<Modal visible=\{visible\} transparent animationType="slide" onRequestClose=\{onClose\}>/);
     assert.match(androidDetails, /onApprove\(item\)/);
     assert.match(androidDetails, /onReject\(item\)/);
@@ -67,7 +67,7 @@ async function main() {
 
   await test('iOS never mounts the Android Event Details modal', () => {
     assert.match(events, /if \(Platform\.OS === 'ios'\) \{\s*setSelectedEvent\(null\);/);
-    assert.match(events, /\{Platform\.OS === 'android' && <EventDetailsModal/);
+    assert.match(events, /\{Platform\.OS !== 'ios' && <EventDetailsModal/);
     assert.doesNotMatch(iosDetails, /\bModal\b|EventDetailsModal|presentationStyle|pageSheet|formSheet|Portal/);
   });
 
@@ -109,7 +109,7 @@ async function main() {
     assert.match(iosDetails, /setPendingAction\(action\)/);
     assert.match(iosDetails, /testID="ios-event-details-inline-confirmation"/);
     assert.match(iosDetails, /async function confirmAction\(\)/);
-    assert.match(iosDetails, /setPendingAction\(null\);\s*await runEventDetailsRouteDecision\(eventId, action\);/);
+    assert.match(iosDetails, /setPendingAction\(null\);\s*const succeeded = await runEventDetailsRouteDecision\(eventId, action\);\s*if \(succeeded\) goBackOrFallback\(navigation, EVENTS_FALLBACK\);/);
     assert.doesNotMatch(iosDetails, /Alert\.alert|\bAlert\b/);
   });
 
@@ -157,6 +157,7 @@ async function main() {
           actionMessage: 'Event updated.',
           actionOutcome: 'success',
         });
+        return true;
       },
     });
     assert.equal(await runEventDetailsRouteDecision(item.id, 'approve'), true);
@@ -166,10 +167,26 @@ async function main() {
     clearEventDetailsRoute(item.id);
   });
 
+  await test('failed decisions stay open while successful iOS decisions navigate back', async () => {
+    const item = event({ id: 'decision-result' });
+    registerEventDetailsRoute({
+      event: item,
+      canReview: true,
+      canCancel: true,
+      reviewMode: 'operation',
+      openedFromNotification: false,
+      runDecision: async () => false,
+    });
+    assert.equal(await runEventDetailsRouteDecision(item.id, 'approve'), false);
+    assert.match(iosDetails, /if \(succeeded\) goBackOrFallback\(navigation, EVENTS_FALLBACK\);/);
+    assert.doesNotMatch(iosDetails, /finally\s*\{[^}]*goBackOrFallback/s);
+    clearEventDetailsRoute(item.id);
+  });
+
   await test('opening another Event clears stale confirmation and action feedback state', () => {
     const first = event({ id: 'first' });
     const second = event({ id: 'second' });
-    const noOp = async () => {};
+    const noOp = async () => true;
     registerEventDetailsRoute({
       event: first,
       canReview: true,
@@ -204,7 +221,7 @@ async function main() {
       canCancel: true,
       reviewMode: 'operation',
       openedFromNotification: false,
-      runDecision: async () => {},
+      runDecision: async () => true,
     });
     const unsubscribe = subscribeEventDetailsRoute(item.id, () => { notifications += 1; });
     updateEventDetailsRoute(item.id, { actionInProgress: true });

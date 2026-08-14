@@ -19,7 +19,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as MailComposer from 'expo-mail-composer';
 import * as Sharing from 'expo-sharing';
 import * as XLSX from 'xlsx';
-import { httpsCallable } from 'firebase/functions';
+import { httpsCallable } from './viewAs/guardedFunctions';
 import {
   collection,
   doc,
@@ -30,17 +30,16 @@ import {
   orderBy,
   query,
   serverTimestamp,
-  setDoc,
   startAt,
-  updateDoc,
   where,
-  writeBatch,
 } from 'firebase/firestore';
 
 import { auth, cloudFunctions, db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { FieldRow, PremiumCard, roleKey, ui } from './DutySyncUI';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { useAppSession } from './session/AppSessionContext';
+import { setDoc, updateDoc, writeBatch } from './viewAs/guardedFirestore';
 import {
   canonicalEmployeeId,
   employeeNameKey,
@@ -129,7 +128,8 @@ type OverrideField = 'fullName' | 'email' | 'lastWorkingDate' | 'startDate' | 'f
 type DateField = 'lastWorkingDate' | 'startDate' | 'finishDate';
 
 export default function EmployeeManagementScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const session = useAppSession();
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const currentRole = roleKey(user?.role);
   const isOwner = currentRole === 'owner';
   const isPrimaryOwner = normalizeEmployeeIdForSafety(user?.employeeId || user?.id) === PRIMARY_OWNER_EMPLOYEE_ID;

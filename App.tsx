@@ -1,15 +1,15 @@
 // App.tsx
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Linking, Platform, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Image, Linking, Platform, ScrollView, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import Ionicons from './app/icons/DutySyncIonicons';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StatusBar } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { httpsCallable } from 'firebase/functions';
+import { httpsCallable } from './app/viewAs/guardedFunctions';
 import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
 import * as Application from 'expo-application';
 
@@ -28,6 +28,7 @@ import { NotificationResponseCoordinator } from './app/notifications/Notificatio
 import { setForegroundNotificationContext } from './app/notifications/foregroundNotificationPolicy';
 import { UpdateManagerProvider } from './app/updates/UpdateManagerProvider';
 import { startPerformancePhase } from './app/performance/performanceLogger';
+import ViewAsBanner from './app/viewAs/ViewAsBanner';
 
 import LoginScreen              from './app/LoginScreen';
 import ActivateAccountScreen    from './app/ActivateAccountScreen';
@@ -81,6 +82,7 @@ import PortalNotFoundScreen from './app/portal/PortalNotFoundScreen';
 import { portalLinking } from './app/portal/portalLinking';
 import AppControlScreen from './app/appControl/AppControlScreen';
 import { AppControlRuntimeProvider } from './app/appControl/AppControlRuntimeProvider';
+import { getFloatingTabBarLayout } from './app/layout/responsiveLayout';
 
 const Stack = createStackNavigator();
 const Tab   = createBottomTabNavigator();
@@ -110,7 +112,7 @@ function ProfileGroupDetailWrapper({ navigation, ...props }: any) {
 
 function MainTabs({ route, navigation }: any) {
   const session = useAppSession();
-  const user = session.currentUser || route?.params?.user || {};
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const role = user?.role || 'employee';
   const normalizedRole = roleKey(role);
   const demo = isDemoUser(user);
@@ -121,14 +123,18 @@ function MainTabs({ route, navigation }: any) {
   const bookingsAccess = !orientee && ['owner', 'operation', 'line_manager', 'supervisor', 'employee'].includes(normalizedRole);
   const eventsAccess = !orientee && ['owner', 'operation', 'line_manager', 'supervisor'].includes(normalizedRole);
   const { unreadCount } = useNotificationCenter();
+  const insets = useSafeAreaInsets();
+  const { width: viewportWidth } = useWindowDimensions();
+  const tabLayout = getFloatingTabBarLayout({ bottomInset: insets.bottom, viewportWidth });
 
   useEffect(() => {
     let mounted = true;
 
     async function cleanLegacySyncAlerts() {
-      if (!user?.employeeId || isDemoUser(user) || normalizedRole !== 'owner') return;
+      const realUser = session.currentUser;
+      if (session.isViewAsActive || !realUser?.employeeId || isDemoUser(realUser) || session.canonicalRole !== 'owner') return;
 
-      const cleanupKey = `dutysync:legacy-sync-alerts-cleaned:v1:${user.employeeId}`;
+      const cleanupKey = `dutysync:legacy-sync-alerts-cleaned:v1:${realUser.employeeId}`;
       const alreadyCleaned = await AsyncStorage.getItem(cleanupKey).catch(() => null);
       if (!mounted || alreadyCleaned === 'done') return;
 
@@ -146,7 +152,7 @@ function MainTabs({ route, navigation }: any) {
     return () => {
       mounted = false;
     };
-  }, [normalizedRole, user?.employeeId]);
+  }, [session.canonicalRole, session.currentUser?.employeeId, session.isViewAsActive]);
 
   const tabs = [
     { name: 'HomeTab', label: 'Home', component: HomeScreen, icon: ['home-outline', 'home'] },
@@ -160,21 +166,22 @@ function MainTabs({ route, navigation }: any) {
   return (
     <View style={{ flex: 1 }}>
     {session.verificationStatus === 'stale_offline' && (
-      <View style={badge.offlineBanner}>
+      <View style={[badge.offlineBanner, { paddingTop: Math.max(insets.top, 0) + 9 }]}>
         <Text style={badge.offlineText}>Limited offline mode. Management actions are unavailable until your session is verified.</Text>
       </View>
     )}
     <Tab.Navigator
+      key={session.viewAsKey}
       screenOptions={({ route: r }) => ({
         headerShown: false,
         tabBarStyle: {
           position: 'absolute',
-          left: 16,
-          right: 16,
-          bottom: Platform.OS === 'ios' ? 18 : 12,
-          height: Platform.OS === 'ios' ? 76 : 70,
-          paddingTop: 8,
-          paddingBottom: Platform.OS === 'ios' ? 18 : 10,
+          left: tabLayout.horizontalInset,
+          right: tabLayout.horizontalInset,
+          bottom: tabLayout.bottom,
+          height: tabLayout.height,
+          paddingTop: tabLayout.paddingTop,
+          paddingBottom: tabLayout.paddingBottom,
           borderRadius: 30,
           backgroundColor: 'rgba(255,255,255,0.97)',
           borderTopWidth: 0,
@@ -188,7 +195,7 @@ function MainTabs({ route, navigation }: any) {
         },
         tabBarActiveTintColor: colors.coral || colors.accent,
         tabBarInactiveTintColor: colors.mutedText || colors.subtle,
-        tabBarLabelStyle: { fontSize: 10, fontWeight: '900' },
+        tabBarLabelStyle: { fontSize: 10, fontWeight: '900', letterSpacing: 0 },
         tabBarIcon: ({ color, focused }) => {
           const tab = tabs.find((t) => t.name === r.name);
           const iconName: any = focused ? tab?.icon[1] : tab?.icon[0];
@@ -209,7 +216,19 @@ function MainTabs({ route, navigation }: any) {
           name={tab.name}
           component={tab.component}
           initialParams={{ user, roleCfg }}
-          options={{ tabBarLabel: tab.label }}
+          options={{
+            tabBarLabel: ({ color }: { color: string }) => (
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.82}
+                maxFontSizeMultiplier={1.15}
+                style={[badge.tabLabel, { color }]}
+              >
+                {tab.label}
+              </Text>
+            ),
+          }}
         />
       ))}
     </Tab.Navigator>
@@ -259,7 +278,8 @@ function OnboardingScreen({ navigation, route }: any) {
   }
 
   return (
-    <View style={onboarding.screen}>
+    <SafeAreaView style={onboarding.screen} edges={['top', 'bottom']}>
+      <ScrollView contentContainerStyle={onboarding.scroll} showsVerticalScrollIndicator={false}>
       <View style={onboarding.topBar}>
         <View style={onboarding.topBarStart}>
           {canReturn && (
@@ -304,7 +324,8 @@ function OnboardingScreen({ navigation, route }: any) {
           <Ionicons name="arrow-forward" size={18} color="#fff" />
         </TouchableOpacity>
       </View>
-    </View>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
@@ -742,6 +763,7 @@ function DutySyncApp() {
         <Stack.Screen name="PortalNotFound" component={PortalNotFoundScreen} />
       </Stack.Navigator>
     </NavigationContainer>
+    <ViewAsBanner />
     </AppAlertProvider>
     </NotificationProvider>
     </DemoModeProvider>
@@ -841,15 +863,19 @@ const badge = {
     borderColor: '#FFFFFF',
   },
   text: { color: '#FFFFFF', fontSize: 9, fontWeight: '900' as const },
+  tabLabel: { fontSize: 10, fontWeight: '900' as const, lineHeight: 13, textAlign: 'center' as const, letterSpacing: 0 },
 };
 
 const onboarding = {
   screen: {
     flex: 1,
     backgroundColor: colors.cream,
+  },
+  scroll: {
+    flexGrow: 1,
     paddingHorizontal: 24,
-    paddingTop: 58,
-    paddingBottom: 34,
+    paddingTop: 18,
+    paddingBottom: 18,
   },
   topBar: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const },
   topBarStart: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 10 },

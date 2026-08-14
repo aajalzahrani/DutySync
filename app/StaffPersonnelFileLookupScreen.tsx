@@ -5,7 +5,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors, shadow } from './theme';
 import { EmptyBox, PremiumCard, formatDateTime, ui } from './DutySyncUI';
+import AdaptiveGrid from './components/AdaptiveGrid';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { useAppSession } from './session/AppSessionContext';
 import {
   PersonnelFileRecord,
   canViewStaffPersonnelFiles,
@@ -31,7 +33,8 @@ function staffId(record: PersonnelFileRecord) {
 }
 
 export default function StaffPersonnelFileLookupScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const session = useAppSession();
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const allowed = canViewStaffPersonnelFiles(user?.role);
   const [searchText, setSearchText] = useState('');
   const [results, setResults] = useState<PersonnelFileRecord[]>([]);
@@ -156,14 +159,14 @@ export default function StaffPersonnelFileLookupScreen({ navigation, route }: an
                 <Text style={s.staffMeta}>KFMC ID: {staffId(selected)}</Text>
                 <Text style={s.staffMeta}>Last synced: {formatDateTime(selected.lastSyncedAt || selected.updatedAt || selected.sourceUpdatedAt)}</Text>
 
-                <View style={s.summaryGrid}>
+                <AdaptiveGrid minItemWidth={92} maxColumns={3} gap={10} style={s.summaryGrid}>
                   <SummaryTile label="Total" value={summary.totalRecords} />
                   <SummaryTile label="Active" value={summary.active} good />
                   <SummaryTile label="Expired" value={summary.expired} alert />
                   <SummaryTile label="Nearly Expired" value={summary.nearlyExpired} />
                   <SummaryTile label="Booked" value={summary.booked} />
                   <SummaryTile label="Action Needed" value={summary.actionNeeded} alert />
-                </View>
+                </AdaptiveGrid>
 
                 <View style={s.sectionBlock}>
                   <Text style={s.sectionTitle}>Restrictions</Text>
@@ -246,8 +249,8 @@ const s = StyleSheet.create({
   statusSub: { color: colors.mutedText, fontSize: 10, fontWeight: '800', marginTop: 3, textAlign: 'right' },
   staffName: { color: colors.text, fontSize: 22, fontWeight: '900' },
   staffMeta: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 5 },
-  summaryGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 16 },
-  summaryTile: { width: '31%', minWidth: 92, borderRadius: 18, backgroundColor: colors.cream, padding: 12, borderWidth: 1, borderColor: colors.lightBorder },
+  summaryGrid: { marginTop: 16 },
+  summaryTile: { width: '100%', minWidth: 0, borderRadius: 18, backgroundColor: colors.cream, padding: 12, borderWidth: 1, borderColor: colors.lightBorder },
   summaryLabel: { color: colors.mutedText, fontSize: 11, fontWeight: '900' },
   summaryValue: { color: colors.text, fontSize: 21, fontWeight: '900', marginTop: 5 },
   sectionBlock: { marginTop: 18, paddingTop: 16, borderTopWidth: 1, borderTopColor: 'rgba(16,33,61,0.08)' },

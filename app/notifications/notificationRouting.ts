@@ -17,6 +17,7 @@ export const CANONICAL_NOTIFICATION_TYPES = [
   'orientee_matching_review',
   'management',
   'broadcast',
+  'load_stats_reminder',
   'schedule_sync',
 ] as const;
 
@@ -31,6 +32,7 @@ export const NOTIFICATION_ROUTE_ALLOWLIST = [
   'Events',
   'EducationalActivityDetails',
   'EmployeeManagement',
+  'LoadStats',
   'MainTabs',
 ] as const;
 
@@ -62,6 +64,8 @@ const TYPE_ALIASES: Record<string, CanonicalNotificationType> = {
   orientee_matching_review: 'orientee_matching_review',
   management: 'management',
   broadcast: 'broadcast',
+  load_stats_reminder: 'load_stats_reminder',
+  load_stats: 'load_stats_reminder',
   schedule_sync: 'schedule_sync',
   schedule_sync_log: 'schedule_sync',
   roster_sync: 'schedule_sync',
@@ -103,6 +107,11 @@ export type PendingNotificationResponse = {
   eventId: string;
   activityId: string;
   sessionId: string;
+  loadStatsDate: string;
+  loadStatsShift: string;
+  loadStatsGroup: string;
+  loadStatsReminderStage: string;
+  loadStatsReminderRun: string;
   status: string;
   hidden: boolean;
   createdAt: number;
@@ -165,6 +174,11 @@ export function normalizePendingNotification(
     eventId: text(data?.eventId),
     activityId: text(data?.activityId),
     sessionId: text(data?.sessionId),
+    loadStatsDate: text(data?.loadStatsDate),
+    loadStatsShift: text(data?.loadStatsShift).toUpperCase(),
+    loadStatsGroup: text(data?.loadStatsGroup).toLowerCase(),
+    loadStatsReminderStage: text(data?.loadStatsReminderStage).toLowerCase(),
+    loadStatsReminderRun: text(data?.loadStatsReminderRun),
     status: text(data?.status).toLowerCase(),
     hidden: data?.hidden === true,
     createdAt,
@@ -309,6 +323,30 @@ export function resolveNotificationRoute(raw: Partial<PendingNotificationRespons
       params: {
         activityId,
         ...(data.sessionId ? { sessionId: data.sessionId } : {}),
+      },
+      sensitive: true,
+      authorized: true,
+      canonicalType,
+    };
+  }
+
+  if (canonicalType === 'load_stats_reminder') {
+    const date = text(data.loadStatsDate);
+    const shift = text(data.loadStatsShift).toUpperCase();
+    const group = text(data.loadStatsGroup).toLowerCase();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !['DAY', 'NIGHT'].includes(shift) || !['cc', 'gc'].includes(group)) {
+      return alertFallback(data, canonicalType, 'Load Stats details are no longer available.');
+    }
+    return {
+      route: 'LoadStats',
+      params: {
+        date,
+        shift,
+        group,
+        initialGroup: group,
+        loadStatsSelection: { dateKey: date, shift, group },
+        displayLabel: `${group.toUpperCase()} ${shift === 'NIGHT' ? 'Night' : 'Day'} Shift`,
+        reminderStage: data.loadStatsReminderStage,
       },
       sensitive: true,
       authorized: true,

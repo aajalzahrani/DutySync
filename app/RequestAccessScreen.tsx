@@ -13,7 +13,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
 import SemanticTextInput from './components/SemanticTextInput';
-import { httpsCallable } from 'firebase/functions';
+import AdaptiveGrid from './components/AdaptiveGrid';
+import { httpsCallable } from './viewAs/guardedFunctions';
 
 import { cloudFunctions } from './firebaseConfig';
 import { colors, shadow } from './theme';
@@ -118,7 +119,7 @@ export default function RequestAccessScreen({ navigation }: any) {
             />
 
             <Text style={s.sectionLabel}>Requested role</Text>
-            <View style={s.roleGrid}>
+            <AdaptiveGrid minItemWidth={126} maxColumns={2} gap={10} style={s.roleGrid}>
               {ROLE_OPTIONS.map((item) => {
                 const active = requestedRole === item.value;
                 return (
@@ -133,7 +134,7 @@ export default function RequestAccessScreen({ navigation }: any) {
                   </TouchableOpacity>
                 );
               })}
-            </View>
+            </AdaptiveGrid>
 
             <SemanticTextInput
               value={reason}
@@ -171,8 +172,8 @@ const s = StyleSheet.create({
   input: { backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, paddingHorizontal: 15, height: 54, color: colors.text, fontWeight: '800', fontSize: 15, marginBottom: 12 },
   textArea: { minHeight: 110, paddingTop: 14, height: 110 },
   sectionLabel: { color: colors.text, fontSize: 14, fontWeight: '900', marginBottom: 10, marginTop: 4 },
-  roleGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 8 },
-  roleChip: { width: '48%', backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, padding: 14, minHeight: 86, justifyContent: 'center' },
+  roleGrid: { marginBottom: 8 },
+  roleChip: { width: '100%', backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, padding: 14, minHeight: 86, justifyContent: 'center' },
   roleChipOn: { backgroundColor: colors.navy, borderColor: colors.navy },
   roleChipText: { color: colors.text, fontSize: 14, fontWeight: '900' },
   roleChipTextOn: { color: '#fff' },

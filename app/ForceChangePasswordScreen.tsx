@@ -14,13 +14,14 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
 import { updatePassword } from 'firebase/auth';
-import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { doc, serverTimestamp } from 'firebase/firestore';
 
 import { auth, db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { PremiumCard, ui } from './DutySyncUI';
 import { hasAcceptedCurrentPolicy } from './policy';
 import { useAppSession } from './session/AppSessionContext';
+import { updateDoc } from './viewAs/guardedFirestore';
 
 export default function ForceChangePasswordScreen({ navigation, route }: any) {
   const { currentUser, setSessionUser } = useAppSession();

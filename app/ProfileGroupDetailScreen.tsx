@@ -16,8 +16,8 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { httpsCallable } from 'firebase/functions';
+import { doc, getDoc, serverTimestamp } from 'firebase/firestore';
+import { httpsCallable } from './viewAs/guardedFunctions';
 
 import { EmptyBox, FieldRow, PremiumCard, canUseDashboard, roleKey, ui } from './DutySyncUI';
 import { auth, cloudFunctions, db } from './firebaseConfig';
@@ -31,20 +31,19 @@ import {
 import { isDemoUser } from './demoData';
 import { useAppSession } from './session/AppSessionContext';
 import { useNotificationCenter } from './notifications/NotificationProvider';
-import {
-  canSeeEducationalManagementEntry,
-  educationalProfileDestination,
-} from './educationalActivities/educationalActivityGovernance';
+import NotificationHealthPanel from './notifications/NotificationHealthPanel';
 import {
   isAccountDeletionAuthenticationError,
   requestPermanentAccountDeletion,
 } from './accountDeletionService';
 import { dataLoadErrorMessage } from './dataLoading/dataLoadingCore';
 import { startPerformancePhase } from './performance/performanceLogger';
+import { setDoc } from './viewAs/guardedFirestore';
 
 type GroupKey =
   | 'myProfile'
   | 'notifications'
+  | 'notificationHealth'
   | 'communicationDirectory'
   | 'myTools'
   | 'management'
@@ -100,7 +99,7 @@ function SettingRow({ label, value, onValueChange, disabled }: any) {
 
 export default function ProfileGroupDetailScreen({ navigation, route }: any) {
   const session = useAppSession();
-  const user = session.currentUser || route?.params?.user || {};
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const { currentDeviceState, setDeviceEnabled } = useNotificationCenter();
   const groupKey = (route?.params?.groupKey || 'myProfile') as GroupKey;
   const insets = useSafeAreaInsets();
@@ -109,12 +108,8 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
   const verifiedForManagement = demo || session.verificationStatus === 'verified';
   const ownerOnly = verifiedForManagement && normalizedRole === 'owner';
   const ownerOrOperation = verifiedForManagement && ['owner', 'operation'].includes(normalizedRole);
-  const canViewEducationManagement = verifiedForManagement
-    && canSeeEducationalManagementEntry(user?.role);
-  const educationDestination = educationalProfileDestination(user?.role);
   const canViewManagement = ownerOrOperation
-    || canViewStaffPersonnelFiles(user?.role)
-    || canViewEducationManagement;
+    || canViewStaffPersonnelFiles(user?.role);
   const canViewStaffAndOrienteeDirectories = ['owner', 'operation', 'line_manager', 'supervisor', 'admin', 'management'].includes(normalizedRole);
   const [savingNotificationsSetting, setSavingNotificationsSetting] = useState(false);
   const [accountDeletionState, setAccountDeletionState] = useState<'idle' | 'deleting'>('idle');
@@ -240,10 +235,11 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
     const map: Record<GroupKey, { title: string; subtitle: string }> = {
       myProfile: { title: 'My Profile', subtitle: 'Employee details and app information.' },
       notifications: { title: 'Notifications', subtitle: 'Turn push notifications on or off for this device.' },
+      notificationHealth: { title: 'Notification Health', subtitle: 'Monitor denied permissions and current on-duty delivery risk.' },
       communicationDirectory: { title: 'Communication Directory', subtitle: 'Reach the right RCA contact quickly.' },
       myTools: { title: 'My Tools', subtitle: 'Personal tools and quick references.' },
       management: { title: 'Management Tools', subtitle: 'Management tools for schedule review and Personnel Files.' },
-      operation: { title: 'Operation', subtitle: 'Operational controls, settings, and reports.' },
+      operation: { title: 'Operation', subtitle: 'Operational controls, portal, schedule upload, and settings.' },
       owner: { title: 'Owner', subtitle: 'Owner-only actions and protection controls.' },
       policies: { title: 'Policies', subtitle: 'Privacy Policy and User Policy.' },
       about: { title: 'About', subtitle: 'App details and support contact.' },
@@ -279,6 +275,10 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
   }
 
   function beginAccountDeletion() {
+    if (session.isViewAsActive) {
+      Alert.alert('View As is read-only', 'Exit View As before changing your real DutySync account.');
+      return;
+    }
     if (accountDeletionState === 'deleting' || accountDeletionInFlightRef.current) return;
     if (demo) {
       Alert.alert('Demo account', 'Account deletion is unavailable in demo mode.');
@@ -444,6 +444,14 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
           </>
         );
       case 'notifications':
+        if (session.isViewAsActive) {
+          return (
+            <PremiumCard>
+              <Text style={s.blockTitle}>Notifications on this device</Text>
+              <Text style={s.blockSubtitle}>Device notification controls stay tied to your real device and are unavailable in View As.</Text>
+            </PremiumCard>
+          );
+        }
         const permissionDenied = currentDeviceState?.permissionStatus === 'denied';
         const deviceEnabled = currentDeviceState?.enabled === true;
         return (
@@ -534,20 +542,6 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
             icon: 'people-outline' as const,
             onPress: () => navigation.navigate('EmployeeManagement', { user }),
           }] : []),
-          ...(canViewEducationManagement ? [{
-            key: 'educational-activities',
-            title: 'Educational Activities',
-            subtitle: educationDestination === 'management'
-              ? 'Manage educational activities.'
-              : 'Open educational activities.',
-            icon: 'school-outline' as const,
-            onPress: () => navigation.navigate(
-              educationDestination === 'management'
-                ? 'EducationalActivityManagement'
-                : 'EducationalActivities',
-              { user },
-            ),
-          }] : []),
           ...(ownerOrOperation || canViewStaffPersonnelFiles(user?.role) ? [{
             key: 'staff-schedule-lookup',
             title: 'Staff Schedule Lookup',
@@ -563,6 +557,9 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
             onPress: () => navigation.navigate('StaffPersonnelFileLookupScreen', { user }),
           }] : []),
         ]);
+      case 'notificationHealth':
+        if (!ownerOrOperation) return <EmptyBox title="Access restricted" subtitle="Notification Health is available to Operation and Owner roles." />;
+        return <NotificationHealthPanel />;
       case 'operation':
         if (!ownerOrOperation) return <EmptyBox title="Access restricted" subtitle="This section is available to Operation and Owner roles." />;
         return (
@@ -590,6 +587,13 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                 onPress: () => navigation.navigate('RespiratoryEquipmentAdmin', { user }),
               },
               {
+                key: 'notification-health',
+                title: 'Notification Health',
+                subtitle: 'See denied permissions, device readiness, and on-duty delivery risk.',
+                icon: 'pulse-outline',
+                onPress: () => navigation.navigate('ProfileGroupDetail', { groupKey: 'notificationHealth', user }),
+              },
+              {
                 key: 'coverage-settings',
                 title: 'Coverage Settings',
                 subtitle: 'Manage ideal hours and minimum coverage.',
@@ -602,13 +606,6 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                 subtitle: 'Control request submission windows and rules.',
                 icon: 'settings-outline',
                 onPress: () => navigation.navigate('RequestSettings', { user }),
-              },
-              {
-                key: 'reports',
-                title: 'Reports',
-                subtitle: 'Open reporting and export tools.',
-                icon: 'stats-chart-outline',
-                onPress: () => navigation.navigate('Reports', { user }),
               },
             ])}
             <RosterImport visible={rosterModal} user={user} onClose={() => setRosterModal(false)} />

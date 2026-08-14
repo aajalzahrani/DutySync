@@ -320,7 +320,7 @@ function baseSeed(autoApprovalEnabled) {
     "2026-08-10": "OFF",
     "2026-08-11": "N",
     "2026-08-12": "N",
-    "2026-08-13": "N",
+    "2026-08-13": "D",
     "2026-08-14": "OFF",
     "2026-08-15": "D",
     "2026-08-16": "D",
@@ -348,7 +348,7 @@ function baseSeed(autoApprovalEnabled) {
     "employeeRosters/cc_1001_2026_p8": roster("1001", aCodes),
     "employeeRosters/cc_1002_2026_p8": roster("1002", bCodes),
     "rosterDailyCoverage/2026-08-10_cc": coverageSummary("2026-08-10", "1001", ""),
-    "rosterDailyCoverage/2026-08-13_cc": coverageSummary("2026-08-13", "", "1002"),
+    "rosterDailyCoverage/2026-08-13_cc": coverageSummary("2026-08-13", "1002", ""),
   };
 
   const workState = (code) => ({
@@ -420,15 +420,78 @@ function sourceContractChecks() {
   assert(approvalsSource.includes("Swap Auto Approval"));
   assert(approvalsSource.includes("role === 'owner'"));
   assert(indexSource.includes("swapDerivedScheduleSync"));
-  assert(approvalsSource.includes("Recent swap history"));
+  assert(approvalsSource.includes("Recent Swap History"));
   assert(fs.readFileSync(path.join(root, "functions", "swapDecision.js"), "utf8").includes("swapOpenDeadlines"));
   assert(fs.readFileSync(path.join(root, "functions", "swapAutoApproval.js"), "utf8").includes("SWAP_AUTO_APPROVAL_CONFIG_VERSION"));
+  assert(fs.readFileSync(path.join(root, "functions", "swapAutoApproval.js"), "utf8").includes("smartShiftGroupMatch"));
+  assert(requestSource.includes("smartShiftType"));
+  assert(requestSource.includes("suggestionDate"));
 }
 
 async function run() {
   sourceContractChecks();
   assert.equal(normalizeSwapAutoApprovalSettings({ autoApprovalEnabled: true }).autoApprovalEnabled, false);
   assert.equal(normalizeSwapAutoApprovalSettings({ configVersion: 2, autoApprovalEnabled: true }).autoApprovalEnabled, true);
+
+  {
+    const seed = baseSeed(true);
+    const receiverRoster = seed["employeeRosters/cc_1002_2026_p8"];
+    receiverRoster.shifts["2026-08-13"] = shift("N", "Night");
+    const context = seed["swapAvailabilityIndex/2026-08-13_cc_context"].employees;
+    const receiverContext = context.find((item) => item.employeeIdNormalized === "1002");
+    receiverContext.shiftCode = "N";
+    receiverContext.shiftLabel = "N";
+    receiverContext.shift = "night";
+    receiverContext.isWorking = true;
+    seed["swapAvailabilityIndex/2026-08-13_cc_night"] = {
+      id: "2026-08-13_cc_night",
+      date: "2026-08-13",
+      rosterType: "cc",
+      shift: "night",
+      sourceFile: "smoke.xlsx",
+      candidates: [{
+        employeeId: "1002",
+        employeeIdNormalized: "1002",
+        employeeName: "Employee 1002",
+        rosterType: "cc",
+        sourceRosterType: "cc",
+        area: "cc",
+        shiftCode: "N",
+        shiftLabel: "N",
+        date: "2026-08-13",
+        shift: "night",
+        prevWork: false,
+        nextWork: false,
+        workRunLength: 0,
+        workRunPosition: 0,
+        isMiddleOfWorkRun: false,
+        hasSupervisorShift: false,
+      }],
+      hash: "seed",
+    };
+
+    const smartDb = new MockFirestore(seed);
+    await assert.rejects(
+      () => createSwapRequestTransaction({
+        db: smartDb,
+        admin,
+        actor: actor("1001", "Requester"),
+        payload: CREATE_PAYLOAD,
+        now: NOW,
+      }),
+      (error) => error && error.code === "failed-precondition" && /same shift group/i.test(error.message)
+    );
+
+    const manualDb = new MockFirestore(seed);
+    const manualCreated = await createSwapRequestTransaction({
+      db: manualDb,
+      admin,
+      actor: actor("1001", "Requester"),
+      payload: { ...CREATE_PAYLOAD, requestMode: "manual" },
+      now: NOW,
+    });
+    assert.equal(manualCreated.swap.requestMode, "manual");
+  }
 
   {
     const seed = baseSeed(true);
@@ -468,7 +531,7 @@ async function run() {
     const requesterRoster = db.data("employeeRosters/cc_1001_2026_p8").shifts;
     const receiverRoster = db.data("employeeRosters/cc_1002_2026_p8").shifts;
     assert.equal(requesterRoster["2026-08-10"].code, "OFF");
-    assert.equal(requesterRoster["2026-08-13"].code, "N");
+    assert.equal(requesterRoster["2026-08-13"].code, "D");
     assert.equal(receiverRoster["2026-08-10"].code, "D");
     assert.equal(receiverRoster["2026-08-13"].code, "OFF");
     assert.equal(db.data(`swaps/${created.swapId}`).scheduleMutationVersion, 3);
@@ -479,14 +542,14 @@ async function run() {
     assert.equal(db.data("employeeRosters/cc_1001_2026_p8").lastScheduleChangeType, "swap");
     assert.equal(db.data("employeeRosters/cc_1002_2026_p8").lastScheduleChangeId, created.swapId);
     const coverageDay = db.data("rosterDailyCoverage/2026-08-10_cc");
-    const coverageNight = db.data("rosterDailyCoverage/2026-08-13_cc");
+    const coverageTarget = db.data("rosterDailyCoverage/2026-08-13_cc");
     assert.deepEqual(coverageDay.onDutyStaffDay.map((item) => item.employeeIdNormalized), ["1002"]);
-    assert.deepEqual(coverageNight.onDutyStaffNight.map((item) => item.employeeIdNormalized), ["1001"]);
+    assert.deepEqual(coverageTarget.onDutyStaffDay.map((item) => item.employeeIdNormalized), ["1001"]);
     assert.equal(coverageDay.lastScheduleChangeId, created.swapId);
     assert.equal(db.data("systemSignals/scheduleChanges").swapId, created.swapId);
     assert(db.data("systemSignals/scheduleChanges").availabilityDocumentIds.length > 0);
     assert.deepEqual(db.data("swapAvailabilityIndex/2026-08-10_cc_day").candidates.map((item) => item.employeeIdNormalized), ["1002"]);
-    assert.deepEqual(db.data("swapAvailabilityIndex/2026-08-13_cc_night").candidates.map((item) => item.employeeIdNormalized), ["1001"]);
+    assert.deepEqual(db.data("swapAvailabilityIndex/2026-08-13_cc_day").candidates.map((item) => item.employeeIdNormalized), ["1001"]);
     const context10 = db.data("swapAvailabilityIndex/2026-08-10_cc_context").employees;
     const context13 = db.data("swapAvailabilityIndex/2026-08-13_cc_context").employees;
     assert.equal(context10.find((item) => item.employeeIdNormalized === "1001").isWorking, false);
@@ -512,7 +575,7 @@ async function run() {
 
   {
     const seed = baseSeed(true);
-    seed["swapAvailabilityIndex/2026-08-13_cc_night"].candidates = [];
+    seed["swapAvailabilityIndex/2026-08-13_cc_day"].candidates = [];
     const db = new MockFirestore(seed);
     const created = await create(db);
     assert.equal(created.autoApprovalCandidate, false);

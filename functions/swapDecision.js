@@ -452,6 +452,7 @@ function validationFailureMessage(validation, fallback = "Swap validation failed
     personnel_file_blocked: "Personnel File requirements block this swap.",
     work_rest_pattern_invalid: "The swap would create an invalid work/rest pattern.",
     unsupported_shift_code: "One of the shift codes is not supported for automatic approval.",
+    smart_shift_group_mismatch: "Smart Shifter only matches employees in the same shift group.",
     minimum_lead_time_not_met: "The swap is too close to the scheduled shift for automatic approval.",
     same_day_not_allowed: "Swaps between two shifts on the same date are not allowed.",
     coverage_documents_missing: "Dashboard coverage is not synchronized for one or both swap dates.",

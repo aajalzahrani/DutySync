@@ -5,11 +5,11 @@ import {
   limit,
   query,
   where,
-  writeBatch,
 } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { normalizeEmployeeId } from './useRoster';
+import { writeBatch } from './viewAs/guardedFirestore';
 
 type RosterDocHit = {
   id: string;

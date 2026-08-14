@@ -38,8 +38,8 @@ function monthLabel(date: Date) {
 
 export default function CalendarScreen({ navigation, route }: any) {
   const session = useAppSession();
-  const user = session.currentUser || route?.params?.user || {};
-  const employeeId = session.employeeId || staffDisplayId(user);
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
+  const employeeId = session.viewerEmployeeId || staffDisplayId(user);
   const isOrientee = roleKey(user?.role) === 'orientee';
   const [visibleMonth, setVisibleMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1, 12, 0, 0, 0));
   const [selectedDate, setSelectedDate] = useState(() => toIsoDate(new Date()));

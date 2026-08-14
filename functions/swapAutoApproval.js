@@ -444,7 +444,14 @@ async function loadSwapValidationContext({ tx, db, swap, now = new Date() }) {
     && availabilityContextDocuments.length === availabilityContextIds.length
     && availabilityContextDocuments.every((item) => item.exists);
   const requestMode = String(swap.requestMode || "manual").trim().toLowerCase() === "smart" ? "smart" : "manual";
-  const toShiftAnalysisForIndex = shiftAnalysis(toShift, toRosterDoc?.data || {});
+  const fromShiftAnalysisForValidation = shiftAnalysis(fromShift, fromRosterDoc?.data || {});
+  const toShiftAnalysisForValidation = shiftAnalysis(toShift, toRosterDoc?.data || {});
+  const smartShiftGroupMatch = requestMode !== "smart" || Boolean(
+    fromShiftAnalysisForValidation.shift
+    && toShiftAnalysisForValidation.shift
+    && fromShiftAnalysisForValidation.shift === toShiftAnalysisForValidation.shift
+  );
+  const toShiftAnalysisForIndex = toShiftAnalysisForValidation;
   const toRosterTypeForIndex = String(toRosterDoc?.data?.rosterType || "").trim().toLowerCase();
   const smartCandidateIndexId = requestMode === "smart" && toShiftAnalysisForIndex.shift && toRosterTypeForIndex
     ? `${toDate}_${toRosterTypeForIndex}_${toShiftAnalysisForIndex.shift}`
@@ -519,6 +526,7 @@ async function loadSwapValidationContext({ tx, db, swap, now = new Date() }) {
     requesterShiftWorking: fromWorkingOnOwnDate,
     receiverShiftWorking: toWorkingOnOwnDate,
     letterShiftCodes: isLetterShiftCode(fromCode) && isLetterShiftCode(toCode),
+    smartShiftGroupMatch,
     requesterFreeOnReceiverDate: fromFreeOnOtherDate,
     receiverFreeOnRequesterDate: toFreeOnOtherDate,
     snapshotMatches,
@@ -545,6 +553,7 @@ async function loadSwapValidationContext({ tx, db, swap, now = new Date() }) {
     requesterShiftWorking: "requester_shift_not_working",
     receiverShiftWorking: "receiver_shift_not_working",
     letterShiftCodes: "unsupported_shift_code",
+    smartShiftGroupMatch: "smart_shift_group_mismatch",
     requesterFreeOnReceiverDate: "requester_already_working_receiver_date",
     receiverFreeOnRequesterDate: "receiver_already_working_requester_date",
     snapshotMatches: "schedule_changed_after_request",
@@ -574,6 +583,7 @@ async function loadSwapValidationContext({ tx, db, swap, now = new Date() }) {
     "receiverOtherDateAssignmentExists",
     "requesterShiftWorking",
     "receiverShiftWorking",
+    "smartShiftGroupMatch",
     "requesterFreeOnReceiverDate",
     "receiverFreeOnRequesterDate",
     "snapshotMatches",
@@ -622,8 +632,8 @@ async function loadSwapValidationContext({ tx, db, swap, now = new Date() }) {
     autoApprovalCutoffAt: earliestShiftStart
       ? new Date(earliestShiftStart.getTime() - settings.minimumLeadHours * 60 * 60 * 1000)
       : null,
-    fromShiftAnalysis: shiftAnalysis(fromShift, fromRosterDoc?.data || {}),
-    toShiftAnalysis: shiftAnalysis(toShift, toRosterDoc?.data || {}),
+    fromShiftAnalysis: fromShiftAnalysisForValidation,
+    toShiftAnalysis: toShiftAnalysisForValidation,
   };
 }
 

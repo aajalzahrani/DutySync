@@ -13,6 +13,7 @@ import {
 } from './orienteeDirectoryService';
 import { colors, shadow } from './theme';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { useAppSession } from './session/AppSessionContext';
 import { isDemoUser } from './demoData';
 
 const HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 };
@@ -30,7 +31,8 @@ function formatIsoDateForDisplay(value: any) {
 }
 
 export default function OrienteeDirectoryScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const session = useAppSession();
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const allowed = canViewOrienteeDirectory(user?.role);
   const [searchText, setSearchText] = useState('');
   const [results, setResults] = useState<OrienteeDirectoryRecord[]>([]);

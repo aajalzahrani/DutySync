@@ -7,10 +7,9 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  useWindowDimensions,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from './icons/DutySyncIonicons';
 import { collection, doc, getDoc, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
@@ -18,6 +17,7 @@ import { collection, doc, getDoc, getDocs, limit, orderBy, query, where } from '
 import { db } from './firebaseConfig';
 import { RosterItem, toIsoDate, useRoster } from './useRoster';
 import { useNotificationCenter } from './notifications/NotificationProvider';
+import NotificationPermissionRecoveryCard from './notifications/NotificationPermissionRecoveryCard';
 import { useAppSession } from './session/AppSessionContext';
 import { colors, shadow } from './theme';
 import {
@@ -57,6 +57,8 @@ import {
   getSwapAutoApprovalSettings,
   type SwapAutoApprovalSettings,
 } from './swapDecisionService';
+import AdaptiveGrid from './components/AdaptiveGrid';
+import { getTabScreenContentBottomPadding } from './layout/responsiveLayout';
 
 const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS = 15 * 1000;
 
@@ -86,11 +88,10 @@ type RecentRequest = {
 
 export default function HomeScreen({ navigation, route }: any) {
   const session = useAppSession();
-  const user = session.currentUser || route?.params?.user || {};
-  const { width } = useWindowDimensions();
-  const homeCardColumns = width >= 360 ? 2 : 1;
-  const homeCardCellStyle = [s.homeCardCell, homeCardColumns === 1 && s.homeCardCellFull];
-  const employeeId = session.employeeId || user?.employeeId || user?.employeeIdNormalized || user?.id || '';
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
+  const insets = useSafeAreaInsets();
+  const tabContentBottom = getTabScreenContentBottomPadding({ bottomInset: insets.bottom, includesBottomSafeArea: true });
+  const employeeId = session.viewerEmployeeId || user?.employeeId || user?.employeeIdNormalized || user?.id || '';
   const { loading, todayShift, nextShift, nextOff, nextVacation } = useRoster(employeeId);
   const currentRole = roleKey(user?.role);
   const isOrientee = currentRole === 'orientee';
@@ -457,7 +458,7 @@ export default function HomeScreen({ navigation, route }: any) {
 
   return (
     <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
-      <ScrollView contentContainerStyle={[ui.scroll, s.scrollContent]} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: tabContentBottom }]} showsVerticalScrollIndicator={false}>
         <AppHeader
           title={greeting()}
           subtitle={`${user?.fullName || 'Employee'}  ${formatRole(user?.role)}`}
@@ -465,6 +466,8 @@ export default function HomeScreen({ navigation, route }: any) {
           unreadCount={unreadCount}
           onBell={() => navigation.navigate('Alerts', { user })}
         />
+
+        <NotificationPermissionRecoveryCard shiftCode={displayedTodayShift?.shiftCode || ''} />
 
         {isOwner && (
           <TouchableOpacity
@@ -523,62 +526,30 @@ export default function HomeScreen({ navigation, route }: any) {
               orienteeTrainer={homeRosterLink?.trainer}
             />
 
-            <View style={s.grid2}>
+            <AdaptiveGrid minItemWidth={146} maxColumns={2} gap={12} style={s.grid2} testID="home-shift-grid">
               <MiniShiftCard title="Next Duty" item={nextShift} empty="No upcoming shift" tone="purple" />
               <MiniShiftCard title="Nearest Off/Leave" item={nearestOffLeave} empty="No upcoming off or leave" tone="sage" />
-            </View>
+            </AdaptiveGrid>
 
-            <View style={s.homeCardGrid}>
+            <AdaptiveGrid minItemWidth={150} maxColumns={2} gap={12} style={s.homeCardGrid} testID="home-action-grid">
               {!isOrientee && personnelFileCardEnabled && (
-                <View style={homeCardCellStyle}>
-                  <PersonnelFileHomeCard
-                    loading={loadingPersonnelFile}
-                    file={personnelFile}
-                    onPress={() => navigation.navigate('PersonnelFile', { user })}
-                  />
-                </View>
+                <PersonnelFileHomeCard
+                  loading={loadingPersonnelFile}
+                  file={personnelFile}
+                  onPress={() => navigation.navigate('PersonnelFile', { user })}
+                />
               )}
 
-              <View style={homeCardCellStyle}>
-                <ActionTile
-                  icon="calendar-outline"
-                  title="Schedule Calendar"
-                  subtitle="Monthly shift view"
-                  tone="blue"
-                  onPress={() => navigation.navigate('Calendar', { user })}
-                />
-              </View>
-
-              <View style={homeCardCellStyle}>
-                <EducationalHomeCard
-                  loading={loadingEducationalActivities}
-                  summary={educationalSummary}
-                  canManage={canManageEducation}
-                  onOpen={() => navigation.navigate('EducationalActivities', {
-                    user,
-                    initialTab: educationalSummary?.recommendedTab || 'available',
-                    fromHome: true,
-                    prefetchBookings: true,
-                    availablePreview: educationalHomePreview,
-                    bookingPreview: educationalSummary?.nextBooking || null,
-                  })}
-                  onManage={() => navigation.navigate('EducationalActivityManagement', { user })}
-                />
-              </View>
-
-              <View style={homeCardCellStyle}>
-                <ActionTile
-                  icon="barcode-outline"
-                  title="Respiratory Equipment"
-                  subtitle="Scan, search and update device location"
-                  tone="sage"
-                  onPress={() => navigation.navigate('RespiratoryEquipment', { user })}
-                />
-              </View>
+              <ActionTile
+                icon="calendar-outline"
+                title="Schedule Calendar"
+                subtitle="Monthly shift view"
+                tone="blue"
+                onPress={() => navigation.navigate('Calendar', { user })}
+              />
 
               {showLoadStatsCard && (
-                <View style={homeCardCellStyle}>
-                  <TouchableOpacity activeOpacity={0.88} onPress={() => navigation.navigate('LoadStats', {
+                <TouchableOpacity activeOpacity={0.88} onPress={() => navigation.navigate('LoadStats', {
                     user,
                     group: loadStatsContext?.group,
                     initialGroup: loadStatsContext?.group,
@@ -588,15 +559,37 @@ export default function HomeScreen({ navigation, route }: any) {
                     displayLabel: loadStatsContext ? `${String(loadStatsContext.group || '').toUpperCase()} ${loadStatsContext.shift === 'NIGHT' ? 'Night' : 'Day'} Shift` : '',
                   })} style={s.managementTile}>
                     <View style={s.loadStatsIcon}><Ionicons name="stats-chart-outline" size={22} color={colors.coral} /></View>
-                    <View style={{ flex: 1 }}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={s.loadStatsTitle}>Load Status</Text>
                       <Text style={s.loadStatsSub}>{!loadStatsContext ? 'Loading schedule details...' : loadStatsContext?.isTransferred ? 'Loading schedule details...' : 'Enter schedule working hours'}</Text>
                     </View>
                     <Ionicons name="chevron-forward" size={18} color={colors.mutedText} />
-                  </TouchableOpacity>
-                </View>
+                </TouchableOpacity>
               )}
-            </View>
+              <ActionTile
+                icon="barcode-outline"
+                title="Respiratory Equipment"
+                subtitle="Scan, search and update device location"
+                tone="sage"
+                onPress={() => navigation.navigate('RespiratoryEquipment', { user })}
+              />
+
+              <EducationalHomeCard
+                loading={loadingEducationalActivities}
+                summary={educationalSummary}
+                canManage={canManageEducation}
+                onOpen={() => navigation.navigate('EducationalActivities', {
+                  user,
+                  initialTab: educationalSummary?.recommendedTab || 'available',
+                  fromHome: true,
+                  prefetchBookings: true,
+                  availablePreview: educationalHomePreview,
+                  bookingPreview: educationalSummary?.nextBooking || null,
+                })}
+                onManage={() => navigation.navigate('EducationalActivityManagement', { user })}
+              />
+
+            </AdaptiveGrid>
             {unreadCount > 0 && (
               <>
                 <SectionTitle title="Important Alerts" action="View All" onPress={() => navigation.navigate('Alerts', { user })} />
@@ -968,7 +961,6 @@ function chooseNearestOffLeave(nextVacation?: RosterItem | null, nextOff?: Roste
 }
 
 const s = StyleSheet.create({
-  scrollContent: { paddingBottom: 138 },
   ownerControlCard: { flexDirection: 'row', alignItems: 'center', gap: 13, backgroundColor: '#fff', borderRadius: 24, borderWidth: 1, borderColor: '#FFD8D2', padding: 16, marginBottom: 14, ...shadow.soft },
   ownerControlCardOn: { borderColor: '#A6DEC2', backgroundColor: '#F7FCF9' },
   ownerControlIcon: { width: 48, height: 48, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coralSoft },
@@ -984,10 +976,8 @@ const s = StyleSheet.create({
   ownerControlStatusTextOn: { color: colors.sage },
   loader: { paddingVertical: 80 },
   loaderSmall: { paddingVertical: 22 },
-  grid2: { flexDirection: 'row', gap: 12, marginBottom: 2 },
-  homeCardGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 10 },
-  homeCardCell: { width: '48.2%', minWidth: 0 },
-  homeCardCellFull: { width: '100%' },
+  grid2: { marginBottom: 2 },
+  homeCardGrid: { marginBottom: 10 },
   educationCardShell: { minHeight: 210, borderRadius: 26, overflow: 'hidden', ...shadow.soft },
   educationCardMain: { flex: 1, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 10, minHeight: 160 },
   educationCardTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },

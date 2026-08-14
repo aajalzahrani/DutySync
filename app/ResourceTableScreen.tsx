@@ -16,7 +16,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
@@ -25,6 +25,7 @@ import { ResourceTableConfig, getDefaultResource } from './resourceDefaults';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { isDemoUser } from './demoData';
 import { useAppSession } from './session/AppSessionContext';
+import { setDoc } from './viewAs/guardedFirestore';
 
 type DirectoryContact = {
   id: string;
@@ -50,7 +51,7 @@ const TAP_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 } as const;
 
 export default function ResourceTableScreen({ navigation, route }: any) {
   const session = useAppSession();
-  const user = session.currentUser || route?.params?.user || {};
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const documentId = route?.params?.documentId || 'rcaDirectory';
   const defaults = getDefaultResource(documentId);
   const canEditResource = RESOURCE_EDIT_ROLES.has(roleKey(user?.role));

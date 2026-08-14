@@ -13,15 +13,17 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
-import { httpsCallable } from 'firebase/functions';
+import { httpsCallable } from './viewAs/guardedFunctions';
 
 import { auth, cloudFunctions } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { PremiumCard, roleKey, ui } from './DutySyncUI';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { useAppSession } from './session/AppSessionContext';
 
 export default function OwnerPasswordResetScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const session = useAppSession();
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const isOwner = roleKey(user?.role) === 'owner';
   const [employeeIdOrEmail, setEmployeeIdOrEmail] = useState('');
   const [password, setPassword] = useState('');

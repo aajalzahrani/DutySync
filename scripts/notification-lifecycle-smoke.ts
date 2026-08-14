@@ -102,13 +102,15 @@ test('production coordinator covers cold start, pending session, dedupe, stale o
   assert(source.includes('activeResponseIdRef.current !== pending.responseId'));
   assert(source.includes('queuedResponseRef.current = pending'));
   assert(source.includes('markResponseHandled'));
-  assert(source.includes('This notification belongs to another account.'));
   const wrongAccountBlock = source.slice(
     source.indexOf('if (!responseBelongsToUser)'),
     source.indexOf('const target = resolveNotificationRoute'),
   );
-  assert(wrongAccountBlock.includes('persistPending(pending)'));
-  assert(!wrongAccountBlock.includes('markResponseHandled'));
+  assert(wrongAccountBlock.includes('removePendingIfResponse(pending.responseId)'));
+  assert(wrongAccountBlock.includes('markResponseHandled(pending.responseId)'));
+  assert(wrongAccountBlock.includes('clearLastNotificationResponseAsync'));
+  assert(!wrongAccountBlock.includes('persistPending(pending)'));
+  assert(!wrongAccountBlock.includes("navigationRef.navigate('Alerts'"));
   assert(source.includes('This item is no longer available.'));
   assert(source.includes('markNotificationReadOnce(pending.notificationId)'));
 });

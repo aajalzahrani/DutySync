@@ -13,15 +13,14 @@ import {
   query,
   QueryDocumentSnapshot,
   serverTimestamp,
-  setDoc,
   startAfter,
   startAt,
   endAt,
   where,
-  writeBatch,
 } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
+import { setDoc, writeBatch } from './viewAs/guardedFirestore';
 import {
   EquipmentIdentifierMatch,
   findEquipmentByUniversalIdentifier,
