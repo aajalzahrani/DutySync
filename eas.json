@@ -41,5 +41,14 @@
         "NPM_CONFIG_LEGACY_PEER_DEPS": "true"
       }
     }
+  },
+  "submit": {
+    "production": {
+      "android": {
+        "track": "production",
+        "releaseStatus": "draft"
+      },
+      "ios": {}
+    }
   }
 }

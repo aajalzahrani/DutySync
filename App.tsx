@@ -23,6 +23,7 @@ import { cloudFunctions, db } from './app/firebaseConfig';
 import { preparePlatformAds } from './app/prepareAds';
 import { canonicalEmployeeId, evaluateEffectiveEmployeeAccess } from './app/employeeAccess';
 import { AppSessionProvider, useAppSession, type SessionVerificationStatus } from './app/session/AppSessionContext';
+import { BiometricLockProvider } from './app/security/BiometricLockContext';
 import { NotificationProvider, useNotificationCenter } from './app/notifications/NotificationProvider';
 import { NotificationResponseCoordinator } from './app/notifications/NotificationResponseCoordinator';
 import { setForegroundNotificationContext } from './app/notifications/foregroundNotificationPolicy';
@@ -684,6 +685,11 @@ function DutySyncApp() {
     <SafeAreaProvider>
     <StatusBar style="dark" translucent={false} backgroundColor={colors.cream} />
     <AppSessionProvider initialUser={initialUser} initialStatus={initialSessionStatus}>
+    <BiometricLockProvider
+      onSignedOut={() => {
+        if (navigationRef.isReady()) navigationRef.reset({ index: 0, routes: [{ name: 'Login' }] });
+      }}
+    >
     <AppControlRuntimeProvider>
     <DemoModeProvider>
     <NotificationProvider>
@@ -768,6 +774,7 @@ function DutySyncApp() {
     </NotificationProvider>
     </DemoModeProvider>
     </AppControlRuntimeProvider>
+    </BiometricLockProvider>
     </AppSessionProvider>
     </SafeAreaProvider>
     </GestureHandlerRootView>

@@ -58,7 +58,7 @@ type AppSessionValue = {
   startViewAsEmployee: (user: any) => void;
   refreshSession: () => Promise<any | null>;
   setSessionUser: (user: any | null, status?: SessionVerificationStatus) => Promise<void>;
-  signOutSafely: () => Promise<void>;
+  signOutSafely: (options?: { force?: boolean }) => Promise<void>;
   completeAccountDeletionLocally: () => Promise<void>;
 };
 
@@ -191,11 +191,13 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
     return promise;
   }, []);
 
-  const signOutSafely = useCallback(async () => {
-    if (isViewAsRuntimeActive()) {
+  const signOutSafely = useCallback(async (options?: { force?: boolean }) => {
+    const force = options?.force === true;
+    if (isViewAsRuntimeActive() && !force) {
       Alert.alert('View As is read-only', 'Exit View As before signing out of your real account.');
       return;
     }
+    if (force && isViewAsRuntimeActive()) exitViewAs();
     const user = latestUserRef.current;
     if (isDemoUser(user)) {
       await setSessionUser(null, 'signed_out');
@@ -209,7 +211,7 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
     clearManagedEmployeeScopeCache();
     await signOut(auth).catch((error) => console.log('Sign out warning:', error));
     await setSessionUser(null, 'signed_out');
-  }, [setSessionUser]);
+  }, [exitViewAs, setSessionUser]);
 
   const completeAccountDeletionLocally = useCallback(async () => {
     const user = latestUserRef.current;

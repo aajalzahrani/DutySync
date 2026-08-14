@@ -30,6 +30,7 @@ import {
 } from './personnelFileService';
 import { isDemoUser } from './demoData';
 import { useAppSession } from './session/AppSessionContext';
+import { useBiometricLock } from './security/BiometricLockContext';
 import { useNotificationCenter } from './notifications/NotificationProvider';
 import NotificationHealthPanel from './notifications/NotificationHealthPanel';
 import {
@@ -42,6 +43,7 @@ import { setDoc } from './viewAs/guardedFirestore';
 
 type GroupKey =
   | 'myProfile'
+  | 'security'
   | 'notifications'
   | 'notificationHealth'
   | 'communicationDirectory'
@@ -101,9 +103,16 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const { currentDeviceState, setDeviceEnabled } = useNotificationCenter();
+  const biometric = useBiometricLock();
   const groupKey = (route?.params?.groupKey || 'myProfile') as GroupKey;
   const insets = useSafeAreaInsets();
   const demo = isDemoUser(user);
+
+  useEffect(() => {
+    if (groupKey === 'security' && !demo && !session.isViewAsActive) {
+      void biometric.refreshAvailability();
+    }
+  }, [biometric.refreshAvailability, demo, groupKey, session.isViewAsActive]);
   const normalizedRole = normalizeRole(user?.role);
   const verifiedForManagement = demo || session.verificationStatus === 'verified';
   const ownerOnly = verifiedForManagement && normalizedRole === 'owner';
@@ -234,6 +243,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
   const groupMeta = useMemo(() => {
     const map: Record<GroupKey, { title: string; subtitle: string }> = {
       myProfile: { title: 'My Profile', subtitle: 'Employee details and app information.' },
+      security: { title: 'Security', subtitle: 'App unlock and device security.' },
       notifications: { title: 'Notifications', subtitle: 'Turn push notifications on or off for this device.' },
       notificationHealth: { title: 'Notification Health', subtitle: 'Monitor denied permissions and current on-duty delivery risk.' },
       communicationDirectory: { title: 'Communication Directory', subtitle: 'Reach the right RCA contact quickly.' },
@@ -259,6 +269,20 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
     } finally {
       setSavingNotificationsSetting(false);
     }
+  }
+
+  async function updateBiometricUnlock(nextEnabled: boolean) {
+    const result = await biometric.setEnabled(nextEnabled);
+    if (result.ok === false) Alert.alert('Biometric unlock', result.message);
+  }
+
+  async function testBiometricUnlock() {
+    const result = await biometric.testUnlock();
+    if (result.ok === false) {
+      Alert.alert('Biometric unlock', result.message);
+      return;
+    }
+    Alert.alert('Verified', `${biometric.availability.label} is working on this device.`);
   }
 
   function confirmPermanentAccountDeletion() {
@@ -482,6 +506,58 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
             )}
           </PremiumCard>
         );
+      case 'security': {
+        if (demo || session.isViewAsActive) {
+          return <EmptyBox title="Security settings are unavailable in this mode." />;
+        }
+        const ready = biometric.availability.reason === 'ready';
+        const availabilityText = ready
+          ? `${biometric.availability.label} is ready.`
+          : biometric.availability.reason === 'not_enrolled'
+            ? `Set up ${biometric.availability.label} in your device settings first.`
+            : biometric.availability.reason === 'weak_only'
+              ? 'A strong fingerprint or secure face recognition is required.'
+              : Platform.OS === 'web'
+                ? 'Available on iPhone and Android.'
+                : 'Biometric authentication is unavailable.';
+        return (
+          <PremiumCard>
+            <View style={s.securityHero}>
+              <View style={s.securityIcon}>
+                <Ionicons name="finger-print-outline" size={25} color={colors.coral} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={s.blockTitle}>Biometric App Unlock</Text>
+                <Text style={s.blockSubtitle}>Require device verification when returning to DutySync.</Text>
+              </View>
+            </View>
+            <View style={s.settingRow}>
+              <View style={s.securitySettingCopy}>
+                <Text style={s.settingLabel}>{biometric.enabled ? `Unlock with ${biometric.availability.label}` : 'Biometric unlock'}</Text>
+                <Text style={s.securityStatus}>{biometric.enabled ? 'On for this account on this device' : availabilityText}</Text>
+              </View>
+              <Switch
+                value={biometric.enabled}
+                onValueChange={(value) => { void updateBiometricUnlock(value); }}
+                disabled={!biometric.hydrated || biometric.busy || (!ready && !biometric.enabled)}
+                trackColor={{ false: colors.border, true: colors.sage }}
+                thumbColor="#fff"
+              />
+            </View>
+            {biometric.enabled && (
+              <TouchableOpacity
+                style={s.secondaryBtn}
+                onPress={() => { void testBiometricUnlock(); }}
+                activeOpacity={0.86}
+                disabled={biometric.busy}
+              >
+                <Text style={s.secondaryBtnText}>{biometric.busy ? 'Verifying...' : `Test ${biometric.availability.label}`}</Text>
+              </TouchableOpacity>
+            )}
+            <Text style={s.helperText}>Stored only on this device. DutySync never receives your biometric data.</Text>
+          </PremiumCard>
+        );
+      }
       case 'communicationDirectory':
         return renderRowList([
           ...(canViewStaffAndOrienteeDirectories ? [
@@ -935,6 +1011,31 @@ const s = StyleSheet.create({
     fontSize: 18,
     fontWeight: '900',
     marginBottom: 6,
+  },
+  securityHero: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 14,
+  },
+  securityIcon: {
+    width: 46,
+    height: 46,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.coralSoft,
+  },
+  securitySettingCopy: {
+    flex: 1,
+    paddingRight: 14,
+  },
+  securityStatus: {
+    marginTop: 4,
+    color: colors.mutedText,
+    fontSize: 12,
+    lineHeight: 17,
+    fontWeight: '600',
   },
   blockSubtitle: {
     color: colors.mutedText,

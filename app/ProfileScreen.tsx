@@ -29,7 +29,7 @@ type GroupRow = {
 const TAP_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 } as const;
 
 const SECTION_DEFS = [
-  { title: 'Personal', keys: ['myProfile', 'notifications'] },
+  { title: 'Personal', keys: ['myProfile', 'security', 'notifications'] },
   { title: 'Work Tools', keys: ['communicationDirectory', 'education', 'myTools', 'management'] },
   { title: 'Administration', keys: ['viewAs', 'operation', 'schedulingEngine', 'owner'] },
   { title: 'Support', keys: ['resetDemo', 'policies', 'about'] },
@@ -73,6 +73,13 @@ export default function ProfileScreen({ navigation, route }: any) {
         subtitle: 'Employee ID, line manager, and app details.',
         icon: 'person-circle-outline',
         visible: true,
+      },
+      {
+        key: 'security',
+        title: 'Security',
+        subtitle: 'App unlock and device security.',
+        icon: 'finger-print-outline',
+        visible: !demo && !session.isViewAsActive,
       },
       {
         key: 'notifications',
