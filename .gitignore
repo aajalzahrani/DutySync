@@ -77,6 +77,5 @@ audit-output/
 *.backup-*
 .portal-web-dist/
 
-# Local signed release binaries (machine-readable audits remain trackable)
-/release-artifacts/**/*.aab
-/release-artifacts/**/*.apk
+# Local signed release binaries and generated release audit reports
+/release-artifacts/
