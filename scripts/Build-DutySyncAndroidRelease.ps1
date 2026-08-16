@@ -589,7 +589,12 @@ $report = [ordered]@{
 }
 
 $reportPath = Join-Path $releaseDir "android-release-audit.json"
-$report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $reportPath -Encoding UTF8
+$reportJson = $report | ConvertTo-Json -Depth 8
+[System.IO.File]::WriteAllText(
+    $reportPath,
+    $reportJson,
+    [System.Text.UTF8Encoding]::new($false)
+)
 
 Write-Host ""
 Write-Host "AAB SHA256 : $aabHash"

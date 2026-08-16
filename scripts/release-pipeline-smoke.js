@@ -112,6 +112,8 @@ test('post-build audit examines the signed compiled store AAB directly', () => {
   assert.match(build, /expo_runtime_version/);
   assert.match(build, /Get-Sha256 -Path \$aab/);
   assert.match(build, /System\.Security\.Cryptography\.SHA256/);
+  assert.match(build, /System\.Text\.UTF8Encoding\]::new\(\$false\)/);
+  assert.doesNotMatch(build, /Set-Content[^\n]+-Encoding UTF8/);
   assert.match(build, /jarsigner/);
   assert.match(build, /keytool/);
   assert.match(build, /aabSignerCertificateSha256/);
