@@ -35,6 +35,7 @@ DutySync-*.zip
 # Local release audits and downloaded artifact inspection files.
 /audit-input-period5/
 /audit-output/
+/release-artifacts/
 /docs/android-expo-updates-remote-request-failure-report.md
 /docs/audits/
 /docs/dashboard-code-census-report-20260715T062750Z.md
