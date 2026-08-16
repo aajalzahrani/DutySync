@@ -4,6 +4,28 @@ apply plugin: "com.android.application"
 apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
 
+
+def dutySyncAppConfigFile = new File(rootProject.projectDir.parentFile, "app.json")
+if (!dutySyncAppConfigFile.exists()) {
+    throw new GradleException("DutySync app.json is required as the single source of truth for release versions.")
+}
+def dutySyncAppConfig = new JsonSlurper().parseText(dutySyncAppConfigFile.getText("UTF-8"))
+def dutySyncExpoConfig = dutySyncAppConfig?.expo ?: dutySyncAppConfig
+def dutySyncVersionName = String.valueOf(dutySyncExpoConfig?.version ?: "").trim()
+def dutySyncVersionCodeRaw = dutySyncExpoConfig?.android?.versionCode
+if (!(dutySyncVersionName ==~ /\d+\.\d+\.\d+/)) {
+    throw new GradleException("DutySync expo.version must use x.y.z semantic versioning.")
+}
+def dutySyncVersionCode
+try {
+    dutySyncVersionCode = Integer.parseInt(String.valueOf(dutySyncVersionCodeRaw))
+} catch (Exception ignored) {
+    throw new GradleException("DutySync expo.android.versionCode must be a positive integer.")
+}
+if (dutySyncVersionCode <= 0) {
+    throw new GradleException("DutySync expo.android.versionCode must be a positive integer.")
+}
+
 def productionCredentialsFile = new File(rootProject.projectDir.parentFile, "credentials.json")
 def productionKeystore = productionCredentialsFile.exists()
     ? new JsonSlurper().parseText(productionCredentialsFile.getText("UTF-8"))?.android?.keystore
@@ -110,8 +132,9 @@ android {
         applicationId 'com.aajalzahrani.staffreqsnew'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 135
-        versionName "1.28.85"
+        versionCode dutySyncVersionCode
+        versionName dutySyncVersionName
+        resValue "string", "expo_runtime_version", dutySyncVersionName
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }

@@ -22,7 +22,8 @@ import { getPeriodForDate } from './usePeriodCalculation';
 import { EmptyBox, PremiumCard, StatusBadge, formatHumanDate, isManagementRole, roleKey, ui } from './DutySyncUI';
 import { RequestTimelineEvent, makeTimelineEvent } from './requestTimeline';
 import { chunkIds, loadManagedEmployeeIds } from './managerScope';
-import { getDemoRequests, isDemoUser } from './demoData';
+import { getDemoRequests, getDemoSwaps, isDemoUser } from './demoData';
+import { dispatchDemoAction } from './demo/demoStore';
 import DutySyncAdBanner from './DutySyncAdBanner';
 import { useAppSession } from './session/AppSessionContext';
 import { finalizeSwapDecision } from './swapDecisionService';
@@ -76,9 +77,12 @@ export default function RequestsScreen({ navigation, route }: any) {
   const { verificationStatus } = session;
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const isPortalPresentation = route?.params?.presentation === 'web';
-  const requestRoleKey = String(user?.role || 'employee').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  const requestRoleKey = session.isShowcaseActive
+    ? 'operation'
+    : String(user?.role || 'employee').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
   const normalizedRole = roleKey(user?.role);
   const sessionAllowsManagement = isDemoUser(user) || verificationStatus === 'verified';
+  const showcaseShiftSwapEnabled = !session.isShowcaseActive || session.showcaseConfig?.features?.shiftSwap === true;
   const canDecideRequests = sessionAllowsManagement && ['owner', 'operation', 'operations', 'ops'].includes(requestRoleKey);
   const management = sessionAllowsManagement && isManagementRole(user?.role);
   const [requests, setRequests] = useState<StaffRequest[]>([]);
@@ -172,8 +176,16 @@ export default function RequestsScreen({ navigation, route }: any) {
   }
 
   function subscribeSwapApprovals() {
-    if (!canDecideRequests || isDemoUser(user)) {
+    if (!canDecideRequests || !showcaseShiftSwapEnabled) {
       setSwapApprovals([]);
+      setSwapLoading(false);
+      return undefined;
+    }
+    if (isDemoUser(user)) {
+      const rows = getDemoSwaps()
+        .filter((item: any) => item.status === 'pending_supervisor')
+        .map((item: any) => normalizeSwapApproval(item.id, item));
+      setSwapApprovals(rows);
       setSwapLoading(false);
       return undefined;
     }
@@ -236,7 +248,17 @@ export default function RequestsScreen({ navigation, route }: any) {
 
   async function updateStatus(item: StaffRequest, status: 'Approved' | 'Rejected') {
     if (isDemoUser(user)) {
-      Alert.alert('Demo mode', 'This is sample data. Sign in with your account to take action.');
+      Alert.alert(status === 'Approved' ? 'Approve Request' : 'Reject Request', `Set this local showcase request as ${status}?`, [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: status,
+          style: status === 'Rejected' ? 'destructive' : 'default',
+          onPress: () => {
+            dispatchDemoAction({ type: 'set_request_status', requestId: item.id, status });
+            setRequests(getDemoRequests().map((row: any) => normalizeRequest(row.id, row)));
+          },
+        },
+      ]);
       return;
     }
     Alert.alert(status === 'Approved' ? 'Approve Request' : 'Reject Request', `Set this request as ${status}?`, [
@@ -305,7 +327,11 @@ export default function RequestsScreen({ navigation, route }: any) {
         style: approving ? 'default' : 'destructive',
         onPress: async () => {
           try {
-            await finalizeSwapDecision(item.id, decision, verificationStatus);
+            if (isDemoUser(user)) {
+              dispatchDemoAction({ type: 'advance_swap', swapId: item.id, decision: approving ? 'approve' : 'reject' });
+            } else {
+              await finalizeSwapDecision(item.id, decision, verificationStatus);
+            }
             setSwapApprovals((prev) => prev.filter((row) => row.id !== item.id));
           } catch (error: any) {
             console.log('Swap approval decision error:', error);
@@ -354,9 +380,11 @@ export default function RequestsScreen({ navigation, route }: any) {
                 <Text style={[s.segmentedTabText, requestView === 'active' && s.segmentedTabTextActive]}>Active</Text>
               </TouchableOpacity>
               {canDecideRequests && (
-                <TouchableOpacity style={[s.segmentedTab, requestView === 'swapInbox' && s.segmentedTabActive]} accessibilityRole="button" accessibilityState={{ selected: requestView === 'swapInbox' }} onPress={() => setRequestView('swapInbox')} activeOpacity={0.86}>
-                  <Text style={[s.segmentedTabText, requestView === 'swapInbox' && s.segmentedTabTextActive]}>Approvals</Text>
-                </TouchableOpacity>
+                showcaseShiftSwapEnabled ? (
+                  <TouchableOpacity style={[s.segmentedTab, requestView === 'swapInbox' && s.segmentedTabActive]} accessibilityRole="button" accessibilityState={{ selected: requestView === 'swapInbox' }} onPress={() => setRequestView('swapInbox')} activeOpacity={0.86}>
+                    <Text style={[s.segmentedTabText, requestView === 'swapInbox' && s.segmentedTabTextActive]}>Approvals</Text>
+                  </TouchableOpacity>
+                ) : null
               )}
               <TouchableOpacity style={[s.segmentedTab, requestView === 'history' && s.segmentedTabActive]} accessibilityRole="button" accessibilityState={{ selected: requestView === 'history' }} onPress={() => setRequestView('history')} activeOpacity={0.86}>
                 <Text style={[s.segmentedTabText, requestView === 'history' && s.segmentedTabTextActive]}>History</Text>
@@ -377,26 +405,28 @@ export default function RequestsScreen({ navigation, route }: any) {
 
                 <View style={s.typeGrid}>
                   <RequestTypeTile kind="vacation" title="Vacation" tone="sage" onPress={() => navigation.navigate('NewRequest', { user, requestType: 'vacation' })} />
-                  <RequestTypeTile kind="swap" title="Shift Swap" tone="purple" onPress={() => navigation.navigate('SwapRequest', { user })} />
+                  {showcaseShiftSwapEnabled && <RequestTypeTile kind="swap" title="Shift Swap" tone="purple" onPress={() => navigation.navigate('SwapRequest', { user })} />}
                   <RequestTypeTile kind="daysOff" title="Days Off" tone="blue" onPress={() => navigation.navigate('NewRequest', { user, requestType: 'days_off' })} />
                 </View>
 
-                <TouchableOpacity style={s.swapInboxCard} activeOpacity={0.86} onPress={() => navigation.navigate('SwapInbox', { user })}>
-                  <View style={s.swapInboxVisual}>
-                    <View style={s.swapInboxCardMiniLeft} />
-                    <View style={s.swapInboxCardMiniRight} />
-                    <View style={s.swapInboxOrbit}>
-                      <Ionicons name="swap-horizontal" size={15} color={colors.purple} />
+                {showcaseShiftSwapEnabled && (
+                  <TouchableOpacity style={s.swapInboxCard} activeOpacity={0.86} onPress={() => navigation.navigate('SwapInbox', { user })}>
+                    <View style={s.swapInboxVisual}>
+                      <View style={s.swapInboxCardMiniLeft} />
+                      <View style={s.swapInboxCardMiniRight} />
+                      <View style={s.swapInboxOrbit}>
+                        <Ionicons name="swap-horizontal" size={15} color={colors.purple} />
+                      </View>
                     </View>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={s.swapInboxTitle}>Swap Inbox</Text>
-                    <Text style={s.swapInboxSub}>Sent & received shift swaps</Text>
-                  </View>
-                  <View style={s.rowChevron}>
-                    <Ionicons name="chevron-forward" size={17} color={colors.navy} />
-                  </View>
-                </TouchableOpacity>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.swapInboxTitle}>Swap Inbox</Text>
+                      <Text style={s.swapInboxSub}>Sent & received shift swaps</Text>
+                    </View>
+                    <View style={s.rowChevron}>
+                      <Ionicons name="chevron-forward" size={17} color={colors.navy} />
+                    </View>
+                  </TouchableOpacity>
+                )}
 
                 {management && (
                   <View style={s.searchWrap}>
@@ -414,7 +444,7 @@ export default function RequestsScreen({ navigation, route }: any) {
 
                 <View style={s.filterDivider} />
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipsScroll} contentContainerStyle={s.chipsContent}>
-                  {FILTERS.map((item) => (
+                  {FILTERS.filter((item) => showcaseShiftSwapEnabled || item !== 'Swap Requests').map((item) => (
                     <TouchableOpacity key={item} style={[s.chip, filter === item && s.chipActive]} accessibilityRole="button" accessibilityState={{ selected: filter === item }} onPress={() => setFilter(item)} activeOpacity={0.85}>
                       <Text numberOfLines={1} style={[s.chipText, filter === item && s.chipTextActive]}>{requestFilterLabel(item)}</Text>
                     </TouchableOpacity>

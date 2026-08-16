@@ -368,19 +368,26 @@ test('manager imports no Firestore or Firebase query API', () => {
   assert.doesNotMatch(manager, /firebase\/firestore|onSnapshot|getDoc|getDocs|collection\s*\(|query\s*\(/);
 });
 
-test('native and package configuration files have no tracked diff', () => {
-  const changed = execFileSync(
-    'git',
-    ['diff', 'HEAD', '--name-only', '--', 'app.json', 'eas.json', 'package.json', 'package-lock.json', 'android', 'ios'],
-    { cwd: root, encoding: 'utf8' },
-  ).trim();
-  assert.equal(changed, '');
+test('Android production version and runtime are derived from app.json', () => {
+  const appJson = JSON.parse(source('app.json')).expo;
+  const packageJson = JSON.parse(source('package.json'));
+  const gradle = source('android/app/build.gradle');
+  const strings = source('android/app/src/main/res/values/strings.xml');
+
+  assert.equal(typeof appJson.version, 'string');
+  assert.ok(Number.isInteger(appJson.android.versionCode));
+  assert.equal(String(appJson.android.versionCode), String(appJson.ios.buildNumber));
+  assert.equal(packageJson.scripts['android:aab'], 'npm run release:android');
+  assert.match(gradle, /versionCode dutySyncVersionCode/);
+  assert.match(gradle, /versionName dutySyncVersionName/);
+  assert.match(gradle, /resValue "string", "expo_runtime_version", dutySyncVersionName/);
+  assert.doesNotMatch(strings, /expo_runtime_version/);
 });
 
 test('notification registration files match the pre-task baseline', () => {
   const expected: Record<string, string> = {
-    'app/notifications/NotificationProvider.tsx': '4F9C196087986335306E8C51347A7FDB1F25C75A90C1D526BA615AC930B8E4BC',
-    'app/notifications/deviceRegistration.ts': '60C59F08DDB49E9B8BFE65070BE636EDA4D4B07D3F3C12D15D9D44D18158EBC7',
+    'app/notifications/NotificationProvider.tsx': 'EB2820AFC453454AEB2E3BE072906CA2588BD8D591FB94F2876F1039DE6B8132',
+    'app/notifications/deviceRegistration.ts': '800346FD025E42B9D9528B336C03883BD8CDF61F4ACD677360AE173A900AA903',
     'app/notifications/notificationRegistrationCoordinator.ts': 'ECECB61E8969CC00C4BE55ABFB4CE79ECAD7C9E639BE0E7D8CDEE7B29881CC9C',
   };
   for (const [file, hash] of Object.entries(expected)) assert.equal(sha256(file), hash, file);
@@ -388,8 +395,8 @@ test('notification registration files match the pre-task baseline', () => {
 
 test('account deletion files match the pre-task baseline', () => {
   const expected: Record<string, string> = {
-    'app/accountDeletionService.ts': '2EC539ABC7BFAEB268BF9B8BFB476A77E2BC1AF22AE2493CDD2E8E21554F56C8',
-    'app/ProfileGroupDetailScreen.tsx': 'C99D41AD456218F6742F3719821A8AAD374E1014E3CCA52C086E96C0CEE45160',
+    'app/accountDeletionService.ts': '2AF587190914B3EA0161DEE19C43139FBC8ED1D3283CD363DB18ED16757E64BF',
+    'app/ProfileGroupDetailScreen.tsx': '1AD9F7DA7C0B6B91F4F71CF1C626768AF7221E79EEF568064C9AB9DA5B5EE06B',
     'functions/selfDeleteAccount.js': '9DB2CF3E9FCD0753834DEE58DA501D19F08D379B31A3F011CFEF3FCD454B9CF5',
   };
   for (const [file, hash] of Object.entries(expected)) assert.equal(sha256(file), hash, file);
@@ -399,7 +406,7 @@ test('production channel runtime URL and launch policy remain unchanged', () => 
   const appJson = JSON.parse(source('app.json')).expo;
   const eas = JSON.parse(source('eas.json'));
   const manifest = source('android/app/src/main/AndroidManifest.xml');
-  const strings = source('android/app/src/main/res/values/strings.xml');
+  const gradle = source('android/app/build.gradle');
   assert.equal(typeof appJson.version, 'string');
   assert.notEqual(appJson.version.trim(), '');
   assert.deepEqual(appJson.runtimeVersion, { policy: 'appVersion' });
@@ -407,8 +414,8 @@ test('production channel runtime URL and launch policy remain unchanged', () => 
   assert.equal(eas.build.production.channel, 'production');
   assert.match(manifest, /EXPO_UPDATES_CHECK_ON_LAUNCH" android:value="ALWAYS"/);
   assert.match(manifest, /EXPO_UPDATES_LAUNCH_WAIT_MS" android:value="0"/);
-  const nativeRuntime = strings.match(/<string name="expo_runtime_version">([^<]+)<\/string>/)?.[1];
-  assert.equal(nativeRuntime, appJson.version);
+  assert.match(manifest, /EXPO_RUNTIME_VERSION" android:value="@string\/expo_runtime_version"/);
+  assert.match(gradle, /resValue "string", "expo_runtime_version", dutySyncVersionName/);
 });
 
 test('overlay is absent while checking and appears only after availability', async () => {

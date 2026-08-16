@@ -77,11 +77,14 @@ const matrixRows = matrixSource.trim().split(/\r?\n/).slice(1).map((line) => {
     status,
   };
 });
+const sharedMatrixRows = matrixRows.filter((row) => !/internal-only/i.test(row.status));
 
 const stackRoutes = Array.from(appSource.matchAll(/<Stack\.Screen\s+name="([^"]+)"/g), (match) => match[1]);
 const tabsBlock = appSource.slice(appSource.indexOf('const tabs = ['), appSource.indexOf('];', appSource.indexOf('const tabs = [')) + 2);
 const tabRoutes = Array.from(tabsBlock.matchAll(/\{\s*name:\s*'([^']+)'/g), (match) => match[1]);
 const registeredRoutes = [...stackRoutes, ...tabRoutes];
+const internalOnlyRoutes = ['ExecutiveShowcaseControl'];
+const sharedRegisteredRoutes = registeredRoutes.filter((route) => !internalOnlyRoutes.includes(route));
 const expectedRoutes = [
   'Login', 'ActivateAccount', 'PolicyScreen', 'Onboarding', 'ResetPassword', 'RequestAccess',
   'OwnerPasswordReset', 'ForceChangePassword', 'MainTabs', 'Alerts', 'NewRequest', 'RequestDetails',
@@ -193,9 +196,18 @@ test('GestureHandlerRootView owns the navigation tree and entry import is first'
 });
 
 test('every registered route appears exactly once in the route matrix', () => {
-  assert.equal(registeredRoutes.length, 57);
-  assert.equal(matrixRows.length, 57);
-  assert.deepEqual([...new Set(matrixRows.map((row) => row.route))].sort(), [...registeredRoutes].sort());
+  assert.equal(registeredRoutes.length, 58);
+  assert.equal(sharedRegisteredRoutes.length, 57);
+  assert.equal(matrixRows.length, 58);
+  assert.equal(sharedMatrixRows.length, 57);
+  assert.deepEqual([...new Set(sharedMatrixRows.map((row) => row.route))].sort(), [...sharedRegisteredRoutes].sort());
+});
+
+test('Executive Showcase control remains an explicit internal-only route', () => {
+  assert.equal(registeredRoutes.filter((route) => route === 'ExecutiveShowcaseControl').length, 1);
+  const row = matrixRows.find((item) => item.route === 'ExecutiveShowcaseControl');
+  assert.match(row?.status || '', /internal-only/i);
+  assert.match(row?.iosEdgeSwipe || '', /Enabled/);
 });
 
 test('every non-root stack route has a defined back contract', () => {
@@ -652,7 +664,7 @@ test('tab switching preserves one continuously mounted navigator', () => {
 });
 
 test('replace and reset remain limited to approved auth redirect and completion flows', () => {
-  const sources = ['App.tsx', 'app/ActivateAccountScreen.tsx', 'app/EducationalActivityEditorScreen.tsx', 'app/ForceChangePasswordScreen.tsx', 'app/LoginScreen.tsx', 'app/MobileSchedulingUnavailableScreen.tsx', 'app/OperationsPortalScreen.tsx', 'app/ProfileGroupDetailScreen.tsx', 'app/ProfileScreen.tsx', 'app/SwapRequestScreen.tsx'];
+  const sources = ['App.tsx', 'app/ActivateAccountScreen.tsx', 'app/EducationalActivityEditorScreen.tsx', 'app/EducationalActivityManagementDetailsScreen.tsx', 'app/ForceChangePasswordScreen.tsx', 'app/LoginScreen.tsx', 'app/MobileSchedulingUnavailableScreen.tsx', 'app/OperationsPortalScreen.tsx', 'app/ProfileGroupDetailScreen.tsx', 'app/ProfileScreen.tsx', 'app/SwapRequestScreen.tsx'];
   const allOtherRuntime = runtimeBackFiles.filter((file) => !sources.includes(file)).map(read).join('\n');
   assert.doesNotMatch(allOtherRuntime, /navigation\.(replace|reset)\(/);
 });
@@ -676,7 +688,7 @@ test('navigation correction adds no timer polling or AppState subscription', () 
 });
 
 test('registered route set matches the approved route matrix', () => {
-  assert.deepEqual(registeredRoutes, expectedRoutes);
+  assert.deepEqual(sharedRegisteredRoutes, expectedRoutes);
   assert.match(appSource, /linking=\{Platform\.OS === 'web' \? portalLinking : undefined\}/);
 });
 

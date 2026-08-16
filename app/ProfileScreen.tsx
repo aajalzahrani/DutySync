@@ -52,6 +52,8 @@ export default function ProfileScreen({ navigation, route }: any) {
   const [profileView, setProfileView] = useState<'profile' | 'pulse'>('profile');
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const demo = isDemoUser(user);
+  const showcase = session.isShowcaseActive;
+  const showcaseFeatures = session.showcaseConfig?.features;
   const insets = useSafeAreaInsets();
   const normalizedRole = roleKey(user?.role);
   const verifiedForManagement = isDemoUser(user) || verificationStatus === 'verified';
@@ -59,6 +61,7 @@ export default function ProfileScreen({ navigation, route }: any) {
   const ownerOnly = verifiedForManagement && normalizedRole === 'owner';
   const showSchedulingEngine = canUseMobileSchedulingOperations(ownerOrOperation);
   const canViewEducationManagement = verifiedForManagement
+    && (!showcase || showcaseFeatures?.education === true)
     && canSeeEducationalManagementEntry(user?.role);
   const canViewManagement = verifiedForManagement && (
     ownerOrOperation
@@ -93,7 +96,7 @@ export default function ProfileScreen({ navigation, route }: any) {
         title: 'Communication Directory',
         subtitle: 'RCA Directory and Leave Communication.',
         icon: 'call-outline',
-        visible: true,
+        visible: !showcase,
       },
       {
         key: 'education',
@@ -108,14 +111,14 @@ export default function ProfileScreen({ navigation, route }: any) {
         title: 'My Tools',
         subtitle: 'Helpful Tools and App Tour.',
         icon: 'construct-outline',
-        visible: true,
+        visible: !showcase,
       },
       {
         key: 'management',
         title: 'Management Tools',
         subtitle: 'Employee tools, schedule lookup, and Personnel Files.',
         icon: 'people-outline',
-        visible: canViewManagement,
+        visible: canViewManagement && !showcase,
       },
       {
         key: 'viewAs',
@@ -147,8 +150,8 @@ export default function ProfileScreen({ navigation, route }: any) {
       },
       {
         key: 'resetDemo',
-        title: 'Reset Demo Data',
-        subtitle: 'Restore the original Demo records.',
+        title: showcase ? 'Reset Showcase Data' : 'Reset Demo Data',
+        subtitle: showcase ? 'Restore the original local showcase records.' : 'Restore the original Demo records.',
         icon: 'refresh-circle-outline',
         visible: demo,
       },
@@ -169,7 +172,7 @@ export default function ProfileScreen({ navigation, route }: any) {
         visible: true,
       },
     ],
-    [canViewEducationManagement, canViewManagement, demo, ownerOnly, ownerOrOperation, session.canUseViewAs, session.isViewAsActive, showSchedulingEngine],
+    [canViewEducationManagement, canViewManagement, demo, ownerOnly, ownerOrOperation, session.canUseViewAs, session.isViewAsActive, showcase, showSchedulingEngine],
   );
 
   const groupByKey = useMemo(
@@ -241,9 +244,9 @@ export default function ProfileScreen({ navigation, route }: any) {
       return;
     }
     if (group.key === 'resetDemo') {
-      Alert.alert('Reset Demo Data?', 'This restores the original Demo records.', [
+      Alert.alert(showcase ? 'Reset Showcase Data?' : 'Reset Demo Data?', showcase ? 'This restores the original local showcase records.' : 'This restores the original Demo records.', [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Reset', style: 'destructive', onPress: demoMode.resetDemoData },
+        { text: 'Reset', style: 'destructive', onPress: showcase ? session.resetExecutiveShowcaseData : demoMode.resetDemoData },
       ]);
       return;
     }
@@ -260,6 +263,15 @@ export default function ProfileScreen({ navigation, route }: any) {
   }
 
   async function handleLogout() {
+    if (session.isAssignedShowcaseSession) {
+      await signOutSafely({ force: true });
+      navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+      return;
+    }
+    if (session.isShowcaseActive) {
+      Alert.alert('Executive Showcase is active', 'End the Owner preview from the top banner before signing out of your real account.');
+      return;
+    }
     if (session.isViewAsActive) {
       Alert.alert('View As is read-only', 'Exit View As before signing out of your real account.');
       return;

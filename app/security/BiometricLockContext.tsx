@@ -34,18 +34,25 @@ const unavailable: BiometricAvailability = {
   supported: false,
   enrolled: false,
   strongEnough: false,
-  label: 'Biometric unlock',
+  deviceCredentialAvailable: false,
+  label: 'Secure device unlock',
   reason: 'unavailable',
 };
 
 const BiometricLockContext = createContext<BiometricLockValue | null>(null);
 
 function availabilityMessage(availability: BiometricAvailability) {
-  if (Platform.OS === 'web') return 'Biometric app unlock is available on iPhone and Android.';
-  if (availability.reason === 'not_enrolled') return `Set up ${availability.label} in your device settings first.`;
-  if (availability.reason === 'weak_only') return 'A strong fingerprint or secure face recognition is required.';
-  if (availability.reason === 'no_hardware') return 'Biometric authentication is not available on this device.';
-  return 'Biometric authentication is temporarily unavailable.';
+  if (Platform.OS === 'web') return 'Secure app unlock is available on iPhone and Android.';
+  if (availability.reason === 'not_enrolled') {
+    return 'Set up Face ID, Touch ID, fingerprint, or a secure device passcode/PIN in your device settings first.';
+  }
+  if (availability.reason === 'weak_only') {
+    return 'Set up a secure device PIN, pattern, password, or a strong biometric method first.';
+  }
+  if (availability.reason === 'no_hardware') {
+    return 'Set up a secure device passcode, PIN, pattern, or password first.';
+  }
+  return 'Secure device authentication is temporarily unavailable.';
 }
 
 export function BiometricLockProvider({
@@ -209,7 +216,7 @@ export function BiometricLockProvider({
     const capturedAccountId = accountIdRef.current;
     const capturedEpoch = accountEpochRef.current;
     if (!capturedAccountId || !eligibleRef.current) {
-      return { ok: false, message: Platform.OS === 'web' ? 'Biometric app unlock is not available on web.' : 'Sign in to change this setting.' };
+      return { ok: false, message: Platform.OS === 'web' ? 'Secure app unlock is not available on web.' : 'Sign in to change this setting.' };
     }
     const nextAvailability = await getBiometricAvailability();
     if (!isCurrentAccount(capturedAccountId, capturedEpoch)) {
@@ -219,7 +226,7 @@ export function BiometricLockProvider({
     if (nextAvailability.reason !== 'ready') {
       return { ok: false, message: availabilityMessage(nextAvailability) };
     }
-    const verification = await authenticateWithBiometrics(nextEnabled ? `Turn on ${nextAvailability.label}` : `Turn off ${nextAvailability.label}`);
+    const verification = await authenticateWithBiometrics(nextEnabled ? 'Turn on DutySync Secure App Unlock' : 'Turn off DutySync Secure App Unlock');
     if (!isCurrentAccount(capturedAccountId, capturedEpoch)) {
       return { ok: false, message: 'Your session changed. Sign in and try again.' };
     }
@@ -242,8 +249,8 @@ export function BiometricLockProvider({
   }), [isCurrentAccount, runExclusive]);
 
   const testUnlock = useCallback(async () => {
-    if (!enabled) return { ok: false as const, message: 'Turn on biometric app unlock first.' };
-    return unlock(`Verify with ${availability.label}`);
+    if (!enabled) return { ok: false as const, message: 'Turn on secure app unlock first.' };
+    return unlock('Verify DutySync Secure App Unlock');
   }, [availability.label, enabled, unlock]);
 
   const usePasswordInstead = useCallback(async () => {
@@ -290,7 +297,11 @@ export function BiometricLockProvider({
             <ActivityIndicator style={s.checkingIndicator} color={colors.coral} />
           ) : (
             <>
-              <Text style={s.subtitle}>Verify with {availability.label} to continue.</Text>
+              <Text style={s.subtitle}>
+                {availability.strongEnough && availability.deviceCredentialAvailable
+                  ? `Verify with ${availability.label} or your device credential to continue.`
+                  : `Verify with ${availability.label} to continue.`}
+              </Text>
               {!!unlockError && <Text style={s.errorText}>{unlockError}</Text>}
               <TouchableOpacity
                 style={[s.primaryButton, busy && s.buttonDisabled]}
@@ -298,10 +309,10 @@ export function BiometricLockProvider({
                 disabled={busy}
                 onPress={() => { void unlock('Unlock DutySync'); }}
                 accessibilityRole="button"
-                accessibilityLabel={`Unlock DutySync with ${availability.label}`}
+                accessibilityLabel="Unlock DutySync securely"
               >
                 {busy ? <ActivityIndicator color={colors.white} /> : <Ionicons name="finger-print-outline" size={22} color={colors.white} />}
-                <Text style={s.primaryButtonText}>{busy ? 'Verifying...' : `Unlock with ${availability.label}`}</Text>
+                <Text style={s.primaryButtonText}>{busy ? 'Verifying...' : 'Unlock securely'}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={s.secondaryButton}
@@ -310,7 +321,7 @@ export function BiometricLockProvider({
                 onPress={() => { void usePasswordInstead(); }}
                 accessibilityRole="button"
               >
-                <Text style={s.secondaryButtonText}>Use password instead</Text>
+                <Text style={s.secondaryButtonText}>Use DutySync password instead</Text>
               </TouchableOpacity>
             </>
           )}

@@ -279,9 +279,12 @@ const taxonomyRows = readCsv(path.join(auditRoot, 'ios-audit-taxonomy.csv'));
 const taxonomy = new Map(taxonomyRows.map((row) => [row.category, row]));
 const registeredRouteCount = discovery.screens.filter((item) => item.registered).length;
 const nativeAlertCount = discovery.modals.filter((item) => item.tag === 'Alert.alert').length;
+const customModalOccurrenceCount = discovery.modals.filter(
+  (item) => item.tag !== 'Alert.alert' && item.tag !== 'DateTimePicker',
+).length;
 check(taxonomy.get('Registered navigation routes')?.source_occurrences === String(registeredRouteCount), 'Taxonomy must separate every registered route.');
 check(taxonomy.get('Native Alert.alert call sites')?.source_occurrences === String(nativeAlertCount), 'Taxonomy must separate every native Alert.alert call site.');
-check(taxonomy.get('Custom modal/dialog/sheet/overlay surfaces')?.source_occurrences === '39', 'Taxonomy must separate actual custom modal occurrences.');
+check(taxonomy.get('Custom modal/dialog/sheet/overlay surfaces')?.source_occurrences === String(customModalOccurrenceCount), 'Taxonomy must separate actual custom modal occurrences.');
 check(taxonomy.get('Fields')?.source_occurrences === String(fieldRows.length), 'Taxonomy must preserve every field occurrence.');
 check(taxonomy.get('User actions')?.source_occurrences === String(actionRows.length), 'Taxonomy must preserve every action occurrence.');
 check(taxonomy.get('iOS capabilities')?.source_occurrences === String(platformRows.length), 'Taxonomy must preserve every capability occurrence.');

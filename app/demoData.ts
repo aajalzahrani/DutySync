@@ -74,43 +74,7 @@ export function getDemoRequests() {
 }
 
 export function getDemoBookings() {
-  const state = snapshot();
-  return [
-    {
-      id: 'DEMO-LEAVE-BOOKING-001',
-      employeeName: DEMO_USER.fullName,
-      employeeId: DEMO_EMPLOYEE_ID,
-      employeeEmail: DEMO_USER.email,
-      status: 'Confirmation Sent',
-      segments: [{
-        vacationType: 'Annual Leave',
-        from: state.requests[0]?.startDate,
-        to: state.requests[0]?.endDate,
-      }],
-      totalBookingPeriod: `${state.requests[0]?.startDate} to ${state.requests[0]?.endDate}`,
-      totalDays: state.requests[0]?.totalDays || 0,
-      periodLabels: ['Demo Period'],
-      createdAt: state.anchorIso,
-      officialSystemEntryDeadline: state.requests[1]?.startDate,
-    },
-    {
-      id: 'DEMO-LEAVE-BOOKING-002',
-      employeeName: DEMO_PERSONAS.line_manager.fullName,
-      employeeId: DEMO_PERSONAS.line_manager.employeeId,
-      employeeEmail: DEMO_PERSONAS.line_manager.email,
-      status: 'Confirmed',
-      segments: [{
-        vacationType: 'Educational Day',
-        from: state.requests[2]?.startDate,
-        to: state.requests[2]?.endDate,
-      }],
-      totalBookingPeriod: state.requests[2]?.startDate,
-      totalDays: 1,
-      periodLabels: ['Demo Period'],
-      createdAt: state.anchorIso,
-      confirmedAt: state.anchorIso,
-    },
-  ];
+  return snapshot().vacationBookings.map((booking) => ({ ...booking }));
 }
 
 export function getDemoEmployees() {

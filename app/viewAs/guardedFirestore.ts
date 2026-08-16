@@ -8,8 +8,10 @@ import {
 } from 'firebase/firestore';
 
 import { assertViewAsMutationAllowed, isViewAsActive } from './viewAsRuntime';
+import { assertExecutiveShowcaseProductionAllowed, isExecutiveShowcaseRuntimeActive } from '../showcase/executiveShowcaseRuntime';
 
 function guardMutation(action: string) {
+  if (isExecutiveShowcaseRuntimeActive()) assertExecutiveShowcaseProductionAllowed(action);
   if (isViewAsActive()) assertViewAsMutationAllowed(action);
 }
 

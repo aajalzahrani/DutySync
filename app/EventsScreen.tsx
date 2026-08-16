@@ -38,6 +38,7 @@ import AdaptiveGrid from './components/AdaptiveGrid';
 import { loadManagedEmployeeIds, refreshManagedEmployeeIds } from './managerScope';
 import { classifyScheduleCode, isOrienteeCode as isCanonicalOrienteeCode } from './scheduleCodeContract';
 import { isDemoUser } from './demoData';
+import { dispatchDemoAction, getDemoState } from './demo/demoStore';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { useAppSession } from './session/AppSessionContext';
 import { getTabScreenContentBottomPadding } from './layout/responsiveLayout';
@@ -513,7 +514,7 @@ export default function EventsScreen({ navigation, route }: any) {
       return;
     }
     if (demo) {
-      const rows = makeDemoEvents(targetRange.startDate);
+      const rows = loadPersistentDemoShiftEvents(targetRange.startDate);
       setRangeEvents((current) => mode === 'more' ? current : rows);
       setTodayCache((current) => updateTodayEventCache(current, {
         range: targetRange,
@@ -588,7 +589,7 @@ export default function EventsScreen({ navigation, route }: any) {
       return;
     }
     if (demo) {
-      const rows = makeDemoEvents(range.startDate);
+      const rows = loadPersistentDemoShiftEvents(range.startDate);
       setPendingEvents(rows.filter((event) => isActionableEvent(event as any, currentRole)));
       setPendingLoaded(true);
       setPendingLoading(false);
@@ -711,6 +712,7 @@ export default function EventsScreen({ navigation, route }: any) {
           ? 'approved_schedule_pending_update'
           : decision === 'reject' ? 'operation_rejected' : 'cancelled';
         const updatedEvent = { ...item, status } as ShiftEvent;
+        dispatchDemoAction({ type: 'upsert_shift_event', event: updatedEvent as any });
         const patchLocal = (rows: ShiftEvent[]) => rows.map((row) =>
           row.id === item.id ? updatedEvent : row);
         setRangeEvents(patchLocal);
@@ -1558,6 +1560,7 @@ function NewEventModal({
         createdAt: new Date().toISOString(),
         createdByName: user?.fullName || user?.employeeName || 'Demo Line Manager',
       });
+      dispatchDemoAction({ type: 'upsert_shift_event', event: createdEvent as any });
       resetForm();
       onSaved?.(createdEvent);
       return;
@@ -2453,6 +2456,16 @@ function makeEventPrefillKey(prefill: any) {
     prefill.code || '',
     prefill.area || '',
   ].join('|');
+}
+
+function loadPersistentDemoShiftEvents(date: string): ShiftEvent[] {
+  const state = getDemoState();
+  if (Array.isArray(state.shiftEvents) && state.shiftEvents.length) {
+    return state.shiftEvents.map((event: any) => normalizeEvent(String(event?.id || ''), event));
+  }
+  const seeded = makeDemoEvents(date);
+  dispatchDemoAction({ type: 'replace_shift_events', events: seeded as any[] });
+  return seeded;
 }
 
 function makeDemoEvents(date: string): ShiftEvent[] {

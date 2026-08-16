@@ -6,6 +6,7 @@ import {
   Platform,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -51,11 +52,27 @@ import {
   resolveEffectiveEmployeeFields,
   riyadhTodayIso,
 } from './employeeAccess';
+import {
+  EXECUTIVE_SHOWCASE_ACCESS_EXPERIENCE,
+  EXECUTIVE_SHOWCASE_DURATION_MINUTES,
+  EXECUTIVE_SHOWCASE_FEATURE_META,
+  executiveShowcaseAssignmentFromConfig,
+  normalizeExecutiveShowcaseConfig,
+  type ExecutiveShowcaseConfig,
+  type ExecutiveShowcaseEmployeeAssignment,
+  type ExecutiveShowcaseFeatureKey,
+} from './showcase/executiveShowcaseTypes';
+import {
+  EXECUTIVE_SHOWCASE_PROTECTED_PRIMARY_OWNER_EMPLOYEE_ID as PRIMARY_OWNER_EMPLOYEE_ID,
+  getExecutiveShowcaseConfigFromEmployee,
+  isExecutiveShowcaseAccountReady,
+  isExecutiveShowcaseProtectedPrimaryOwner,
+  isSameExecutiveShowcaseAccount,
+} from './showcase/executiveShowcaseAssignment';
 
 const REQUIRED_HEADERS = ['Employee ID', 'Employee Name', 'Line Manager Employee ID', 'Role', 'Email'];
 const VALID_ROLES = ['employee', 'orientee', 'supervisor', 'owner', 'line_manager', 'operation'];
 const DEFAULT_EMAIL_DOMAIN = 'kfmc.med.sa';
-const PRIMARY_OWNER_EMPLOYEE_ID = '7838';
 const ROLE_LABELS: Record<string, string> = {
   employee: 'Employee',
   orientee: 'Orientee',
@@ -102,6 +119,9 @@ type EmployeeRecord = {
   staffProfile?: any;
   orienteeProfileSummary?: any;
   manualOverrides?: Record<string, any>;
+  accessExperience?: string;
+  executiveShowcase?: ExecutiveShowcaseEmployeeAssignment | null;
+  executiveShowcaseUpdatedBy?: string;
 };
 
 type Summary = {
@@ -143,6 +163,9 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
   const [selected, setSelected] = useState<EmployeeRecord | null>(null);
   const [edit, setEdit] = useState<EditForm | null>(null);
   const [saving, setSaving] = useState(false);
+  const [savingShowcase, setSavingShowcase] = useState(false);
+  const [showcaseEnabled, setShowcaseEnabled] = useState(false);
+  const [showcaseConfig, setShowcaseConfig] = useState<ExecutiveShowcaseConfig>(() => normalizeExecutiveShowcaseConfig(null));
   const [deleting, setDeleting] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [datePicker, setDatePicker] = useState<{ field: DateField; value: Date } | null>(null);
@@ -155,6 +178,10 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
   }, [currentRole, isOwner, isPrimaryOwner]);
 
   const selectedSourceView = useMemo(() => selected ? getEmployeeSourceView(selected) : null, [selected]);
+  const selectedIsPrimaryOwner = useMemo(() => Boolean(selected && isExecutiveShowcaseProtectedPrimaryOwner(selected)), [selected]);
+  const selectedIsCurrentAccount = useMemo(() => Boolean(selected && isSameExecutiveShowcaseAccount(user, selected)), [selected, user]);
+  const selectedShowcaseAccountReady = useMemo(() => Boolean(selected && isExecutiveShowcaseAccountReady(selected)), [selected]);
+  const canManageSelectedShowcase = Boolean(isPrimaryOwner && selected && !selectedIsPrimaryOwner && !selectedIsCurrentAccount);
 
   function makeEditForm(record: EmployeeRecord): EditForm {
     const view = getEmployeeSourceView(record);
@@ -173,6 +200,11 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
   function openEmployee(record: EmployeeRecord) {
     setSelected(record);
     setEdit(makeEditForm(record));
+    setShowcaseEnabled(
+      String(record.accessExperience || '').trim().toLowerCase() === EXECUTIVE_SHOWCASE_ACCESS_EXPERIENCE
+        && record.executiveShowcase?.enabled === true,
+    );
+    setShowcaseConfig(getExecutiveShowcaseConfigFromEmployee(record));
     setDatePicker(null);
   }
 
@@ -188,6 +220,8 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
       startDate: '',
       finishDate: '',
     });
+    setShowcaseEnabled(false);
+    setShowcaseConfig(normalizeExecutiveShowcaseConfig(null));
     setDatePicker(null);
   }
 
@@ -556,6 +590,61 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
     }
   }
 
+  function toggleShowcaseFeature(key: ExecutiveShowcaseFeatureKey, value: boolean) {
+    if (key === 'pulse') return;
+    setShowcaseConfig((current) => ({
+      ...current,
+      features: { ...current.features, [key]: value, pulse: false },
+    }));
+  }
+
+  async function saveExecutiveShowcaseAccess() {
+    if (!selected || !isPrimaryOwner) {
+      Alert.alert('Not allowed', 'Only the Primary Owner can assign Executive Showcase access.');
+      return;
+    }
+    if (selectedIsPrimaryOwner || selectedIsCurrentAccount) {
+      Alert.alert('Protected account', 'Your Owner account cannot be changed to Executive Showcase.');
+      return;
+    }
+    if (showcaseEnabled && !selectedShowcaseAccountReady) {
+      Alert.alert('Activate account first', 'This employee needs an activated login account before Executive Showcase can be enabled.');
+      return;
+    }
+
+    const normalizedConfig = normalizeExecutiveShowcaseConfig(showcaseConfig);
+    const assignment = executiveShowcaseAssignmentFromConfig(showcaseEnabled, normalizedConfig);
+    const payload = {
+      accessExperience: showcaseEnabled ? EXECUTIVE_SHOWCASE_ACCESS_EXPERIENCE : 'standard',
+      executiveShowcase: assignment,
+      executiveShowcaseUpdatedAt: serverTimestamp(),
+      executiveShowcaseUpdatedBy: user?.employeeId || user?.id || 'system',
+    };
+
+    try {
+      setSavingShowcase(true);
+      await updateDoc(doc(db, 'employees', selected._docId), payload);
+      const updated = {
+        ...selected,
+        accessExperience: payload.accessExperience,
+        executiveShowcase: assignment,
+        executiveShowcaseUpdatedBy: payload.executiveShowcaseUpdatedBy,
+      } as EmployeeRecord;
+      updateEmployeeLocal(updated);
+      Alert.alert(
+        showcaseEnabled ? 'Executive Showcase enabled' : 'Standard access restored',
+        showcaseEnabled
+          ? `This account will enter a protected ${EXECUTIVE_SHOWCASE_DURATION_MINUTES}-minute local sandbox after sign-in. Production actions remain blocked.`
+          : 'The employee will use the normal DutySync experience on their next session.',
+      );
+    } catch (error) {
+      console.log('Save Executive Showcase access error:', error);
+      Alert.alert('Save failed', 'Could not update Executive Showcase access.');
+    } finally {
+      setSavingShowcase(false);
+    }
+  }
+
   async function deleteSelectedEmployee() {
     if (!isOwner || !selected) {
       Alert.alert('Not allowed', 'Only Owner can delete employees.');
@@ -698,6 +787,9 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
                   <Text style={s.resultName}>{item.fullName || item.employeeName || 'Employee'}</Text>
                   <Text style={s.resultSub}>{item.employeeId} | {item.email || 'No email'}</Text>
                   <Text style={s.resultSub}>Manager: {item.lineManagerName || item.lineManagerEmployeeId || item.lineManagerId || 'Not assigned'}</Text>
+                  {String(item.accessExperience || '').trim().toLowerCase() === EXECUTIVE_SHOWCASE_ACCESS_EXPERIENCE && item.executiveShowcase?.enabled === true && (
+                    <Text style={s.showcaseResult}>Executive Showcase · {EXECUTIVE_SHOWCASE_DURATION_MINUTES} min sandbox</Text>
+                  )}
                 </View>
                 <Text style={s.roleBadge}>{ROLE_LABELS[normalizeRole(item.role)] || 'Employee'}</Text>
               </TouchableOpacity>
@@ -830,6 +922,100 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
                 <TouchableOpacity style={[s.deleteButton, deleting && { opacity: 0.6 }]} onPress={deleteSelectedEmployee} disabled={deleting} activeOpacity={0.88}>
                   {deleting ? <ActivityIndicator color="#fff" /> : <Text style={s.deleteText}>Delete This Employee</Text>}
                 </TouchableOpacity>
+              )}
+            </PremiumCard>
+          )}
+
+          {selected && isOwner && (
+            <PremiumCard>
+              <View style={s.showcaseHeader}>
+                <View style={s.showcaseIcon}>
+                  <Ionicons name="sparkles-outline" size={21} color={colors.coral} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.cardTitle}>Executive Showcase</Text>
+                  <Text style={s.helper}>Assign this login a protected, interactive sandbox. Every 30 minutes its local showcase data is wiped and refreshed.</Text>
+                </View>
+              </View>
+
+              {selectedIsPrimaryOwner || selectedIsCurrentAccount ? (
+                <View style={s.showcaseProtected}>
+                  <Ionicons name="shield-checkmark-outline" size={22} color={colors.sage} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.showcaseProtectedTitle}>Owner account protected</Text>
+                    <Text style={s.showcaseProtectedBody}>This account cannot be assigned Executive Showcase access. Its role, Firebase login, and employee record stay unchanged.</Text>
+                  </View>
+                </View>
+              ) : !isPrimaryOwner ? (
+                <View style={s.showcaseProtected}>
+                  <Ionicons name="lock-closed-outline" size={22} color={colors.mutedText} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.showcaseProtectedTitle}>Primary Owner only</Text>
+                    <Text style={s.showcaseProtectedBody}>Only the Primary Owner can enable, disable, or customize Executive Showcase access.</Text>
+                  </View>
+                </View>
+              ) : (
+                <>
+                  <View style={s.showcaseModeRow}>
+                    <View style={{ flex: 1, paddingRight: 12 }}>
+                      <Text style={s.showcaseModeTitle}>{showcaseEnabled ? 'Executive Showcase' : 'Standard DutySync'}</Text>
+                      <Text style={s.showcaseModeSub}>{showcaseEnabled ? 'The employee signs in normally, then DutySync switches to the local sandbox before operational screens are used.' : 'Normal production access for this employee.'}</Text>
+                    </View>
+                    <Switch
+                      value={showcaseEnabled}
+                      onValueChange={setShowcaseEnabled}
+                      trackColor={{ false: '#D7DCE5', true: colors.sage }}
+                      thumbColor="#fff"
+                      disabled={savingShowcase}
+                    />
+                  </View>
+
+                  {showcaseEnabled && !selectedShowcaseAccountReady && (
+                    <View style={s.showcaseWarning}>
+                      <Ionicons name="alert-circle-outline" size={19} color={colors.coral} />
+                      <Text style={s.showcaseWarningText}>Activate this employee account first. Showcase access cannot be saved until the account has a usable login.</Text>
+                    </View>
+                  )}
+
+                  {showcaseEnabled && (
+                    <>
+                      <Text style={s.showcaseSectionLabel}>FEATURE ACCESS</Text>
+                      <View style={s.showcaseFeatureCard}>
+                        {EXECUTIVE_SHOWCASE_FEATURE_META.map((item, index) => (
+                          <View key={item.key} style={[s.showcaseFeatureRow, index > 0 && s.showcaseFeatureBorder]}>
+                            <View style={s.showcaseFeatureIcon}>
+                              <Ionicons name={item.icon as any} size={19} color={colors.coral} />
+                            </View>
+                            <View style={{ flex: 1, paddingRight: 8 }}>
+                              <Text style={s.showcaseFeatureTitle}>{item.title}</Text>
+                              <Text style={s.showcaseFeatureSub}>{item.subtitle}</Text>
+                            </View>
+                            <Switch
+                              value={showcaseConfig.features[item.key] === true}
+                              onValueChange={(value) => toggleShowcaseFeature(item.key, value)}
+                              trackColor={{ false: '#D7DCE5', true: colors.sage }}
+                              thumbColor="#fff"
+                              disabled={savingShowcase}
+                            />
+                          </View>
+                        ))}
+                      </View>
+                      <View style={s.showcaseSafety}>
+                        <Ionicons name="shield-checkmark-outline" size={20} color={colors.sage} />
+                        <Text style={s.showcaseSafetyText}>30-minute rolling sandbox · local demo mutations only · production Firestore mutations and Cloud Functions remain hard-blocked.</Text>
+                      </View>
+                    </>
+                  )}
+
+                  <TouchableOpacity
+                    style={[s.showcaseSaveButton, (savingShowcase || (showcaseEnabled && !selectedShowcaseAccountReady)) && { opacity: 0.55 }]}
+                    onPress={saveExecutiveShowcaseAccess}
+                    disabled={savingShowcase || (showcaseEnabled && !selectedShowcaseAccountReady)}
+                    activeOpacity={0.88}
+                  >
+                    {savingShowcase ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>Save Access Experience</Text>}
+                  </TouchableOpacity>
+                </>
               )}
             </PremiumCard>
           )}
@@ -1148,6 +1334,9 @@ function addResult(map: Map<string, EmployeeRecord>, docId: string, data: any) {
     staffProfile: data.staffProfile || null,
     orienteeProfileSummary: data.orienteeProfileSummary || null,
     manualOverrides: { ...(data.manualOverrides || {}) },
+    accessExperience: String(data.accessExperience || 'standard'),
+    executiveShowcase: data.executiveShowcase || null,
+    executiveShowcaseUpdatedBy: String(data.executiveShowcaseUpdatedBy || ''),
   });
 }
 
@@ -1292,7 +1481,28 @@ const s = StyleSheet.create({
   resultCard: { backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 },
   resultName: { color: colors.text, fontSize: 15, fontWeight: '900' },
   resultSub: { color: colors.mutedText, fontSize: 12, fontWeight: '700', marginTop: 3 },
+  showcaseResult: { color: colors.coral, fontSize: 11, fontWeight: '900', marginTop: 5 },
   roleBadge: { backgroundColor: colors.sageSoft, color: colors.sage, overflow: 'hidden', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, fontSize: 11, fontWeight: '900' },
+  showcaseHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  showcaseIcon: { width: 46, height: 46, borderRadius: 16, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
+  showcaseProtected: { flexDirection: 'row', gap: 12, alignItems: 'flex-start', backgroundColor: colors.cream2, borderRadius: 18, borderWidth: 1, borderColor: colors.lightBorder, padding: 15 },
+  showcaseProtectedTitle: { color: colors.navy, fontSize: 14, fontWeight: '900' },
+  showcaseProtectedBody: { color: colors.mutedText, fontSize: 12, lineHeight: 18, fontWeight: '700', marginTop: 4 },
+  showcaseModeRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.cream2, borderRadius: 18, borderWidth: 1, borderColor: colors.lightBorder, padding: 15 },
+  showcaseModeTitle: { color: colors.navy, fontSize: 15, fontWeight: '900' },
+  showcaseModeSub: { color: colors.mutedText, fontSize: 12, lineHeight: 18, fontWeight: '700', marginTop: 4 },
+  showcaseWarning: { marginTop: 12, flexDirection: 'row', gap: 8, alignItems: 'flex-start', backgroundColor: colors.coralSoft, borderRadius: 16, padding: 12 },
+  showcaseWarningText: { flex: 1, color: colors.coral, fontSize: 12, lineHeight: 18, fontWeight: '800' },
+  showcaseSectionLabel: { color: colors.mutedText, fontSize: 11, fontWeight: '900', letterSpacing: 1.4, marginTop: 18, marginBottom: 8, marginLeft: 3 },
+  showcaseFeatureCard: { borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 20, backgroundColor: '#fff', overflow: 'hidden', paddingHorizontal: 14 },
+  showcaseFeatureRow: { minHeight: 72, flexDirection: 'row', alignItems: 'center', paddingVertical: 11 },
+  showcaseFeatureBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.lightBorder },
+  showcaseFeatureIcon: { width: 40, height: 40, borderRadius: 14, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center', marginRight: 10 },
+  showcaseFeatureTitle: { color: colors.navy, fontSize: 14, fontWeight: '900' },
+  showcaseFeatureSub: { color: colors.mutedText, fontSize: 11, lineHeight: 16, fontWeight: '700', marginTop: 2 },
+  showcaseSafety: { marginTop: 12, flexDirection: 'row', gap: 8, alignItems: 'flex-start', backgroundColor: colors.sageSoft, borderRadius: 16, padding: 12 },
+  showcaseSafetyText: { flex: 1, color: colors.navy, fontSize: 11.5, lineHeight: 17, fontWeight: '800' },
+  showcaseSaveButton: { backgroundColor: colors.coral, borderRadius: 18, minHeight: 54, alignItems: 'center', justifyContent: 'center', marginTop: 14, ...shadow.soft },
   fieldLabel: { color: colors.text, fontSize: 13, fontWeight: '900', marginBottom: 7 },
   input: { backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, paddingHorizontal: 15, height: 54, color: colors.text, fontWeight: '800', fontSize: 15 },
   inputDisabled: { opacity: 0.65 },

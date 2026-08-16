@@ -7,7 +7,8 @@ export async function getBiometricAvailability(): Promise<BiometricAvailability>
     supported: false,
     enrolled: false,
     strongEnough: false,
-    label: 'Biometric unlock',
+    deviceCredentialAvailable: false,
+    label: 'Secure device unlock',
     reason: 'unavailable',
   };
 }

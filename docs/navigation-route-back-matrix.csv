@@ -42,6 +42,7 @@ SchedulingOwnerWorkflow,MobileSchedulingUnavailableScreen,Root Stack,Legacy sche
 SwapRequest,SwapRequestScreen,Root Stack,"Requests tab; Swap Inbox",Form with unsaved data,Accessible custom back,Enabled through beforeRemove,Pop through beforeRemove,Yes,MainTabs/HomeTab,Corrected guarded form
 SwapInbox,SwapInboxScreen,Root Stack,"Home/Requests tab; Alerts; notification",Deep-link/notification entry,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Corrected safe fallback
 SwapApprovals,SwapApprovalsScreen,Root Stack,"Alerts; notification",Deep-link/notification entry,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Corrected safe fallback
+ExecutiveShowcaseControl,ExecutiveShowcaseControlScreen,Root Stack,Owner Profile internal control,Stack detail,Accessible custom back,Enabled,Pop one route,No,N/A internal-only,Approved internal-only
 PortalNotFound,PortalNotFoundScreen,Root Stack,Unknown browser portal path,Deep-link fallback,"Native stack gesture; explicit Operations Dashboard replacement",Enabled,Pop or replace with Operations Portal,No,OperationsPortal,Approved portal fallback
 EducationalActivities,EducationalActivitiesScreen,Root Stack,"Home shortcut; direct navigation",Stack detail,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Approved
 EducationalActivityDetails,EducationalActivityDetailsScreen,Root Stack,"Educational Activities; mandatory notification; session reminder",Deep-link/notification entry,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Approved safe fallback

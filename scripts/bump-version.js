@@ -1,35 +1,57 @@
-const fs = require("fs");
+const fs = require('fs');
 
-const p = "app.json";
-let raw = fs.readFileSync(p, "utf8").replace(/^\uFEFF/, "");
-const j = JSON.parse(raw);
-const expo = j.expo || j;
+const APP_JSON_PATH = 'app.json';
 
-const current = String(expo.version || "1.0.0");
-const parts = current.split(".").map(n => Number(n) || 0);
-while (parts.length < 3) parts.push(0);
-parts[2] += 1;
+function fail(message) {
+  console.error(`RELEASE VERSION BLOCKED: ${message}`);
+  process.exit(1);
+}
 
-expo.version = parts.join(".");
+function readJson(path) {
+  return JSON.parse(fs.readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
+}
+
+function assertPositiveInteger(value, label) {
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed <= 0) fail(`${label} must be a positive integer.`);
+  return parsed;
+}
+
+function nextPatchVersion(value) {
+  const match = String(value || '').trim().match(/^(\d+)\.(\d+)\.(\d+)$/);
+  if (!match) fail(`expo.version must be semantic x.y.z; found "${value}".`);
+  return `${match[1]}.${match[2]}.${Number(match[3]) + 1}`;
+}
+
+const config = readJson(APP_JSON_PATH);
+const expo = config.expo || config;
+
+if (JSON.stringify(expo.runtimeVersion) !== JSON.stringify({ policy: 'appVersion' })) {
+  fail('runtimeVersion must remain {"policy":"appVersion"} before bumping a production release.');
+}
 
 expo.android = expo.android || {};
 expo.ios = expo.ios || {};
 
-expo.android.versionCode = Number(expo.android.versionCode || 0) + 1;
-expo.ios.buildNumber = String(Number(expo.ios.buildNumber || 0) + 1);
+const androidBuild = assertPositiveInteger(expo.android.versionCode, 'expo.android.versionCode');
+const iosBuild = assertPositiveInteger(expo.ios.buildNumber, 'expo.ios.buildNumber');
 
-fs.writeFileSync(p, JSON.stringify(j, null, 2), "utf8");
-
-const gradlePath = "android/app/build.gradle";
-if (fs.existsSync(gradlePath)) {
-  let gradle = fs.readFileSync(gradlePath, "utf8").replace(/^\uFEFF/, "");
-  gradle = gradle
-    .replace(/versionCode\s+\d+/, `versionCode ${expo.android.versionCode}`)
-    .replace(/versionName\s+"[^"]+"/, `versionName "${expo.version}"`);
-  fs.writeFileSync(gradlePath, gradle, "utf8");
+if (androidBuild !== iosBuild) {
+  fail(`Android versionCode (${androidBuild}) and iOS buildNumber (${iosBuild}) are not unified.`);
 }
 
-console.log("Version bumped:");
-console.log("version:", expo.version);
-console.log("android versionCode:", expo.android.versionCode);
-console.log("ios buildNumber:", expo.ios.buildNumber);
+const nextVersion = nextPatchVersion(expo.version);
+const nextBuild = androidBuild + 1;
+
+expo.version = nextVersion;
+expo.android.versionCode = nextBuild;
+expo.ios.buildNumber = String(nextBuild);
+
+fs.writeFileSync(APP_JSON_PATH, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
+
+console.log('DutySync release version advanced from the single source of truth:');
+console.log(`version: ${nextVersion}`);
+console.log(`android versionCode: ${nextBuild}`);
+console.log(`ios buildNumber: ${nextBuild}`);
+console.log('Native Android version/runtime values are derived from app.json at Gradle build time.');
+console.log('Run "npm run release:preflight" before any production build.');

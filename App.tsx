@@ -30,6 +30,10 @@ import { setForegroundNotificationContext } from './app/notifications/foreground
 import { UpdateManagerProvider } from './app/updates/UpdateManagerProvider';
 import { startPerformancePhase } from './app/performance/performanceLogger';
 import ViewAsBanner from './app/viewAs/ViewAsBanner';
+import ExecutiveShowcaseBanner from './app/showcase/ExecutiveShowcaseBanner';
+import ExecutiveShowcaseControlScreen from './app/showcase/ExecutiveShowcaseControlScreen';
+import { blockedDuringExecutiveShowcase, withExecutiveShowcaseFeature } from './app/showcase/ExecutiveShowcaseGate';
+import type { ExecutiveShowcaseFeatureKey } from './app/showcase/executiveShowcaseTypes';
 
 import LoginScreen              from './app/LoginScreen';
 import ActivateAccountScreen    from './app/ActivateAccountScreen';
@@ -40,48 +44,48 @@ import RequestAccessScreen      from './app/RequestAccessScreen';
 import HomeScreen               from './app/HomeScreen';
 import RequestsScreen           from './app/RequestsScreen';
 import AlertsScreen             from './app/AlertsScreen';
-import NewRequestScreen         from './app/NewRequestScreen';
+import NewRequestScreenBase         from './app/NewRequestScreen';
 import ProfileScreen            from './app/ProfileScreen';
 import ProfileGroupDetailScreen from './app/ProfileGroupDetailScreen';
-import ReportsScreen            from './app/ReportsScreen';
-import CalendarScreen           from './app/CalendarScreen';
-import ResourceTableScreen      from './app/ResourceTableScreen';
-import HelpfulToolsScreen       from './app/HelpfulToolsScreen';
-import RequestDetailsScreen     from './app/RequestDetailsScreen';
-import EmployeeManagementScreen from './app/EmployeeManagementScreen';
-import SwapRequestScreen        from './app/SwapRequestScreen';
-import SwapInboxScreen          from './app/SwapInboxScreen';
-import SwapApprovalsScreen      from './app/SwapApprovalsScreen';
-import RequestSettingsScreen    from './app/RequestSettingsScreen';
-import IdealSettingsScreen      from './app/IdealSettingsScreen';
-import LoadStatsScreen          from './app/LoadStatsScreen';
-import OperationsDashboardScreen from './app/OperationsDashboardScreen';
-import BookingsScreen           from './app/BookingsScreen';
-import OwnerPasswordResetScreen from './app/OwnerPasswordResetScreen';
-import AccessRequestsScreen     from './app/AccessRequestsScreen';
-import OperationsPortalScreen   from './app/OperationsPortalScreen';
-import EventsScreen             from './app/EventsScreen';
-import IosEventDetailsScreen    from './app/events/components/IosEventDetailsScreen';
-import PersonnelFileScreen      from './app/PersonnelFileScreen';
-import StaffScheduleLookupScreen from './app/StaffScheduleLookupScreen';
-import StaffPersonnelFileLookupScreen from './app/StaffPersonnelFileLookupScreen';
-import StaffDirectoryScreen from './app/StaffDirectoryScreen';
-import OrienteeDirectoryScreen from './app/OrienteeDirectoryScreen';
-import RespiratoryEquipmentScreen from './app/RespiratoryEquipmentScreen';
-import RespiratoryEquipmentAdminScreen from './app/RespiratoryEquipmentAdminScreen';
+import ReportsScreenBase            from './app/ReportsScreen';
+import CalendarScreenBase           from './app/CalendarScreen';
+import ResourceTableScreenBase      from './app/ResourceTableScreen';
+import HelpfulToolsScreenBase       from './app/HelpfulToolsScreen';
+import RequestDetailsScreenBase     from './app/RequestDetailsScreen';
+import EmployeeManagementScreenBase from './app/EmployeeManagementScreen';
+import SwapRequestScreenBase        from './app/SwapRequestScreen';
+import SwapInboxScreenBase          from './app/SwapInboxScreen';
+import SwapApprovalsScreenBase      from './app/SwapApprovalsScreen';
+import RequestSettingsScreenBase    from './app/RequestSettingsScreen';
+import IdealSettingsScreenBase      from './app/IdealSettingsScreen';
+import LoadStatsScreenBase          from './app/LoadStatsScreen';
+import OperationsDashboardScreenBase from './app/OperationsDashboardScreen';
+import BookingsScreenBase           from './app/BookingsScreen';
+import OwnerPasswordResetScreenBase from './app/OwnerPasswordResetScreen';
+import AccessRequestsScreenBase     from './app/AccessRequestsScreen';
+import OperationsPortalScreenBase   from './app/OperationsPortalScreen';
+import EventsScreenBase             from './app/EventsScreen';
+import IosEventDetailsScreenBase    from './app/events/components/IosEventDetailsScreen';
+import PersonnelFileScreenBase      from './app/PersonnelFileScreen';
+import StaffScheduleLookupScreenBase from './app/StaffScheduleLookupScreen';
+import StaffPersonnelFileLookupScreenBase from './app/StaffPersonnelFileLookupScreen';
+import StaffDirectoryScreenBase from './app/StaffDirectoryScreen';
+import OrienteeDirectoryScreenBase from './app/OrienteeDirectoryScreen';
+import RespiratoryEquipmentScreenBase from './app/RespiratoryEquipmentScreen';
+import RespiratoryEquipmentAdminScreenBase from './app/RespiratoryEquipmentAdminScreen';
 import MobileSchedulingUnavailableScreen from './app/MobileSchedulingUnavailableScreen';
-import EducationalActivitiesScreen from './app/EducationalActivitiesScreen';
-import EducationalActivityDetailsScreen from './app/EducationalActivityDetailsScreen';
-import EducationalActivityManagementScreen from './app/EducationalActivityManagementScreen';
-import EducationalActivityEditorScreen from './app/EducationalActivityEditorScreen';
-import EducationalActivityManagementDetailsScreen from './app/EducationalActivityManagementDetailsScreen';
-import EducationalActivityQrScannerScreen from './app/EducationalActivityQrScannerScreen';
-import EducationalActivityQrDisplayScreen from './app/EducationalActivityQrDisplayScreen';
+import EducationalActivitiesScreenBase from './app/EducationalActivitiesScreen';
+import EducationalActivityDetailsScreenBase from './app/EducationalActivityDetailsScreen';
+import EducationalActivityManagementScreenBase from './app/EducationalActivityManagementScreen';
+import EducationalActivityEditorScreenBase from './app/EducationalActivityEditorScreen';
+import EducationalActivityManagementDetailsScreenBase from './app/EducationalActivityManagementDetailsScreen';
+import EducationalActivityQrScannerScreenBase from './app/EducationalActivityQrScannerScreen';
+import EducationalActivityQrDisplayScreenBase from './app/EducationalActivityQrDisplayScreen';
 import { APP_HOME_FALLBACK, buildRootStackGestureOptions, goBackOrFallback } from './app/navigation/navigationBackPolicy';
 import { DemoModeProvider } from './app/demo/DemoModeContext';
 import PortalNotFoundScreen from './app/portal/PortalNotFoundScreen';
 import { portalLinking } from './app/portal/portalLinking';
-import AppControlScreen from './app/appControl/AppControlScreen';
+import AppControlScreenBase from './app/appControl/AppControlScreen';
 import { AppControlRuntimeProvider } from './app/appControl/AppControlRuntimeProvider';
 import { getFloatingTabBarLayout } from './app/layout/responsiveLayout';
 
@@ -111,12 +115,52 @@ function ProfileGroupDetailWrapper({ navigation, ...props }: any) {
   return <ProfileGroupDetailScreen {...props} navigation={safeNavigation} />;
 }
 
+const NewRequestScreen = withExecutiveShowcaseFeature(NewRequestScreenBase, 'requests', 'Requests');
+const RequestDetailsScreen = withExecutiveShowcaseFeature(RequestDetailsScreenBase, 'requests', 'Requests');
+const SwapRequestScreen = withExecutiveShowcaseFeature(SwapRequestScreenBase, 'shiftSwap', 'Shift Swap');
+const SwapInboxScreen = withExecutiveShowcaseFeature(SwapInboxScreenBase, 'shiftSwap', 'Shift Swap');
+const SwapApprovalsScreen = withExecutiveShowcaseFeature(SwapApprovalsScreenBase, 'shiftSwap', 'Shift Swap');
+const BookingsScreen = withExecutiveShowcaseFeature(BookingsScreenBase, 'bookings', 'Bookings');
+const EventsScreen = withExecutiveShowcaseFeature(EventsScreenBase, 'events', 'Shift Events');
+const IosEventDetailsScreen = withExecutiveShowcaseFeature(IosEventDetailsScreenBase, 'events', 'Shift Events');
+const OperationsDashboardScreen = withExecutiveShowcaseFeature(OperationsDashboardScreenBase, 'dashboard', 'Dashboard');
+const CalendarScreen = withExecutiveShowcaseFeature(CalendarScreenBase, 'schedule', 'Schedule');
+const EducationalActivitiesScreen = withExecutiveShowcaseFeature(EducationalActivitiesScreenBase, 'education', 'Educational Activities');
+const EducationalActivityDetailsScreen = withExecutiveShowcaseFeature(EducationalActivityDetailsScreenBase, 'education', 'Educational Activities');
+const EducationalActivityManagementScreen = withExecutiveShowcaseFeature(EducationalActivityManagementScreenBase, 'education', 'Educational Activities');
+const EducationalActivityEditorScreen = withExecutiveShowcaseFeature(EducationalActivityEditorScreenBase, 'education', 'Educational Activities');
+const EducationalActivityManagementDetailsScreen = withExecutiveShowcaseFeature(EducationalActivityManagementDetailsScreenBase, 'education', 'Educational Activities');
+const EducationalActivityQrScannerScreen = withExecutiveShowcaseFeature(EducationalActivityQrScannerScreenBase, 'education', 'Educational Activities');
+const EducationalActivityQrDisplayScreen = withExecutiveShowcaseFeature(EducationalActivityQrDisplayScreenBase, 'education', 'Educational Activities');
+
+const EmployeeManagementScreen = blockedDuringExecutiveShowcase(EmployeeManagementScreenBase, 'Employee Management');
+const RequestSettingsScreen = blockedDuringExecutiveShowcase(RequestSettingsScreenBase, 'Request Settings');
+const IdealSettingsScreen = blockedDuringExecutiveShowcase(IdealSettingsScreenBase, 'Coverage Settings');
+const LoadStatsScreen = blockedDuringExecutiveShowcase(LoadStatsScreenBase, 'Load Status');
+const OwnerPasswordResetScreen = blockedDuringExecutiveShowcase(OwnerPasswordResetScreenBase, 'Reset Employee Password');
+const AccessRequestsScreen = blockedDuringExecutiveShowcase(AccessRequestsScreenBase, 'Access Requests');
+const AppControlScreen = blockedDuringExecutiveShowcase(AppControlScreenBase, 'App Control');
+const OperationsPortalScreen = blockedDuringExecutiveShowcase(OperationsPortalScreenBase, 'Operations Portal');
+const ReportsScreen = blockedDuringExecutiveShowcase(ReportsScreenBase, 'Reports');
+const ResourceTableScreen = blockedDuringExecutiveShowcase(ResourceTableScreenBase, 'Communication Directory');
+const HelpfulToolsScreen = blockedDuringExecutiveShowcase(HelpfulToolsScreenBase, 'Helpful Tools');
+const StaffDirectoryScreen = blockedDuringExecutiveShowcase(StaffDirectoryScreenBase, 'Staff Directory');
+const PersonnelFileScreen = blockedDuringExecutiveShowcase(PersonnelFileScreenBase, 'Personnel File');
+const StaffScheduleLookupScreen = blockedDuringExecutiveShowcase(StaffScheduleLookupScreenBase, 'Staff Schedule Lookup');
+const StaffPersonnelFileLookupScreen = blockedDuringExecutiveShowcase(StaffPersonnelFileLookupScreenBase, 'Staff Personnel File Lookup');
+const OrienteeDirectoryScreen = blockedDuringExecutiveShowcase(OrienteeDirectoryScreenBase, 'Orientee Directory');
+const RespiratoryEquipmentScreen = blockedDuringExecutiveShowcase(RespiratoryEquipmentScreenBase, 'Respiratory Equipment');
+const RespiratoryEquipmentAdminScreen = blockedDuringExecutiveShowcase(RespiratoryEquipmentAdminScreenBase, 'Respiratory Equipment Admin');
+
 function MainTabs({ route, navigation }: any) {
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const role = user?.role || 'employee';
   const normalizedRole = roleKey(role);
   const demo = isDemoUser(user);
+  const showcase = session.isShowcaseActive;
+  const showcaseFeatures = session.showcaseConfig?.features;
+  const featureEnabled = (feature: ExecutiveShowcaseFeatureKey) => !showcase || showcaseFeatures?.[feature] === true;
   const roleCfg = getRoleConfig(role);
   const orientee = normalizedRole === 'orientee';
   const sessionVerified = demo || session.verificationStatus === 'verified';
@@ -133,7 +177,7 @@ function MainTabs({ route, navigation }: any) {
 
     async function cleanLegacySyncAlerts() {
       const realUser = session.currentUser;
-      if (session.isViewAsActive || !realUser?.employeeId || isDemoUser(realUser) || session.canonicalRole !== 'owner') return;
+      if (session.isViewAsActive || session.isShowcaseActive || !realUser?.employeeId || isDemoUser(realUser) || session.canonicalRole !== 'owner') return;
 
       const cleanupKey = `dutysync:legacy-sync-alerts-cleaned:v1:${realUser.employeeId}`;
       const alreadyCleaned = await AsyncStorage.getItem(cleanupKey).catch(() => null);
@@ -153,14 +197,14 @@ function MainTabs({ route, navigation }: any) {
     return () => {
       mounted = false;
     };
-  }, [session.canonicalRole, session.currentUser?.employeeId, session.isViewAsActive]);
+  }, [session.canonicalRole, session.currentUser?.employeeId, session.isShowcaseActive, session.isViewAsActive]);
 
   const tabs = [
     { name: 'HomeTab', label: 'Home', component: HomeScreen, icon: ['home-outline', 'home'] },
-    ...(!orientee ? [{ name: 'RequestsTab', label: 'Requests', component: RequestsScreen, icon: ['document-text-outline', 'document-text'] }] : []),
-    ...(bookingsAccess ? [{ name: 'BookingsTab', label: 'Bookings', component: BookingsScreen, icon: ['ticket-outline', 'ticket'] }] : []),
-    ...(eventsAccess ? [{ name: 'EventsTab', label: 'Events', component: EventsScreen, icon: ['calendar-number-outline', 'calendar-number'] }] : []),
-    ...(dashboardAccess ? [{ name: 'DashboardTab', label: 'Dashboard', component: OperationsDashboardScreen, icon: ['grid-outline', 'grid'] }] : []),
+    ...(!orientee && featureEnabled('requests') ? [{ name: 'RequestsTab', label: 'Requests', component: RequestsScreen, icon: ['document-text-outline', 'document-text'] }] : []),
+    ...(bookingsAccess && featureEnabled('bookings') ? [{ name: 'BookingsTab', label: 'Bookings', component: BookingsScreen, icon: ['ticket-outline', 'ticket'] }] : []),
+    ...(eventsAccess && featureEnabled('events') ? [{ name: 'EventsTab', label: 'Events', component: EventsScreen, icon: ['calendar-number-outline', 'calendar-number'] }] : []),
+    ...(dashboardAccess && featureEnabled('dashboard') ? [{ name: 'DashboardTab', label: 'Dashboard', component: OperationsDashboardScreen, icon: ['grid-outline', 'grid'] }] : []),
     { name: 'Profile', label: 'Profile', component: ProfileScreen, icon: ['person-outline', 'person'] },
   ];
 
@@ -766,10 +810,15 @@ function DutySyncApp() {
         <Stack.Screen name="SwapRequest" component={SwapRequestScreen} />
         <Stack.Screen name="SwapInbox" component={SwapInboxScreen} />
         <Stack.Screen name="SwapApprovals" component={SwapApprovalsScreen} />
+        <Stack.Screen name="ExecutiveShowcaseControl" component={ExecutiveShowcaseControlScreen} />
         <Stack.Screen name="PortalNotFound" component={PortalNotFoundScreen} />
       </Stack.Navigator>
     </NavigationContainer>
     <ViewAsBanner />
+    <ExecutiveShowcaseBanner
+      onExit={() => { if (navigationRef.isReady()) navigationRef.reset({ index: 0, routes: [{ name: 'MainTabs', params: { screen: 'HomeTab' } }] }); }}
+      onReset={() => { if (navigationRef.isReady()) navigationRef.reset({ index: 0, routes: [{ name: 'MainTabs', params: { screen: 'HomeTab' } }] }); }}
+    />
     </AppAlertProvider>
     </NotificationProvider>
     </DemoModeProvider>

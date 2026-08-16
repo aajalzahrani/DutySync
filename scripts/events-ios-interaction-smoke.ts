@@ -51,7 +51,8 @@ function event(overrides: Partial<ShiftEvent> = {}): ShiftEvent {
 
 async function main() {
   await test('iOS opens the dedicated full-screen Event Details route with only Event ID', () => {
-    assert.match(app, /import IosEventDetailsScreen\s+from '\.\/app\/events\/components\/IosEventDetailsScreen';/);
+    assert.match(app, /import IosEventDetailsScreenBase\s+from '\.\/app\/events\/components\/IosEventDetailsScreen';/);
+    assert.match(app, /const IosEventDetailsScreen = withExecutiveShowcaseFeature\(IosEventDetailsScreenBase, 'events', 'Shift Events'\);/);
     assert.match(app, /<Stack\.Screen name="IosEventDetails" component=\{IosEventDetailsScreen\} \/>/);
     assert.match(events, /if \(Platform\.OS === 'ios'\)[\s\S]*?navigation\?\.navigate\?\.\('IosEventDetails', \{ eventId: item\.id \}\)/);
     assert.doesNotMatch(events, /navigate\?\.\('IosEventDetails', \{[^}]*\bitem\b\s*:/);

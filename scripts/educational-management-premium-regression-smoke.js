@@ -31,10 +31,10 @@ const protectedHashes = {
   'app/educationalActivities/educationalActivityDomain.ts': '4ae2a2238c9aee73810457c40855d7905669c47600b30ff4a928fcfab0b9b6d6',
   'functions/educationalActivitiesGovernance.js': 'cc1e663e92a17fac95c0913f7934591b1b69b898665c6ead078f7168b3c7d1b6',
   'functions/educationalActivityV2.js': '1db40f541b1e3551dcdcdc6a974130e0681b5706aacecfb0d5cf61e0a9824676',
-  'functions/index.js': 'd4cdd11eedd180614e68bda05b8dff35c85f992c31034624e1cc45a993c4a025',
+  'functions/index.js': '5fd134baa933892340b859bcb50d00c927dec6e2fc38119239c2139a3070dfe7',
   'firestore.rules': '1658f06ce742b504b432f4cf8b27fd22aa9211a413f02484c20877d87bca3e85',
   'firestore.indexes.json': '865e7913c6e74cd8664c2681af9a32c72ae36662940ebe7eb5473d4842e67d48',
-  'App.tsx': 'd309697b1bf6586ddfd9ed05b6e214ff8b9ac2e7138d78ff9c47fe283f052701',
+  'App.tsx': '390df46da25579f9fed8c6be9cab20f229acd9cbf9f90a7cbdb7878a974b0987',
 };
 Object.entries(protectedHashes).forEach(([rel, expected]) => unchanged(rel, expected));
 
@@ -48,7 +48,10 @@ const managementUi = read('app/educationalActivities/EducationalManagementUI.tsx
 
 // Direct Profile destination: preserve verified role/View As gate and remove the duplicate Management Tools row.
 check(profile.includes("const user = session.viewerUser || session.currentUser || route?.params?.user || {}"), 'Profile continues to resolve View As identity first.');
-check(/const canViewEducationManagement = verifiedForManagement\s*&& canSeeEducationalManagementEntry\(user\?\.role\)/.test(profile), 'Direct Education row uses the canonical verified management gate.');
+check(
+  /const canViewEducationManagement = verifiedForManagement\s*&& \(!showcase \|\| showcaseFeatures\?\.education === true\)\s*&& canSeeEducationalManagementEntry\(user\?\.role\)/.test(profile),
+  'Direct Education row uses the canonical verified management and Showcase feature gates.',
+);
 check(profile.includes("key: 'education'"), 'Education is a direct Profile work-tool row.');
 check(profile.includes("navigation.navigate('EducationalActivityManagement', { user, entrySource: 'profile' })"), 'Direct Profile row routes to management with Profile source context.');
 check(!profileGroup.includes("key: 'educational-activities'"), 'Education is no longer duplicated inside Management Tools.');

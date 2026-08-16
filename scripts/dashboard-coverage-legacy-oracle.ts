@@ -76,6 +76,8 @@ function collectOnDutyStaff(docs: readonly any[], shift: CoverageShiftKey) {
         rosterType: String(item?.rosterType || coverageDocument?.rosterType || '').trim(),
         area,
         areaLabel: area.toUpperCase(),
+        category: String(item?.category || area).trim().toLowerCase(),
+        categoryLabel: String(item?.categoryLabel || item?.areaLabel || area).trim(),
         shift,
         shiftCode,
         shiftLabel: String(item?.shiftLabel || '').trim(),

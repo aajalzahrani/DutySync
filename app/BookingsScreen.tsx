@@ -28,6 +28,7 @@ import { getPeriodForDate } from './usePeriodCalculation';
 import { chunkIds, loadManagedEmployeeIds } from './managerScope';
 import { useAppSession } from './session/AppSessionContext';
 import { getDemoBookings, getDemoEmployees, isDemoUser } from './demoData';
+import { dispatchDemoAction } from './demo/demoStore';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { BOOKING_LEAVE_TYPES, normalizeLeaveTypeName } from './leaveTypes';
 import { buildClientNotificationDocument } from './notifications/notificationDocument';
@@ -230,8 +231,9 @@ export default function BookingsScreen({ navigation, route }: any) {
 
   async function markAsConfirmed(item: Booking) {
     if (isDemoUser(user)) {
-      setBookings((prev) => prev.map((booking) =>
-        booking.id === item.id ? { ...booking, status: 'Confirmed', confirmedAt: new Date().toISOString() } : booking));
+      const changedAt = new Date().toISOString();
+      dispatchDemoAction({ type: 'set_vacation_booking_status', bookingId: item.id, status: 'Confirmed', changedAt });
+      setBookings(getDemoBookings().map((booking: any) => normalizeBooking(booking.id, booking)));
       return;
     }
     Alert.alert('Mark as Confirmed', 'Use this only after HR/RMS/Mawared approval is confirmed.', [
@@ -267,9 +269,10 @@ export default function BookingsScreen({ navigation, route }: any) {
           text: 'Cancel Confirmation',
           style: 'destructive',
           onPress: () => {
-            setBookings((prev) => prev.map((booking) =>
-              booking.id === item.id ? { ...booking, status: 'Cancelled', cancelledAt: new Date().toISOString() } : booking));
-            Alert.alert('Cancelled', 'The employee has been notified.');
+            const changedAt = new Date().toISOString();
+            dispatchDemoAction({ type: 'set_vacation_booking_status', bookingId: item.id, status: 'Cancelled', changedAt });
+            setBookings(getDemoBookings().map((booking: any) => normalizeBooking(booking.id, booking)));
+            Alert.alert('Cancelled', 'Local showcase notification updated.');
           },
         },
       ]);
@@ -321,18 +324,20 @@ export default function BookingsScreen({ navigation, route }: any) {
         Alert.alert('Missing details', 'Please select an employee and add at least one vacation segment.');
         return;
       }
-      setBookings((current) => [{
-        id: `DEMO-LEAVE-BOOKING-LOCAL-${current.length + 1}`,
+      const booking = {
+        id: `DEMO-LEAVE-BOOKING-LOCAL-${Date.now()}`,
         employeeName: employee.fullName,
         employeeId: employee.employeeId,
         employeeEmail: employee.email,
         status: 'Confirmation Sent',
-        segments,
+        segments: segments.map((segment: any) => ({ ...segment })),
         totalBookingPeriod: getTotalPeriod(segments),
         totalDays: calculateTotalDays(segments),
         createdAt: new Date().toISOString(),
         officialSystemEntryDeadline: payload.officialSystemEntryDeadline,
-      }, ...current]);
+      };
+      dispatchDemoAction({ type: 'create_vacation_booking', booking });
+      setBookings(getDemoBookings().map((item: any) => normalizeBooking(item.id, item)));
       closeConfirmationWithAlert('Confirmation created');
       return;
     }

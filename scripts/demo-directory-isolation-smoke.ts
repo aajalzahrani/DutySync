@@ -78,7 +78,10 @@ async function run() {
   check(!screenSource.includes('AsyncStorage'), 'Staff Directory cannot merge a persisted production cache.');
   check(appSource.includes('<Stack.Screen name="StaffDirectory" component={StaffDirectoryScreen} />'), 'Demo and production register the same Staff Directory component.');
   check(!appSource.includes('DemoStaffDirectory') && !appSource.includes('DemoScreens'), 'No replacement Demo Directory is registered.');
-  check(resourceSource.includes('const user = session.currentUser || route?.params?.user || {}'), 'RCA Directory derives Demo identity from the active session.');
+  check(
+    resourceSource.includes('const user = session.viewerUser || session.currentUser || route?.params?.user || {}'),
+    'RCA Directory prioritizes the active Demo/View As identity from the session.',
+  );
   check(
     resourceSource.indexOf('if (demo) {')
       < resourceSource.indexOf('AsyncStorage.getItem(cacheKey)'),

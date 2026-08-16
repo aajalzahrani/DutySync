@@ -18,7 +18,7 @@ function check(value: unknown, message: string) {
 const app = read('App.tsx');
 const home = read('app/HomeScreen.tsx');
 const requests = read('app/RequestsScreen.tsx');
-const profile = read('app/ProfileGroupDetailScreen.tsx');
+const profile = read('app/ProfileScreen.tsx');
 const service = read('app/educationalActivities/educationalActivityService.ts');
 const authCoordinator = read('app/educationalActivities/educationalActivityAuth.ts');
 const domain = read('app/educationalActivities/educationalActivityDomain.ts');
@@ -48,9 +48,9 @@ check(
 );
 check(!home.includes('title="Shift Swap"'), 'Shift Swap is removed from Home only.');
 check(requests.includes("navigation.navigate('SwapInbox'"), 'Shift Swap remains reachable inside Requests.');
-check(profile.includes("key: 'educational-activities'"), 'Management Tools contains Educational Activities.');
-check(profile.includes("'EducationalActivityManagement'"), 'Management entry opens the production management route.');
-check(profile.includes("'EducationalActivities'"), 'Supervisor entry can open the employee-facing route.');
+check(profile.includes("key: 'education'"), 'Profile contains the governed Educational Activities entry.');
+check(profile.includes("navigation.navigate('EducationalActivityManagement'"), 'Profile entry opens the production management route.');
+check(profile.includes('visible: canViewEducationManagement'), 'Educational management entry remains role-governed.');
 
 check(backend.includes("where('audienceKeys', 'array-contains-any', audienceKeys)"), 'Home and Available use a server-authoritative targeted audience query.');
 check(!backend.includes("sessionQuery.where('hasRegularSeat', '==', true)"), 'Home keeps fully booked Request Attendance Activities visible.');
@@ -84,7 +84,11 @@ check(authCoordinator.includes("'Unable to load Educational Activities.'"), 'Unk
 check(authCoordinator.includes("'Could not save activity.'") && authCoordinator.includes("'Could not publish activity.'"), 'Save and publish failures use operation-specific messages.');
 check(service.includes('memoryCache'), 'Home and employee page share the session cache.');
 check(service.includes('singleFlight'), 'Identical client loads are deduplicated.');
-check(service.includes("singleFlight(`activity:${authUid}:${cleanId}:${mode}`") && service.includes('options.force === true, true'), 'Activity bundles use a short account-and-mode-scoped cache with explicit force refresh.');
+check(
+  service.includes("singleFlight(`activity:${authUid}:${cleanId}:${mode}${previewCacheSuffix}`")
+    && service.includes('options.force === true, true'),
+  'Activity bundles use a short account, mode, and preview-scoped cache with explicit force refresh.',
+);
 check(!service.includes('(result.sessions || []).slice(0, max)'), 'Client does not truncate grouped availability back to the first 30 sessions.');
 check(read('app/EducationalActivityManagementScreen.tsx').includes('loadMore'), 'Management activity list is paginated.');
 check(read('app/EducationalActivitiesScreen.tsx').includes("['bookings', 'completed'].includes(activeTab)"), 'My Bookings and Completed data load on demand.');
@@ -367,4 +371,3 @@ check(service.includes('deleteAsync(fileUri, { idempotent: true })'), 'Shared QR
 check(pkg.dependencies['expo-sharing'] === '~14.0.8' && pkg.dependencies['expo-file-system'] === '~19.0.23', 'Existing Expo sharing dependencies are reused without installation.');
 
 console.log(`Educational activities integration smoke passed: ${assertions} assertions.`);
-

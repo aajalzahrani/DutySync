@@ -15,6 +15,10 @@ function authenticationLabel(types: LocalAuthentication.AuthenticationType[]) {
   return 'Biometric unlock';
 }
 
+function deviceCredentialLabel() {
+  return Platform.OS === 'ios' ? 'Device Passcode' : 'Device PIN / Pattern / Password';
+}
+
 export async function getBiometricAvailability(): Promise<BiometricAvailability> {
   try {
     const [supported, enrolled, types, level] = await Promise.all([
@@ -23,14 +27,61 @@ export async function getBiometricAvailability(): Promise<BiometricAvailability>
       LocalAuthentication.supportedAuthenticationTypesAsync(),
       LocalAuthentication.getEnrolledLevelAsync(),
     ]);
-    const label = authenticationLabel(types);
-    if (!supported) return { supported: false, enrolled: false, strongEnough: false, label, reason: 'no_hardware' };
-    if (!enrolled) return { supported: true, enrolled: false, strongEnough: false, label, reason: 'not_enrolled' };
-    const strongEnough = Platform.OS === 'ios' || level === LocalAuthentication.SecurityLevel.BIOMETRIC_STRONG;
-    if (!strongEnough) return { supported: true, enrolled: true, strongEnough: false, label, reason: 'weak_only' };
-    return { supported: true, enrolled: true, strongEnough: true, label, reason: 'ready' };
+
+    const strongEnough = level === LocalAuthentication.SecurityLevel.BIOMETRIC_STRONG;
+    const deviceCredentialAvailable = level >= LocalAuthentication.SecurityLevel.SECRET;
+    const label = strongEnough && enrolled ? authenticationLabel(types) : deviceCredentialLabel();
+
+    if (strongEnough || deviceCredentialAvailable) {
+      return {
+        supported,
+        enrolled,
+        strongEnough,
+        deviceCredentialAvailable,
+        label,
+        reason: 'ready',
+      };
+    }
+
+    if (!supported) {
+      return {
+        supported: false,
+        enrolled: false,
+        strongEnough: false,
+        deviceCredentialAvailable: false,
+        label,
+        reason: 'no_hardware',
+      };
+    }
+
+    if (!enrolled) {
+      return {
+        supported: true,
+        enrolled: false,
+        strongEnough: false,
+        deviceCredentialAvailable: false,
+        label,
+        reason: 'not_enrolled',
+      };
+    }
+
+    return {
+      supported: true,
+      enrolled: true,
+      strongEnough: false,
+      deviceCredentialAvailable: false,
+      label,
+      reason: 'weak_only',
+    };
   } catch {
-    return { supported: false, enrolled: false, strongEnough: false, label: 'Biometric unlock', reason: 'unavailable' };
+    return {
+      supported: false,
+      enrolled: false,
+      strongEnough: false,
+      deviceCredentialAvailable: false,
+      label: 'Secure device unlock',
+      reason: 'unavailable',
+    };
   }
 }
 
@@ -40,8 +91,8 @@ export async function authenticateWithBiometrics(promptMessage: string): Promise
       promptMessage,
       promptSubtitle: 'DutySync security',
       cancelLabel: 'Cancel',
-      fallbackLabel: '',
-      disableDeviceFallback: true,
+      fallbackLabel: 'Use Passcode',
+      disableDeviceFallback: false,
       biometricsSecurityLevel: 'strong',
       requireConfirmation: false,
     });

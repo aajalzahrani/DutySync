@@ -9,6 +9,7 @@ export type BiometricAvailability = {
   supported: boolean;
   enrolled: boolean;
   strongEnough: boolean;
+  deviceCredentialAvailable: boolean;
   label: string;
   reason: BiometricAvailabilityReason;
 };

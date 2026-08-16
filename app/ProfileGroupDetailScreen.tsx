@@ -273,16 +273,16 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
 
   async function updateBiometricUnlock(nextEnabled: boolean) {
     const result = await biometric.setEnabled(nextEnabled);
-    if (result.ok === false) Alert.alert('Biometric unlock', result.message);
+    if (result.ok === false) Alert.alert('Secure app unlock', result.message);
   }
 
   async function testBiometricUnlock() {
     const result = await biometric.testUnlock();
     if (result.ok === false) {
-      Alert.alert('Biometric unlock', result.message);
+      Alert.alert('Secure app unlock', result.message);
       return;
     }
-    Alert.alert('Verified', `${biometric.availability.label} is working on this device.`);
+    Alert.alert('Verified', 'Secure device authentication is working for DutySync on this device.');
   }
 
   function confirmPermanentAccountDeletion() {
@@ -512,14 +512,16 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
         }
         const ready = biometric.availability.reason === 'ready';
         const availabilityText = ready
-          ? `${biometric.availability.label} is ready.`
+          ? biometric.availability.strongEnough && biometric.availability.deviceCredentialAvailable
+            ? `${biometric.availability.label} is ready, with device credential fallback available.`
+            : `${biometric.availability.label} is ready.`
           : biometric.availability.reason === 'not_enrolled'
-            ? `Set up ${biometric.availability.label} in your device settings first.`
+            ? 'Set up Face ID, Touch ID, fingerprint, or a secure device passcode/PIN first.'
             : biometric.availability.reason === 'weak_only'
-              ? 'A strong fingerprint or secure face recognition is required.'
+              ? 'Set up a secure device PIN, pattern, password, or a strong biometric method first.'
               : Platform.OS === 'web'
                 ? 'Available on iPhone and Android.'
-                : 'Biometric authentication is unavailable.';
+                : 'Secure device authentication is unavailable.';
         return (
           <PremiumCard>
             <View style={s.securityHero}>
@@ -527,14 +529,20 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                 <Ionicons name="finger-print-outline" size={25} color={colors.coral} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={s.blockTitle}>Biometric App Unlock</Text>
-                <Text style={s.blockSubtitle}>Require device verification when returning to DutySync.</Text>
+                <Text style={s.blockTitle}>Secure App Unlock</Text>
+                <Text style={s.blockSubtitle}>Use Face ID, Touch ID, fingerprint, or your device passcode/PIN when returning to DutySync.</Text>
               </View>
             </View>
             <View style={s.settingRow}>
               <View style={s.securitySettingCopy}>
-                <Text style={s.settingLabel}>{biometric.enabled ? `Unlock with ${biometric.availability.label}` : 'Biometric unlock'}</Text>
-                <Text style={s.securityStatus}>{biometric.enabled ? 'On for this account on this device' : availabilityText}</Text>
+                <Text style={s.settingLabel}>Secure app unlock</Text>
+                <Text style={s.securityStatus}>
+                  {biometric.enabled
+                    ? biometric.availability.strongEnough && biometric.availability.deviceCredentialAvailable
+                      ? `On · ${biometric.availability.label} + device credential fallback`
+                      : `On · ${biometric.availability.label}`
+                    : availabilityText}
+                </Text>
               </View>
               <Switch
                 value={biometric.enabled}
@@ -551,10 +559,10 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                 activeOpacity={0.86}
                 disabled={biometric.busy}
               >
-                <Text style={s.secondaryBtnText}>{biometric.busy ? 'Verifying...' : `Test ${biometric.availability.label}`}</Text>
+                <Text style={s.secondaryBtnText}>{biometric.busy ? 'Verifying...' : 'Test secure unlock'}</Text>
               </TouchableOpacity>
             )}
-            <Text style={s.helperText}>Stored only on this device. DutySync never receives your biometric data.</Text>
+            <Text style={s.helperText}>Authentication stays with iOS or Android. DutySync never receives your biometric, PIN, pattern, password, or device passcode.</Text>
           </PremiumCard>
         );
       }
@@ -690,6 +698,13 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
       case 'owner':
         if (!ownerOnly) return <EmptyBox title="Access restricted" subtitle="This section is available to the Owner role only." />;
         return renderRowList([
+          {
+            key: 'executive-showcase',
+            title: 'Executive Showcase',
+            subtitle: 'Assign a separate employee login a protected 30-minute local sandbox.',
+            icon: 'sparkles-outline',
+            onPress: () => navigation.navigate('ExecutiveShowcaseControl'),
+          },
           {
             key: 'app-control',
             title: 'App Control',

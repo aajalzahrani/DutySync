@@ -94,6 +94,8 @@ export default function HomeScreen({ navigation, route }: any) {
   const employeeId = session.viewerEmployeeId || user?.employeeId || user?.employeeIdNormalized || user?.id || '';
   const { loading, todayShift, nextShift, nextOff, nextVacation } = useRoster(employeeId);
   const currentRole = roleKey(user?.role);
+  const showcase = session.isShowcaseActive;
+  const showcaseFeatures = session.showcaseConfig?.features;
   const isOrientee = currentRole === 'orientee';
   const isOwner = currentRole === 'owner' && !isDemoUser(user);
   const { unreadCount } = useNotificationCenter();
@@ -117,8 +119,8 @@ export default function HomeScreen({ navigation, route }: any) {
   const homeRefreshRef = useRef<{ key: string; startedAt: number; promise: Promise<void> | null } | null>(null);
   const homeRosterLinkRequestRef = useRef(0);
   const homeRosterLinkLoadRef = useRef<{ key: string; startedAt: number; promise: Promise<void> | null } | null>(null);
-  const showLoadStatsCard = ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
-  const canManageEducation = canSeeEducationalManagementEntry(user?.role);
+  const showLoadStatsCard = !showcase && ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
+  const canManageEducation = (!showcase || showcaseFeatures?.education === true) && canSeeEducationalManagementEntry(user?.role);
 
   useEffect(() => {
     const refreshKey = [
@@ -139,10 +141,10 @@ export default function HomeScreen({ navigation, route }: any) {
       if (current?.key === refreshKey && now - current.startedAt < HOME_LIFECYCLE_REFRESH_COOLDOWN_MS) return;
 
       const promise = Promise.all([
-        isOrientee ? Promise.resolve() : loadRecentRequests(false),
+        isOrientee || (showcase && showcaseFeatures?.requests !== true) ? Promise.resolve() : loadRecentRequests(false),
         showLoadStatsCard && !loading ? loadLoadStatsContext() : Promise.resolve(),
-        loadPersonnelFileCard(),
-        loadEducationalActivitiesCount(false),
+        showcase ? Promise.resolve() : loadPersonnelFileCard(),
+        showcase && showcaseFeatures?.education !== true ? Promise.resolve() : loadEducationalActivitiesCount(false),
         isOwner && session.verificationStatus === 'verified'
           ? loadOwnerAutoApprovalStatus()
           : Promise.resolve(),
@@ -165,7 +167,7 @@ export default function HomeScreen({ navigation, route }: any) {
       unsubscribe?.();
       appSub.remove();
     };
-  }, [employeeId, navigation, showLoadStatsCard, isOrientee, isOwner, session.verificationStatus, loading, todayShift?.date, todayShift?.rosterType, todayShift?.shiftCode, todayShift?.uploadKey, nextShift?.uploadKey]);
+  }, [employeeId, navigation, showLoadStatsCard, isOrientee, isOwner, session.verificationStatus, loading, showcase, showcaseFeatures?.education, showcaseFeatures?.requests, todayShift?.date, todayShift?.rosterType, todayShift?.shiftCode, todayShift?.uploadKey, nextShift?.uploadKey]);
 
   useEffect(() => {
     void loadHomeRosterLink();
@@ -467,7 +469,7 @@ export default function HomeScreen({ navigation, route }: any) {
           onBell={() => navigation.navigate('Alerts', { user })}
         />
 
-        <NotificationPermissionRecoveryCard shiftCode={displayedTodayShift?.shiftCode || ''} />
+        {!showcase && <NotificationPermissionRecoveryCard shiftCode={displayedTodayShift?.shiftCode || ''} />}
 
         {isOwner && (
           <TouchableOpacity
@@ -532,7 +534,7 @@ export default function HomeScreen({ navigation, route }: any) {
             </AdaptiveGrid>
 
             <AdaptiveGrid minItemWidth={150} maxColumns={2} gap={12} style={s.homeCardGrid} testID="home-action-grid">
-              {!isOrientee && personnelFileCardEnabled && (
+              {!showcase && !isOrientee && personnelFileCardEnabled && (
                 <PersonnelFileHomeCard
                   loading={loadingPersonnelFile}
                   file={personnelFile}
@@ -540,13 +542,15 @@ export default function HomeScreen({ navigation, route }: any) {
                 />
               )}
 
-              <ActionTile
-                icon="calendar-outline"
-                title="Schedule Calendar"
-                subtitle="Monthly shift view"
-                tone="blue"
-                onPress={() => navigation.navigate('Calendar', { user })}
-              />
+              {(!showcase || showcaseFeatures?.schedule === true) && (
+                <ActionTile
+                  icon="calendar-outline"
+                  title="Schedule Calendar"
+                  subtitle="Monthly shift view"
+                  tone="blue"
+                  onPress={() => navigation.navigate('Calendar', { user })}
+                />
+              )}
 
               {showLoadStatsCard && (
                 <TouchableOpacity activeOpacity={0.88} onPress={() => navigation.navigate('LoadStats', {
@@ -566,28 +570,32 @@ export default function HomeScreen({ navigation, route }: any) {
                     <Ionicons name="chevron-forward" size={18} color={colors.mutedText} />
                 </TouchableOpacity>
               )}
-              <ActionTile
-                icon="barcode-outline"
-                title="Respiratory Equipment"
-                subtitle="Scan, search and update device location"
-                tone="sage"
-                onPress={() => navigation.navigate('RespiratoryEquipment', { user })}
-              />
+              {!showcase && (
+                <ActionTile
+                  icon="barcode-outline"
+                  title="Respiratory Equipment"
+                  subtitle="Scan, search and update device location"
+                  tone="sage"
+                  onPress={() => navigation.navigate('RespiratoryEquipment', { user })}
+                />
+              )}
 
-              <EducationalHomeCard
-                loading={loadingEducationalActivities}
-                summary={educationalSummary}
-                canManage={canManageEducation}
-                onOpen={() => navigation.navigate('EducationalActivities', {
-                  user,
-                  initialTab: educationalSummary?.recommendedTab || 'available',
-                  fromHome: true,
-                  prefetchBookings: true,
-                  availablePreview: educationalHomePreview,
-                  bookingPreview: educationalSummary?.nextBooking || null,
-                })}
-                onManage={() => navigation.navigate('EducationalActivityManagement', { user })}
-              />
+              {(!showcase || showcaseFeatures?.education === true) && (
+                <EducationalHomeCard
+                  loading={loadingEducationalActivities}
+                  summary={educationalSummary}
+                  canManage={canManageEducation}
+                  onOpen={() => navigation.navigate('EducationalActivities', {
+                    user,
+                    initialTab: educationalSummary?.recommendedTab || 'available',
+                    fromHome: true,
+                    prefetchBookings: true,
+                    availablePreview: educationalHomePreview,
+                    bookingPreview: educationalSummary?.nextBooking || null,
+                  })}
+                  onManage={() => navigation.navigate('EducationalActivityManagement', { user })}
+                />
+              )}
 
             </AdaptiveGrid>
             {unreadCount > 0 && (
@@ -606,7 +614,7 @@ export default function HomeScreen({ navigation, route }: any) {
               </>
             )}
 
-            {!isOrientee && (
+            {!isOrientee && (!showcase || showcaseFeatures?.requests === true) && (
               <>
                 <SectionTitle title="Recent Requests" action="View All" onPress={() => navigation.navigate('RequestsTab', { user })} />
                 {loadingRequests ? (

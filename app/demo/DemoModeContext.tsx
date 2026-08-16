@@ -22,6 +22,7 @@ import {
   setDemoState,
   subscribeDemoState,
 } from './demoStore';
+import { executiveShowcaseDemoStateKey } from '../showcase/executiveShowcaseStorage';
 
 const DEMO_STATE_KEY = 'dutysync:demo:state:v2';
 
@@ -41,17 +42,21 @@ const DemoModeContext = createContext<DemoModeValue | null>(null);
 
 export function DemoModeProvider({ children }: { children: React.ReactNode }) {
   const session = useAppSession();
+  const demoActive = session.isDemo || session.isShowcaseActive;
+  const storageKey = session.isShowcaseActive && session.showcaseSessionId
+    ? executiveShowcaseDemoStateKey(session.showcaseSessionId)
+    : DEMO_STATE_KEY;
   const [state, setState] = useState<DemoState>(() => cloneDemoState(getDemoState()));
-  const [hydrated, setHydrated] = useState(!session.isDemo);
+  const [hydrated, setHydrated] = useState(!demoActive);
 
   useEffect(() => {
     let active = true;
-    if (!session.isDemo) {
+    if (!demoActive) {
       setHydrated(true);
       return () => { active = false; };
     }
     setHydrated(false);
-    AsyncStorage.getItem(DEMO_STATE_KEY)
+    AsyncStorage.getItem(storageKey)
       .then((raw) => {
         if (!active) return;
         if (!raw) {
@@ -68,19 +73,19 @@ export function DemoModeProvider({ children }: { children: React.ReactNode }) {
         if (active) setHydrated(true);
       });
     return () => { active = false; };
-  }, [session.isDemo]);
+  }, [demoActive, storageKey]);
 
   useEffect(() => subscribeDemoState(setState), []);
 
   useEffect(() => {
-    if (!session.isDemo || !hydrated) return;
-    void AsyncStorage.setItem(DEMO_STATE_KEY, JSON.stringify(state)).catch(() => null);
-  }, [hydrated, session.isDemo, state]);
+    if (!demoActive || !hydrated) return;
+    void AsyncStorage.setItem(storageKey, JSON.stringify(state)).catch(() => null);
+  }, [demoActive, hydrated, state, storageKey]);
 
   const dispatch = useCallback((action: DemoAction) => {
     if (!session.isDemo) return;
     dispatchDemoAction(action);
-  }, [session.isDemo]);
+  }, [demoActive, storageKey]);
 
   const setScenario = useCallback((scenario: DemoScenarioKey) => {
     dispatch({ type: 'set_scenario', scenario });
@@ -89,7 +94,7 @@ export function DemoModeProvider({ children }: { children: React.ReactNode }) {
   const resetDemoData = useCallback(() => {
     if (!session.isDemo) return;
     resetDemoState();
-  }, [session.isDemo]);
+  }, [demoActive, storageKey]);
 
   const searchDirectory = useCallback((input: string, maxResults = 25) => (
     searchDemoDirectory(state, input, maxResults)
@@ -98,7 +103,7 @@ export function DemoModeProvider({ children }: { children: React.ReactNode }) {
   const activeUser = DEMO_PERSONAS.line_manager;
   const counts = useMemo(() => selectDemoCounts(state, activeUser.employeeId), [activeUser.employeeId, state]);
   const value = useMemo<DemoModeValue>(() => ({
-    isDemoMode: session.isDemo,
+    isDemoMode: demoActive,
     hydrated,
     state,
     activeUser,
@@ -107,7 +112,7 @@ export function DemoModeProvider({ children }: { children: React.ReactNode }) {
     setScenario,
     resetDemoData,
     searchDirectory,
-  }), [activeUser, counts, dispatch, hydrated, resetDemoData, searchDirectory, session.isDemo, setScenario, state]);
+  }), [activeUser, counts, demoActive, dispatch, hydrated, resetDemoData, searchDirectory, setScenario, state]);
 
   return <DemoModeContext.Provider value={value}>{children}</DemoModeContext.Provider>;
 }

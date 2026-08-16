@@ -569,7 +569,7 @@ async function main() {
     assert.equal((source.match(/buildCanonicalNotificationQuery\(db, notificationIdentity, pageLimit\)/g) || []).length, 2);
     assert.match(
       source,
-      /where\('employeeIdNormalized', '==', employeeId\),\s*limit\(3\)/,
+      /where\('employeeIdNormalized', '==', notificationEmployeeId\),\s*limit\(3\)/,
     );
     assert.match(source, /loadNotificationReadBatch\(\{/);
     assert.match(source, /refresh\(\{ includeCanonical: false \}\)/);

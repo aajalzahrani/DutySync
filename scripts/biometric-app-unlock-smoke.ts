@@ -49,15 +49,19 @@ test('cached boot locks once while a fresh password sign-in is not challenged im
 });
 
 test('cancellation and lockout produce retryable user messages', () => {
-  assert.match(biometricFailureMessage('user_cancel'), /cancelled/i);
-  assert.match(biometricFailureMessage('lockout'), /password/i);
+  assert.match(biometricFailureMessage('user_cancel'), /DutySync password/i);
+  assert.match(biometricFailureMessage('lockout'), /device credential/i);
+  assert.match(biometricFailureMessage('passcode_not_set'), /passcode\/PIN/i);
 });
 
-test('native runtime requires strong biometrics without device credential fallback', () => {
+test('native runtime keeps strong biometrics and enables system device-credential fallback', () => {
   const runtime = source('app/security/biometricRuntime.native.ts');
-  assert.match(runtime, /disableDeviceFallback:\s*true/);
+  assert.match(runtime, /disableDeviceFallback:\s*false/);
+  assert.match(runtime, /fallbackLabel:\s*'Use Passcode'/);
   assert.match(runtime, /biometricsSecurityLevel:\s*'strong'/);
   assert.match(runtime, /BIOMETRIC_STRONG/);
+  assert.match(runtime, /SecurityLevel\.SECRET/);
+  assert.match(runtime, /deviceCredentialAvailable/);
 });
 
 test('TypeScript and platform runtimes expose one complete contract', () => {
@@ -92,6 +96,16 @@ test('password fallback signs out and can explicitly exit View As', () => {
   assert.match(context, /signOutSafely\(\{ force: true \}\)/);
   assert.match(session, /force && isViewAsRuntimeActive\(\)/);
   assert.match(session, /exitViewAs\(\)/);
+});
+
+test('Security UI explains biometric-first secure unlock with device credential fallback', () => {
+  const profileDetail = source('app/ProfileGroupDetailScreen.tsx');
+  const context = source('app/security/BiometricLockContext.tsx');
+  assert.match(profileDetail, /Secure App Unlock/);
+  assert.match(profileDetail, /device credential fallback/);
+  assert.match(profileDetail, /DutySync never receives your biometric, PIN, pattern, password, or device passcode/);
+  assert.match(context, /Use DutySync password instead/);
+  assert.match(context, /Unlock securely/);
 });
 
 test('biometric preference adds no Firestore or Functions operations', () => {

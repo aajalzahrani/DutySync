@@ -3,6 +3,7 @@ import { Platform, StyleSheet, Text, View } from 'react-native';
 import { ADS_CONFIG, fetchAdsEnabledFromFirebase, getCachedAdsEnabled } from './adConfig';
 import InternalAnnouncementBanner from './appControl/InternalAnnouncementBanner';
 import { colors } from './theme';
+import { useAppSession } from './session/AppSessionContext';
 
 type AdPlacement =
   | 'profile'
@@ -14,10 +15,15 @@ type AdPlacement =
   | 'swapInbox'
   | 'default';
 
-function useFirebaseAdsEnabled() {
+function useFirebaseAdsEnabled(disabled = false) {
   const [enabled, setEnabled] = useState<boolean | null>(null);
 
   useEffect(() => {
+    if (disabled) {
+      setEnabled(false);
+      return;
+    }
+
     let alive = true;
 
     async function load() {
@@ -33,7 +39,7 @@ function useFirebaseAdsEnabled() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [disabled]);
 
   return enabled;
 }
@@ -43,8 +49,10 @@ export default function DutySyncAdBanner({
 }: {
   placement?: AdPlacement;
 }) {
-  const adsEnabled = useFirebaseAdsEnabled();
+  const session = useAppSession();
+  const adsEnabled = useFirebaseAdsEnabled(session.isShowcaseActive);
   const compact = placement === 'dashboardModal' || placement === 'coverageSettings';
+  if (session.isShowcaseActive) return null;
 
   return (
     <>

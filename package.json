@@ -22,10 +22,13 @@
     "build:android": "cd android && gradlew bundleRelease",
     "ios": "expo run:ios",
     "bump:version": "node scripts/bump-version.js",
-    "android:aab": "npm run bump:version && cd android && gradlew.bat bundleRelease",
-    "android:dev": "npm run bump:version && expo run:android",
+    "android:aab": "npm run release:android",
+    "android:dev": "expo run:android",
     "scheduling:smoke": "node scripts/scheduling-smoke-check.js && npx tsx scripts/scheduling-smoke-runner.ts",
-    "equipment:smoke": "npx tsx scripts/equipment-identifier-ocr-smoke.ts"
+    "equipment:smoke": "npx tsx scripts/equipment-identifier-ocr-smoke.ts",
+    "release:preflight": "node scripts/release-preflight.js",
+    "release:verify": "npm run release:preflight && node scripts/release-pipeline-smoke.js && npm run typecheck && npx tsx scripts/biometric-app-unlock-smoke.ts && npx tsx scripts/ota-update-manager-smoke.ts && node scripts/executive-showcase-safety-smoke.js && node scripts/executive-showcase-user-assignment-smoke.js",
+    "release:android": "npm run release:verify && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Build-DutySyncAndroidRelease.ps1"
   },
   "dependencies": {
     "@expo/metro-runtime": "~6.1.2",
