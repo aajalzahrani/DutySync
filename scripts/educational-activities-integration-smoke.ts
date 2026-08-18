@@ -353,7 +353,10 @@ check(backend.includes('attendanceRequestResponse(requestSnap.id'), 'Activity bu
 check(backend.includes('activityResponse(activity.id') && backend.includes('sessionResponse(item.id'), 'Activity bundle returns explicit activity and session DTOs.');
 check(!backend.includes('myAttendanceRequest: requestSnap.exists\n        ? { id: requestSnap.id, ...requestSnap.data() }'), 'Activity bundle does not return raw request documents.');
 check(backend.includes('MAX_SESSIONS_PER_ACTIVITY = 100'), 'The client/server contract enforces a 100-session maximum.');
-check(backend.includes('bookedActivityIds.has(activityId)'), 'Existing booking excludes the entire activity from Available.');
+check(
+  backend.includes('bookedActivityIds.forEach((activityId) => candidates.delete(activityId));'),
+  'Existing booking excludes the entire activity after independent Available scans complete.',
+);
 check(
   backend.includes('const candidates = new Map()')
     && backend.includes('excludedActivityIds.has(activityId)')

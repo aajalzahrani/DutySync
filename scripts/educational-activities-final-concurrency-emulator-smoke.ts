@@ -30,15 +30,17 @@ const functions = {
     onCall: (handler: (request: unknown) => unknown) => handler,
   },
 };
+const scheduledFunction = {
+  schedule: () => ({
+    timeZone: () => ({ onRun: (handler: unknown) => handler }),
+  }),
+};
 const functionsV1 = {
   tasks: {
     taskQueue: () => ({ onDispatch: (handler: unknown) => handler }),
   },
-  pubsub: {
-    schedule: () => ({
-      timeZone: () => ({ onRun: (handler: unknown) => handler }),
-    }),
-  },
+  pubsub: scheduledFunction,
+  runWith: () => ({ pubsub: scheduledFunction }),
 };
 
 let assertions = 0;
@@ -79,8 +81,149 @@ async function main() {
     data,
     auth: { uid: ownerUid, token: { email: 'owner@example.invalid' } },
   });
+  const requestFor = (uid: string, data: Record<string, unknown>) => ({
+    data,
+    auth: { uid, token: { email: `${uid}@example.invalid` } },
+  });
 
   try {
+    const bookingUserA = `booking-a-${suffix}`;
+    const bookingUserB = `booking-b-${suffix}`;
+    await seedEmployee(db, `booking-a-doc-${suffix}`, bookingUserA, '00101', 'employee');
+    await seedEmployee(db, `booking-b-doc-${suffix}`, bookingUserB, '00102', 'employee');
+    const bookingActivityId = `booking-activity-${suffix}`;
+    const bookingSessionId = `booking-session-${suffix}`;
+    const futureStartMs = Date.now() + 35 * 24 * 60 * 60 * 1000;
+    const futureStart = admin.firestore.Timestamp.fromMillis(futureStartMs);
+    const futureEnd = admin.firestore.Timestamp.fromMillis(futureStartMs + 60 * 60 * 1000);
+    const futureDeadline = admin.firestore.Timestamp.fromMillis(futureStartMs - 24 * 60 * 60 * 1000);
+    await db.collection('educationalActivities').doc(bookingActivityId).set({
+      title: 'Last Seat Transaction',
+      activityType: 'optional',
+      status: 'published',
+      structureMode: 'repeated_offering',
+      registrationMode: 'self_booking',
+      audienceKeys: ['all'],
+    });
+    await db.collection('educationalActivitySessions').doc(bookingSessionId).set({
+      activityId: bookingActivityId,
+      activityTitle: 'Last Seat Transaction',
+      activityType: 'optional',
+      activityStatus: 'published',
+      status: 'scheduled',
+      registrationMode: 'self_booking',
+      structureMode: 'repeated_offering',
+      audienceKeys: ['all'],
+      sessionDateKey: '2026-09-30',
+      startsAt: futureStart,
+      endsAt: futureEnd,
+      bookingDeadlineAt: futureDeadline,
+      capacity: 1,
+      bookedCount: 0,
+      hasRegularSeat: true,
+    });
+    const lastSeatResults = await Promise.allSettled([
+      api.bookEducationalSession(requestFor(bookingUserA, {
+        activityId: bookingActivityId,
+        sessionId: bookingSessionId,
+      })),
+      api.bookEducationalSession(requestFor(bookingUserB, {
+        activityId: bookingActivityId,
+        sessionId: bookingSessionId,
+      })),
+    ]);
+    const successfulLastSeat = lastSeatResults.filter((result) => result.status === 'fulfilled');
+    const rejectedLastSeat = lastSeatResults.filter((result) => result.status === 'rejected');
+    check(successfulLastSeat.length === 1, 'Exactly one concurrent caller receives the final regular seat.');
+    check(rejectedLastSeat.length === 1, 'The competing final-seat caller is rejected.');
+    const bookedSession = await db.collection('educationalActivitySessions').doc(bookingSessionId).get();
+    check(bookedSession.data()?.bookedCount === 1, 'Concurrent final-seat booking increments bookedCount exactly once.');
+    check(bookedSession.data()?.hasRegularSeat === false, 'The final seat closes regular availability atomically.');
+    const winnerIndex = lastSeatResults.findIndex((result) => result.status === 'fulfilled');
+    const winnerUid = winnerIndex === 0 ? bookingUserA : bookingUserB;
+    const winnerResult: any = lastSeatResults[winnerIndex];
+    await assert.rejects(
+      () => api.bookEducationalSession(requestFor(winnerUid, {
+        activityId: bookingActivityId,
+        sessionId: bookingSessionId,
+      })),
+      (error: any) => error?.code === 'already-exists',
+    );
+    assertions += 1;
+    await api.cancelEducationalBooking(requestFor(winnerUid, {
+      bookingId: winnerResult.value.bookingId,
+    }));
+    const reopenedSession = await db.collection('educationalActivitySessions').doc(bookingSessionId).get();
+    check(reopenedSession.data()?.bookedCount === 0, 'Cancellation decrements the regular bookedCount exactly once.');
+    check(reopenedSession.data()?.hasRegularSeat === true, 'Cancellation reopens regular availability.');
+
+    const courseActivityId = `course-activity-${suffix}`;
+    const courseSessionIds = [`course-session-a-${suffix}`, `course-session-b-${suffix}`];
+    await db.collection('educationalActivities').doc(courseActivityId).set({
+      title: 'Atomic Course',
+      activityType: 'optional',
+      status: 'published',
+      schemaVersion: 2,
+      structureMode: 'multi_session_course',
+      registrationMode: 'self_booking',
+      capacityPolicy: 'strict_capacity',
+      audienceKeys: ['all'],
+      requiredSessionCount: courseSessionIds.length,
+      registeredEmployeeCount: 0,
+      registrationBookingCount: 0,
+    });
+    await Promise.all(courseSessionIds.map((sessionId, index) => (
+      db.collection('educationalActivitySessions').doc(sessionId).set({
+        activityId: courseActivityId,
+        activityTitle: 'Atomic Course',
+        activityType: 'optional',
+        activityStatus: 'published',
+        status: 'scheduled',
+        structureMode: 'multi_session_course',
+        registrationMode: 'self_booking',
+        required: true,
+        sessionDateKey: `2026-10-0${index + 1}`,
+        startsAt: admin.firestore.Timestamp.fromMillis(futureStartMs + index * 24 * 60 * 60 * 1000),
+        endsAt: admin.firestore.Timestamp.fromMillis(futureStartMs + index * 24 * 60 * 60 * 1000 + 60 * 60 * 1000),
+        bookingDeadlineAt: futureDeadline,
+        capacity: 1,
+        bookedCount: 0,
+        extraAttendeeCount: 0,
+        hasRegularSeat: true,
+      })
+    )));
+    const courseResults = await Promise.allSettled([
+      api.registerEducationalCourse(requestFor(bookingUserA, { activityId: courseActivityId })),
+      api.registerEducationalCourse(requestFor(bookingUserB, { activityId: courseActivityId })),
+    ]);
+    const courseResultSummary = courseResults.map((result: any) => (
+      result.status === 'fulfilled'
+        ? { status: result.status }
+        : { status: result.status, code: result.reason?.code, message: result.reason?.message }
+    ));
+    check(
+      courseResults.filter((result) => result.status === 'fulfilled').length === 1,
+      `Only one employee atomically registers across all required Sessions. ${JSON.stringify(courseResultSummary)}`,
+    );
+    check(courseResults.filter((result) => result.status === 'rejected').length === 1, 'The competing course registration is rejected without a partial enrollment.');
+    const courseSessions = await Promise.all(courseSessionIds.map((sessionId) => (
+      db.collection('educationalActivitySessions').doc(sessionId).get()
+    )));
+    check(courseSessions.every((item) => item.data()?.bookedCount === 1), 'Every required course Session commits the same winner exactly once.');
+    const courseBookings = await db.collection('educationalActivityBookings')
+      .where('activityId', '==', courseActivityId)
+      .get();
+    check(courseBookings.size === courseSessionIds.length, 'Losing course registration creates no partial booking documents.');
+    const successfulCourse: any = courseResults.find((result) => result.status === 'fulfilled');
+    const courseWinnerUid = courseResults[0].status === 'fulfilled' ? bookingUserA : bookingUserB;
+    await api.cancelEducationalEnrollment(requestFor(courseWinnerUid, {
+      enrollmentGroupId: successfulCourse.value.enrollmentGroupId,
+    }));
+    const cancelledCourseSessions = await Promise.all(courseSessionIds.map((sessionId) => (
+      db.collection('educationalActivitySessions').doc(sessionId).get()
+    )));
+    check(cancelledCourseSessions.every((item) => item.data()?.bookedCount === 0), 'Course cancellation releases every required Session consistently.');
+
     const sessionActivityId = `session-activity-${suffix}`;
     const sessionId = `session-${suffix}`;
     const startedAt = admin.firestore.Timestamp.fromMillis(Date.now() - 30_000);

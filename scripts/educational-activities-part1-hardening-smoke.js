@@ -152,7 +152,7 @@ check(
   'Employee availability uses server-provided Activity state.',
 );
 check(
-  backend.includes('const resolvedCandidates = await Promise.all')
+  backend.includes('const resolvedCandidates = await resolveAvailableCandidatesWithBoundedConcurrency({')
     && backend.includes('totalAvailableSeats: exact.totalAvailableSeats'),
   'Returned Available cards use exact all-Session availability totals.',
 );

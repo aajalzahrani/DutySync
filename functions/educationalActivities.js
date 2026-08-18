@@ -72,6 +72,7 @@ const MANDATORY_ANNOUNCEMENT_TASK_QUEUE_NAME = 'educationalMandatoryAnnouncement
 const MAX_TASK_SCHEDULE_MS = 29 * 24 * 60 * 60 * 1000;
 const MAX_SESSIONS_PER_ACTIVITY = 100;
 const AVAILABLE_PAGE_SIZE = 30;
+const AVAILABLE_EXACT_CONCURRENCY = 4;
 const MAX_AVAILABLE_SESSION_SCAN = 300;
 const MAX_ACTIVE_BOOKINGS_SCAN = 500;
 const SESSION_OPERATIONS_PAGE_SIZE = 100;
@@ -123,6 +124,83 @@ function taskQueue(queueName) {
 
 function clean(value, max = 1000) {
   return String(value ?? '').trim().slice(0, max);
+}
+
+function exactAvailabilityIsVisible(exact) {
+  return ['available', 'all_full'].includes(exact?.availabilityState)
+    && !!exact?.representative;
+}
+
+async function resolveAvailableCandidatesWithBoundedConcurrency({
+  orderedCandidates,
+  resultLimit,
+  exactAvailability,
+  concurrencyLimit = AVAILABLE_EXACT_CONCURRENCY,
+}) {
+  const safeResultLimit = Math.max(Number(resultLimit || 0), 0);
+  const safeConcurrencyLimit = Math.min(
+    Math.max(Number(concurrencyLimit || AVAILABLE_EXACT_CONCURRENCY), 1),
+    AVAILABLE_EXACT_CONCURRENCY,
+  );
+  const selectedCandidates = [];
+  const uncertainCheckLimit = safeResultLimit * 2;
+  let uncertainChecks = 0;
+  let candidateIndex = 0;
+
+  while (candidateIndex < orderedCandidates.length
+    && selectedCandidates.length < safeResultLimit) {
+    const batchEntries = [];
+    const exactCandidates = [];
+    let optimisticSelectionCount = selectedCandidates.length;
+
+    while (candidateIndex < orderedCandidates.length
+      && optimisticSelectionCount < safeResultLimit
+      && exactCandidates.length < safeConcurrencyLimit) {
+      const candidate = orderedCandidates[candidateIndex];
+      candidateIndex += 1;
+      if (candidate.nextBookable) {
+        batchEntries.push({ candidate, exactIndex: -1 });
+        optimisticSelectionCount += 1;
+        continue;
+      }
+      if (uncertainChecks >= uncertainCheckLimit) continue;
+      uncertainChecks += 1;
+      batchEntries.push({ candidate, exactIndex: exactCandidates.length });
+      exactCandidates.push(candidate);
+      optimisticSelectionCount += 1;
+    }
+
+    if (!batchEntries.length) continue;
+    const exactOutcomes = await Promise.all(exactCandidates.map(async (candidate) => {
+      try {
+        return {
+          status: 'fulfilled',
+          value: await exactAvailability(candidate.activityId),
+        };
+      } catch (reason) {
+        return { status: 'rejected', reason };
+      }
+    }));
+
+    for (const entry of batchEntries) {
+      if (selectedCandidates.length >= safeResultLimit) break;
+      if (entry.exactIndex < 0) {
+        selectedCandidates.push({ candidate: entry.candidate, exact: null });
+        continue;
+      }
+      const outcome = exactOutcomes[entry.exactIndex];
+      if (outcome.status === 'rejected') throw outcome.reason;
+      if (exactAvailabilityIsVisible(outcome.value)) {
+        selectedCandidates.push({ candidate: entry.candidate, exact: outcome.value });
+      }
+    }
+  }
+
+  return Promise.all(selectedCandidates.map(async (selection) => ({
+    candidate: selection.candidate,
+    exact: selection.exact
+      || await exactAvailability(selection.candidate.activityId),
+  })));
 }
 
 function educationalDraftDeletionBlockReason({ role, status, hasOperationalHistory = false }) {
@@ -2919,104 +2997,118 @@ function createEducationalActivitiesFunctions({
         .filter(Boolean)
         .slice(0, 300),
     );
-    const bookedActivityIds = new Set();
-    let nextBookingDoc = null;
-    let bookingCursor = null;
-    let bookingScanned = 0;
     const bookingScanCap = home ? 120 : MAX_ACTIVE_BOOKINGS_SCAN;
-    do {
-      const bookingPageLimit = Math.min(100, bookingScanCap - bookingScanned);
-      let bookingQuery = db.collection(COLLECTIONS.bookings)
-        .where('employeeAuthUid', '==', actor.uid)
-        .where('status', 'in', ['booked', 'extra_approved'])
-        .orderBy('startsAt', 'asc')
-        .limit(bookingPageLimit);
-      if (bookingCursor) bookingQuery = bookingQuery.startAfter(bookingCursor);
-      const bookingPage = await bookingQuery.get();
-      if (bookingPage.empty) break;
-      bookingPage.docs.forEach((item) => {
-        const bookingData = item.data() || {};
-        const activityId = clean(bookingData.activityId, 200);
-        if (activityId) bookedActivityIds.add(activityId);
-        if (!nextBookingDoc && (bookingData.startsAt?.toMillis?.() || 0) > nowMs) {
-          nextBookingDoc = item;
-        }
-      });
-      bookingScanned += bookingPage.size;
-      bookingCursor = bookingPage.docs[bookingPage.docs.length - 1];
-      if (bookingPage.size < bookingPageLimit) break;
-    } while (bookingScanned < bookingScanCap);
-
-    const candidates = new Map();
-    let scanned = 0;
-    let cursor = cursorStartsAtMillis > 0 && cursorId
-      ? {
-        startsAt: admin.firestore.Timestamp.fromMillis(cursorStartsAtMillis),
-        id: cursorId,
-      }
-      : null;
-    let lastScanned = null;
-    let exhausted = false;
     const scanLimit = home ? 100 : MAX_AVAILABLE_SESSION_SCAN;
     const resultLimit = home ? 10 : requestedPageSize;
-    do {
-      let sessionQuery = db.collection(COLLECTIONS.sessions)
-        .where('audienceKeys', 'array-contains-any', audienceKeys)
-        .where('activityStatus', '==', 'published')
-        .where('status', '==', 'scheduled')
-        .where('startsAt', '>', admin.firestore.Timestamp.fromMillis(nowMs))
-        .orderBy('startsAt', 'asc')
-        .orderBy(admin.firestore.FieldPath.documentId(), 'asc')
-        .limit(AVAILABLE_PAGE_SIZE);
-      if (cursor) sessionQuery = sessionQuery.startAfter(cursor.startsAt, cursor.id);
-      let page;
-      try {
-        page = await sessionQuery.get();
-      } catch (error) {
-        console.error('educational_available_query_failed', {
-          code: clean(error?.code, 80),
-          home,
-          audienceKeyCount: audienceKeys.length,
-          hasCursor: !!cursor,
+    const activeBookingsPromise = (async () => {
+      const bookedActivityIds = new Set();
+      let nextBookingDoc = null;
+      let bookingCursor = null;
+      let bookingScanned = 0;
+      do {
+        const bookingPageLimit = Math.min(100, bookingScanCap - bookingScanned);
+        let bookingQuery = db.collection(COLLECTIONS.bookings)
+          .where('employeeAuthUid', '==', actor.uid)
+          .where('status', 'in', ['booked', 'extra_approved'])
+          .orderBy('startsAt', 'asc')
+          .limit(bookingPageLimit);
+        if (bookingCursor) bookingQuery = bookingQuery.startAfter(bookingCursor);
+        const bookingPage = await bookingQuery.get();
+        if (bookingPage.empty) break;
+        bookingPage.docs.forEach((item) => {
+          const bookingData = item.data() || {};
+          const activityId = clean(bookingData.activityId, 200);
+          if (activityId) bookedActivityIds.add(activityId);
+          if (!nextBookingDoc && (bookingData.startsAt?.toMillis?.() || 0) > nowMs) {
+            nextBookingDoc = item;
+          }
         });
-        throw error;
-      }
-      if (page.empty) {
-        exhausted = true;
-        break;
-      }
-      scanned += page.size;
-      page.docs.forEach((item) => {
-        const value = item.data() || {};
-        const activityId = clean(value.activityId, 200);
-        if (!activityId
-          || bookedActivityIds.has(activityId)
-          || excludedActivityIds.has(activityId)) return;
-        const availability = regularSessionAvailability(value, nowMs);
-        const current = candidates.get(activityId) || {
-          activityId,
-          first: item,
-          nextBookable: null,
-          observedBookableSessionCount: 0,
-          observedAvailableSeats: 0,
-        };
-        if (availability.state === 'available') {
-          current.observedBookableSessionCount += 1;
-          current.observedAvailableSeats += availability.availableSeats;
-          if (!current.nextBookable) current.nextBookable = item;
+        bookingScanned += bookingPage.size;
+        bookingCursor = bookingPage.docs[bookingPage.docs.length - 1];
+        if (bookingPage.size < bookingPageLimit) break;
+      } while (bookingScanned < bookingScanCap);
+      return { bookedActivityIds, nextBookingDoc };
+    })();
+
+    const candidateSessionsPromise = (async () => {
+      const candidates = new Map();
+      let scanned = 0;
+      let cursor = cursorStartsAtMillis > 0 && cursorId
+        ? {
+          startsAt: admin.firestore.Timestamp.fromMillis(cursorStartsAtMillis),
+          id: cursorId,
         }
-        candidates.set(activityId, current);
-      });
-      lastScanned = page.docs[page.docs.length - 1];
-      cursor = {
-        startsAt: lastScanned.data()?.startsAt,
-        id: lastScanned.id,
-      };
-      if (page.size < AVAILABLE_PAGE_SIZE) {
-        exhausted = true;
-        break;
-      }
-    } while (scanned < scanLimit);
+        : null;
+      let lastScanned = null;
+      let exhausted = false;
+      do {
+        let sessionQuery = db.collection(COLLECTIONS.sessions)
+          .where('audienceKeys', 'array-contains-any', audienceKeys)
+          .where('activityStatus', '==', 'published')
+          .where('status', '==', 'scheduled')
+          .where('startsAt', '>', admin.firestore.Timestamp.fromMillis(nowMs))
+          .orderBy('startsAt', 'asc')
+          .orderBy(admin.firestore.FieldPath.documentId(), 'asc')
+          .limit(AVAILABLE_PAGE_SIZE);
+        if (cursor) sessionQuery = sessionQuery.startAfter(cursor.startsAt, cursor.id);
+        let page;
+        try {
+          page = await sessionQuery.get();
+        } catch (error) {
+          console.error('educational_available_query_failed', {
+            code: clean(error?.code, 80),
+            home,
+            audienceKeyCount: audienceKeys.length,
+            hasCursor: !!cursor,
+          });
+          throw error;
+        }
+        if (page.empty) {
+          exhausted = true;
+          break;
+        }
+        scanned += page.size;
+        page.docs.forEach((item) => {
+          const value = item.data() || {};
+          const activityId = clean(value.activityId, 200);
+          if (!activityId || excludedActivityIds.has(activityId)) return;
+          const availability = regularSessionAvailability(value, nowMs);
+          const current = candidates.get(activityId) || {
+            activityId,
+            first: item,
+            nextBookable: null,
+            observedBookableSessionCount: 0,
+            observedAvailableSeats: 0,
+          };
+          if (availability.state === 'available') {
+            current.observedBookableSessionCount += 1;
+            current.observedAvailableSeats += availability.availableSeats;
+            if (!current.nextBookable) current.nextBookable = item;
+          }
+          candidates.set(activityId, current);
+        });
+        lastScanned = page.docs[page.docs.length - 1];
+        cursor = {
+          startsAt: lastScanned.data()?.startsAt,
+          id: lastScanned.id,
+        };
+        if (page.size < AVAILABLE_PAGE_SIZE) {
+          exhausted = true;
+          break;
+        }
+      } while (scanned < scanLimit);
+      return { candidates, exhausted, lastScanned };
+    })();
+
+    const [activeBookingsResult, candidateSessionsResult] = await Promise.allSettled([
+      activeBookingsPromise,
+      candidateSessionsPromise,
+    ]);
+    if (activeBookingsResult.status === 'rejected') throw activeBookingsResult.reason;
+    if (candidateSessionsResult.status === 'rejected') throw candidateSessionsResult.reason;
+    const { bookedActivityIds, nextBookingDoc } = activeBookingsResult.value;
+    const { candidates, exhausted, lastScanned } = candidateSessionsResult.value;
+    bookedActivityIds.forEach((activityId) => candidates.delete(activityId));
 
     const candidatePriority = (candidate) => {
       const value = candidate.first.data() || {};
@@ -3032,26 +3124,11 @@ function createEducationalActivitiesFunctions({
       || (left.first.data()?.startsAt?.toMillis?.() || 0)
         - (right.first.data()?.startsAt?.toMillis?.() || 0)
     ));
-    const selectedCandidates = [];
-    let uncertainChecks = 0;
-    for (const candidate of orderedCandidates) {
-      if (selectedCandidates.length >= resultLimit) break;
-      if (candidate.nextBookable) {
-        selectedCandidates.push({ candidate, exact: null });
-        continue;
-      }
-      if (uncertainChecks >= resultLimit * 2) continue;
-      uncertainChecks += 1;
-      const exact = await exactFutureActivityAvailability(candidate.activityId, nowMs);
-      if (!['available', 'all_full'].includes(exact.availabilityState)
-        || !exact.representative) continue;
-      selectedCandidates.push({ candidate, exact });
-    }
-    const resolvedCandidates = await Promise.all(selectedCandidates.map(async (selection) => ({
-      candidate: selection.candidate,
-      exact: selection.exact
-        || await exactFutureActivityAvailability(selection.candidate.activityId, nowMs),
-    })));
+    const resolvedCandidates = await resolveAvailableCandidatesWithBoundedConcurrency({
+      orderedCandidates,
+      resultLimit,
+      exactAvailability: (activityId) => exactFutureActivityAvailability(activityId, nowMs),
+    });
     const sessions = resolvedCandidates
       .filter(({ exact }) => ['available', 'all_full'].includes(exact.availabilityState)
         && exact.representative)
@@ -7444,6 +7521,7 @@ function createEducationalActivitiesFunctions({
 module.exports = {
   ACTIVE_BOOKING_STATUSES,
   ATTENDANCE_STATUSES,
+  AVAILABLE_EXACT_CONCURRENCY,
   COLLECTIONS,
   MAX_SESSIONS_PER_ACTIVITY,
   MAX_TASK_SCHEDULE_MS,
@@ -7473,6 +7551,7 @@ module.exports = {
   qrAccessAllowed,
   qrCheckInEligibility,
   requestDecisionHistory,
+  resolveAvailableCandidatesWithBoundedConcurrency,
   sessionCancellationBlockReason,
   sessionResponse,
   publishedAudienceChangeNarrows,

@@ -78,7 +78,10 @@ const management = fs.readFileSync(
 );
 
 check(profile.includes("key: 'education'"), 'Educational Activities is a direct Profile row.');
-check(/const canViewEducationManagement = verifiedForManagement\s*&& canSeeEducationalManagementEntry\(user\?\.role\)/.test(profile), 'Direct Profile row derives visibility from the canonical role gate.');
+check(
+  /const canViewEducationManagement = verifiedForManagement\s*&& \(!showcase \|\| showcaseFeatures\?\.education === true\)\s*&& canSeeEducationalManagementEntry\(user\?\.role\)/.test(profile),
+  'Direct Profile row requires both the Showcase feature gate and canonical role gate.',
+);
 check(profile.includes("visible: canViewEducationManagement"), 'Direct Profile row uses the verified management gate.');
 check(profile.includes("navigation.navigate('EducationalActivityManagement', { user, entrySource: 'profile' })"), 'Direct Profile row opens management with Profile source context.');
 check(profile.includes("session.viewerUser || session.currentUser"), 'Profile visibility continues to respect View As identity.');

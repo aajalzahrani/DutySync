@@ -394,7 +394,11 @@ check(source.includes('updateRelatedBookings({'), 'Activity and session cancella
 check(source.includes("cancellationReason: 'activity_cancelled'"), 'Activity cancellation records a booking cancellation reason.');
 check(source.includes("effectiveCancellationType === 'not_held'") && source.includes("'session_not_held'"), 'Session cancellation distinguishes Cancelled from Not Held.');
 check(source.includes("booking.bookingType === 'extra'") && source.includes("status: 'cancelled'"), 'Cancelling an approved Extra booking releases its Attendance Request for a later resubmission.');
-check(source.includes('bookedActivityIds.has(activityId)') && source.includes('excludedActivityIds.has(activityId)'), 'Available paging returns one card per Activity and skips booked or previously loaded Activities.');
+check(
+  source.includes('bookedActivityIds.forEach((activityId) => candidates.delete(activityId));')
+    && source.includes('excludedActivityIds.has(activityId)'),
+  'Available paging returns one card per Activity and skips booked or previously loaded Activities.',
+);
 check(source.includes('scanned < scanLimit') && source.includes('cursorStartsAtMillis'), 'Available paging exposes a stable bounded continuation cursor.');
 check(source.includes("scope === 'both' || scope === 'bookings'") && source.includes('bookingsNextCursor'), 'Attendee operations return independently paged booking results.');
 check(source.includes("scope === 'both' || scope === 'requests'") && source.includes('requestsNextCursor'), 'Attendance Request operations return independently paged request results.');
