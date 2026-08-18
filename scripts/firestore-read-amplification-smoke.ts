@@ -582,7 +582,8 @@ async function main() {
     const source = read('app/useRoster.ts');
     assert.doesNotMatch(source, /\bgetDoc\b/);
     assert.match(source, /subscribeInitialSnapshotBatch/);
-    assert.match(source, /await directBatch\.initial/);
+    assert.match(source, /directInitial: directBatch\.initial/);
+    assert.match(source, /Promise\.all\(\[fallbackPromise, directInitial\]\)/);
     assert.equal((source.match(/onSnapshot\(/g) || []).length, 3);
   });
 
@@ -693,13 +694,16 @@ async function main() {
     assert.doesNotMatch(additions, /setInterval\s*\(/);
   });
 
-  await test('roster unmount and calendar stale-load guards run before listener attachment', () => {
+  await test('roster concurrent initial sources and calendar stale-load guards retain lifecycle protection', () => {
     const roster = read('app/useRoster.ts');
     const calendar = read('app/useRosterCalendar.ts');
-    const fallbackPosition = roster.indexOf('const fallbackSnap');
-    const guardPosition = roster.indexOf('if (!mounted) return;', fallbackPosition);
+    const fallbackPosition = roster.indexOf('const fallbackPromise = getDocs(fallbackQuery);');
     const subscriptionPosition = roster.indexOf('const directBatch = subscribeInitialSnapshotBatch', fallbackPosition);
-    assert.ok(fallbackPosition >= 0 && guardPosition > fallbackPosition && subscriptionPosition > guardPosition);
+    const combinedAwaitPosition = roster.indexOf('const initialSources = await awaitHomeRosterInitialSources({', subscriptionPosition);
+    assert.ok(fallbackPosition >= 0 && subscriptionPosition > fallbackPosition && combinedAwaitPosition > subscriptionPosition);
+    assert.match(roster, /isActive: \(\) => mounted/);
+    assert.match(roster, /if \(!isActive\(\)\) return \{ completed: false as const, fallback: null \};/);
+    assert.match(roster, /unsubscribers\.forEach\(\(unsub\) => unsub\?\.\(\)\);/);
     assert.match(calendar, /if \(loadSequence !== loadSequenceRef\.current\) return;/);
     assert.match(calendar, /loadSequenceRef\.current \+= 1;/);
   });

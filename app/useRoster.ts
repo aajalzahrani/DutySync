@@ -659,6 +659,59 @@ export function getNearestLeaveOrOff(timeline: RosterItem[], targetType: 'OFF' |
   return null;
 }
 
+type HomeRosterInitialDocument<T> = {
+  id: string;
+  data: T;
+};
+
+type HomeRosterDirectUpdate<T> = {
+  id: string;
+  data: T | null;
+};
+
+export function mergeHomeRosterInitialDocuments<T>(
+  target: Map<string, T>,
+  fallbackDocuments: readonly HomeRosterInitialDocument<T>[],
+  directUpdates: readonly HomeRosterDirectUpdate<T>[],
+  shouldInclude: (document: HomeRosterInitialDocument<T>) => boolean,
+) {
+  target.clear();
+  fallbackDocuments.forEach((document) => {
+    if (!shouldInclude(document)) return;
+    if (!target.has(document.id)) target.set(document.id, document.data);
+  });
+  directUpdates.forEach((update) => {
+    if (update.data !== null) target.set(update.id, update.data);
+    else target.delete(update.id);
+  });
+}
+
+type HomeRosterInitialSourcesOptions<T> = {
+  fallbackPromise: Promise<T>;
+  directInitial: Promise<void>;
+  isActive: () => boolean;
+  onReady: (fallback: T) => void | Promise<void>;
+  onFailure: () => void;
+};
+
+export async function awaitHomeRosterInitialSources<T>({
+  fallbackPromise,
+  directInitial,
+  isActive,
+  onReady,
+  onFailure,
+}: HomeRosterInitialSourcesOptions<T>) {
+  try {
+    const [fallback] = await Promise.all([fallbackPromise, directInitial]);
+    if (!isActive()) return { completed: false as const, fallback: null };
+    await onReady(fallback);
+    return { completed: true as const, fallback };
+  } catch (error) {
+    onFailure();
+    throw error;
+  }
+}
+
 export function useRoster(
   employeeId?: string,
   options: Readonly<{ includePreviousOperationalDay?: boolean }> = {},
@@ -759,32 +812,47 @@ export function useRoster(
 
         const directIdSet = new Set(directIds);
         const fallbackQuery = query(collection(db, 'employeeRosters'), where('employeeIdNormalized', '==', normalizedId), limit(60));
-        const fallbackSnap = await getDocs(fallbackQuery);
-        if (!mounted) return;
-        fallbackSnap.docs.forEach((d) => {
-          const data = d.data() as EmployeeRosterDoc;
-          const include = directIdSet.has(d.id)
-            || rosterDocHasRowsOnOrAfter(data, rosterHistoryStartDate)
-            || normalizeScheduleDateKey(data.endDate || '') >= rosterHistoryStartDate;
-          if (include && !latestDocs.has(d.id)) latestDocs.set(d.id, data);
-        });
+        const fallbackPromise = getDocs(fallbackQuery);
+        const initialDirectUpdates: Array<HomeRosterDirectUpdate<EmployeeRosterDoc>> = [];
+        let initialMergeComplete = false;
 
         const directBatch = subscribeInitialSnapshotBatch<(typeof docRefs)[number], DocumentSnapshot>({
           sources: docRefs,
           subscribe: (ref, next, error) => onSnapshot(ref, next, error),
           applySnapshot: (ref, snap) => {
-            if (snap.exists()) latestDocs.set(ref.id, snap.data() as EmployeeRosterDoc);
+            const data = snap.exists() ? snap.data() as EmployeeRosterDoc : null;
+            if (!initialMergeComplete) initialDirectUpdates.push({ id: ref.id, data });
+            if (data) latestDocs.set(ref.id, data);
             else latestDocs.delete(ref.id);
           },
-          onInitialComplete: () => recompute().catch((error) => console.log('useRoster initial recompute error:', error)),
+          onInitialComplete: () => undefined,
           onChange: () => {
+            if (!initialMergeComplete) return;
             recompute().catch((error) => console.log('useRoster recompute error:', error));
           },
           onError: (_ref, error) => console.log('useRoster document listener error:', error),
         });
         unsubscribers = [directBatch.unsubscribe];
-        await directBatch.initial;
-        if (!mounted) return;
+        const initialSources = await awaitHomeRosterInitialSources({
+          fallbackPromise,
+          directInitial: directBatch.initial,
+          isActive: () => mounted,
+          onFailure: directBatch.unsubscribe,
+          onReady: async (fallbackSnap) => {
+            mergeHomeRosterInitialDocuments(
+              latestDocs,
+              fallbackSnap.docs.map((d) => ({ id: d.id, data: d.data() as EmployeeRosterDoc })),
+              initialDirectUpdates,
+              ({ id, data }) => directIdSet.has(id)
+                || rosterDocHasRowsOnOrAfter(data, rosterHistoryStartDate)
+                || normalizeScheduleDateKey(data.endDate || '') >= rosterHistoryStartDate,
+            );
+            initialMergeComplete = true;
+            await recompute().catch((error) => console.log('useRoster initial recompute error:', error));
+          },
+        });
+        if (!initialSources.completed) return;
+        const fallbackSnap = initialSources.fallback;
 
         unsubscribers.push(onSnapshot(
           query(
