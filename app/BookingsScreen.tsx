@@ -131,29 +131,34 @@ export default function BookingsScreen({ navigation, route }: any) {
         setBookings(getDemoBookings().map((item: any) => normalizeBooking(item.id, item)));
         return;
       }
-      const loadedRequestPolicy = await loadRequestPolicyForBookingPeriods();
-      setRequestPolicy(loadedRequestPolicy);
+      const requestPolicyPromise = loadRequestPolicyForBookingPeriods();
       const ownEmployeeId = String(user?.employeeId || user?.id || '').trim();
 
       if (currentRole === 'line_manager') {
-        const allowedIds = new Set(await loadManagedEmployeeIds(user, true));
-        const employeeSnaps = await Promise.all(
-          chunkIds(Array.from(allowedIds)).map((ids) => getDocs(query(collection(db, 'employees'), where('employeeId', 'in', ids), limit(40))))
-        );
+        const [loadedRequestPolicy, managedEmployeeIds] = await Promise.all([
+          requestPolicyPromise,
+          loadManagedEmployeeIds(user, true),
+        ]);
+        setRequestPolicy(loadedRequestPolicy);
+        const allowedIds = new Set(managedEmployeeIds);
+        if (!allowedIds.size) {
+          setEmployees([]);
+          setBookings([]);
+          return;
+        }
+        const [employeeSnaps, bookingSnaps] = await Promise.all([
+          Promise.all(
+            chunkIds(Array.from(allowedIds)).map((ids) => getDocs(query(collection(db, 'employees'), where('employeeId', 'in', ids), limit(40))))
+          ),
+          Promise.all(
+            chunkIds(Array.from(allowedIds)).map((ids) => getDocs(query(collection(db, 'bookings'), where('employeeId', 'in', ids), limit(80))))
+          ),
+        ]);
         const scopedEmployees = employeeSnaps
           .flatMap((snap) => snap.docs.map((d) => normalizeEmployee(d.id, d.data())))
           .sort((a, b) => a.fullName.localeCompare(b.fullName));
         setEmployees(scopedEmployees);
-
-        if (!allowedIds.size) {
-          setBookings([]);
-          return;
-        }
-
-        const snaps = await Promise.all(
-          chunkIds(Array.from(allowedIds)).map((ids) => getDocs(query(collection(db, 'bookings'), where('employeeId', 'in', ids), limit(80))))
-        );
-        const scopedBookings = snaps
+        const scopedBookings = bookingSnaps
           .flatMap((snap) => snap.docs.map((docSnap) => normalizeBooking(docSnap.id, docSnap.data())))
           .sort((a, b) => sortableTime(b.createdAt) - sortableTime(a.createdAt))
           .slice(0, 160);
@@ -162,10 +167,12 @@ export default function BookingsScreen({ navigation, route }: any) {
       }
 
       if (canManageBookings) {
-        const [employeeSnap, bookingSnap] = await Promise.all([
+        const [loadedRequestPolicy, employeeSnap, bookingSnap] = await Promise.all([
+          requestPolicyPromise,
           getDocs(query(collection(db, 'employees'), where('isActive', '==', true), limit(700))),
           getDocs(query(collection(db, 'bookings'), limit(120))),
         ]);
+        setRequestPolicy(loadedRequestPolicy);
         const allEmployees = employeeSnap.docs.map((d) => normalizeEmployee(d.id, d.data())).sort((a, b) => a.fullName.localeCompare(b.fullName));
         const allBookings = bookingSnap.docs.map((docSnap) => normalizeBooking(docSnap.id, docSnap.data())).sort((a, b) => sortableTime(b.createdAt) - sortableTime(a.createdAt));
         setBookings(allBookings);
@@ -174,15 +181,18 @@ export default function BookingsScreen({ navigation, route }: any) {
       }
 
       if (!ownEmployeeId) {
+        setRequestPolicy(await requestPolicyPromise);
         setBookings([]);
         setEmployees([]);
         return;
       }
 
-      const [ownBookingSnap, ownEmployeeSnap] = await Promise.all([
+      const [loadedRequestPolicy, ownBookingSnap, ownEmployeeSnap] = await Promise.all([
+        requestPolicyPromise,
         getDocs(query(collection(db, 'bookings'), where('employeeId', '==', ownEmployeeId), limit(40))),
         getDocs(query(collection(db, 'employees'), where('employeeId', '==', ownEmployeeId), limit(1))),
       ]);
+      setRequestPolicy(loadedRequestPolicy);
 
       const ownBookings = ownBookingSnap.docs
         .map((docSnap) => normalizeBooking(docSnap.id, docSnap.data()))

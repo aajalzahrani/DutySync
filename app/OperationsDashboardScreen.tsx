@@ -864,16 +864,16 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
           : [cachedTodayCoverage];
         const weeklyDates = uniqueStrings(cachedWeeklyCoverage.map((day: CoverageDay) => day.date));
         const eventDates = uniqueStrings([cachedTodayCoverage.date, cachedNextCoverage.date, ...weeklyDates]);
-        const [loadStatsSnapshot, eventImpactsByDate, baseCoverageDocsByDate] = await Promise.all([
+        const [loadStatsSnapshot, eventImpactsByDate, baseCoverageDocsByDate, liveRequestsSnapshot] = await Promise.all([
           authoritativeLoadStatsPromise || loadDashboardLoadStats([currentSlot, nextSlot], loadStatsRefreshOptions),
           loadDashboardImpactMap(eventDates),
           loadBaseCoverageDocsForDates(eventDates, currentRosterUploadId),
+          loadLiveRequestsSnapshot(usableCachedSummary.requestsSnapshot),
         ]);
         const baseRosterCoverage = selectDashboardRosterCoverage(loadContext, baseCoverageDocsByDate, weeklyDates);
         const baseTodayCoverage = baseRosterCoverage.current;
         const baseNextCoverage = baseRosterCoverage.next;
         const baseWeeklyCoverage = baseRosterCoverage.weeklyCoverage;
-        const liveRequestsSnapshot = await loadLiveRequestsSnapshot(usableCachedSummary.requestsSnapshot);
         const adjustedTodayCoverage = applyEventImpactsToCoverageDay(baseTodayCoverage, eventImpactsByDate[baseTodayCoverage.date] || []);
         const adjustedNextCoverage = applyEventImpactsToCoverageDay(baseNextCoverage, eventImpactsByDate[baseNextCoverage.date] || []);
         const adjustedWeeklyCoverage = baseWeeklyCoverage.map((day: CoverageDay) => applyEventImpactsToCoverageDay(day, eventImpactsByDate[day.date] || []));
@@ -963,11 +963,11 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         ...(summarySnap.exists() ? summarySnap.data() : {}),
       };
       const eventDates = uniqueStrings([baseTodayCoverage.date, baseNextCoverage.date, ...weeklyCoverage.map((day) => day.date)]);
-      const [loadStatsSnapshot, eventImpactsByDate] = await Promise.all([
+      const [loadStatsSnapshot, eventImpactsByDate, liveRequestsSnapshot] = await Promise.all([
         authoritativeLoadStatsPromise || loadDashboardLoadStats([slotsForLoad.current, slotsForLoad.next], loadStatsRefreshOptions),
         loadDashboardImpactMap(eventDates),
+        loadLiveRequestsSnapshot(summarySnap.exists() ? (summarySnap.data() as any)?.requestsSnapshot : cachedSummary?.requestsSnapshot),
       ]);
-      const liveRequestsSnapshot = await loadLiveRequestsSnapshot(summarySnap.exists() ? (summarySnap.data() as any)?.requestsSnapshot : cachedSummary?.requestsSnapshot);
       const adjustedWeeklyCoverage = weeklyCoverage.map((day) => applyEventImpactsToCoverageDay(day, eventImpactsByDate[day.date] || []));
       const todayCoverage = applyEventImpactsToCoverageDay(baseTodayCoverage, eventImpactsByDate[baseTodayCoverage.date] || []);
       const nextCoverage = applyEventImpactsToCoverageDay(baseNextCoverage, eventImpactsByDate[baseNextCoverage.date] || []);

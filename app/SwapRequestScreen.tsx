@@ -122,14 +122,18 @@ export default function SwapRequestScreen({ navigation, route }: any) {
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const demo = isDemoUser(user);
   const demoEmployees = useMemo(() => demo ? getDemoEmployees() as Employee[] : undefined, [demo]);
-  const { employees } = useEmployees(true, demoEmployees);
+  const [mode, setMode] = useState<SwapMode>('smart');
+  const employeeRowsOverride = useMemo<Employee[] | undefined>(
+    () => demo ? demoEmployees : (mode === 'smart' ? [] : undefined),
+    [demo, demoEmployees, mode],
+  );
+  const { employees } = useEmployees(true, employeeRowsOverride);
 
   const [colleague, setColleague] = useState<Employee | null>(null);
   const [yourShiftDate, setYourShiftDate] = useState(new Date());
   const [colleagueShiftDate, setColleagueShiftDate] = useState(new Date());
   const [yourShiftType, setYourShiftType] = useState<ShiftType>('Day');
   const [colleagueShiftType, setColleagueShiftType] = useState<ShiftType>('Day');
-  const [mode, setMode] = useState<SwapMode>('smart');
   const [showYourPicker, setShowYourPicker] = useState(false);
   const [showColPicker, setShowColPicker] = useState(false);
   const [note, setNote] = useState('');

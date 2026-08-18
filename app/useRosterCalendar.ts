@@ -343,12 +343,13 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
       return;
     }
 
-      const publishedSchedule = await loadPublishedSchedulingCalendar({ employeeId: schedulingEmployeeId, startDate: range.startIso, endDate: range.endIso }).catch((error) => {
-        console.log('Published scheduling calendar load error:', error);
-        return { items: [], coveredDates: new Set<string>(), activeVersionIds: [], conflicts: [] };
-      });
-      if (loadSequence !== loadSequenceRef.current) return;
-      const currentUploads = await loadCurrentRosterUploads(new Date(range.startIso));
+      const [publishedSchedule, currentUploads] = await Promise.all([
+        loadPublishedSchedulingCalendar({ employeeId: schedulingEmployeeId, startDate: range.startIso, endDate: range.endIso }).catch((error) => {
+          console.log('Published scheduling calendar load error:', error);
+          return { items: [], coveredDates: new Set<string>(), activeVersionIds: [], conflicts: [] };
+        }),
+        loadCurrentRosterUploads(new Date(range.startIso)),
+      ]);
       if (loadSequence !== loadSequenceRef.current) return;
       const uploadScope = buildRosterUploadScope(currentUploads);
       const key = cacheKey(normalizedId, visibleMonth, `${uploadScope}:${publishedSchedule.activeVersionIds.sort().join(',') || 'legacy'}`);

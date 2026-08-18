@@ -116,6 +116,7 @@ function readTotal(test: ReadHarness) {
 async function run() {
   const calendarSource = source('app/CalendarScreen.tsx');
   const homeSource = source('app/HomeScreen.tsx');
+  const sessionSource = source('app/session/AppSessionContext.tsx');
   const hookSource = source('app/useRosterCalendar.ts');
   const firestoreAdapterSource = source('app/orienteeScheduleTrainerFirestore.ts');
   const coordinatorSource = source('app/orienteeScheduleTrainer.ts');
@@ -139,9 +140,12 @@ async function run() {
     'Orientee Home exposes Schedule Calendar without exposing Personnel File.',
   );
   check(
-    homeSource.includes('const employeeId = session.employeeId ||')
-      && calendarSource.includes('const employeeId = session.employeeId ||'),
-    'Home and Calendar use the legal Session employee ID.',
+    sessionSource.includes('const viewerUser = showcaseUser || viewAsState?.user || currentUser')
+      && sessionSource.includes('const viewerEmployeeId = useMemo(() =>')
+      && sessionSource.includes('canonicalEmployeeId(viewerUser?.employeeIdNormalized || viewerUser?.employeeId || viewerUser?.id)')
+      && homeSource.includes('const employeeId = session.viewerEmployeeId ||')
+      && calendarSource.includes('const employeeId = session.viewerEmployeeId ||'),
+    'Home and Calendar use the canonical Session viewer identity.',
   );
   check(
     !homeSource.includes("collection(db, 'orienteeManualAssignments')"),

@@ -606,6 +606,21 @@ function DutySyncApp() {
           }
         }
 
+        const forceUpdatePromise = parsedUser && !isDemoUser(parsedUser)
+          ? (async () => {
+              const forceUpdatePerformance = startPerformancePhase('app', 'force-update-check');
+              try {
+                const updateState = await loadForceUpdateState();
+                forceUpdatePerformance.success({ required: updateState?.required === true });
+                return updateState;
+              } catch (error) {
+                forceUpdatePerformance.failure(error);
+                console.log('Force update check error:', error);
+                return null;
+              }
+            })()
+          : Promise.resolve(null);
+
         if (parsedUser) {
           if (isDemoUser(parsedUser)) {
             await AsyncStorage.removeItem('currentUser').catch(() => null);
@@ -643,18 +658,9 @@ function DutySyncApp() {
           setInitialSessionStatus('signed_out');
         }
 
-        if (parsedUser && !isDemoUser(parsedUser)) {
-          const forceUpdatePerformance = startPerformancePhase('app', 'force-update-check');
-          try {
-            const updateState = await loadForceUpdateState();
-            forceUpdatePerformance.success({ required: updateState?.required === true });
-            if (mounted && updateState?.required) {
-              setForceUpdateState(updateState);
-            }
-          } catch (error) {
-            forceUpdatePerformance.failure(error);
-            console.log('Force update check error:', error);
-          }
+        const updateState = await forceUpdatePromise;
+        if (mounted && updateState?.required) {
+          setForceUpdateState(updateState);
         }
         bootPerformance.success();
       } catch (error) {
@@ -957,5 +963,4 @@ const onboarding = {
   button: { minHeight: 56, borderRadius: 20, backgroundColor: colors.navy, alignItems: 'center' as const, justifyContent: 'center' as const, flexDirection: 'row' as const, gap: 8 },
   buttonText: { color: '#fff', fontSize: 15, fontWeight: '900' as const },
 };
-
 

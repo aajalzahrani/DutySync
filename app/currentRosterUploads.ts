@@ -145,25 +145,30 @@ async function loadCurrentRosterUploadsInternal(now: Date) {
   const previousPeriod = getPeriodForDate(new Date(currentPeriod.startDate.getTime() - 24 * 60 * 60 * 1000));
 
   const topLevelRefs = ROSTER_TYPES.map((rosterType) => doc(db, 'rosterUploads', rosterType));
-  const topLevelSnaps = await Promise.all(topLevelRefs.map((ref) => getDoc(ref)));
-
   const periodKeys = [currentPeriod, nextPeriod, previousPeriod];
   const historicalRefs = ROSTER_TYPES.flatMap((rosterType) =>
     periodKeys.map((periodInfo) => doc(db, 'rosterUploads', `${rosterType}_${periodInfo.year}_p${periodInfo.period}`)),
   );
-  const historicalSnaps = await Promise.all(historicalRefs.map((ref) => getDoc(ref)));
-
-  const latestRefs = topLevelSnaps
-    .map((snap, index) => {
-      if (!snap.exists()) return null;
-      const rosterType = ROSTER_TYPES[index];
-      const uploadKey = String(snap.data()?.latestUploadKey || snap.data()?.uploadKey || '').trim();
-      const parsed = parseUploadKey(uploadKey);
-      if (!uploadKey || !parsed || parsed.rosterType !== rosterType) return null;
-      return doc(db, 'rosterUploads', uploadKey);
-    })
-    .filter(Boolean) as Array<ReturnType<typeof doc>>;
-  const latestSnaps = latestRefs.length ? await Promise.all(latestRefs.map((ref) => getDoc(ref))) : [];
+  const topLevelPromise = Promise.all(topLevelRefs.map((ref) => getDoc(ref)));
+  const historicalPromise = Promise.all(historicalRefs.map((ref) => getDoc(ref)));
+  const topLevelAndLatestPromise = topLevelPromise.then(async (topLevelSnaps) => {
+    const latestRefs = topLevelSnaps
+      .map((snap, index) => {
+        if (!snap.exists()) return null;
+        const rosterType = ROSTER_TYPES[index];
+        const uploadKey = String(snap.data()?.latestUploadKey || snap.data()?.uploadKey || '').trim();
+        const parsed = parseUploadKey(uploadKey);
+        if (!uploadKey || !parsed || parsed.rosterType !== rosterType) return null;
+        return doc(db, 'rosterUploads', uploadKey);
+      })
+      .filter(Boolean) as Array<ReturnType<typeof doc>>;
+    const latestSnaps = latestRefs.length ? await Promise.all(latestRefs.map((ref) => getDoc(ref))) : [];
+    return { topLevelSnaps, latestSnaps };
+  });
+  const [{ topLevelSnaps, latestSnaps }, historicalSnaps] = await Promise.all([
+    topLevelAndLatestPromise,
+    historicalPromise,
+  ]);
 
   const byType = new Map<CurrentRosterType, CurrentRosterUploadMeta[]>();
   const pushMeta = (rosterType: CurrentRosterType, raw: any, fallbackDocId = '') => {
