@@ -28,10 +28,10 @@ check(new Set(contract.expectedFunctions.map((item) => item.name)).size === 108,
 check(contract.expectedFunctions.some((item) => item.name === 'mutateShiftEventOperational' && item.version === 'v2'), 'operational event mutation remains v2');
 check(contract.expectedFunctions.some((item) => item.name === 'loadOperationsPulseReadModel' && item.version === 'v1'), 'Operations Pulse callable remains v1');
 
-const directTable = '│ mutateShiftEventOperational │ v2 │ callable │ us-central1 │ 256 │ nodejs20 │';
+const directTable = 'â”‚ mutateShiftEventOperational â”‚ v2 â”‚ callable â”‚ us-central1 â”‚ 256 â”‚ nodejs20 â”‚';
 const directParsed = gate.parseFunctionsList(directTable);
 check(directParsed.length === 1 && directParsed[0].name === 'mutateShiftEventOperational', 'Firebase function table parser handles native box drawing output');
-const mojibakeParsed = gate.parseFunctionsList('Γöé mutateShiftEventOperational Γöé v2 Γöé callable Γöé us-central1 Γöé 256 Γöé nodejs20 Γöé');
+const mojibakeParsed = gate.parseFunctionsList('Î“Ã¶Ã© mutateShiftEventOperational Î“Ã¶Ã© v2 Î“Ã¶Ã© callable Î“Ã¶Ã© us-central1 Î“Ã¶Ã© 256 Î“Ã¶Ã© nodejs20 Î“Ã¶Ã©');
 check(mojibakeParsed.length === 1 && mojibakeParsed[0].version === 'v2', 'Firebase function table parser handles PowerShell mojibake output');
 const windowsNpm = gate.prepareSpawn('npm', ['run', 'typecheck'], 'win32', { ComSpec: 'C:\\Windows\\System32\\cmd.exe' });
 check(windowsNpm.executable === 'C:\\Windows\\System32\\cmd.exe', 'Windows npm executes through ComSpec instead of directly spawning npm.cmd');
@@ -63,7 +63,7 @@ check(linuxNpm.executable === 'npm', 'non-Windows npm remains a direct spawn');
 const tsxBin = packageLock.packages?.['node_modules/tsx']?.bin?.tsx;
 check(tsxBin === 'dist/cli.mjs', 'installed tsx package exposes the reviewed local CLI path');
 const tsxSmokeChecks = contract.requiredSmokeChecks.filter((item) => String(item.args?.[0] || '').includes('tsx/dist/cli.mjs'));
-check(tsxSmokeChecks.length === 6, 'all six TypeScript smoke regressions use the local tsx CLI directly');
+check(tsxSmokeChecks.length === 7, 'all seven TypeScript smoke regressions use the local tsx CLI directly');
 check(tsxSmokeChecks.every((item) => item.command === 'node'), 'TypeScript smoke regressions bypass npx/npm shell resolution');
 check(!contract.requiredSmokeChecks.some((item) => item.command === 'npx'), 'release-gate regression contract contains no npx commands');
 
@@ -117,7 +117,7 @@ check(packageJson.scripts['firebase:release-gate:predeploy'] === 'node scripts/f
 
 const functionsConfig = Array.isArray(firebaseJson.functions) ? firebaseJson.functions[0] : firebaseJson.functions;
 check(Array.isArray(functionsConfig.predeploy) && functionsConfig.predeploy.length === 1, 'Firebase Functions has exactly one release-gate predeploy hook');
-check(functionsConfig.predeploy[0] === 'node "$PROJECT_DIR/scripts/firebase-production-release-gate.js" --mode predeploy', 'Functions predeploy hook targets the project-root release gate');
+check(functionsConfig.predeploy[0] === 'npm run firebase:release-gate:predeploy', 'Functions predeploy hook invokes the reviewed npm release-gate command');
 check(!firebaseJson.firestore.predeploy && !firebaseJson.firestore.postdeploy, 'Firestore deployment is not trapped by a self-blocking index predeploy hook');
 
 const rulesPath = path.join(ROOT, 'firestore.rules');
