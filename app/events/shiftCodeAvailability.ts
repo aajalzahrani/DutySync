@@ -2,6 +2,7 @@ import type { CoverageDay, OnDutyStaffMember } from '../dashboard/coverage/cover
 import type { EventScheduleContext, EffectiveEmployeeAssignment } from './eventScheduleContext';
 import { classifyScheduleCode, normalizeScheduleCode } from '../scheduleCodeContract';
 import { normalizeEmployeeId } from './eventTypes';
+import { buildSupervisorAssignmentTargets } from './operationalCodeCatalog';
 
 export type AssignableShift = 'day' | 'night';
 export type ShiftCodeArea = 'cc' | 'gc' | 'er' | 'cctt_bronch';
@@ -13,6 +14,7 @@ export type ShiftCodeTarget = {
   code: string;
   shift: AssignableShift;
   label: string;
+  kind: 'coverage' | 'supervisor';
 };
 
 const AREA_LABELS: Record<ShiftCodeArea, string> = {
@@ -26,21 +28,33 @@ function codeRange(prefix: 'D' | 'N', start: number, end: number) {
   return Array.from({ length: end - start + 1 }, (_, index) => `${prefix}${start + index}`);
 }
 
-export function buildAssignableShiftCodeTargets(shift: AssignableShift): ShiftCodeTarget[] {
+export function buildAssignableShiftCodeTargets(shift: AssignableShift, options: Readonly<{ includeSupervisor?: boolean }> = {}): ShiftCodeTarget[] {
   const prefix = shift === 'night' ? 'N' : 'D';
   const groups: Array<{ area: ShiftCodeArea; codes: string[] }> = [
     { area: 'cc', codes: codeRange(prefix, 1, 39) },
     { area: 'gc', codes: codeRange(prefix, 1, 30) },
     { area: 'er', codes: [...codeRange(prefix, 40, 45), `${prefix}50`] },
   ];
-  return groups.flatMap(({ area, codes }) => codes.map((code) => ({
+  const numericTargets = groups.flatMap(({ area, codes }) => codes.map((code) => ({
     key: `${area}|${code}`,
     area,
     areaLabel: AREA_LABELS[area],
     code,
     shift,
     label: code === `${prefix}50` ? `${code} - CCTT + Bronch` : `${code} - ${AREA_LABELS[area]}`,
+    kind: 'coverage' as const,
   })));
+  if (options.includeSupervisor !== true) return numericTargets;
+  const supervisorTargets: ShiftCodeTarget[] = buildSupervisorAssignmentTargets(shift).map((target) => ({
+    key: target.key,
+    area: target.group,
+    areaLabel: `${target.groupLabel} · Supervisor`,
+    code: target.code,
+    shift,
+    label: `${target.code} · ${target.groupLabel}`,
+    kind: 'supervisor' as const,
+  }));
+  return [...numericTargets, ...supervisorTargets];
 }
 
 export function shiftCodeAreaLabel(area: string) {
@@ -88,8 +102,9 @@ export function selectAvailableShiftCodeTargets(input: {
   days: readonly CoverageDay[];
   shift: AssignableShift;
   excludedEmployeeId?: string;
+  includeSupervisor?: boolean;
 }) {
-  const targets = buildAssignableShiftCodeTargets(input.shift);
+  const targets = buildAssignableShiftCodeTargets(input.shift, { includeSupervisor: input.includeSupervisor === true });
   if (!input.days.length) return [];
   const usedByDay = input.days.map((day) => usedTargetKeys(day, input.shift, input.excludedEmployeeId));
   return targets.filter((target) => usedByDay.every((used) => !used.has(target.key)));

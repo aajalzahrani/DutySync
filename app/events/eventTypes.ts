@@ -82,6 +82,11 @@ export type ShiftEvent = {
   lineManagerRejectedByName?: string;
   cancelledAt?: any;
   cancelledByName?: string;
+  operationalRevision?: number;
+  amendmentCount?: number;
+  lastAmendedAt?: any;
+  lastAmendedBy?: string;
+  lastAmendedByName?: string;
 };
 
 export type EventFilters = {
@@ -107,6 +112,7 @@ export type EventDecisionActor = {
 export type EventDecisionRequest = {
   eventId: string;
   expectedStatus: string;
+  expectedRevision?: number;
   decision: EventDecision;
   actor: EventDecisionActor;
   managedEmployeeIds?: string[];
@@ -260,5 +266,10 @@ export function normalizeEvent(id: string, raw: any): ShiftEvent {
     lineManagerRejectedByName: String(raw?.lineManagerRejectedByName || '').trim(),
     cancelledAt: raw?.cancelledAt,
     cancelledByName: String(raw?.cancelledByName || '').trim(),
+    operationalRevision: Math.max(1, Number(raw?.operationalRevision) || 1),
+    amendmentCount: Math.max(0, Number(raw?.amendmentCount) || 0),
+    lastAmendedAt: raw?.lastAmendedAt,
+    lastAmendedBy: String(raw?.lastAmendedBy || '').trim(),
+    lastAmendedByName: String(raw?.lastAmendedByName || '').trim(),
   };
 }

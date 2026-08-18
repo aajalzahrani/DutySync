@@ -209,19 +209,23 @@ export function EventDetailHero({ item, actionRequired = false }: { item: ShiftE
           tone={isNight ? 'night' : 'day'}
         />
         {String(item.eventType || '').toLowerCase() !== 'code_change' && <HeroMeta icon="time-outline" text={`${resolveEventDurationDays(item)} day${resolveEventDurationDays(item) === 1 ? '' : 's'}`} />}
+        {(Math.max(0, Number(item.amendmentCount) || 0) > 0 || Math.max(1, Number(item.operationalRevision) || 1) > 1) && (
+          <HeroMeta icon="create-outline" text={`Amended · Revision ${Math.max(1, Number(item.operationalRevision) || 1)}`} tone="revision" />
+        )}
       </View>
     </LinearGradient>
   );
 }
 
-function HeroMeta({ icon, text, tone }: { icon: any; text: string; tone?: 'day' | 'night' }) {
+function HeroMeta({ icon, text, tone }: { icon: any; text: string; tone?: 'day' | 'night' | 'revision' }) {
   const day = tone === 'day';
   const night = tone === 'night';
-  const iconColor = night ? eventShiftIdentityColors.night.heroIcon : day ? eventShiftIdentityColors.day.heroIcon : 'rgba(255,255,255,0.78)';
+  const revision = tone === 'revision';
+  const iconColor = revision ? '#E8E2FF' : night ? eventShiftIdentityColors.night.heroIcon : day ? eventShiftIdentityColors.day.heroIcon : 'rgba(255,255,255,0.78)';
   return (
-    <View style={[styles.heroMeta, day && styles.heroMetaDay, night && styles.heroMetaNight]}>
+    <View style={[styles.heroMeta, day && styles.heroMetaDay, night && styles.heroMetaNight, revision && styles.heroMetaRevision]}>
       <Ionicons name={icon} size={15} color={iconColor} />
-      <Text style={[styles.heroMetaText, (day || night) && styles.heroMetaTextStrong]}>{text}</Text>
+      <Text style={[styles.heroMetaText, (day || night || revision) && styles.heroMetaTextStrong]}>{text}</Text>
     </View>
   );
 }
@@ -330,6 +334,7 @@ const styles = StyleSheet.create({
   heroMeta: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   heroMetaDay: { borderRadius: 999, borderWidth: 1, borderColor: 'rgba(255,227,163,0.34)', backgroundColor: 'rgba(245,166,35,0.12)', paddingHorizontal: 8, paddingVertical: 5 },
   heroMetaNight: { borderRadius: 999, borderWidth: 1, borderColor: 'rgba(217,210,255,0.3)', backgroundColor: 'rgba(102,81,199,0.16)', paddingHorizontal: 8, paddingVertical: 5 },
+  heroMetaRevision: { borderRadius: 999, borderWidth: 1, borderColor: 'rgba(232,226,255,0.34)', backgroundColor: 'rgba(102,81,199,0.22)', paddingHorizontal: 8, paddingVertical: 5 },
   heroMetaText: { color: 'rgba(255,255,255,0.82)', fontSize: 11.5, fontWeight: '800' },
   heroMetaTextStrong: { color: colors.white, fontWeight: '900' },
   journeyCard: { backgroundColor: colors.white, borderRadius: 22, borderWidth: 1, borderColor: colors.lightBorder, padding: 13, marginBottom: 12, ...shadow.soft },

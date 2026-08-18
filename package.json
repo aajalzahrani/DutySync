@@ -28,7 +28,11 @@
     "equipment:smoke": "npx tsx scripts/equipment-identifier-ocr-smoke.ts",
     "release:preflight": "node scripts/release-preflight.js",
     "release:verify": "npm run release:preflight && node scripts/release-pipeline-smoke.js && npm run typecheck && npx tsx scripts/biometric-app-unlock-smoke.ts && npx tsx scripts/ota-update-manager-smoke.ts && node scripts/executive-showcase-safety-smoke.js && node scripts/executive-showcase-user-assignment-smoke.js",
-    "release:android": "npm run release:verify && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Build-DutySyncAndroidRelease.ps1"
+    "release:android": "npm run release:verify && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Build-DutySyncAndroidRelease.ps1",
+    "firebase:release-gate": "node scripts/firebase-production-release-gate.js --mode strict",
+    "firebase:release-gate:offline": "node scripts/firebase-production-release-gate.js --mode offline",
+    "firebase:release-gate:predeploy": "node scripts/firebase-production-release-gate.js --mode predeploy",
+    "firebase:release-gate:smoke": "node scripts/firebase-production-release-gate-smoke.js"
   },
   "dependencies": {
     "@expo/metro-runtime": "~6.1.2",

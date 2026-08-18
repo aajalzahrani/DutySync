@@ -31,7 +31,7 @@ export type SwapCandidate = {
 const ROSTER_TYPES: RosterType[] = ['cc', 'gc', 'ambulatory', 'admin'];
 const CACHE_PREFIX = 'dutysync:swap-suggestions:v5';
 const VALIDATION_RADIUS_DAYS = 6;
-const SUPERVISOR_SHIFT_CODES = new Set(['NS', 'PN', 'AN', 'DS', 'AD', 'PD']);
+const SUPERVISOR_SHIFT_CODES = new Set(['NS', 'PN', 'AN', 'GNS', 'DS', 'AD', 'PD', 'GDS']);
 
 type SwapDailyContext = {
   employeeIdNormalized: string;

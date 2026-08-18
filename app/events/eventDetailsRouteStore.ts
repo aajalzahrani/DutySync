@@ -6,6 +6,7 @@ export type EventDetailsRouteSnapshot = {
   event: ShiftEvent;
   canReview: boolean;
   canCancel: boolean;
+  canAmend: boolean;
   reviewMode: 'line_manager' | 'operation';
   openedFromNotification: boolean;
   actionInProgress: boolean;
@@ -16,6 +17,7 @@ export type EventDetailsRouteSnapshot = {
 type EventDetailsRouteEntry = {
   snapshot: EventDetailsRouteSnapshot;
   runDecision: (event: ShiftEvent, decision: EventDecision) => Promise<boolean>;
+  runAmend: (event: ShiftEvent) => void;
 };
 
 const entries = new Map<string, EventDetailsRouteEntry>();
@@ -33,9 +35,11 @@ export function registerEventDetailsRoute(input: {
   event: ShiftEvent;
   canReview: boolean;
   canCancel: boolean;
+  canAmend: boolean;
   reviewMode: 'line_manager' | 'operation';
   openedFromNotification: boolean;
   runDecision: (event: ShiftEvent, decision: EventDecision) => Promise<boolean>;
+  runAmend: (event: ShiftEvent) => void;
 }) {
   const eventId = normalizedEventId(input.event.id);
   if (!eventId) return false;
@@ -49,6 +53,7 @@ export function registerEventDetailsRoute(input: {
       event: input.event,
       canReview: input.canReview,
       canCancel: input.canCancel,
+      canAmend: input.canAmend,
       reviewMode: input.reviewMode,
       openedFromNotification: input.openedFromNotification,
       actionInProgress: false,
@@ -56,6 +61,7 @@ export function registerEventDetailsRoute(input: {
       actionOutcome: 'idle',
     },
     runDecision: input.runDecision,
+    runAmend: input.runAmend,
   });
   notify(eventId);
   return true;
@@ -94,6 +100,14 @@ export async function runEventDetailsRouteDecision(eventId: unknown, decision: E
   const entry = entries.get(key);
   if (!entry) return false;
   return entry.runDecision(entry.snapshot.event, decision);
+}
+
+export function runEventDetailsRouteAmend(eventId: unknown) {
+  const key = normalizedEventId(eventId);
+  const entry = entries.get(key);
+  if (!entry || !entry.snapshot.canAmend) return false;
+  entry.runAmend(entry.snapshot.event);
+  return true;
 }
 
 export function clearEventDetailsRoute(eventId: unknown) {

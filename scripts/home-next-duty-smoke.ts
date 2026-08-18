@@ -188,7 +188,7 @@ const nextDutySource = useRosterSource.match(/export function getNextDuty[\s\S]*
 
 test('smoke exercises the selector used by the rendered Home card', () => {
   assert.match(useRosterSource, /const nextShift = getNextDuty\(timeline, todayShift, now\)/);
-  assert.match(homeSource, /const \{ loading, todayShift, nextShift, nextOff, nextVacation \} = useRoster\(employeeId\)/);
+  assert.match(homeSource, /const \{ loading, items: rosterItems, todayShift, nextShift, nextOff, nextVacation \} = useRoster\(employeeId, \{ includePreviousOperationalDay: true \}\)/);
   assert.match(homeSource, /title="Next Duty" item=\{nextShift\}/);
 });
 

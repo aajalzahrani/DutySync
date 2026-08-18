@@ -17,15 +17,17 @@ import { useNotificationCenter, type NotificationItem } from './notifications/No
 import { resolveNotificationRoute } from './notifications/notificationRouting';
 import { validateNotificationTarget } from './notifications/notificationTargetValidation';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { notificationDisplayTimestampMs, resolveNotificationDisplayDate } from './notifications/notificationDisplayTime';
 
 type AlertItem = NotificationItem;
 
 function getTime(item: AlertItem) {
-  const value = item.createdAt;
-  if (value?.toDate) return value.toDate().getTime();
-  if (typeof value?.seconds === 'number') return value.seconds * 1000;
-  const date = new Date(value || 0);
-  return Number.isNaN(date.getTime()) ? 0 : date.getTime();
+  return notificationDisplayTimestampMs(item);
+}
+
+function formatAlertDateTime(item: AlertItem) {
+  const date = resolveNotificationDisplayDate(item);
+  return date ? formatDateTime(date) : 'Time unavailable';
 }
 
 function toneForAlert(item: AlertItem) {
@@ -183,7 +185,7 @@ export default function AlertsScreen({ navigation, route }: any) {
                         {!item.isRead && <View style={s.unreadDot} />}
                       </View>
                       <Text style={s.alertMsg}>{item.message}</Text>
-                      <Text style={s.alertTime}>{formatDateTime(item.createdAt)}</Text>
+                      <Text style={s.alertTime}>{formatAlertDateTime(item)}</Text>
                     </View>
                     <Ionicons name="chevron-forward" size={19} color={colors.mutedText} />
                   </View>
@@ -191,7 +193,7 @@ export default function AlertsScreen({ navigation, route }: any) {
                     <View style={s.detailsBox}>
                       <FieldRow label="Type" value={displayType(item.type)} />
                       <FieldRow label="Status" value={displayStatus(item.status)} />
-                      <FieldRow label="Created" value={formatDateTime(item.createdAt)} />
+                      <FieldRow label="Created" value={formatAlertDateTime(item)} />
                        <FieldRow label="Reference" value={item.relatedId || item.requestId || item.bookingId || item.swapId || item.eventId || item.entityId || 'Not available'} />
                       <Text style={s.detailsMessage}>{item.message || 'No message provided.'}</Text>
                        {(item.relatedId || item.requestId || item.bookingId || item.swapId || item.eventId || item.entityId) ? (

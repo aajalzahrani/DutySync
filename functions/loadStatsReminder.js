@@ -7,8 +7,8 @@ const {
 } = require("./notificationReliability");
 
 const TIME_ZONE = "Asia/Riyadh";
-const DAY_CODES = Object.freeze(["DS", "AD", "PD"]);
-const NIGHT_CODES = Object.freeze(["NS", "AN", "PN"]);
+const DAY_CODES = Object.freeze(["DS", "AD", "PD", "GDS"]);
+const NIGHT_CODES = Object.freeze(["NS", "AN", "PN", "GNS"]);
 const GROUPS = Object.freeze(["CC", "GC"]);
 
 const RUN_CONFIG = Object.freeze({
@@ -121,39 +121,85 @@ function evaluateLoadStatsCompleteness({ settings, group, documentData, targetDa
     });
   }
   const areas = documentData.areas && typeof documentData.areas === "object" ? documentData.areas : {};
+  const schemaVersion = Number(documentData.schemaVersion || 0);
+  const submissionStatus = text(documentData.submissionStatus).toLowerCase();
+  const explicitStateRequired = Number.isFinite(schemaVersion) && schemaVersion >= 2;
+  const areaReasons = {};
   const missingAreas = configuredAreas.filter((area) => {
     const row = areas?.[area];
     const raw = row?.hours ?? row?.actualHours;
     const value = Number(raw);
-    return !Number.isFinite(value) || value <= 0;
+    const operationalStatus = text(row?.operationalStatus).toLowerCase();
+
+    if (operationalStatus === "active") {
+      if (Number.isFinite(value) && value > 0) return false;
+      areaReasons[area] = "active_requires_positive_hours";
+      return true;
+    }
+    if (operationalStatus === "no_patients" || operationalStatus === "closed") {
+      if (Number.isFinite(value) && value === 0) return false;
+      areaReasons[area] = "inactive_status_requires_zero_hours";
+      return true;
+    }
+    if (!explicitStateRequired && Number.isFinite(value) && value > 0) {
+      return false;
+    }
+    areaReasons[area] = explicitStateRequired ? "operational_status_required" : "legacy_hours_missing_or_zero";
+    return true;
   });
+  const submissionIncomplete = explicitStateRequired && submissionStatus !== "complete";
+  const incompleteAreas = submissionIncomplete && missingAreas.length === 0 ? configuredAreas : missingAreas;
   return Object.freeze({
     group,
     documentId,
-    complete: missingAreas.length === 0,
+    complete: !submissionIncomplete && incompleteAreas.length === 0,
     safeToNotify: true,
-    reason: missingAreas.length ? "areas_incomplete" : "complete",
+    reason: submissionIncomplete ? "submission_incomplete" : incompleteAreas.length ? "areas_incomplete" : "complete",
     configuredAreas,
-    missingAreas,
+    missingAreas: incompleteAreas,
+    areaReasons: Object.freeze(areaReasons),
   });
 }
 
-function collectResponsibleSupervisors(rosterData, allowedCodes) {
+function effectiveSupervisorGroup(row, sourceGroup) {
+  const shiftCode = text(row?.shiftCode).toUpperCase();
+  if (shiftCode === "GDS" || shiftCode === "GNS") return "GC";
+  const explicitArea = text(row?.area || row?.effectiveArea).toUpperCase();
+  if (explicitArea === "CC" || explicitArea === "GC") return explicitArea;
+  const rosterType = text(row?.rosterType || row?.sourceRosterType).toUpperCase();
+  if (rosterType === "CC" || rosterType === "GC") return rosterType;
+  return text(sourceGroup).toUpperCase();
+}
+
+function collectResponsibleSupervisorsFromDocuments(documents, allowedCodes, targetGroup) {
   const allowed = new Set((allowedCodes || []).map((code) => text(code).toUpperCase()));
-  const rows = Array.isArray(rosterData?.coverageStaff) ? rosterData.coverageStaff : [];
+  const normalizedTargetGroup = text(targetGroup).toUpperCase();
   const recipients = new Map();
-  rows.forEach((row) => {
-    const shiftCode = text(row?.shiftCode).toUpperCase();
-    const employeeId = normalizeEmployeeId(row?.employeeIdNormalized || row?.employeeId);
-    if (!allowed.has(shiftCode) || !employeeId) return;
-    const current = recipients.get(employeeId) || { employeeId, shiftCodes: [] };
-    if (!current.shiftCodes.includes(shiftCode)) current.shiftCodes.push(shiftCode);
-    recipients.set(employeeId, current);
+  (Array.isArray(documents) ? documents : []).forEach((entry) => {
+    const rows = Array.isArray(entry?.data?.coverageStaff) ? entry.data.coverageStaff : [];
+    rows.forEach((row) => {
+      const shiftCode = text(row?.shiftCode).toUpperCase();
+      const employeeId = normalizeEmployeeId(row?.employeeIdNormalized || row?.employeeId);
+      const effectiveGroup = effectiveSupervisorGroup(row, entry?.sourceGroup);
+      if (!allowed.has(shiftCode) || !employeeId || effectiveGroup !== normalizedTargetGroup) return;
+      const current = recipients.get(employeeId) || { employeeId, shiftCodes: [] };
+      if (!current.shiftCodes.includes(shiftCode)) current.shiftCodes.push(shiftCode);
+      recipients.set(employeeId, current);
+    });
   });
   return Array.from(recipients.values()).map((recipient) => Object.freeze({
     employeeId: recipient.employeeId,
     shiftCodes: Object.freeze([...recipient.shiftCodes]),
   }));
+}
+
+function collectResponsibleSupervisors(rosterData, allowedCodes, targetGroup = "") {
+  const sourceGroup = text(targetGroup).toUpperCase();
+  return collectResponsibleSupervisorsFromDocuments(
+    [{ sourceGroup, data: rosterData }],
+    allowedCodes,
+    sourceGroup,
+  );
 }
 
 function reminderEventKey({ runKey, targetDate, targetShift, group, employeeId }) {
@@ -240,16 +286,33 @@ async function runLoadStatsReminder({ db, admin, runKey, now = new Date(), logge
     }
     if (completeness.complete) continue;
 
-    const rosterId = `${context.rosterServiceDate}_${group.toLowerCase()}`;
-    const rosterSnap = await db.collection("rosterDailyCoverage").doc(rosterId).get();
-    if (!rosterSnap.exists) {
-      logger.error("Load Stats reminder skipped: roster document missing", { rosterId, group, ...context });
+    const rosterIds = GROUPS.map((sourceGroup) => ({
+      sourceGroup,
+      rosterId: `${context.rosterServiceDate}_${sourceGroup.toLowerCase()}`,
+    }));
+    const rosterSnapshots = await Promise.all(
+      rosterIds.map(({ rosterId }) => db.collection("rosterDailyCoverage").doc(rosterId).get()),
+    );
+    const rosterDocuments = rosterSnapshots
+      .map((snapshot, index) => ({
+        sourceGroup: rosterIds[index].sourceGroup,
+        rosterId: rosterIds[index].rosterId,
+        exists: snapshot.exists,
+        data: snapshot.exists ? snapshot.data() || {} : null,
+      }))
+      .filter((entry) => entry.exists);
+    if (!rosterDocuments.length) {
+      logger.error("Load Stats reminder skipped: roster documents missing", { rosterIds: rosterIds.map((item) => item.rosterId), group, ...context });
       continue;
     }
-    const recipients = collectResponsibleSupervisors(rosterSnap.data() || {}, context.supervisorCodes);
+    const recipients = collectResponsibleSupervisorsFromDocuments(
+      rosterDocuments,
+      context.supervisorCodes,
+      group,
+    );
     summary.groups[group].responsibleRecipients = recipients;
     if (!recipients.length) {
-      logger.error("Load Stats reminder skipped: no responsible supervisors", { rosterId, group, ...context });
+      logger.error("Load Stats reminder skipped: no responsible supervisors", { rosterIds: rosterDocuments.map((item) => item.rosterId), group, ...context });
       continue;
     }
 
@@ -340,6 +403,8 @@ module.exports = {
   TIME_ZONE,
   addIsoDateDays,
   collectResponsibleSupervisors,
+  collectResponsibleSupervisorsFromDocuments,
+  effectiveSupervisorGroup,
   configuredAreaNames,
   createLoadStatsReminderFunctions,
   evaluateLoadStatsCompleteness,

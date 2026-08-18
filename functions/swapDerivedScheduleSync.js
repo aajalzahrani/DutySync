@@ -329,12 +329,12 @@ function contributionForShift(change, shift) {
     contribution.orienteeStaff.push(makeOrienteeMember(row));
     return contribution;
   }
-  if (["DS", "AD", "PD"].includes(code)) {
+  if (["DS", "AD", "PD", "GDS"].includes(code)) {
     incrementContribution(contribution, "supervisorDay");
     contribution.coverageStaff.push(makeCoverageMember(row, "supervisorDay", "Supervisor Day", "supervisor"));
     return contribution;
   }
-  if (["NS", "AN", "PN"].includes(code)) {
+  if (["NS", "AN", "PN", "GNS"].includes(code)) {
     incrementContribution(contribution, "supervisorNight");
     contribution.coverageStaff.push(makeCoverageMember(row, "supervisorNight", "Supervisor Night", "supervisor"));
     return contribution;
@@ -694,7 +694,7 @@ function employeeHasSupervisorShiftAfterChanges(rosterDocuments, changesByDate) 
   return (rosterDocuments || []).some((item) => Object.entries(item?.data?.shifts || {}).some(([date, storedShift]) => {
     const shift = changesByDate.get(date) || storedShift;
     const code = shiftCode(shift);
-    return ["NS", "PN", "AN", "DS", "AD", "PD"].includes(code);
+    return ["NS", "PN", "AN", "GNS", "DS", "AD", "PD", "GDS"].includes(code);
   }));
 }
 

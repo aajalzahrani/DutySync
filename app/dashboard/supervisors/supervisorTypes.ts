@@ -3,7 +3,7 @@ import type { CoverageDay, OnDutyStaffMember } from '../coverage/coverageTypes';
 export type SupervisorShift = 'DAY' | 'NIGHT';
 export type SupervisorSlotShift = 'day' | 'night';
 export type SupervisorGroupKey = 'cc' | 'gc';
-export type SupervisorCode = 'AD' | 'PD' | 'DS' | 'AN' | 'PN' | 'NS';
+export type SupervisorCode = 'AD' | 'PD' | 'DS' | 'GDS' | 'AN' | 'PN' | 'NS' | 'GNS';
 
 export type SupervisorEmployee = Readonly<{
   employeeId: string;
@@ -34,4 +34,4 @@ export type SupervisorCoverageSlot = Readonly<{
   coverageDay: CoverageDay;
 }>;
 
-export type SupervisorCoverageStaff = Pick<OnDutyStaffMember, 'employeeId' | 'employeeIdNormalized' | 'employeeName' | 'rosterType' | 'shiftCode'>;
+export type SupervisorCoverageStaff = Pick<OnDutyStaffMember, 'employeeId' | 'employeeIdNormalized' | 'employeeName' | 'rosterType' | 'shiftCode'> & Readonly<{ area?: string; sourceRosterType?: string }>;

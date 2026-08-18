@@ -73,7 +73,7 @@ async function main() {
   assert.match(eventsSource, /\{ key: 'events', label: 'Ongoing' \}/);
   assert.match(eventsSource, /currentRole === 'supervisor' \? \[\] : \[\{/);
   assert.match(eventsSource, /section !== 'pending' \|\| currentRole === 'supervisor' \|\| !scopeReady/);
-  assert.match(eventsSource, /allowedEmployeeIds=\{currentRole === 'line_manager' \? managedEmployeeIds : undefined\}/);
+  assert.match(eventsSource, /allowedEmployeeIds=\{\s*currentRole === 'line_manager'\s*\? managedEmployeeIds\s*:\s*actingSupervisorRequested && Array\.isArray\(route\?\.params\?\.actingAllowedEmployeeIds\)\s*\? route\.params\.actingAllowedEmployeeIds\s*:\s*undefined\s*\}/);
 
   console.log('Events role scope + default My Actions smoke: PASS');
 }

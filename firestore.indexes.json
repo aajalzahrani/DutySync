@@ -1,4 +1,4 @@
-﻿{
+{
     "indexes":  [
                     {
                         "collectionGroup":  "notifications",
@@ -682,6 +682,20 @@
                                        },
                                        {
                                            "fieldPath":  "startDateKey",
+                                           "order":  "ASCENDING"
+                                       }
+                                   ]
+                    },
+                    {
+                        "collectionGroup":  "shiftEvents",
+                        "queryScope":  "COLLECTION",
+                        "fields":  [
+                                       {
+                                           "fieldPath":  "endDate",
+                                           "order":  "ASCENDING"
+                                       },
+                                       {
+                                           "fieldPath":  "startDate",
                                            "order":  "ASCENDING"
                                        }
                                    ]

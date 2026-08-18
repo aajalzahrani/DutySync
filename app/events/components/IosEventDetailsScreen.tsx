@@ -15,6 +15,7 @@ import { goBackOrFallback } from '../../navigation/navigationBackPolicy';
 import { colors, shadow } from '../../theme';
 import {
   getEventDetailsRouteSnapshot,
+  runEventDetailsRouteAmend,
   runEventDetailsRouteDecision,
   subscribeEventDetailsRoute,
 } from '../eventDetailsRouteStore';
@@ -227,6 +228,29 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
                   </Pressable>
                 </View>
               )}
+              {snapshot.canAmend && (
+                <Pressable
+                  style={({ pressed }) => [styles.amendButton, pressed && styles.buttonPressed]}
+                  onPress={() => {
+                    if (actionInProgress) return;
+                    const opened = runEventDetailsRouteAmend(eventId);
+                    if (opened) goBackOrFallback(navigation, EVENTS_FALLBACK);
+                  }}
+                  disabled={actionInProgress}
+                  hitSlop={HIT_SLOP}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: actionInProgress }}
+                  accessibilityLabel="Amend Event"
+                  testID="ios-event-action-amend"
+                >
+                  <View style={styles.amendIcon}><Ionicons name="create-outline" size={17} color={colors.purple} /></View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.amendTitle}>Amend Event</Text>
+                    <Text style={styles.amendSub}>Atomic update · Revision {Math.max(1, Number(item.operationalRevision) || 1)}</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={colors.purple} />
+                </Pressable>
+              )}
               {snapshot.canCancel && (
                 <Pressable
                   style={({ pressed }) => [styles.cancelLink, pressed && styles.buttonPressed]}
@@ -268,6 +292,10 @@ const styles = StyleSheet.create({
   secondaryText: { color: colors.text, fontSize: 15, fontWeight: '900' },
   rejectButton: { borderColor: 'rgba(228,82,74,0.4)' },
   rejectText: { color: colors.red, fontSize: 15, fontWeight: '900' },
+  amendButton: { minHeight: 58, borderRadius: 20, backgroundColor: '#F8F6FF', borderWidth: 1, borderColor: 'rgba(102,81,199,0.24)', paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8 },
+  amendIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center' },
+  amendTitle: { color: colors.text, fontSize: 13.5, fontWeight: '900' },
+  amendSub: { color: colors.mutedText, fontSize: 10.5, fontWeight: '800', marginTop: 2 },
   cancelLink: { minHeight: 40, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
   cancelText: { color: colors.mutedText, fontSize: 12, fontWeight: '900' },
   confirmation: { borderRadius: 20, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: colors.white, padding: 12 },

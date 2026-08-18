@@ -13,9 +13,11 @@ type SlotChoice = 'current' | 'next';
 export default function OnDutySupervisorsCard({
   current,
   next,
+  allowedArea,
 }: {
   current: SupervisorCoverageSlot;
   next: SupervisorCoverageSlot;
+  allowedArea?: 'cc' | 'gc';
 }) {
   const [selectedSlot, setSelectedSlot] = useState<SlotChoice>('current');
   const slot = selectedSlot === 'current' ? current : next;
@@ -43,17 +45,21 @@ export default function OnDutySupervisorsCard({
       </View>
 
       <View style={styles.groups}>
-        <SupervisorGroup
-          title="CC"
-          projection={supervisors.cc}
-          contacts={[SUPERVISOR_CONTACTS.adultCc, SUPERVISOR_CONTACTS.pediatricCc]}
-        />
-        <View style={styles.columnDivider} />
-        <SupervisorGroup
-          title="GC"
-          projection={supervisors.gc}
-          contacts={[SUPERVISOR_CONTACTS.generalCare]}
-        />
+        {allowedArea !== 'gc' && (
+          <SupervisorGroup
+            title="CC"
+            projection={supervisors.cc}
+            contacts={[SUPERVISOR_CONTACTS.adultCc, SUPERVISOR_CONTACTS.pediatricCc]}
+          />
+        )}
+        {!allowedArea && <View style={styles.columnDivider} />}
+        {allowedArea !== 'cc' && (
+          <SupervisorGroup
+            title="GC"
+            projection={supervisors.gc}
+            contacts={[SUPERVISOR_CONTACTS.generalCare]}
+          />
+        )}
       </View>
     </PremiumCard>
   );

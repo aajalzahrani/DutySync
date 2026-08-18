@@ -1,5 +1,7 @@
 export type LoadStatsShift = 'DAY' | 'NIGHT' | 'CLINIC';
 
+export type LoadStatsOperationalStatus = 'active' | 'no_patients' | 'closed';
+
 export type LoadStatsSelection = Readonly<{
   dateKey: string;
   shift: LoadStatsShift;
@@ -11,6 +13,7 @@ export type LoadStatsAreaValues = {
   actualHours?: number;
   requiredStaff?: number;
   patientCount?: number;
+  operationalStatus?: LoadStatsOperationalStatus;
 };
 
 export type LoadStatsPersistedData = {
@@ -21,6 +24,9 @@ export type LoadStatsPersistedData = {
   totalHours?: unknown;
   totalRequiredStaff?: unknown;
   totalPatients?: unknown;
+  schemaVersion?: unknown;
+  submissionStatus?: unknown;
+  submittedAt?: unknown;
   updatedAt?: unknown;
   updatedBy?: unknown;
   updatedByName?: unknown;
@@ -34,6 +40,9 @@ export type LoadStatsGroupSummary = {
   totalHours: number;
   totalRequiredStaff: number;
   totalPatients?: number;
+  schemaVersion?: number;
+  submissionStatus?: string;
+  submittedAt?: unknown;
   updatedAt?: unknown;
   updatedBy?: string;
   updatedByName?: string;
@@ -41,10 +50,12 @@ export type LoadStatsGroupSummary = {
     hours?: number;
     requiredStaff?: number;
     patientCount?: number;
+    operationalStatus?: LoadStatsOperationalStatus;
   }>;
 };
 
 export type LoadStatsEditableValues = Readonly<Record<string, string>>;
+export type LoadStatsEditableOperationalStates = Readonly<Record<string, LoadStatsOperationalStatus | ''>>;
 
 export type LoadStatsReadStatus = 'loading' | 'submitted' | 'not_submitted' | 'error';
 
@@ -82,6 +93,7 @@ export type LoadStatsSaveInput = Readonly<{
   selection: LoadStatsSelection;
   areas: readonly string[];
   values: LoadStatsEditableValues;
+  operationalStates?: LoadStatsEditableOperationalStates;
   ideals: Readonly<Record<string, number>>;
   actor: LoadStatsActor;
 }>;

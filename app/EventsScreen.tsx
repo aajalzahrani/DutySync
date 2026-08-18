@@ -21,7 +21,6 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import Ionicons from './icons/DutySyncIonicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
-  Timestamp,
   collection,
   doc,
   getDoc,
@@ -41,6 +40,16 @@ import { isDemoUser } from './demoData';
 import { dispatchDemoAction, getDemoState } from './demo/demoStore';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { useAppSession } from './session/AppSessionContext';
+import { useRoster } from './useRoster';
+import {
+  actingSupervisorAreaLabel,
+  actingSupervisorPhaseLabel,
+  formatActingSupervisorExpiry,
+  isActingSupervisorSlotAllowed,
+  type ActingSupervisorAccess,
+} from './actingSupervisor/actingSupervisorAccess';
+import { useActingSupervisorAccess } from './actingSupervisor/useActingSupervisorAccess';
+import { validateActingSupervisorWrite } from './actingSupervisor/actingSupervisorServer';
 import { getTabScreenContentBottomPadding } from './layout/responsiveLayout';
 import {
   DEFAULT_EVENT_FILTERS,
@@ -97,6 +106,7 @@ import {
 } from './events/eventSessionCache';
 import {
   EventDecisionError,
+  canAmendEvent as canAmendProductionEvent,
   canCancelEvent as canCancelProductionEvent,
   canViewEvent,
   createEventActionGuard,
@@ -124,7 +134,11 @@ import { EventCard } from './events/components/EventCard';
 import { EventDetailsModal } from './events/components/EventDetailsModal';
 import { EventsFilterModal } from './events/components/EventsFilterModal';
 import { EventsPeriodSelector } from './events/components/EventsPeriodSelector';
-import { addDoc } from './viewAs/guardedFirestore';
+import {
+  amendOperationalShiftEvent,
+  createOperationalShiftEvent,
+  ShiftEventOperationalMutationError,
+} from './events/shiftEventMutation';
 
 type ShiftKey = 'day' | 'night';
 type AreaKey = 'all' | 'cc' | 'gc' | 'er' | 'cctt_bronch' | 'ambulatory' | 'admin' | 'education' | 'other';
@@ -207,8 +221,15 @@ export default function EventsScreen({ navigation, route }: any) {
     : 32;
   const currentRole = roleKey(user?.role);
   const demo = isDemoUser(user);
+  const actingSupervisorRequested = !demo && currentRole === 'employee' && route?.params?.actingSupervisor === true;
+  const actingEmployeeId = session.viewerEmployeeId || user?.employeeIdNormalized || user?.employeeId || user?.id || '';
+  const {
+    loading: actingRosterLoading,
+    items: actingRosterItems,
+  } = useRoster(actingSupervisorRequested ? actingEmployeeId : '', { includePreviousOperationalDay: true });
+  const actingSupervisorAccess = useActingSupervisorAccess(actingRosterItems, actingSupervisorRequested);
   const canOpenEvents = demo || ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
-  const canCreateEvent = demo || ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
+  const canCreateEvent = demo || ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole) || (!!actingSupervisorAccess && actingSupervisorRequested);
   const eventPrefill = route?.params?.eventPrefill || null;
   const openedPrefillKey = useRef('');
   const requestedEventId = String(route?.params?.eventId || '').trim();
@@ -257,6 +278,7 @@ export default function EventsScreen({ navigation, route }: any) {
   const [openedFromNotification, setOpenedFromNotification] = useState(false);
   const [newVisible, setNewVisible] = useState(false);
   const [newEventSessionKey, setNewEventSessionKey] = useState(0);
+  const [eventToAmend, setEventToAmend] = useState<ShiftEvent | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<ShiftEvent | null>(null);
   const [eventDiagnosticsEnabled, setEventDiagnosticsEnabled] = useState(false);
   const [eventDiagnosticTrace, setEventDiagnosticTrace] = useState<EventDiagnosticTraceEntry[]>([]);
@@ -442,6 +464,7 @@ export default function EventsScreen({ navigation, route }: any) {
   }
 
   function openNewEventModal() {
+    setEventToAmend(null);
     openedPrefillKey.current = '';
     if (route?.params?.eventPrefill) {
       navigation?.setParams?.({ eventPrefill: undefined });
@@ -452,8 +475,12 @@ export default function EventsScreen({ navigation, route }: any) {
 
   function closeNewEventModal() {
     setNewVisible(false);
+    setEventToAmend(null);
     if (route?.params?.eventPrefill) {
       navigation?.setParams?.({ eventPrefill: undefined });
+    }
+    if (actingSupervisorRequested) {
+      navigation?.goBack?.();
     }
   }
 
@@ -723,6 +750,7 @@ export default function EventsScreen({ navigation, route }: any) {
           event: updatedEvent,
           canReview: false,
           canCancel: canCancelProductionEvent(updatedEvent as any, currentRole),
+          canAmend: canAmendProductionEvent(updatedEvent as any, currentRole),
           actionMessage: 'Event updated.',
           actionOutcome: 'success',
         });
@@ -733,6 +761,7 @@ export default function EventsScreen({ navigation, route }: any) {
       const result = await applyEventDecisionTransaction({
         eventId: item.id,
         expectedStatus: item.status,
+        expectedRevision: Math.max(1, Number(item.operationalRevision) || 1),
         decision,
         actor: {
           employeeId: String(user?.employeeId || '').trim(),
@@ -778,6 +807,7 @@ export default function EventsScreen({ navigation, route }: any) {
         event: updatedEvent,
         canReview: !demo && isActionableEvent(updatedEvent as any, currentRole),
         canCancel: !demo && canCancelProductionEvent(updatedEvent as any, currentRole),
+        canAmend: !demo && canAmendProductionEvent(updatedEvent as any, currentRole),
         actionMessage: 'Event updated.',
         actionOutcome: 'success',
       });
@@ -825,22 +855,41 @@ export default function EventsScreen({ navigation, route }: any) {
     }
   }
 
-  function handleCreatedEvent(created: ShiftEvent) {
-    const pendingEligible = isActionableEvent(created as any, currentRole);
-    sessionCacheRef.current.addCreatedEvent(created, pendingEligible);
-    if (eventOverlapsRange(created, range)) {
-      setRangeEvents((rows) => dedupeEvents([created, ...rows]));
+  function handleSavedEvent(saved: ShiftEvent) {
+    const isAmendment = !!eventToAmend && eventToAmend.id === saved.id;
+    const pendingEligible = isActionableEvent(saved as any, currentRole);
+    if (isAmendment) {
+      sessionCacheRef.current.clear();
+      sessionCacheRef.current.setDirect(saved);
+    } else {
+      sessionCacheRef.current.addCreatedEvent(saved, pendingEligible);
     }
-    if (pendingLoaded && pendingEligible) {
-      setPendingEvents((rows) => sortPendingEvents(dedupeEvents([created, ...rows]), operationalContext));
-    }
+    setRangeEvents((rows) => eventOverlapsRange(saved, range)
+      ? dedupeEvents([saved, ...rows.filter((item) => item.id !== saved.id)])
+      : rows.filter((item) => item.id !== saved.id));
+    setPendingEvents((rows) => pendingLoaded && pendingEligible
+      ? sortPendingEvents(dedupeEvents([saved, ...rows.filter((item) => item.id !== saved.id)]), operationalContext)
+      : rows.filter((item) => item.id !== saved.id));
     const serviceDate = operationalContext.serviceDate;
-    if (eventOverlapsRange(created, { startDate: serviceDate, endDate: serviceDate })) {
-      setTodayCache((current) => current.authoritative
-        ? { ...current, events: dedupeEvents([created, ...current.events]) }
-        : current);
-    }
+    setTodayCache((current) => {
+      if (!current.authoritative) return current;
+      const withoutSaved = current.events.filter((item) => item.id !== saved.id);
+      return eventOverlapsRange(saved, { startDate: serviceDate, endDate: serviceDate })
+        ? { ...current, events: dedupeEvents([saved, ...withoutSaved]) }
+        : { ...current, events: withoutSaved };
+    });
+    setSelectedEvent((current) => current?.id === saved.id ? saved : current);
     closeNewEventModal();
+  }
+
+  function openAmendEvent(item: ShiftEvent) {
+    if (demo || !canAmendProductionEvent(item as any, currentRole)) return;
+    setSelectedEvent(null);
+    setOpenedFromNotification(false);
+    setActionMessage('');
+    setEventToAmend(item);
+    setNewEventSessionKey((value) => value + 1);
+    setNewVisible(true);
   }
 
   function openEventDetails(item: ShiftEvent, fromNotification = false) {
@@ -853,9 +902,11 @@ export default function EventsScreen({ navigation, route }: any) {
         event: item,
         canReview: !demo && isActionableEvent(item as any, currentRole),
         canCancel: !demo && canCancelProductionEvent(item as any, currentRole),
+        canAmend: !demo && canAmendProductionEvent(item as any, currentRole),
         reviewMode: currentRole === 'line_manager' ? 'line_manager' : 'operation',
         openedFromNotification: fromNotification,
         runDecision: (latestEvent, decision) => performDecision(latestEvent, decision),
+        runAmend: (latestEvent) => openAmendEvent(latestEvent),
       });
       navigation?.navigate?.('IosEventDetails', { eventId: item.id });
       return;
@@ -1102,10 +1153,18 @@ export default function EventsScreen({ navigation, route }: any) {
         demo={demo}
         prefill={eventPrefill}
         sessionKey={newEventSessionKey}
-        allowedEmployeeIds={currentRole === 'line_manager' ? managedEmployeeIds : undefined}
+        allowedEmployeeIds={
+          currentRole === 'line_manager'
+            ? managedEmployeeIds
+            : actingSupervisorRequested && Array.isArray(route?.params?.actingAllowedEmployeeIds)
+              ? route.params.actingAllowedEmployeeIds
+              : undefined
+        }
+        actingSupervisorAccess={actingSupervisorAccess}
         coalesceRequest={(key: string, loader: () => Promise<unknown>) => sessionCacheRef.current.coalesce(key, loader)}
         onClose={closeNewEventModal}
-        onSaved={handleCreatedEvent}
+        amendEvent={eventToAmend}
+        onSaved={handleSavedEvent}
       />
 
       {Platform.OS !== 'ios' && <EventDetailsModal
@@ -1113,6 +1172,7 @@ export default function EventsScreen({ navigation, route }: any) {
         item={selectedEvent}
         canReview={!demo && !!selectedEvent && isActionableEvent(selectedEvent as any, currentRole)}
         canCancel={!demo && !!selectedEvent && canCancelProductionEvent(selectedEvent as any, currentRole)}
+        canAmend={!demo && !!selectedEvent && canAmendProductionEvent(selectedEvent as any, currentRole)}
         actionInProgress={selectedEvent?.id === actionInProgress}
         actionMessage={selectedEvent ? actionMessage : ''}
         diagnosticsEnabled={eventDiagnosticsEnabled}
@@ -1128,6 +1188,7 @@ export default function EventsScreen({ navigation, route }: any) {
         }}
         onApprove={(item) => performDecision(item, 'approve')}
         onReject={(item) => performDecision(item, 'reject')}
+        onAmend={(item) => openAmendEvent(item)}
         onCancel={(item) => performDecision(item, 'cancel')}
         onDiagnosticsEnabledChange={changeEventDiagnosticsEnabled}
         onDiagnosticTrace={recordEventDiagnostic}
@@ -1187,6 +1248,8 @@ function NewEventModal({
   prefill,
   sessionKey,
   allowedEmployeeIds,
+  actingSupervisorAccess,
+  amendEvent,
   coalesceRequest,
   onClose,
   onSaved,
@@ -1218,6 +1281,7 @@ function NewEventModal({
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const [mutationConflict, setMutationConflict] = useState<ShiftEventOperationalMutationError | null>(null);
   const [discardConfirmationVisible, setDiscardConfirmationVisible] = useState(false);
   const [touchedFields, setTouchedFields] = useState<Set<string>>(new Set());
   const appliedPrefillKey = useRef('');
@@ -1232,6 +1296,8 @@ function NewEventModal({
   const scheduleContextSequenceRef = useRef(0);
   const createCacheIdentityRef = useRef('');
 
+  const isAmendMode = !!amendEvent?.id;
+  const amendmentRevision = Math.max(1, Number(amendEvent?.operationalRevision) || 1);
   const selectedType = PRODUCTION_EVENT_TYPES.find((item) => item.key === eventType) || PRODUCTION_EVENT_TYPES[0];
   const startIso = toIsoDate(startDate);
   const isSupportEvent = SUPPORT_EVENT_TYPES.has(eventType);
@@ -1266,23 +1332,29 @@ function NewEventModal({
   const currentAssignment = demo ? demoAssignments[0] || null : scheduleContext?.assignments?.[startIso] || null;
   const availableShiftTargets = useMemo(() => {
     if (demo) {
-      const targets = buildAssignableShiftCodeTargets(shift);
-      return eventType === 'code_change' ? targets.filter((target) => !isNoOpCodeChange(operationalAssignments, target)) : targets;
+      const targets = buildAssignableShiftCodeTargets(shift, { includeSupervisor: eventType === 'code_change' });
+      return eventType === 'code_change' && !isAmendMode ? targets.filter((target) => !isNoOpCodeChange(operationalAssignments, target)) : targets;
     }
     if (!scheduleContext || !requiresShiftAvailability) return [];
     const targets = selectAvailableShiftCodeTargets({
       days: scheduleContext.days,
       shift,
       excludedEmployeeId: eventType === 'code_change' ? selectedEmployee?.employeeId : '',
+      includeSupervisor: eventType === 'code_change',
     });
-    return eventType === 'code_change' ? targets.filter((target) => !isNoOpCodeChange(operationalAssignments, target)) : targets;
-  }, [demo, scheduleContext, requiresShiftAvailability, shift, eventType, selectedEmployee?.employeeId, operationalAssignments]);
+    return eventType === 'code_change' && !isAmendMode ? targets.filter((target) => !isNoOpCodeChange(operationalAssignments, target)) : targets;
+  }, [demo, scheduleContext, requiresShiftAvailability, shift, eventType, selectedEmployee?.employeeId, operationalAssignments, isAmendMode]);
   const codeChangeGuardError = useMemo(() => eventType === 'code_change'
     ? codeChangeAssignmentError(effectiveAssignments, eventDates, shift, demo ? false : scheduleContextLoading, demo ? '' : scheduleContextError)
     : '', [eventType, effectiveAssignments, eventDates, shift, demo, scheduleContextLoading, scheduleContextError]);
   const fieldError = (field: string) => (
     touchedFields.has(field) || step === 4 ? draftValidation.errors[field] || '' : ''
   );
+
+
+  useEffect(() => {
+    if (mutationConflict) setMutationConflict(null);
+  }, [selectedEmployee?.employeeId, eventType, startIso, durationDays, shift, area, newShiftCode, code, hours, reason, notes]);
 
   useEffect(() => {
     const identity = normalizeCanonicalEmployeeId(user?.employeeId);
@@ -1307,7 +1379,7 @@ function NewEventModal({
   }, [visible, sessionKey]);
 
   useEffect(() => {
-    if (!visible || !prefill) return;
+    if (!visible || isAmendMode || !prefill) return;
     const key = makeEventPrefillKey(prefill);
     if (!key || appliedPrefillKey.current === key) return;
     appliedPrefillKey.current = key;
@@ -1338,9 +1410,48 @@ function NewEventModal({
     setShowEmployeeSearch(false);
     setOriginalShiftCode(prefillCode);
     setLookupWarning('');
-  }, [visible, prefill, sessionKey]);
+  }, [visible, prefill, sessionKey, isAmendMode]);
 
   useEffect(() => {
+    if (!visible || !isAmendMode || !amendEvent) return;
+    const amendStart = parseIsoDate(String(amendEvent.startDate || ''));
+    const amendShift = normalizeShiftKey(amendEvent.shift);
+    const amendArea = normalizeEventAreaKey(amendEvent.area);
+    const amendCode = String(amendEvent.originalShiftCode || '').trim();
+    initialStartIsoRef.current = String(amendEvent.startDate || '');
+    initialShiftRef.current = amendShift;
+    setStep(0);
+    setEventType(String(amendEvent.eventType || 'sick_leave'));
+    setStartDate(amendStart);
+    setDurationDays(String(Math.max(1, Number(amendEvent.durationDays) || 1)));
+    setShift(amendShift);
+    setArea(amendArea);
+    setSelectedEmployee({
+      employeeId: String(amendEvent.employeeId || '').trim(),
+      employeeName: String(amendEvent.employeeName || amendEvent.employeeId || 'Employee').trim(),
+      employeeEmail: String(amendEvent.employeeEmail || '').trim(),
+      lineManagerId: String(amendEvent.lineManagerId || '').trim(),
+      lineManagerName: String(amendEvent.lineManagerName || '').trim(),
+      shiftCode: amendCode,
+      area: amendArea,
+      sourceDate: String(amendEvent.startDate || '').trim(),
+      sourceShift: amendShift,
+      sourceLabel: 'Existing Event',
+    });
+    setEmployeeLookup('');
+    setShowEmployeeSearch(false);
+    setOriginalShiftCode(amendCode);
+    setNewShiftCode(String(amendEvent.newShiftCode || '').trim());
+    setCode(String(amendEvent.code || '').trim());
+    setHours(amendEvent.hours ? String(amendEvent.hours) : '');
+    setReason(String(amendEvent.reason || ''));
+    setNotes(String(amendEvent.notes || ''));
+    setLookupWarning('');
+    setMutationConflict(null);
+  }, [visible, sessionKey, isAmendMode, amendEvent?.id]);
+
+  useEffect(() => {
+    if (isAmendMode) return;
     if (eventType === 'code_change') setDurationDays('1');
     else if (eventType === 'death_leave') setDurationDays('5');
     if (eventType !== 'code_change') setNewShiftCode('');
@@ -1348,7 +1459,7 @@ function NewEventModal({
       setCode('');
       setHours('');
     }
-  }, [eventType]);
+  }, [eventType, isAmendMode]);
 
 
   useEffect(() => {
@@ -1515,6 +1626,7 @@ function NewEventModal({
 
   async function saveEvent() {
     if (saving) return;
+    setMutationConflict(null);
     setTouchedFields(new Set(['employeeId', 'eventType', 'startDate', ...(eventType === 'code_change' ? [] : ['durationDays']), 'code', 'newShiftCode', 'hours']));
     const validation = validateEventDraft({
       employeeId: selectedEmployee?.employeeId,
@@ -1568,6 +1680,31 @@ function NewEventModal({
 
     try {
       setSaving(true);
+      const eventAreaAtSave = area === 'all'
+        ? normalizeEventAreaKey(selectedEmployee?.area || 'other')
+        : area;
+      const affectedDatesAtSave = affectedDateKeys(validation.normalized.startDate, validation.normalized.durationDays);
+      if (actingSupervisorAccess) {
+        const targetShift = String(validation.normalized.shift || '').trim().toUpperCase();
+        const locallyAllowed = affectedDatesAtSave.length === 1 && isActingSupervisorSlotAllowed(
+          actingSupervisorAccess,
+          {
+            dateKey: validation.normalized.startDate,
+            shift: targetShift,
+            area: eventAreaAtSave,
+          },
+        );
+        if (!locallyAllowed) {
+          throw new Error('ACTING_SUPERVISOR_ACCESS_DENIED');
+        }
+        await validateActingSupervisorWrite({
+          targetDate: validation.normalized.startDate,
+          targetShift: targetShift as 'DAY' | 'NIGHT',
+          targetArea: eventAreaAtSave as 'cc' | 'gc',
+          affectedDates: affectedDatesAtSave,
+          purpose: 'event',
+        });
+      }
       if (eventType === 'code_change' || isSupportEvent) {
         const freshDates = affectedDateKeys(validation.normalized.startDate, validation.normalized.durationDays);
         const freshContext = await loadEventScheduleContext({ employeeId: validation.normalized.employeeId, dates: freshDates });
@@ -1583,12 +1720,13 @@ function NewEventModal({
           days: freshContext.days,
           shift: validation.normalized.shift as ShiftKey,
           excludedEmployeeId: eventType === 'code_change' ? validation.normalized.employeeId : '',
+          includeSupervisor: eventType === 'code_change',
         });
         const freshOperationalAssignments = freshDates.map((date) => freshContext.effectiveAssignments?.[date]).filter(Boolean) as EffectiveEmployeeAssignment[];
         const selectedCode = eventType === 'code_change' ? validation.normalized.newShiftCode : validation.normalized.code;
-        const selectedKey = `${validation.normalized.area}|${String(selectedCode || '').trim().toUpperCase()}`;
+        const selectedKey = `${eventAreaAtSave}|${String(selectedCode || '').trim().toUpperCase()}`;
         const selectedTarget = freshTargets.find((target) => target.key === selectedKey);
-        if (eventType === 'code_change' && selectedTarget && isNoOpCodeChange(freshOperationalAssignments, selectedTarget)) {
+        if (!isAmendMode && eventType === 'code_change' && selectedTarget && isNoOpCodeChange(freshOperationalAssignments, selectedTarget)) {
           Alert.alert('No change selected', 'Choose a different assignment before saving.');
           return;
         }
@@ -1597,10 +1735,8 @@ function NewEventModal({
           return;
         }
       }
-      const now = Timestamp.now();
       const closure = closureForEventType(eventType);
       const employeeName = selectedEmployee.employeeName || selectedEmployee.employeeId;
-      const eventArea = area === 'all' ? normalizeEventAreaKey(selectedEmployee?.area || 'other') : area;
       const payload = {
         employeeId: validation.normalized.employeeId,
         employeeIdNormalized: validation.normalized.employeeIdNormalized,
@@ -1613,10 +1749,10 @@ function NewEventModal({
         status: initialWorkflow.status,
         startDate: validation.normalized.startDate,
         endDate: validation.normalized.endDate,
-        affectedDates: affectedDateKeys(validation.normalized.startDate, validation.normalized.durationDays),
+        affectedDates: affectedDatesAtSave,
         durationDays: validation.normalized.durationDays,
         shift: validation.normalized.shift,
-        area: eventArea,
+        area: eventAreaAtSave,
         originalShiftCode: originalShiftCode.trim() || selectedEmployee.shiftCode || '',
         newShiftCode: validation.normalized.newShiftCode,
         code: validation.normalized.code,
@@ -1628,23 +1764,39 @@ function NewEventModal({
         requiresHrEntry: closure.requiresHrEntry,
         hrEntryStatus: closure.requiresHrEntry ? 'pending' : 'not_required',
         closurePath: closure.closurePath,
-        source: 'app',
+        source: actingSupervisorAccess ? 'acting_supervisor_dashboard' : 'app',
+        ...(actingSupervisorAccess ? {
+          actingSupervisor: true,
+          actingSupervisorCode: actingSupervisorAccess.code,
+          actingSupervisorArea: actingSupervisorAccess.area,
+          actingSupervisorPhase: actingSupervisorAccess.phase,
+          actingSupervisorAssignedDate: actingSupervisorAccess.assignment.dateKey,
+          actingSupervisorAssignedShift: actingSupervisorAccess.assignment.shift,
+          actingSupervisorExpiresAt: actingSupervisorAccess.expiresAtIso,
+        } : {}),
         scheduleImpactStatus: 'active',
         followUpStatus: 'not_started',
-        createdAt: now,
-        createdBy: user?.employeeId || '',
-        createdByName: user?.fullName || user?.employeeName || '',
-        updatedAt: now,
-        updatedBy: user?.employeeId || '',
-        updatedByName: user?.fullName || user?.employeeName || '',
       };
-      const createdRef = await addDoc(collection(db, 'shiftEvents'), payload);
-      const createdEvent = normalizeEvent(createdRef.id, payload);
+      const result = isAmendMode && amendEvent
+        ? await amendOperationalShiftEvent({
+            eventId: amendEvent.id,
+            expectedRevision: amendmentRevision,
+            event: payload,
+          })
+        : await createOperationalShiftEvent(payload, !!actingSupervisorAccess);
+      const savedEvent = normalizeEvent(result.eventId, result.event as any);
       resetForm();
-      onSaved?.(createdEvent);
+      onSaved?.(savedEvent);
     } catch (err) {
       console.log('Shift event save error:', err);
-      Alert.alert('Save failed', 'Could not save this event.');
+      if (err instanceof ShiftEventOperationalMutationError) {
+        setMutationConflict(err);
+        setStep(4);
+      } else if (err instanceof Error && err.message === 'ACTING_SUPERVISOR_ACCESS_DENIED') {
+        Alert.alert('Supervisor access ended', 'This event is outside your assigned/current or immediate next supervisor shift, or the access window has ended.');
+      } else {
+        Alert.alert(isAmendMode ? 'Amendment failed' : 'Save failed', isAmendMode ? 'Could not apply this Event amendment.' : 'Could not save this event.');
+      }
     } finally {
       setSaving(false);
     }
@@ -1677,6 +1829,7 @@ function NewEventModal({
     setReason('');
     setNotes('');
     setDiscardConfirmationVisible(false);
+    setMutationConflict(null);
     setTouchedFields(new Set());
   }
 
@@ -1688,19 +1841,47 @@ function NewEventModal({
   }
 
   const steps = ['Type', 'When', 'Employee', 'Details', 'Review'];
-  const isDirty = step > 0
-    || eventType !== 'sick_leave'
-    || startIso !== initialStartIsoRef.current
-    || durationDays !== '1'
-    || shift !== initialShiftRef.current
-    || area !== 'all'
-    || !!selectedEmployee
-    || !!employeeLookup.trim()
-    || !!newShiftCode.trim()
-    || !!code.trim()
-    || !!hours.trim()
-    || !!reason.trim()
-    || !!notes.trim();
+  const amendmentBaselineFingerprint = isAmendMode && amendEvent ? JSON.stringify({
+    eventType: String(amendEvent.eventType || ''),
+    startDate: String(amendEvent.startDate || ''),
+    durationDays: String(Math.max(1, Number(amendEvent.durationDays) || 1)),
+    shift: String(amendEvent.shift || '').toLowerCase(),
+    area: normalizeEventAreaKey(amendEvent.area),
+    employeeId: normalizeCanonicalEmployeeId(amendEvent.employeeIdNormalized || amendEvent.employeeId),
+    newShiftCode: String(amendEvent.newShiftCode || '').trim().toUpperCase(),
+    code: String(amendEvent.code || '').trim().toUpperCase(),
+    hours: amendEvent.hours ? String(amendEvent.hours) : '',
+    reason: String(amendEvent.reason || ''),
+    notes: String(amendEvent.notes || ''),
+  }) : '';
+  const amendmentCurrentFingerprint = isAmendMode ? JSON.stringify({
+    eventType,
+    startDate: startIso,
+    durationDays: String(Math.max(1, Number(durationDays) || 1)),
+    shift,
+    area: normalizeEventAreaKey(area),
+    employeeId: normalizeCanonicalEmployeeId(selectedEmployee?.employeeId),
+    newShiftCode: newShiftCode.trim().toUpperCase(),
+    code: code.trim().toUpperCase(),
+    hours: String(hours),
+    reason,
+    notes,
+  }) : '';
+  const isDirty = isAmendMode
+    ? amendmentCurrentFingerprint !== amendmentBaselineFingerprint
+    : step > 0
+      || eventType !== 'sick_leave'
+      || startIso !== initialStartIsoRef.current
+      || durationDays !== '1'
+      || shift !== initialShiftRef.current
+      || area !== 'all'
+      || !!selectedEmployee
+      || !!employeeLookup.trim()
+      || !!newShiftCode.trim()
+      || !!code.trim()
+      || !!hours.trim()
+      || !!reason.trim()
+      || !!notes.trim();
 
   function handleClose() {
     if (saving) return;
@@ -1750,9 +1931,21 @@ function NewEventModal({
             <View style={s.createHeroOrb} />
             <View style={s.sheetHeader}>
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={s.createKicker}>GUIDED ENTRY</Text>
-                <Text style={s.createTitle}>New Shift Event</Text>
-                <Text style={s.createSub}>Clear inputs. Simple review. No hidden steps.</Text>
+                <Text style={s.createKicker}>
+                  {isAmendMode
+                    ? `SAFE AMENDMENT · REVISION ${amendmentRevision}`
+                    : actingSupervisorAccess
+                      ? `ACTING SUPERVISOR · ${actingSupervisorAccess.code}`
+                      : 'GUIDED ENTRY'}
+                </Text>
+                <Text style={s.createTitle}>{isAmendMode ? 'Amend Shift Event' : 'New Shift Event'}</Text>
+                <Text style={s.createSub}>
+                  {isAmendMode
+                    ? 'Atomic conflict check · Original entry preserved in revision history.'
+                    : actingSupervisorAccess
+                      ? `${actingSupervisorAreaLabel(actingSupervisorAccess.area)} · ${actingSupervisorPhaseLabel(actingSupervisorAccess.phase)} · Current + next shift · Until ${formatActingSupervisorExpiry(actingSupervisorAccess)}`
+                      : 'Clear inputs. Simple review. No hidden steps.'}
+                </Text>
               </View>
               <TouchableOpacity style={s.createCloseButton} onPress={handleClose} activeOpacity={0.86} hitSlop={HIT_SLOP_10} accessibilityRole="button" accessibilityLabel="Close event form">
                 <Ionicons name="close" size={23} color={colors.white} />
@@ -1777,19 +1970,30 @@ function NewEventModal({
           >
             {step === 0 && (
               <>
-                <AdaptiveGrid minItemWidth={130} maxColumns={2} gap={10} style={s.optionGrid}>
-                  {PRODUCTION_EVENT_TYPES.map((item) => (
-                    <TouchableOpacity key={item.key} style={[s.typeTile, eventType === item.key && s.typeTileActive]} onPress={() => setEventType(item.key)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
-                      <View style={[s.typeIconWrap, eventType === item.key && s.typeIconWrapActive]}>
-                        <Ionicons name={item.icon as any} size={22} color={eventType === item.key ? colors.coral : colors.navy} />
-                      </View>
-                      {eventType === item.key && (
-                        <View style={s.typeSelectedMark}><Ionicons name="checkmark" size={12} color={colors.white} /></View>
-                      )}
-                      <Text style={[s.typeTileText, eventType === item.key && s.typeTileTextActive]}>{item.label}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </AdaptiveGrid>
+                {isAmendMode ? (
+                  <PremiumCard style={s.amendLockedCard}>
+                    <View style={s.amendLockedIcon}><Ionicons name="lock-closed" size={20} color={colors.purple} /></View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={s.amendLockedKicker}>EVENT TYPE · LOCKED</Text>
+                      <Text style={s.amendLockedTitle}>{selectedType.label}</Text>
+                      <Text style={s.amendLockedText}>Change the operational details below. To change the Event type, cancel this Event and create a new one.</Text>
+                    </View>
+                  </PremiumCard>
+                ) : (
+                  <AdaptiveGrid minItemWidth={130} maxColumns={2} gap={10} style={s.optionGrid}>
+                    {PRODUCTION_EVENT_TYPES.map((item) => (
+                      <TouchableOpacity key={item.key} style={[s.typeTile, eventType === item.key && s.typeTileActive]} onPress={() => setEventType(item.key)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+                        <View style={[s.typeIconWrap, eventType === item.key && s.typeIconWrapActive]}>
+                          <Ionicons name={item.icon as any} size={22} color={eventType === item.key ? colors.coral : colors.navy} />
+                        </View>
+                        {eventType === item.key && (
+                          <View style={s.typeSelectedMark}><Ionicons name="checkmark" size={12} color={colors.white} /></View>
+                        )}
+                        <Text style={[s.typeTileText, eventType === item.key && s.typeTileTextActive]}>{item.label}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </AdaptiveGrid>
+                )}
                 <InlineFieldError message={fieldError('eventType')} />
               </>
             )}
@@ -1855,20 +2059,25 @@ function NewEventModal({
               <>
                 {!!selectedEmployee && !showEmployeeSearch && (
                   <PremiumCard style={s.selectedEmployeeCard}>
-                    <Text style={s.fieldMiniLabel}>Selected employee</Text>
+                    <View style={s.selectedEmployeeHead}>
+                      <Text style={s.fieldMiniLabel}>Selected employee</Text>
+                      {isAmendMode && <View style={s.lockedChip}><Ionicons name="lock-closed" size={10} color={colors.purple} /><Text style={s.lockedChipText}>LOCKED</Text></View>}
+                    </View>
                     <Text style={s.selectedEmployeeName}>{selectedEmployee.employeeName}</Text>
                     <Text style={s.selectedEmployeeMeta}>
                       {selectedEmployee.employeeId} · {originalShiftCode || selectedEmployee.shiftCode || 'No duty code'} · {formatArea(area === 'all' ? selectedEmployee.area : area)} {capitalize(shift)}
                     </Text>
                     {!!selectedEmployee.warning && <Text style={s.warningText}>{selectedEmployee.warning}</Text>}
-                    <TouchableOpacity
-                      style={[s.secondaryButton, s.changeEmployeeButton]}
-                      onPress={() => setShowEmployeeSearch(true)}
-                      activeOpacity={0.88}
-                      hitSlop={HIT_SLOP_8}
-                    >
-                      <Text style={s.secondaryButtonText}>Change employee</Text>
-                    </TouchableOpacity>
+                    {!isAmendMode && (
+                      <TouchableOpacity
+                        style={[s.secondaryButton, s.changeEmployeeButton]}
+                        onPress={() => setShowEmployeeSearch(true)}
+                        activeOpacity={0.88}
+                        hitSlop={HIT_SLOP_8}
+                      >
+                        <Text style={s.secondaryButtonText}>Change employee</Text>
+                      </TouchableOpacity>
+                    )}
                   </PremiumCard>
                 )}
 
@@ -1963,7 +2172,7 @@ function NewEventModal({
                       <Ionicons name={selectedType.icon as any} size={22} color={colors.purple} />
                     </View>
                     <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={s.reviewSummaryKicker}>REVIEW BEFORE SUBMIT</Text>
+                      <Text style={s.reviewSummaryKicker}>{isAmendMode ? `AMENDMENT · REVISION ${amendmentRevision}` : 'REVIEW BEFORE SUBMIT'}</Text>
                       <Text style={s.reviewSummaryTitle}>{selectedType.label}</Text>
                       <Text style={s.reviewSummarySub} numberOfLines={2}>
                         {selectedEmployee?.employeeName || 'Employee not selected'} · {formatHumanDate(startIso)} · {formatArea(area === 'all' ? selectedEmployee?.area : area)}
@@ -1984,6 +2193,10 @@ function NewEventModal({
                   {!!originalShiftCode && <FieldRow label="Current Code" value={originalShiftCode} />}
                   {!!draftValidation.normalized?.newShiftCode && <FieldRow label="New Code" value={draftValidation.normalized.newShiftCode} />}
                 </View>
+
+                {!!mutationConflict && (
+                  <OperationalMutationConflictCard error={mutationConflict} />
+                )}
 
                 {!draftValidation.valid && (
                   <View style={s.reviewErrors}>
@@ -2006,7 +2219,7 @@ function NewEventModal({
               </TouchableOpacity>
             ) : (
               <TouchableOpacity style={[s.primaryButton, (!draftValidation.valid || saving) && s.buttonDisabled]} onPress={saveEvent} disabled={saving || !draftValidation.valid} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
-                {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.primaryButtonText}>Submit Event</Text>}
+                {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.primaryButtonText}>{isAmendMode ? 'Apply Amendment' : 'Submit Event'}</Text>}
               </TouchableOpacity>
             )}
           </View>
@@ -2021,8 +2234,8 @@ function NewEventModal({
                 <View style={s.discardIcon}>
                   <Ionicons name="warning-outline" size={24} color={colors.coral} />
                 </View>
-                <Text style={s.discardTitle}>Discard event?</Text>
-                <Text style={s.discardText}>The event details you entered will be lost.</Text>
+                <Text style={s.discardTitle}>{isAmendMode ? 'Discard amendment?' : 'Discard event?'}</Text>
+                <Text style={s.discardText}>{isAmendMode ? 'Your amendment changes will be lost. The original Event will stay unchanged.' : 'The event details you entered will be lost.'}</Text>
                 <View style={s.discardActions}>
                   <TouchableOpacity style={s.secondaryButton} onPress={() => setDiscardConfirmationVisible(false)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
                     <Text style={s.secondaryButtonText}>Keep Editing</Text>
@@ -2050,7 +2263,7 @@ function ShiftCodePickerOverlay({ visible, mode, targets, selectedCode, selected
   const filtered = useMemo(() => { const needle = search.trim().toLowerCase(); return needle ? targets.filter((target) => `${target.code} ${target.areaLabel}`.toLowerCase().includes(needle)) : targets; }, [targets, search]);
   const groups = useMemo(() => ['cc', 'gc', 'er', 'cctt_bronch'].map((area) => ({ area, label: shiftCodeAreaLabel(area), items: filtered.filter((target) => target.area === area) })).filter((group) => group.items.length), [filtered]);
   if (!visible) return null;
-  return <View style={[StyleSheet.absoluteFillObject, s.codePickerOverlay, s.inlineModalOverlay]} accessibilityViewIsModal><SafeAreaView style={s.codePickerSheet} edges={['bottom']}><View style={s.codePickerHandle} /><View style={s.codePickerHeader}><View style={{ flex: 1 }}><Text style={s.codePickerKicker}>{mode === 'code_change' ? 'NEW ASSIGNMENT' : 'SUPPORT ASSIGNMENT'}</Text><Text style={s.codePickerTitle}>Available {shift === 'night' ? 'Night' : 'Day'} Codes</Text><Text style={s.codePickerSub}>{dateCount === 1 ? 'Available on the selected date' : `Available across all ${dateCount} selected days`}</Text></View><TouchableOpacity style={s.codePickerClose} onPress={onClose} hitSlop={HIT_SLOP_10}><Ionicons name="close" size={22} color={colors.text} /></TouchableOpacity></View><View style={s.codePickerSearch}><Ionicons name="search-outline" size={18} color={colors.mutedText} /><TextInput value={search} onChangeText={setSearch} placeholder="Search code or area" placeholderTextColor={colors.mutedText} style={s.codePickerSearchInput} autoCapitalize="characters" /></View><ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>{groups.length ? groups.map((group) => <View key={group.area} style={s.codeGroup}><View style={s.codeGroupHead}><Text style={s.codeGroupTitle}>{group.label}</Text><Text style={s.codeGroupCount}>{group.items.length} available</Text></View><View style={s.codeGrid}>{group.items.map((target) => { const active = target.code === String(selectedCode || '').trim().toUpperCase() && target.area === selectedArea; return <TouchableOpacity key={target.key} style={[s.codeTile, active && s.codeTileActive]} onPress={() => onSelect(target)} activeOpacity={0.86} hitSlop={HIT_SLOP_8}><Text style={[s.codeTileText, active && s.codeTileTextActive]}>{target.code}</Text>{active && <Ionicons name="checkmark-circle" size={16} color={colors.sage} />}</TouchableOpacity>; })}</View></View>) : <EmptyBox title="No available codes" subtitle={mode === 'code_change' ? 'No shift code is free for the selected shift.' : 'No shift code is free across every selected day.'} />}</ScrollView></SafeAreaView></View>;
+  return <View style={[StyleSheet.absoluteFillObject, s.codePickerOverlay, s.inlineModalOverlay]} accessibilityViewIsModal><SafeAreaView style={s.codePickerSheet} edges={['bottom']}><View style={s.codePickerHandle} /><View style={s.codePickerHeader}><View style={{ flex: 1 }}><Text style={s.codePickerKicker}>{mode === 'code_change' ? 'NEW ASSIGNMENT' : 'SUPPORT ASSIGNMENT'}</Text><Text style={s.codePickerTitle}>Available {shift === 'night' ? 'Night' : 'Day'} Codes</Text><Text style={s.codePickerSub}>{dateCount === 1 ? 'Available on the selected date' : `Available across all ${dateCount} selected days`}</Text></View><TouchableOpacity style={s.codePickerClose} onPress={onClose} hitSlop={HIT_SLOP_10}><Ionicons name="close" size={22} color={colors.text} /></TouchableOpacity></View><View style={s.codePickerSearch}><Ionicons name="search-outline" size={18} color={colors.mutedText} /><TextInput value={search} onChangeText={setSearch} placeholder="Search code or area" placeholderTextColor={colors.mutedText} style={s.codePickerSearchInput} autoCapitalize="characters" /></View><ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>{groups.length ? groups.map((group) => <View key={group.area} style={s.codeGroup}><View style={s.codeGroupHead}><Text style={s.codeGroupTitle}>{group.label}</Text><Text style={s.codeGroupCount}>{group.items.length} available</Text></View><View style={s.codeGrid}>{group.items.map((target) => { const active = target.code === String(selectedCode || '').trim().toUpperCase() && target.area === selectedArea; return <TouchableOpacity key={target.key} style={[s.codeTile, target.kind === 'supervisor' && s.codeTileSupervisor, active && s.codeTileActive]} onPress={() => onSelect(target)} activeOpacity={0.86} hitSlop={HIT_SLOP_8}>{target.kind === 'supervisor' && <View style={s.supervisorCodeBadge}><Ionicons name="star" size={9} color={colors.purple} /><Text style={s.supervisorCodeBadgeText}>SUP</Text></View>}<Text style={[s.codeTileText, target.kind === 'supervisor' && s.codeTileSupervisorText, active && s.codeTileTextActive]}>{target.code}</Text>{active && <Ionicons name="checkmark-circle" size={16} color={colors.sage} />}</TouchableOpacity>; })}</View></View>) : <EmptyBox title="No available codes" subtitle={mode === 'code_change' ? 'No shift code is free for the selected shift.' : 'No shift code is free across every selected day.'} />}</ScrollView></SafeAreaView></View>;
 }
 
 function EmployeeOptionRow({ item, active, onPress }: { item: EmployeeOption; active: boolean; onPress: () => void }) {
@@ -2166,6 +2379,24 @@ function SummaryItem({ label, value }: { label: string; value: number | string }
 
 function InlineFieldError({ message }: { message?: string }) {
   return message ? <Text style={s.fieldErrorText}>{message}</Text> : null;
+}
+
+function OperationalMutationConflictCard({ error }: { error: ShiftEventOperationalMutationError }) {
+  const details = error.details || ({} as any);
+  const slot = [details.date, details.shift ? capitalize(details.shift) : ''].filter(Boolean).join(' · ');
+  const target = [details.code, details.group ? String(details.group).toUpperCase() : ''].filter(Boolean).join(' · ');
+  return (
+    <View style={s.mutationConflictCard} accessibilityLiveRegion="assertive">
+      <View style={s.mutationConflictIcon}><Ionicons name="shield-outline" size={22} color={colors.coral} /></View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={s.mutationConflictKicker}>OPERATIONAL CONFLICT</Text>
+        <Text style={s.mutationConflictTitle}>This shift changed before you saved</Text>
+        <Text style={s.mutationConflictText}>{error.message}</Text>
+        {!!slot && <Text style={s.mutationConflictMeta}>{slot}</Text>}
+        {!!target && <Text style={s.mutationConflictMeta}>{target}</Text>}
+      </View>
+    </View>
+  );
 }
 
 function FilterChip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
@@ -2756,6 +2987,12 @@ const s = StyleSheet.create({
   summaryValue: { color: colors.text, fontSize: 24, fontWeight: '900' },
   summaryLabel: { color: colors.mutedText, fontSize: 11, fontWeight: '900', marginTop: 3, textAlign: 'center' },
   fieldErrorText: { color: colors.red, fontSize: 12, lineHeight: 17, fontWeight: '800', marginTop: 6 },
+  mutationConflictCard: { marginTop: 12, borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,111,97,0.30)', backgroundColor: '#FFF4F1', padding: 14, flexDirection: 'row', alignItems: 'flex-start', gap: 11, ...shadow.soft },
+  mutationConflictIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
+  mutationConflictKicker: { color: colors.coral, fontSize: 9, fontWeight: '900', letterSpacing: 0.9 },
+  mutationConflictTitle: { color: colors.text, fontSize: 14.5, lineHeight: 18, fontWeight: '900', marginTop: 2 },
+  mutationConflictText: { color: eventExperienceColors.mutedText, fontSize: 12.5, lineHeight: 18, fontWeight: '700', marginTop: 4 },
+  mutationConflictMeta: { color: colors.coral, fontSize: 10.5, fontWeight: '900', marginTop: 5 },
   reviewErrors: { marginTop: 12, borderRadius: 8, borderWidth: 1, borderColor: colors.red, backgroundColor: colors.redSoft, padding: 12 },
   reviewErrorsTitle: { color: colors.red, fontSize: 13, lineHeight: 18, fontWeight: '900', marginBottom: 4 },
   buttonDisabled: { opacity: 0.45 },
@@ -2838,6 +3075,10 @@ const s = StyleSheet.create({
   codeGroupCount: { color: colors.mutedText, fontSize: 10, fontWeight: '900' },
   codeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   codeTile: { minWidth: 70, minHeight: 46, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
+  codeTileSupervisor: { minWidth: 92, borderColor: 'rgba(102,81,199,0.26)', backgroundColor: '#F8F6FF' },
+  codeTileSupervisorText: { color: colors.purple },
+  supervisorCodeBadge: { borderRadius: 999, backgroundColor: colors.purpleSoft, paddingHorizontal: 5, paddingVertical: 3, flexDirection: 'row', alignItems: 'center', gap: 2 },
+  supervisorCodeBadgeText: { color: colors.purple, fontSize: 8, fontWeight: '900', letterSpacing: 0.35 },
   codeTileActive: { borderColor: colors.sage, backgroundColor: colors.sageSoft },
   codeTileText: { color: colors.text, fontSize: 13, fontWeight: '900' },
   codeTileTextActive: { color: colors.sage },
@@ -2857,7 +3098,15 @@ const s = StyleSheet.create({
   segmentButtonTextDayActive: { color: eventShiftIdentityColors.day.activeText },
   segmentButtonTextNightActive: { color: eventShiftIdentityColors.night.activeText },
   lookupCard: { padding: 14 },
+  amendLockedCard: { padding: 16, flexDirection: 'row', alignItems: 'flex-start', gap: 12, borderColor: 'rgba(102,81,199,0.22)', backgroundColor: '#FBFAFF' },
+  amendLockedIcon: { width: 44, height: 44, borderRadius: 15, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center' },
+  amendLockedKicker: { color: colors.purple, fontSize: 9, fontWeight: '900', letterSpacing: 0.8 },
+  amendLockedTitle: { color: colors.text, fontSize: 17, lineHeight: 21, fontWeight: '900', marginTop: 3 },
+  amendLockedText: { color: eventExperienceColors.mutedText, fontSize: 12, lineHeight: 17, fontWeight: '700', marginTop: 4 },
   selectedEmployeeCard: { padding: 16, marginBottom: 12 },
+  selectedEmployeeHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  lockedChip: { borderRadius: 999, backgroundColor: colors.purpleSoft, paddingHorizontal: 8, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  lockedChipText: { color: colors.purple, fontSize: 8.5, fontWeight: '900', letterSpacing: 0.55 },
   selectedEmployeeName: { color: colors.text, fontSize: 20, lineHeight: 24, fontWeight: '900', letterSpacing: -0.35, marginTop: 6 },
   selectedEmployeeMeta: { color: eventExperienceColors.mutedText, fontSize: 12.5, fontWeight: '800', lineHeight: 18, marginTop: 4 },
   changeEmployeeButton: { marginTop: 12, flex: 0 },

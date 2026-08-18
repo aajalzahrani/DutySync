@@ -2084,8 +2084,8 @@ async function saveCoverageSummaries(rows: ParsedRosterRow[], rosterType: Roster
     }
 
     if (isSupervisorShiftCode(code)) {
-      if (['DS', 'AD', 'PD'].includes(code)) grouped[row.date].supervisorDay++;
-      if (['NS', 'AN', 'PN'].includes(code)) grouped[row.date].supervisorNight++;
+      if (['DS', 'AD', 'PD', 'GDS'].includes(code)) grouped[row.date].supervisorDay++;
+      if (['NS', 'AN', 'PN', 'GNS'].includes(code)) grouped[row.date].supervisorNight++;
       return;
     }
 

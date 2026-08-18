@@ -25,8 +25,8 @@ type ParsedActivity = {
 };
 
 const EVENT_TOKENS = ['V', 'SL', 'EF', 'EA', 'TO', 'MTL'];
-const DAY_SPECIAL_TOKENS = ['DS', 'MS', 'AD', 'PD'];
-const NIGHT_SPECIAL_TOKENS = ['NS', 'AN', 'PN'];
+const DAY_SPECIAL_TOKENS = ['DS', 'GDS', 'MS', 'AD', 'PD'];
+const NIGHT_SPECIAL_TOKENS = ['NS', 'GNS', 'AN', 'PN'];
 
 function definition(
   token: string,

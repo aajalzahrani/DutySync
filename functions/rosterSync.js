@@ -779,7 +779,7 @@ function extractPeriodStartDate(matrix) {
 function isPureOperationalDnCode(code) {
   const compact = String(code || "").trim().toUpperCase().replace(/\s+/g, "");
   if (!compact) return false;
-  return /^(?:DS|NS|AD|PD|AN|PN|D|N)\d*$/.test(compact);
+  return /^(?:GDS|GNS|DS|NS|AD|PD|AN|PN|D|N)\d*$/.test(compact);
 }
 
 function isPureOperationalDnEmployeeSchedule(employeeRoster) {
@@ -1352,12 +1352,12 @@ async function saveCoverageSummaries(ctx, rows, rosterType, sourceFile, uploadKe
       addOrienteeStaff(grouped[row.date], row, analysis, onDutySeenByDate[row.date]);
       return;
     }
-    if (["DS", "AD", "PD"].includes(code)) {
+    if (["DS", "AD", "PD", "GDS"].includes(code)) {
       grouped[row.date].supervisorDay++;
       addCoverageStaff(grouped[row.date], row, analysis, onDutySeenByDate[row.date], "supervisorDay", "Supervisor Day", "supervisor");
       return;
     }
-    if (["NS", "AN", "PN"].includes(code)) {
+    if (["NS", "AN", "PN", "GNS"].includes(code)) {
       grouped[row.date].supervisorNight++;
       addCoverageStaff(grouped[row.date], row, analysis, onDutySeenByDate[row.date], "supervisorNight", "Supervisor Night", "supervisor");
       return;

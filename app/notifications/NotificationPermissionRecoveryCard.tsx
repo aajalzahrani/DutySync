@@ -6,7 +6,7 @@ import Ionicons from '../icons/DutySyncIonicons';
 import { colors, shadow } from '../theme';
 import { useNotificationCenter } from './NotificationProvider';
 
-const SUPERVISOR_CODES = new Set(['DS', 'AD', 'PD', 'NS', 'AN', 'PN']);
+const SUPERVISOR_CODES = new Set(['DS', 'AD', 'PD', 'GDS', 'NS', 'AN', 'PN', 'GNS']);
 
 export default function NotificationPermissionRecoveryCard({ shiftCode = '' }: { shiftCode?: string }) {
   const { currentDeviceState, refreshCurrentDevice } = useNotificationCenter();

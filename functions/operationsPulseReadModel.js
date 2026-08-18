@@ -588,6 +588,9 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
       hours: safeNumber(area?.hours ?? area?.actualHours),
       requiredStaff: safeNumber(area?.requiredStaff),
       patientCount: safeNumber(area?.patientCount),
+      operationalStatus: ["active", "no_patients", "closed"].includes(clean(area?.operationalStatus).toLowerCase())
+        ? clean(area?.operationalStatus).toLowerCase()
+        : "",
     }]));
     const areaValues = Object.values(areas);
     return {
@@ -597,6 +600,9 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
       totalHours: safeNumber(raw?.totalHours) || areaValues.reduce((sum, area) => sum + safeNumber(area.hours), 0),
       totalRequiredStaff: safeNumber(raw?.totalRequiredStaff) || areaValues.reduce((sum, area) => sum + safeNumber(area.requiredStaff), 0),
       totalPatients: safeNumber(raw?.totalPatients) || areaValues.reduce((sum, area) => sum + safeNumber(area.patientCount), 0),
+      schemaVersion: safeNumber(raw?.schemaVersion),
+      submissionStatus: clean(raw?.submissionStatus),
+      submittedAtMillis: typeof raw?.submittedAt?.toMillis === "function" ? raw.submittedAt.toMillis() : 0,
       updatedAtMillis: typeof raw?.updatedAt?.toMillis === "function" ? raw.updatedAt.toMillis() : 0,
       areas,
     };

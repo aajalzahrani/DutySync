@@ -59,7 +59,15 @@ const {
   normalizeSwapAutoApprovalSettings,
 } = require('./swapAutoApproval');
 const { SwapDerivedScheduleError } = require('./swapDerivedScheduleSync');
-const { createSelfDeleteAccountHandler } = require('./selfDeleteAccount');
+const { createSelfDeleteAccountHandler: createSelfDeleteAccountCoreHandler } = require('./selfDeleteAccount');
+
+function createSelfDeleteAccountHandler(options) {
+  const handler = createSelfDeleteAccountCoreHandler(options);
+  return async (requestOrData, responseOrContext) => {
+    const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+    return handler(payload, context);
+  };
+}
 const {
   buildOneDriveContentBaselinePatch,
   decideOneDriveQueueImport,
@@ -81,6 +89,8 @@ const { createOperationsPulseReadModel } = require('./operationsPulseReadModel')
 const { createPlanBaselineService } = require('./planBaselineService');
 const { createLoadStatsReminderFunctions } = require('./loadStatsReminder');
 const { createNotificationHealthHandler } = require('./notificationHealth');
+const { createActingSupervisorAccessHandler } = require('./actingSupervisorAccess');
+const { createShiftEventMutationHandler } = require('./shiftEventMutation');
 const {
   createAccessPrincipalHandlers,
   syncAccessPrincipalForEmployee,
@@ -157,6 +167,22 @@ const notificationHealthHandler = createNotificationHealthHandler({
   normalizeRole,
 });
 
+const validateActingSupervisorAccessHandler = createActingSupervisorAccessHandler({
+  functions,
+  db,
+  resolveAuthenticatedEmployee,
+  normalizeRole,
+});
+
+const mutateShiftEventOperationalHandler = createShiftEventMutationHandler({
+  functions,
+  admin,
+  db,
+  resolveAuthenticatedEmployee,
+  normalizeRole,
+  canonicalEmployeeId,
+});
+
 Object.entries(educationalActivityFunctions).forEach(([name, handler]) => {
   exports[name] = handler;
 });
@@ -176,6 +202,16 @@ Object.entries(loadStatsReminderFunctions).forEach(([name, handler]) => {
 exports.getNotificationHealth = functions.https.onCall(async (requestOrData, responseOrContext) => {
   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   return notificationHealthHandler(payload, context);
+});
+
+exports.validateActingSupervisorAccess = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return validateActingSupervisorAccessHandler(payload, context);
+});
+
+exports.mutateShiftEventOperational = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return mutateShiftEventOperationalHandler(payload, context);
 });
 
 const appControlCallableExports = {

@@ -61,6 +61,12 @@ export function canCancelEvent(event: ShiftEvent, role: EventRole) {
   return isOwnerOrOperation(role) && !['cancelled', 'canceled'].includes(normalizeEventStatus(event.status));
 }
 
+export function canAmendEvent(event: ShiftEvent, role: EventRole) {
+  const status = normalizeEventStatus(event.status);
+  return isOwnerOrOperation(role)
+    && !['cancelled', 'canceled', 'rejected_schedule_pending_update', 'line_manager_rejected', 'rejected_by_operation'].includes(status);
+}
+
 export function nextDecisionStatus(event: ShiftEvent, role: EventRole, decision: EventDecision): StoredEventStatus {
   if (decision === 'cancel') return 'cancelled';
   if (!isActionableEvent(event, role)) throw new EventDecisionError('not_allowed');

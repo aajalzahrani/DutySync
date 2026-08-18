@@ -659,11 +659,15 @@ export function getNearestLeaveOrOff(timeline: RosterItem[], targetType: 'OFF' |
   return null;
 }
 
-export function useRoster(employeeId?: string) {
+export function useRoster(
+  employeeId?: string,
+  options: Readonly<{ includePreviousOperationalDay?: boolean }> = {},
+) {
   const [items, setItems] = useState<RosterItem[]>([]);
   const [loading, setLoading] = useState(true);
 
   const normalizedId = useMemo(() => normalizeEmployeeId(employeeId), [employeeId]);
+  const includePreviousOperationalDay = options.includePreviousOperationalDay === true;
 
   useEffect(() => {
     let mounted = true;
@@ -695,8 +699,11 @@ export function useRoster(employeeId?: string) {
         const now = new Date();
         const operationalSlots = getRosterOperationalShiftSlots(now);
         const today = operationalSlots.calendarDate;
+        const rosterHistoryStartDate = includePreviousOperationalDay
+          ? toIsoDate(addDaysLocal(parseIsoDateLocal(operationalSlots.current.date), -1))
+          : operationalSlots.current.date;
         const upcomingPeriodLookahead = toIsoDate(addDaysLocal(now, 21));
-        const periodCandidates = [today, operationalSlots.current.date, operationalSlots.next.date, upcomingPeriodLookahead]
+        const periodCandidates = [today, rosterHistoryStartDate, operationalSlots.current.date, operationalSlots.next.date, upcomingPeriodLookahead]
           .map((value) => getPeriodForDate(value))
           .reduce<Array<{ period: number; year: number }>>((list, item) => {
             if (!list.some((entry) => entry.period === item.period && entry.year === item.year)) {
@@ -708,7 +715,7 @@ export function useRoster(employeeId?: string) {
         const currentUploads = await loadCurrentRosterUploads(now);
         if (!mounted) return;
         const cacheScope = buildRosterUploadScope(currentUploads);
-        const cacheKey = `dutysync:roster:v4:${normalizedId}:${cacheScope}`;
+        const cacheKey = `dutysync:roster:v4:${normalizedId}:${cacheScope}:${includePreviousOperationalDay ? 'history1' : 'current'}`;
         const cached = await AsyncStorage.getItem(cacheKey);
         if (!mounted) return;
         if (cached && mounted) {
@@ -725,7 +732,7 @@ export function useRoster(employeeId?: string) {
         ]));
         const docRefs = directIds.map((id) => doc(db, 'employeeRosters', id));
         const latestDocs = new Map<string, EmployeeRosterDoc>();
-        const eventDateScope = new Set([operationalSlots.current.date, operationalSlots.next.date]);
+        const eventDateScope = new Set([rosterHistoryStartDate, operationalSlots.current.date, operationalSlots.next.date]);
 
         const recompute = async () => {
           if (!mounted) return;
@@ -736,7 +743,7 @@ export function useRoster(employeeId?: string) {
 
           const baseRows = docs
             .flatMap(flattenEmployeeRoster)
-            .filter((r) => r.date >= operationalSlots.current.date)
+            .filter((r) => r.date >= rosterHistoryStartDate)
             .sort(compareRosterRows);
           const rowDateScope = new Set(baseRows.map((row) => row.date));
           const scheduleImpacts = [
@@ -757,8 +764,8 @@ export function useRoster(employeeId?: string) {
         fallbackSnap.docs.forEach((d) => {
           const data = d.data() as EmployeeRosterDoc;
           const include = directIdSet.has(d.id)
-            || rosterDocHasRowsOnOrAfter(data, operationalSlots.current.date)
-            || normalizeScheduleDateKey(data.endDate || '') >= operationalSlots.current.date;
+            || rosterDocHasRowsOnOrAfter(data, rosterHistoryStartDate)
+            || normalizeScheduleDateKey(data.endDate || '') >= rosterHistoryStartDate;
           if (include && !latestDocs.has(d.id)) latestDocs.set(d.id, data);
         });
 
@@ -823,7 +830,7 @@ export function useRoster(employeeId?: string) {
       unsubscribers.forEach((unsub) => unsub?.());
       unsubscribers = [];
     };
-  }, [normalizedId]);
+  }, [includePreviousOperationalDay, normalizedId]);
 
   const summary = useMemo(() => {
     const now = new Date();

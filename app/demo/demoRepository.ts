@@ -215,6 +215,7 @@ export type DemoState = {
   events: DemoEvent[];
   vacationBookings: DemoVacationBooking[];
   shiftEvents: Array<Record<string, any>>;
+  loadStatsShifts?: Record<string, Record<string, any>>;
   educationalActivities: DemoEducationalActivity[];
   educationalBookings: DemoEducationalBooking[];
   notifications: DemoNotification[];
@@ -236,6 +237,7 @@ export type DemoAction =
   | { type: 'set_vacation_booking_status'; bookingId: string; status: string; changedAt?: string }
   | { type: 'replace_shift_events'; events: Array<Record<string, any>> }
   | { type: 'upsert_shift_event'; event: Record<string, any> }
+  | { type: 'save_load_stats'; documentId: string; data: Record<string, any> }
   | { type: 'book_education'; activityId: string; sessionId: string; employeeId: string; extra?: boolean }
   | { type: 'upsert_education_activity'; activity: DemoEducationalActivity }
   | { type: 'set_education_activity_status'; activityId: string; status: DemoEducationalActivity['status'] }
@@ -509,6 +511,7 @@ export function createDemoState(anchorIso = captureDemoAnchor()): DemoState {
       },
     ],
     shiftEvents: [],
+    loadStatsShifts: {},
     educationalActivities: activities,
     educationalBookings: [
       {
@@ -772,6 +775,7 @@ export function isValidDemoState(value: any): value is DemoState {
     && Array.isArray(value?.employees)
     && Array.isArray(value?.vacationBookings)
     && Array.isArray(value?.shiftEvents)
+    && (value?.loadStatsShifts === undefined || (!!value?.loadStatsShifts && typeof value.loadStatsShifts === 'object' && !Array.isArray(value.loadStatsShifts)))
     && Array.isArray(value?.educationalActivities)
     && Array.isArray(value?.equipmentDevices)
     && Array.isArray(value?.equipmentLogs);
@@ -925,6 +929,16 @@ export function applyDemoAction(state: DemoState, action: DemoAction): DemoState
     if (index >= 0) next.shiftEvents[index] = { ...next.shiftEvents[index], ...action.event };
     else next.shiftEvents.unshift({ ...action.event });
     next.lastAction = 'Demo shift event updated';
+    return next;
+  }
+  if (action.type === 'save_load_stats') {
+    const documentId = String(action.documentId || '').trim();
+    if (!documentId) return next;
+    next.loadStatsShifts = {
+      ...(next.loadStatsShifts || {}),
+      [documentId]: JSON.parse(JSON.stringify(action.data || {})),
+    };
+    next.lastAction = `Demo Load Stats saved: ${documentId}`;
     return next;
   }
   if (action.type === 'book_education') {

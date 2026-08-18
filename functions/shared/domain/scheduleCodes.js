@@ -8,11 +8,12 @@ const LEAVE_CODES = new Set([
   "MTL", "MTEL", "ACL", "MX", "GSO", "BLS", "NRP", "ACLS", "PALS",
 ]);
 const NINE_DUTY_EXACT_CODES = new Set(["ED", "P1", "P7", "P11", "P15", "RH1", "BR1", "C1", "OR"]);
-const SUPERVISOR_DAY_CODES = new Set(["DS", "AD", "PD"]);
-const SUPERVISOR_NIGHT_CODES = new Set(["NS", "AN", "PN"]);
+const SUPERVISOR_DAY_CODES = new Set(["DS", "AD", "PD", "GDS"]);
+const SUPERVISOR_NIGHT_CODES = new Set(["NS", "AN", "PN", "GNS"]);
+const GC_SUPERVISOR_CODES = new Set(["GDS", "GNS"]);
 const SUPERVISOR_LABELS = {
-  DS: "Day Shift Supervisor", AD: "Adult Day Supervisor", PD: "Pediatric Day Supervisor",
-  NS: "Night Shift Supervisor", AN: "Adult Night Supervisor", PN: "Pediatric Night Supervisor",
+  DS: "Day Shift Supervisor", AD: "Adult Day Supervisor", PD: "Pediatric Day Supervisor", GDS: "GC Day Shift Supervisor",
+  NS: "Night Shift Supervisor", AN: "Adult Night Supervisor", PN: "Pediatric Night Supervisor", GNS: "GC Night Shift Supervisor",
 };
 const CLINIC_CODES = {
   P1: { category: "pft", label: "PFT Clinic" },
@@ -483,7 +484,7 @@ function classifyScheduleCode(value, options = {}) {
     return classified(code, {
       classification: "supervisor",
       shift: night ? "night" : "day",
-      area: standardArea(rosterType),
+      area: GC_SUPERVISOR_CODES.has(code) ? "gc" : standardArea(rosterType),
       category: night ? "supervisor_night" : "supervisor_day",
       durationHours: 12,
       isWorking: true,

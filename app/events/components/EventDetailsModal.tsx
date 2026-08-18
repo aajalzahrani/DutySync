@@ -54,6 +54,7 @@ export function EventDetailsModal({
   item,
   canReview,
   canCancel,
+  canAmend,
   actionInProgress,
   actionMessage,
   diagnosticsEnabled,
@@ -66,6 +67,7 @@ export function EventDetailsModal({
   onApprove,
   onReject,
   onCancel,
+  onAmend,
   onDiagnosticsEnabledChange,
   onDiagnosticTrace,
   reviewMode,
@@ -74,6 +76,7 @@ export function EventDetailsModal({
   item: ShiftEvent | null;
   canReview: boolean;
   canCancel: boolean;
+  canAmend: boolean;
   actionInProgress: boolean;
   actionMessage: string;
   diagnosticsEnabled: boolean;
@@ -86,6 +89,7 @@ export function EventDetailsModal({
   onApprove: (item: ShiftEvent) => Promise<boolean>;
   onReject: (item: ShiftEvent) => Promise<boolean>;
   onCancel: (item: ShiftEvent) => Promise<boolean>;
+  onAmend: (item: ShiftEvent) => void;
   onDiagnosticsEnabledChange: (enabled: boolean) => void;
   onDiagnosticTrace: EventDiagnosticRecorder;
   reviewMode: 'line_manager' | 'operation';
@@ -326,6 +330,26 @@ export function EventDetailsModal({
                     </TouchableOpacity>
                   </View>
                 )}
+                {canAmend && (
+                  <TouchableOpacity
+                    style={styles.amendButton}
+                    onPress={() => onAmend(item)}
+                    disabled={actionInProgress}
+                    activeOpacity={0.86}
+                    hitSlop={HIT_SLOP}
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: actionInProgress }}
+                    accessibilityLabel="Amend Event"
+                    testID="event-action-amend"
+                  >
+                    <View style={styles.amendIcon}><Ionicons name="create-outline" size={17} color={colors.purple} /></View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={styles.amendTitle}>Amend Event</Text>
+                      <Text style={styles.amendSub}>Atomic update · Revision {Math.max(1, Number(item.operationalRevision) || 1)}</Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={18} color={colors.purple} />
+                  </TouchableOpacity>
+                )}
                 {canCancel && (
                   <TouchableOpacity
                     style={styles.cancelLink}
@@ -377,6 +401,10 @@ const styles = StyleSheet.create({
   secondaryText: { color: colors.text, fontSize: 15, fontWeight: '900' },
   rejectButton: { backgroundColor: colors.white, borderColor: 'rgba(228,82,74,0.38)' },
   rejectText: { color: colors.red, fontSize: 15, fontWeight: '900' },
+  amendButton: { minHeight: 58, borderRadius: 20, backgroundColor: '#F8F6FF', borderWidth: 1, borderColor: 'rgba(102,81,199,0.24)', paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8 },
+  amendIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center' },
+  amendTitle: { color: colors.text, fontSize: 13.5, fontWeight: '900' },
+  amendSub: { color: eventExperienceColors.mutedText, fontSize: 10.5, fontWeight: '800', marginTop: 2 },
   cancelLink: { minHeight: 42, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
   cancelLinkText: { color: eventExperienceColors.mutedText, fontSize: 12.5, fontWeight: '900' },
   touchProbe: { minHeight: 40, borderRadius: 12, backgroundColor: colors.sageSoft, borderWidth: 1, borderColor: colors.sage, alignItems: 'center', justifyContent: 'center', marginBottom: 8 },

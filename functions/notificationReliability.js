@@ -72,7 +72,7 @@ function buildNotificationDocument({ admin, notificationId, eventKey, recipientE
     targetRoute,
     data,
   });
-  return sanitizeFirestoreValue({
+  const document = sanitizeFirestoreValue({
     notificationId: String(notificationId || notificationDocumentId(cleanEventKey)),
     recipientEmployeeId: recipientId,
     userId: recipientId,
@@ -88,8 +88,16 @@ function buildNotificationDocument({ admin, notificationId, eventKey, recipientE
     read: false,
     isRead: false,
     deliveryStatus: "pending",
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
   });
+
+  // Firestore FieldValue sentinels are class instances, not plain data. Passing
+  // serverTimestamp() through sanitizeFirestoreValue strips its prototype and
+  // can persist a map instead of a Timestamp. Attach the sentinel only after
+  // sanitizing the user/data payload so Firestore receives it byte-for-byte.
+  return {
+    ...document,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  };
 }
 
 async function createNotificationOnce({ db, admin, eventKey, recipientEmployeeId, type, title, body, pushTitle, pushBody, entityType, entityId, targetRoute, data = {} }) {

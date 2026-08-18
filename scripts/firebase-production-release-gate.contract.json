@@ -1,0 +1,1102 @@
+{
+  "schemaVersion": 1,
+  "projectId": "staff-request-app",
+  "databaseId": "(default)",
+  "expectedFunctions": [
+    {
+      "name": "activateEmployeeAccount",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "archiveAdvertisement",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "assignEducationalParticipants",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "backfillEmployeeAccessPrincipals",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "bookEducationalSession",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "cancelEducationalBooking",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "cancelEducationalEnrollment",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "cancelEducationalSession",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "checkInEducationalSession",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "clearScheduleSyncFailureAlerts",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "clearScheduleSyncFailureAlertsHttp",
+      "version": "v2",
+      "trigger": "https",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "createSwapRequest",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "decideEducationalAttendanceRequest",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "deleteEducationalActivityDraft",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "deleteEmployeeAccount",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "deleteMyAccount",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "disableCurrentNotificationDevice",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "endEducationalSession",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "finalizeSwapDecision",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "getEducationalSessionQr",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "getNotificationHealth",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "getSwapAutoApprovalSettings",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "loadAppControl",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "loadAvailableEducationalSessions",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "loadEducationalActivityBundle",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "loadEducationalActivityReport",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "loadEducationalNotRegisteredEmployees",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "loadEducationalOperationalOverview",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "loadEducationalSessionOperations",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "loadManagedEducationalActivities",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "loadMyEducationalBookings",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "loadSpeakerEducationalActivities",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "markNotificationRead",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "mutateShiftEventOperational",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "oneDriveScheduleWebhook",
+      "version": "v2",
+      "trigger": "https",
+      "location": "us-central1",
+      "memory": "512",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "pauseAdvertisement",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "previewAppControlImpact",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "previewBroadcastRecipients",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "publishAdvertisement",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "publishAppControlPolicy",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "publishEducationalActivity",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "regenerateEducationalSessionQr",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "registerEducationalCourse",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "registerKnownAppRelease",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "registerNotificationDevice",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "requestOneDriveScheduleSync",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "resetEmployeeTemporaryPassword",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "respondToSwap",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "resumeAdvertisement",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "reviewAccessRequest",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "rollbackAdvertisement",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "rollbackAppControlPolicy",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "saveAdvertisementDraft",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "saveAppControlDraft",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "saveEducationalActivityDraft",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "sendBroadcastNotification",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "sendEducationalMandatoryAnnouncement",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "setEducationalAttendanceOpen",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "setNotificationDeviceEnabled",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "setSwapAutoApprovalEnabled",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "startEducationalSession",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "submitAccessRequest",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "submitEducationalAttendanceRequest",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "updateAdsSettings",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "updateEducationalActivityStatus",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "updateEducationalManualAttendance",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "updatePublishedEducationalActivity",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "validateActingSupervisorAccess",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "validateAppControlDraft",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "withdrawEducationalAttendanceRequest",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "activatePlanBaselineDraft",
+      "version": "v1",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "512",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "capturePlanBaselineOnCoverageCreate",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.create",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "closeStartedSwapRequests",
+      "version": "v1",
+      "trigger": "scheduled",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "confirmPlanBaselineOnRosterUploadWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "512",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "dailyEventFollowUpReminders",
+      "version": "v1",
+      "trigger": "scheduled",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "dailyOrienteeEducationMatchingReminder",
+      "version": "v1",
+      "trigger": "scheduled",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "educationalAutoEnrollmentTask",
+      "version": "v1",
+      "trigger": "taskQueue",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "educationalMandatoryAnnouncementTask",
+      "version": "v1",
+      "trigger": "taskQueue",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "educationalSessionReminderTask",
+      "version": "v1",
+      "trigger": "taskQueue",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "importScheduleManually",
+      "version": "v1",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "1024",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "loadOperationsPulseReadModel",
+      "version": "v1",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "512",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "loadPlanBaselineControl",
+      "version": "v1",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "512",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "loadStatsReminder0400",
+      "version": "v1",
+      "trigger": "scheduled",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "loadStatsReminder0645",
+      "version": "v1",
+      "trigger": "scheduled",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "loadStatsReminder1600",
+      "version": "v1",
+      "trigger": "scheduled",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "loadStatsReminder1845",
+      "version": "v1",
+      "trigger": "scheduled",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "notifyOrienteeTrainerAssignmentChanged",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "processOneDriveScheduleSyncQueue",
+      "version": "v1",
+      "trigger": "scheduled",
+      "location": "us-central1",
+      "memory": "1024",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "processPushDeliveryReceipts",
+      "version": "v1",
+      "trigger": "scheduled",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "saveOperationsCapacityPeriod",
+      "version": "v1",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "512",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "sendPushOnNotificationCreated",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.create",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "stageEducationalSessionReminders",
+      "version": "v1",
+      "trigger": "scheduled",
+      "location": "us-central1",
+      "memory": "512",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "stagePlanBaselineOverride",
+      "version": "v1",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "512",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "syncDashboardRequestsSummaryOnRequestWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "syncDashboardRequestsSummaryOnSwapWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "syncEmployeeAccessPrincipalOnWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "syncEventNotificationsOnWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "syncNotificationDevicesOnEmployeeAccessChange",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "syncOperationsPulseOnBookingWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "syncOperationsPulseOnCapacityWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "syncOperationsPulseOnCoverageSettingsWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "syncOperationsPulseOnEducationalActivityWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "syncOperationsPulseOnLoadStatsWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "syncOperationsPulseOnPlanBaselineWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "syncOperationsPulseOnRequestWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "syncOperationsPulseOnRosterUploadWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "syncOperationsPulseOnShiftEventWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "syncOperationsPulseOnSwapWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    }
+  ],
+  "expectedRuntime": {
+    "functionsNode": "20",
+    "firebaseFunctions": "6.6.0"
+  },
+  "protectedFiles": {
+    "firestore.rules": "1658F06CE742B504B432F4CF8B27FD22AA9211A413F02484C20877D87BCA3E85"
+  },
+  "criticalQueryIndexes": [
+    {
+      "id": "shiftEvents-legacy-overlap",
+      "source": "functions/shiftEventMutation.js",
+      "collectionGroup": "shiftEvents",
+      "filters": [
+        {
+          "field": "startDate",
+          "operator": "<="
+        },
+        {
+          "field": "endDate",
+          "operator": ">="
+        }
+      ],
+      "requiredIndex": {
+        "collectionGroup": "shiftEvents",
+        "queryScope": "COLLECTION",
+        "fields": [
+          {
+            "fieldPath": "endDate",
+            "order": "ASCENDING"
+          },
+          {
+            "fieldPath": "startDate",
+            "order": "ASCENDING"
+          }
+        ]
+      }
+    },
+    {
+      "id": "operations-pulse-education-overlap",
+      "source": "functions/operationsPulseReadModel.js",
+      "collectionGroup": "educationalActivities",
+      "filters": [
+        {
+          "field": "endDateKey",
+          "operator": ">="
+        },
+        {
+          "field": "startDateKey",
+          "operator": "<="
+        }
+      ],
+      "requiredIndex": {
+        "collectionGroup": "educationalActivities",
+        "queryScope": "COLLECTION",
+        "fields": [
+          {
+            "fieldPath": "endDateKey",
+            "order": "ASCENDING"
+          },
+          {
+            "fieldPath": "startDateKey",
+            "order": "ASCENDING"
+          }
+        ]
+      }
+    }
+  ],
+  "querySurface": {
+    "overallSha256": "C9E0BD6C1A06E203C89226639D8BA922955FD907192C3E5003AC7B64E884C3CA",
+    "fileCount": 57,
+    "files": {
+      "app/AccessRequestsScreen.tsx": "E81E41B90962E6FF5D8E6F8098600595019181B2CD48FFB207B9C0EEE826232A",
+      "app/ActivateAccountScreen.tsx": "1C77097A5568F1B4C538F7FB35BBE7E6989F4302F1B334FCEDD72C003CA8A4CE",
+      "app/BookingsScreen.tsx": "7727A39EA195770D4B370B1C8A8F83508AD847A24BC7C8724181856226EE24D8",
+      "app/EmployeeManagementScreen.tsx": "E1D3F7C12E2767DEFB9730B2AACC08AA7E3982605C4704502123E26357B77DC1",
+      "app/EventsScreen.tsx": "E7922AC83EA2754D1109F19665353243FEA9C5006FC6347F8CAB7D79C071F775",
+      "app/HomeScreen.tsx": "4D34B1E2045670DC48C3862E1F2640F875D7C324CE10144FC26C23109094D22F",
+      "app/OfficialScheduleExportModal.tsx": "D2DC720796AD3B0C3C3D518CB073270A8D44B860222943F364FA83AB5CE2B907",
+      "app/OperationsDashboardScreen.tsx": "21C4656B798CB3C706301F594DB4A2DAD8429DEEBFFB598C8CC7EDB57B16E197",
+      "app/OperationsPortalScreen.tsx": "9683D7183132532CB6FFDE6E252EC47B9EC95A99F914CC319C4846BAFB6C8B4B",
+      "app/RequestsScreen.tsx": "28FC4AFFAD90CDD77A22B42CD56BDBA749AAAE73F8461468D02C56E0318A5021",
+      "app/SwapApprovalsScreen.tsx": "261F867C82F1C1ED0636F64C9819A674CEA55762BDE0724728F494FF755221A3",
+      "app/SwapInboxScreen.tsx": "FB0B743D056081455C9D61771F75FE89016323881CF9D4C5E4E1635454640401",
+      "app/SwapRequestScreen.tsx": "1239CF1E6EA6E16E1C324832BB019CF948C06532F7D1D1A56423E8692753128D",
+      "app/auth/useLoginController.ts": "2DFE9B1EA55169F562267E33DFAFA2E4BE62570A547497A4E6EF3103DD8DA217",
+      "app/bookingScheduleImpact.ts": "F28A44F8D52A8D05026FBFA2AFF2F56499CC5F0942E0593DA7B3FEF0B3DCD8D3",
+      "app/components/RosterImport.tsx": "E7B51AE6AD33613BE4ABFF97F9D4A3D824DD3C4B9A958D9DA548C6D06503C44B",
+      "app/events/eventDataSource.ts": "9728A6C014B60C1E581399603C89300CD11C763379D792C26D155BDD54926937",
+      "app/events/eventScheduleContext.ts": "F29D23432A5DD5EF995AB312CFF641392D81DFEF99B17F6BB52B3FC6E600D3F5",
+      "app/managerScope.ts": "973A7D231769C8F8FCF5F98B690759D57012CC748615DE4F4C287E7C057801B3",
+      "app/notifications/NotificationProvider.tsx": "20AA5FC18C4D014C9F771DE60334E1BF7675A4277F5969D44FE235D26A4E6035",
+      "app/notifications/NotificationResponseCoordinator.tsx": "F415E01E696FBD2EC23236B6E298E0333457664E0F9888014C5A3D3C6B3AA9E6",
+      "app/notifications/notificationQuery.ts": "CBDC67E5071EDF1DCAA97795162EEB2D0304493BBE49D42F335B6CFBF32AE360",
+      "app/officialScheduleExport.ts": "6ACD14DE15B1F7AAD1269945352719E706CF1257F678ED304A29BCB76FA0573B",
+      "app/orienteeDirectoryService.ts": "A96112F028F2F163ECF0D8C2A71DE3FA32671EAAC86CC0DCD055EC4101BE3190",
+      "app/personnelFileService.ts": "38AC1A6793E1A8B59E42E6F8B40FE8EC54FAC81200D67AFFB19F356B274CA060",
+      "app/respiratoryEquipmentService.ts": "A60B0B4D8ECF3EA1E1558AE395972DA8C93F4E45E72F9E7CABB74A98A7205A1D",
+      "app/schedulingEngine/emulatorDraftIoExecution/emulatorDraftIoCollection.ts": "85B92E4262FC0EE4579161665E596143BDA8CA7E585B8C6233EB37B0A40638A5",
+      "app/schedulingOwnerWorkflowRuntime.ts": "79BB9A67C0F829BFF502B426D4C6BB12F3DB270AC29D150C3DAC0959CF13E8F4",
+      "app/schedulingProfileService.ts": "32530E3B53DEA9E88CB2F08354618076E51D2354436FFEBF2607CE78F2FCC3AE",
+      "app/schedulingPublishedCalendar.ts": "8AB5F0886E1CD0233783F0DE7EF36B54716CD779F5E0959F72B360108F07695C",
+      "app/schedulingRepository.ts": "09EE754FD47BD8987B2CC443049B0EC1C4DEED6B415FAF61C0C015B3B6120855",
+      "app/session/AppSessionContext.tsx": "0608F5470F6B7CC62DE8DA6058A69BE6B4436A4CCB6B2B0D6ED53F69A857B67A",
+      "app/staffDirectoryService.ts": "F453971544CF39BC584B1F9D68759FF5B3378A6DC8A409311B50906EEAE2B8D6",
+      "app/swapSchedule.ts": "B1BFA0B3BAE1D7818845B3BCC6083B86CE8E45A3DF3D86F6BB755B9195C8EFD4",
+      "app/useAuditLog.ts": "C7E43FC4BA8CAF88DE7D1E01DF2F83F9D9DCD72591099689DB2CF1B263A659B9",
+      "app/useEmployees.ts": "0121810A75430B2514731ED63BBCB852A8037861316E2355F8D8375B0AED783A",
+      "app/useRequests.ts": "62B6F208EE15B0A0BE626107C5C56FFA413C65417EBA946F7DD9115CE589911B",
+      "app/useRoster.ts": "3E88A345B2D3E5D13134527FE3C714BAEEC6ADFA6DE819E2294E682BE35559E0",
+      "app/useRosterCalendar.ts": "BBC760F4E05C29804D219AE96BDE92187F410A228EB7930F4BA6FB479E47C376",
+      "app/useSwaps.ts": "2CA015CA866DC5EE58E9709FA07E327318CE79D5F343BCBB6591733FF00FB797",
+      "app/viewAs/ViewAsSheet.tsx": "F9108438403FC0E70FB3070E8F92AC5B01A2D0A8CC7D1DF709324CE19E919EED",
+      "functions/accessPrincipal.js": "954730F7FE4F861940EE8B95A4F2AF6D16BA9AE0D85E23D23424C81012BAC7AF",
+      "functions/actingSupervisorAccess.js": "0D5637B84468F5F46DFA750348BAD89E23449482680E084AFB135BB77834EA43",
+      "functions/appControl.js": "F9F946B5FC0475189AE815C8880DEE93A33F00D45514C6051DED35BAAD3AB236",
+      "functions/educationalActivities.js": "C8643DDAE6BE3F7099835D8FB3137D5E6E0BCBD9F9F666BFE19C00AF00320209",
+      "functions/index.js": "F237285EF9E5CE263C76695B4A20ECC8000A8CC1CA174C9E05A79808F0A5FD1F",
+      "functions/loadStatsReminder.js": "9210E2A7471CEF94294C756CFA77D48F4B4BFFB7760DCCF3D6A83E0ABC8168AC",
+      "functions/notificationHealth.js": "64A15A6CAB52FF8CB6280205D7F3DC9D371FACD3FBFD9D39EAF15931C3CF6909",
+      "functions/notificationReliability.js": "2FB46806FB5C0BCD5EBA9FD04A9E18321655AFA8F24219E7CEE1B1CF82F07E86",
+      "functions/operationsPulseReadModel.js": "5387FA3B28BD6543D60B734A39CD482B5B3051EC0B0405697B7466E8E64FC991",
+      "functions/planBaselineService.js": "1415C209A4F27589B01D71B78BC867A8E3E5618B5C4B95E6CB62AE802452076F",
+      "functions/rosterSync.js": "A966F28E01A2C822C5498D614F4177D47C6E5664D71761E90FD7E7E74B588B87",
+      "functions/selfDeleteAccount.js": "C76C1ADAAE29BB6FAA30221BA080A86C3DC3A25C034DB9A3C039ADEC8EA00005",
+      "functions/shiftEventMutation.js": "5A9905E05DD6EF1A1388959FA3827DA23A7D6B4C49BE4F62F760D90A7C0DE259",
+      "functions/swapAutoApproval.js": "B182E5FDAFAD54F5C437118A7F047DDCE18DC3970B505CFCE7F751B05D0ECC2C",
+      "functions/swapDecision.js": "23B7FF119F2BB118AE844916FF5D6676F654F61EE85FB37F53085DB9285D2FED",
+      "functions/swapDerivedScheduleSync.js": "FC36AD615816B2A4DD6BB0CD7401536A7318CE81760D6D088A0FDA2B47409F9A"
+    }
+  },
+  "requiredSmokeChecks": [
+    {
+      "label": "TypeScript",
+      "command": "node",
+      "args": [
+        "node_modules/typescript/bin/tsc",
+        "--noEmit"
+      ]
+    },
+    {
+      "label": "Callable Auth v2",
+      "command": "node",
+      "args": [
+        "scripts/callable-auth-v2-compat-smoke.js"
+      ]
+    },
+    {
+      "label": "Events atomic transaction",
+      "command": "node",
+      "args": [
+        "scripts/events-operational-mutation-transaction-smoke.js"
+      ]
+    },
+    {
+      "label": "Acting Supervisor",
+      "command": "node",
+      "args": [
+        "scripts/acting-supervisor-regression-smoke.js"
+      ]
+    },
+    {
+      "label": "Swap auto approval",
+      "command": "node",
+      "args": [
+        "scripts/swap-auto-approval-smoke.js"
+      ]
+    },
+    {
+      "label": "App Control authorization",
+      "command": "node",
+      "args": [
+        "node_modules/tsx/dist/cli.mjs",
+        "scripts/app-control-callable-authorization-smoke.ts"
+      ]
+    },
+    {
+      "label": "Access principal",
+      "command": "node",
+      "args": [
+        "node_modules/tsx/dist/cli.mjs",
+        "scripts/access-principal-smoke.ts"
+      ]
+    },
+    {
+      "label": "Manager scope",
+      "command": "node",
+      "args": [
+        "node_modules/tsx/dist/cli.mjs",
+        "scripts/manager-scope-read-budget-smoke.ts"
+      ]
+    },
+    {
+      "label": "Events role/scope UX",
+      "command": "node",
+      "args": [
+        "node_modules/tsx/dist/cli.mjs",
+        "scripts/events-role-scope-ux-smoke.ts"
+      ]
+    },
+    {
+      "label": "Notification device registration",
+      "command": "node",
+      "args": [
+        "node_modules/tsx/dist/cli.mjs",
+        "scripts/notification-device-registration-smoke.ts"
+      ]
+    },
+    {
+      "label": "Alerts + Demo Load Stats",
+      "command": "node",
+      "args": [
+        "node_modules/tsx/dist/cli.mjs",
+        "scripts/alerts-loadstats-demo-regression-smoke.ts"
+      ]
+    },
+    {
+      "label": "Apple account deletion",
+      "command": "node",
+      "args": [
+        "node_modules/tsx/dist/cli.mjs",
+        "scripts/apple-account-deletion-smoke.ts"
+      ]
+    },
+    {
+      "label": "Education backend",
+      "command": "node",
+      "args": [
+        "scripts/educational-activities-backend-smoke.js"
+      ]
+    }
+  ]
+}

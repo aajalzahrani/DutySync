@@ -1,0 +1,1350 @@
+"use strict";
+
+const { classifyScheduleCode, normalizeScheduleCode } = require("./shared/domain/scheduleCodes");
+const { resolveActingSupervisorFromRosterDocs, slotAllowed } = require("./actingSupervisorAccess");
+
+const ACTIVE_EVENT_STATUSES = new Set([
+  "pending_operation_review",
+  "approved_schedule_pending_update",
+  "pending_line_manager_approval",
+  "line_manager_approved",
+  "schedule_updated_pending_line_manager_followup",
+  "schedule_updated_pending_operation_closure",
+  "schedule_updated_pending_line_manager_closure",
+  "line_manager_followup_completed",
+  "operation_closed",
+  "line_manager_closed",
+]);
+
+const REMOVE_EVENT_TYPES = new Set([
+  "sick_leave", "emergency_leave", "annual_leave", "death_leave", "accompany_leave", "absence", "booking_leave",
+  "eid_alfitr_leave", "eid_al_fitr_leave", "eid_fitr_leave", "eid_aladha_leave", "eid_al_adha_leave", "eid_adha_leave",
+  "national_day_leave", "saudi_foundation_day_leave", "foundation_day_leave", "professional_leave", "marriage_leave",
+  "paternity_leave", "maternity_leave", "maternity_extended_leave", "business_leave", "hajj_leave", "unpaid_leave",
+]);
+const ADD_EVENT_TYPES = new Set(["overtime", "time_owing"]);
+const RECOGNIZED_CREATE_EVENT_TYPES = new Set([
+  "sick_leave", "emergency_leave", "annual_leave", "death_leave", "accompany_leave", "absence",
+  "code_change", "early_leave", "late_coming", "overtime", "time_owing",
+]);
+const NON_AMENDABLE_STATUSES = new Set([
+  "cancelled", "canceled", "rejected_schedule_pending_update", "line_manager_rejected", "rejected_by_operation",
+]);
+const SUPERVISOR_TARGETS_BY_GROUP = Object.freeze({
+  cc: Object.freeze({ day: new Set(["AD", "PD", "DS"]), night: new Set(["AN", "PN", "NS"]) }),
+  gc: Object.freeze({ day: new Set(["DS", "GDS"]), night: new Set(["NS", "GNS"]) }),
+});
+const CREATE_ROLES = new Set(["owner", "operation", "line_manager", "supervisor"]);
+const AMEND_ROLES = new Set(["owner", "operation"]);
+const MANAGER_REFERENCE_FIELDS = ["lineManagerId", "lineManagerEmployeeId", "lineManager"];
+const LOCK_COLLECTION = "shiftEventOperationalLocks";
+const MAX_TRANSACTION_WRITES = 450;
+const ROSTER_COVERAGE_TYPES = Object.freeze(["admin", "cc", "gc", "ambulatory"]);
+const APPROVED_BOOKING_STATUSES = new Set(["approved", "confirmed", "accepted", "completed"]);
+const BLOCKED_BOOKING_STATUSES = new Set(["pending", "rejected", "cancelled", "canceled", "withdrawn", "draft", "deleted", "confirmationsent"]);
+const BOOKING_LEAVE_KEYS = new Set([
+  "eidalfitr", "eidfitr", "eidaladha", "eidadha", "annualleave", "annual", "annualvacation", "vacation",
+  "nationalday", "national", "saudifoundationday", "saudifoundingday", "foundationday", "foundingday",
+  "professionalleave", "marriageleave", "paternityleave", "maternityleave", "maternityextendedleave",
+  "studyexaminationleave", "studyleave", "examleave", "examinationleave", "educationalday",
+  "businessleave", "business", "hajjleave", "hajj", "unpaidleave", "unpaid", "deputationleave", "deputation",
+  "ef", "ea", "v", "nd", "fd", "pl", "ml", "ptl", "mtl", "mtel", "exl", "stl", "bl", "hl", "ul", "dl",
+]);
+const PERIOD_DAYS = 42;
+const PERIOD_ANCHOR_UTC = Date.UTC(2026, 0, 11);
+
+class ShiftEventMutationError extends Error {
+  constructor(code, message, details = {}) {
+    super(message);
+    this.name = "ShiftEventMutationError";
+    this.code = code;
+    this.details = details;
+  }
+}
+
+function cleanText(value) {
+  return String(value == null ? "" : value).trim();
+}
+
+function normalizeEventType(value) {
+  return cleanText(value).toLowerCase();
+}
+
+function normalizeStatus(value) {
+  return cleanText(value).toLowerCase();
+}
+
+function normalizeShift(value) {
+  const text = cleanText(value).toLowerCase();
+  if (text === "day" || text === "d") return "day";
+  if (text === "night" || text === "n") return "night";
+  return "";
+}
+
+function normalizeGroup(value) {
+  const text = cleanText(value).toLowerCase();
+  if (text === "critical_care" || text === "critical care") return "cc";
+  if (text === "general_care" || text === "general care") return "gc";
+  if (["cctt_bronch", "cctt bronch", "cctt+bronch", "cctt + bronch"].includes(text)) return "er";
+  if (text === "cc" || text === "gc" || text === "er") return text;
+  return text;
+}
+
+function isIsoDate(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(cleanText(value));
+}
+
+function addDaysIso(iso, amount) {
+  if (!isIsoDate(iso)) return "";
+  const [year, month, day] = iso.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day + Number(amount || 0), 9, 0, 0));
+  return date.toISOString().slice(0, 10);
+}
+
+function enumerateDates(startDate, endDate, explicitDates) {
+  const explicit = Array.isArray(explicitDates)
+    ? explicitDates.map(cleanText).filter(isIsoDate)
+    : [];
+  if (explicit.length) return Array.from(new Set(explicit));
+  const start = cleanText(startDate);
+  const end = cleanText(endDate) || start;
+  if (!isIsoDate(start) || !isIsoDate(end) || end < start) return [];
+  const dates = [];
+  let cursor = start;
+  while (cursor && cursor <= end) {
+    dates.push(cursor);
+    cursor = addDaysIso(cursor, 1);
+  }
+  return dates;
+}
+
+function eventAffectedDates(event) {
+  return enumerateDates(event?.startDate, event?.endDate, event?.affectedDates);
+}
+
+function canonicalDraftDates(event, eventType) {
+  const startDate = cleanText(event?.startDate);
+  if (!isIsoDate(startDate)) {
+    throw new ShiftEventMutationError("invalid_dates", "A valid operational start date is required.");
+  }
+  const normalizedType = normalizeEventType(eventType);
+  const rawDuration = normalizedType === "code_change" ? 1 : Number(event?.durationDays);
+  if (!Number.isInteger(rawDuration) || rawDuration <= 0) {
+    throw new ShiftEventMutationError("invalid_duration", "Duration must be a positive whole number.");
+  }
+  const endDate = addDaysIso(startDate, rawDuration - 1);
+  return { startDate, endDate, durationDays: rawDuration, affectedDates: enumerateDates(startDate, endDate) };
+}
+
+function eventKind(eventType) {
+  const type = normalizeEventType(eventType);
+  if (REMOVE_EVENT_TYPES.has(type)) return "remove";
+  if (type === "code_change") return "move";
+  if (ADD_EVENT_TYPES.has(type)) return "add";
+  return "neutral";
+}
+
+function isActiveEvent(event) {
+  return ACTIVE_EVENT_STATUSES.has(normalizeStatus(event?.status)) && cleanText(event?.scheduleImpactStatus || "active").toLowerCase() !== "superseded";
+}
+
+function readMillis(value) {
+  if (!value) return 0;
+  if (typeof value.toMillis === "function") return Number(value.toMillis()) || 0;
+  if (typeof value.seconds === "number") return Number(value.seconds) * 1000;
+  if (value instanceof Date) return value.getTime();
+  const parsed = Date.parse(String(value));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function eventSortTime(event) {
+  return Math.max(readMillis(event?.updatedAt), readMillis(event?.createdAt));
+}
+
+function normalizeBookingKey(value) {
+  return cleanText(value).toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "");
+}
+
+function isApprovedBookingStatus(value) {
+  const key = normalizeBookingKey(value);
+  if (!key || BLOCKED_BOOKING_STATUSES.has(key)) return false;
+  return APPROVED_BOOKING_STATUSES.has(key) || key.includes("approved") || key.includes("confirmed");
+}
+
+function normalizeDateValue(value) {
+  if (!value) return "";
+  if (typeof value === "string") return value.slice(0, 10);
+  if (typeof value.toDate === "function") return value.toDate().toISOString().slice(0, 10);
+  if (typeof value.seconds === "number") return new Date(value.seconds * 1000).toISOString().slice(0, 10);
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(0, 10);
+}
+
+function periodAbsoluteIndex(dateIso) {
+  if (!isIsoDate(dateIso)) return 0;
+  const [year, month, day] = dateIso.split("-").map(Number);
+  const utc = Date.UTC(year, month - 1, day);
+  return Math.floor((utc - PERIOD_ANCHOR_UTC) / (PERIOD_DAYS * 86400000));
+}
+
+function periodStartUtc(index) {
+  return PERIOD_ANCHOR_UTC + index * PERIOD_DAYS * 86400000;
+}
+
+function firstPeriodIndexOfYear(year) {
+  const jan1Iso = `${year}-01-01`;
+  const jan1Index = periodAbsoluteIndex(jan1Iso);
+  const jan1StartYear = new Date(periodStartUtc(jan1Index)).getUTCFullYear();
+  return jan1StartYear === year ? jan1Index : jan1Index + 1;
+}
+
+function periodLabelForDate(dateIso) {
+  const index = periodAbsoluteIndex(dateIso);
+  const start = new Date(periodStartUtc(index));
+  const year = start.getUTCFullYear();
+  const period = index - firstPeriodIndexOfYear(year) + 1;
+  return `Period ${period} ${year}`;
+}
+
+function normalizeBookingSegments(raw) {
+  const segments = Array.isArray(raw?.segments)
+    ? raw.segments
+    : Array.isArray(raw?.vacationDetails)
+      ? raw.vacationDetails
+      : [];
+  return segments.map((segment) => ({
+    leaveKey: normalizeBookingKey(segment?.vacationType || segment?.type || raw?.vacationType || raw?.requestType),
+    from: normalizeDateValue(segment?.from || segment?.startDate || raw?.startDate || raw?.from),
+    to: normalizeDateValue(segment?.to || segment?.endDate || raw?.endDate || raw?.to || segment?.from || segment?.startDate),
+    shift: normalizeShift(segment?.shift || segment?.shiftType || raw?.shift || ""),
+  }));
+}
+
+function rosterPriority(value) {
+  const type = normalizeGroup(value);
+  if (type === "admin") return 1;
+  if (type === "cc") return 2;
+  if (type === "gc") return 3;
+  if (type === "ambulatory") return 4;
+  return 9;
+}
+
+function rosterAssignmentForDate(docs, date) {
+  const candidates = docs.flatMap((entry) => {
+    const shifts = entry?.shifts && typeof entry.shifts === "object" ? entry.shifts : {};
+    const shift = shifts[date];
+    if (!shift) return [];
+    return [{
+      code: normalizeScheduleCode(shift.code),
+      rosterType: normalizeGroup(shift.rosterType || entry.rosterType),
+      sortTime: Math.max(readMillis(entry.importedAt), readMillis(entry.uploadedAt), readMillis(entry.updatedAt), readMillis(entry.createdAt)),
+      year: Number(shift.year || entry.year) || 0,
+      period: Number(shift.period || entry.period) || 0,
+    }];
+  });
+  candidates.sort((a, b) => b.sortTime - a.sortTime || b.year - a.year || b.period - a.period || rosterPriority(a.rosterType) - rosterPriority(b.rosterType));
+  return candidates[0] || null;
+}
+
+function baseAssignmentForOperationalSlot(rosterDocs, date, shift) {
+  const assignment = rosterAssignmentForDate(rosterDocs, date);
+  if (!assignment) return codeIdentity("", "");
+  const identity = codeIdentity(assignment.code, assignment.rosterType);
+  if (!identity.code || identity.shift !== shift) return codeIdentity("", "");
+  const classified = classifyScheduleCode(identity.code, { rosterType: identity.group || assignment.rosterType });
+  return classified.isWorking === true ? identity : codeIdentity("", "");
+}
+
+function compareEvents(left, right) {
+  return eventSortTime(right) - eventSortTime(left) || cleanText(right?.id).localeCompare(cleanText(left?.id), "en");
+}
+
+function codeIdentity(code, group) {
+  const normalizedCode = normalizeScheduleCode(code);
+  const normalizedGroup = normalizeGroup(group);
+  const classified = classifyScheduleCode(normalizedCode, { rosterType: normalizedGroup });
+  const resolvedGroup = normalizeGroup(classified.area || normalizedGroup);
+  const shift = classified.shift === "night" ? "night" : classified.shift === "day" ? "day" : "";
+  return {
+    code: normalizedCode,
+    group: resolvedGroup,
+    shift,
+    classification: cleanText(classified.classification),
+    isSupervisor: classified.classification === "supervisor",
+    displayLabel: cleanText(classified.displayLabel || normalizedCode),
+  };
+}
+
+function eventTargetIdentity(event) {
+  const kind = eventKind(event?.eventType);
+  const code = kind === "move"
+    ? normalizeScheduleCode(event?.newShiftCode || event?.code)
+    : kind === "add"
+      ? normalizeScheduleCode(event?.code || event?.newShiftCode)
+      : "";
+  return codeIdentity(code, event?.area);
+}
+
+function isAssignableOperationalTarget(target, kind) {
+  if (!target?.code || !target?.group || !target?.shift) return false;
+  if (target.isSupervisor) {
+    if (kind !== "move" || (target.group !== "cc" && target.group !== "gc")) return false;
+    return SUPERVISOR_TARGETS_BY_GROUP[target.group]?.[target.shift]?.has(target.code) === true;
+  }
+  const match = /^([DN])(\d+)$/.exec(target.code);
+  if (!match) return false;
+  const number = Number(match[2]);
+  if (target.group === "cc") return number >= 1 && number <= 39;
+  if (target.group === "gc") return number >= 1 && number <= 30;
+  if (target.group === "er") return (number >= 40 && number <= 45) || number === 50;
+  return false;
+}
+
+function eventAppliesToSlot(event, employeeIdNormalized, date, shift) {
+  if (!isActiveEvent(event)) return false;
+  if (cleanText(event?.employeeIdNormalized || event?.employeeId) !== employeeIdNormalized) return false;
+  if (!eventAffectedDates(event).includes(date)) return false;
+  const eventShift = normalizeShift(event?.shift);
+  if (eventShift && eventShift !== shift) return false;
+  return true;
+}
+
+function buildEmployeeSlotState(events, employeeIdNormalized, date, shift, baseAssignment = null) {
+  const relevant = events.filter((event) => eventAppliesToSlot(event, employeeIdNormalized, date, shift));
+  const assignmentEvents = relevant.filter((event) => ["move", "add"].includes(eventKind(event.eventType))).sort(compareEvents);
+  const removeEvents = relevant.filter((event) => eventKind(event.eventType) === "remove").sort(compareEvents);
+  const neutralEvents = relevant.filter((event) => eventKind(event.eventType) === "neutral").sort(compareEvents);
+  const assignmentEvent = assignmentEvents[0] || null;
+  const removeEvent = removeEvents[0] || null;
+  const baseTarget = baseAssignment?.code && baseAssignment?.group && baseAssignment?.shift === shift
+    ? codeIdentity(baseAssignment.code, baseAssignment.group)
+    : codeIdentity("", "");
+  const target = assignmentEvent ? eventTargetIdentity(assignmentEvent) : baseTarget;
+  const effectiveReservedCode = removeEvent ? "" : target.code;
+  const effectiveReservedGroup = removeEvent ? "" : target.group;
+  return {
+    relevant,
+    assignmentEvents,
+    removeEvents,
+    neutralEvents,
+    assignmentEvent,
+    removeEvent,
+    baseTarget,
+    underlyingReservedCode: target.code,
+    underlyingReservedGroup: target.group,
+    effectiveReservedCode,
+    effectiveReservedGroup,
+    hasConflict: assignmentEvents.length > 1 || removeEvents.length > 1,
+  };
+}
+
+function mutationConflictForCandidate(existingEvents, candidate, employeeIdNormalized, date, shift) {
+  const sameSlot = existingEvents.filter((event) => eventAppliesToSlot(event, employeeIdNormalized, date, shift));
+  const candidateKind = eventKind(candidate.eventType);
+  const exactDuplicate = sameSlot.find((event) => normalizeEventType(event.eventType) === normalizeEventType(candidate.eventType));
+  if (exactDuplicate) {
+    return {
+      code: "duplicate_event",
+      message: "An active Event of this type already exists for the employee on this operational shift.",
+      eventId: exactDuplicate.id,
+      eventType: exactDuplicate.eventType,
+      date,
+      shift,
+    };
+  }
+  const assignment = sameSlot.filter((event) => ["move", "add"].includes(eventKind(event.eventType)));
+  const removes = sameSlot.filter((event) => eventKind(event.eventType) === "remove");
+  if (["move", "add"].includes(candidateKind)) {
+    if (removes.length) {
+      return {
+        code: "employee_unavailable",
+        message: "The employee is unavailable on this operational shift. Resolve the active Leave/Absence first.",
+        eventId: removes[0].id,
+        eventType: removes[0].eventType,
+        date,
+        shift,
+      };
+    }
+    if (assignment.length) {
+      return {
+        code: "employee_assignment_conflict",
+        message: "The employee already has an active assignment-changing Event on this operational shift.",
+        eventId: assignment[0].id,
+        eventType: assignment[0].eventType,
+        date,
+        shift,
+      };
+    }
+  }
+  if (candidateKind === "remove" && removes.length) {
+    return {
+      code: "employee_remove_conflict",
+      message: "The employee already has an active Leave/Absence on this operational shift.",
+      eventId: removes[0].id,
+      eventType: removes[0].eventType,
+      date,
+      shift,
+    };
+  }
+  return null;
+}
+
+function employeeLockId(employeeIdNormalized, date, shift) {
+  return `employee__${employeeIdNormalized}__${date}__${shift}`;
+}
+
+function codeLockId(group, code, date, shift) {
+  const safeGroup = normalizeGroup(group) || "unknown";
+  const safeCode = normalizeScheduleCode(code).replace(/[^A-Z0-9]/g, "_") || "unknown";
+  return `code__${safeGroup}__${safeCode}__${date}__${shift}`;
+}
+
+function revisionDocId(revision) {
+  return String(Math.max(1, Number(revision) || 1)).padStart(6, "0");
+}
+
+function fieldChanged(before, after, field) {
+  return JSON.stringify(before?.[field] ?? null) !== JSON.stringify(after?.[field] ?? null);
+}
+
+function changedEventFields(before, after) {
+  const fields = [
+    "startDate", "endDate", "affectedDates", "durationDays", "shift", "area", "originalShiftCode", "newShiftCode",
+    "code", "hours", "reason", "notes", "scheduleAssignment",
+  ];
+  return fields.filter((field) => fieldChanged(before, after, field));
+}
+
+function sanitizeCreateEvent(raw, actor, serverTimestamp, canonicalEmployeeId) {
+  const event = { ...(raw && typeof raw === "object" ? raw : {}) };
+  [
+    "id", "operationalRevision", "amendmentCount",
+    "createdAt", "createdBy", "createdByName",
+    "updatedAt", "updatedBy", "updatedByName",
+    "approvedAt", "approvedBy", "approvedByName",
+    "rejectedAt", "rejectedBy", "rejectedByName",
+    "cancelledAt", "cancelledBy", "cancelledByName",
+    "lastAmendedAt", "lastAmendedBy", "lastAmendedByName",
+  ].forEach((field) => delete event[field]);
+  const eventType = normalizeEventType(event.eventType);
+  const employeeId = cleanText(event.employeeId);
+  const employeeIdNormalized = cleanText(canonicalEmployeeId ? canonicalEmployeeId(employeeId) : (event.employeeIdNormalized || employeeId));
+  const shift = normalizeShift(event.shift);
+  const draftDates = canonicalDraftDates(event, eventType);
+  const affectedDates = draftDates.affectedDates;
+  if (!employeeId || !employeeIdNormalized) throw new ShiftEventMutationError("invalid_employee", "Employee ID is required.");
+  if (!eventType || !RECOGNIZED_CREATE_EVENT_TYPES.has(eventType)) {
+    throw new ShiftEventMutationError("invalid_event_type", "Select a recognized Shift Event type.");
+  }
+  if (!shift) throw new ShiftEventMutationError("invalid_shift", "Day or Night shift is required.");
+  if (!affectedDates.length) throw new ShiftEventMutationError("invalid_dates", "A valid operational date is required.");
+  const target = eventTargetIdentity(event);
+  if (["move", "add"].includes(eventKind(eventType))) {
+    const kind = eventKind(eventType);
+    if (!target.code) throw new ShiftEventMutationError("target_code_missing", "Select an operational shift code.");
+    if (target.shift && target.shift !== shift) {
+      throw new ShiftEventMutationError("target_shift_mismatch", `The selected ${target.code} code belongs to the ${target.shift} shift.`);
+    }
+    if (!isAssignableOperationalTarget(target, kind)) {
+      throw new ShiftEventMutationError("target_code_invalid", "Select an available operational shift code from the approved catalog.");
+    }
+  }
+  if (eventKind(eventType) === "add") {
+    const hours = Number(event.hours);
+    if (!Number.isFinite(hours) || hours <= 0) {
+      throw new ShiftEventMutationError("invalid_hours", "Hours must be greater than zero.");
+    }
+    event.hours = hours;
+  }
+  const now = serverTimestamp;
+  const initialStatus = eventType === "code_change" ? "approved_schedule_pending_update" : "pending_operation_review";
+  return {
+    ...event,
+    employeeId,
+    employeeIdNormalized,
+    eventType,
+    status: initialStatus,
+    requiresOperationApproval: eventType !== "code_change",
+    startDate: draftDates.startDate,
+    endDate: draftDates.endDate,
+    affectedDates,
+    durationDays: draftDates.durationDays,
+    shift,
+    area: cleanText(event.area).toLowerCase(),
+    originalShiftCode: normalizeScheduleCode(event.originalShiftCode),
+    newShiftCode: normalizeScheduleCode(event.newShiftCode),
+    code: normalizeScheduleCode(event.code),
+    scheduleImpactStatus: "active",
+    operationalRevision: 1,
+    amendmentCount: 0,
+    createdAt: now,
+    createdBy: actor.employeeId,
+    createdByName: actor.name,
+    updatedAt: now,
+    updatedBy: actor.employeeId,
+    updatedByName: actor.name,
+  };
+}
+
+function sanitizeAmendEvent(current, raw, actor, serverTimestamp, canonicalEmployeeId) {
+  const event = { ...(raw && typeof raw === "object" ? raw : {}) };
+  if (normalizeEventType(event.eventType || current.eventType) !== normalizeEventType(current.eventType)) {
+    throw new ShiftEventMutationError("event_type_locked", "Event type cannot be changed during an amendment. Cancel and create a new Event instead.");
+  }
+  const incomingEmployee = cleanText(event.employeeId || current.employeeId);
+  const incomingNormalized = cleanText(canonicalEmployeeId ? canonicalEmployeeId(incomingEmployee) : (event.employeeIdNormalized || current.employeeIdNormalized || incomingEmployee));
+  const currentEmployee = cleanText(current.employeeId);
+  const currentNormalized = cleanText(canonicalEmployeeId ? canonicalEmployeeId(currentEmployee) : (current.employeeIdNormalized || currentEmployee));
+  if (incomingNormalized !== currentNormalized) {
+    throw new ShiftEventMutationError("employee_locked", "Employee cannot be changed during an amendment.");
+  }
+  const amendableFields = [
+    "startDate", "endDate", "affectedDates", "durationDays", "shift", "area",
+    "originalShiftCode", "newShiftCode", "code", "hours", "reason", "notes",
+    "scheduleAssignment",
+  ];
+  const amendPatch = {};
+  amendableFields.forEach((field) => {
+    if (Object.prototype.hasOwnProperty.call(event, field)) amendPatch[field] = event[field];
+  });
+  const next = {
+    ...current,
+    ...amendPatch,
+    id: undefined,
+    employeeId: cleanText(current.employeeId),
+    employeeIdNormalized: currentNormalized,
+    eventType: normalizeEventType(current.eventType),
+    status: current.status,
+    scheduleImpactStatus: current.scheduleImpactStatus || "active",
+    createdAt: current.createdAt,
+    createdBy: current.createdBy,
+    createdByName: current.createdByName,
+  };
+  const shift = normalizeShift(next.shift);
+  const draftDates = canonicalDraftDates(next, next.eventType);
+  const affectedDates = draftDates.affectedDates;
+  if (!shift) throw new ShiftEventMutationError("invalid_shift", "Day or Night shift is required.");
+  if (!affectedDates.length) throw new ShiftEventMutationError("invalid_dates", "A valid operational date is required.");
+  const target = eventTargetIdentity(next);
+  if (["move", "add"].includes(eventKind(next.eventType))) {
+    const kind = eventKind(next.eventType);
+    if (!target.code) throw new ShiftEventMutationError("target_code_missing", "Select an operational shift code.");
+    if (target.shift && target.shift !== shift) {
+      throw new ShiftEventMutationError("target_shift_mismatch", `The selected ${target.code} code belongs to the ${target.shift} shift.`);
+    }
+    if (!isAssignableOperationalTarget(target, kind)) {
+      throw new ShiftEventMutationError("target_code_invalid", "Select an available operational shift code from the approved catalog.");
+    }
+  }
+  if (eventKind(next.eventType) === "add") {
+    const hours = Number(next.hours);
+    if (!Number.isFinite(hours) || hours <= 0) {
+      throw new ShiftEventMutationError("invalid_hours", "Hours must be greater than zero.");
+    }
+    next.hours = hours;
+  }
+  const nextRevision = Math.max(1, Number(current.operationalRevision) || 1) + 1;
+  return {
+    ...next,
+    startDate: draftDates.startDate,
+    endDate: draftDates.endDate,
+    affectedDates,
+    durationDays: draftDates.durationDays,
+    shift,
+    area: cleanText(next.area).toLowerCase(),
+    originalShiftCode: normalizeScheduleCode(next.originalShiftCode),
+    newShiftCode: normalizeScheduleCode(next.newShiftCode),
+    code: normalizeScheduleCode(next.code),
+    operationalRevision: nextRevision,
+    amendmentCount: Math.max(0, Number(current.amendmentCount) || 0) + 1,
+    lastAmendedAt: serverTimestamp,
+    lastAmendedBy: actor.employeeId,
+    lastAmendedByName: actor.name,
+    updatedAt: serverTimestamp,
+    updatedBy: actor.employeeId,
+    updatedByName: actor.name,
+  };
+}
+
+function decisionNextStatus(event, role, decision) {
+  const status = normalizeStatus(event.status);
+  const type = normalizeEventType(event.eventType);
+  if (decision === "cancel") {
+    if (!AMEND_ROLES.has(role) || ["cancelled", "canceled"].includes(status)) {
+      throw new ShiftEventMutationError("not_allowed", "You no longer have permission to cancel this Event.");
+    }
+    return "cancelled";
+  }
+  const operationActionable = role === "owner" || role === "operation";
+  const lineManagerActionable = role === "line_manager";
+  if (decision === "approve") {
+    if (operationActionable && status === "pending_operation_review" && type !== "absence") {
+      if (role === "owner") return "approved_schedule_pending_update";
+      return ["sick_leave", "emergency_leave", "annual_leave", "death_leave", "accompany_leave"].includes(type)
+        ? "pending_line_manager_approval"
+        : "approved_schedule_pending_update";
+    }
+    if (lineManagerActionable && status === "pending_operation_review" && type === "absence") return "approved_schedule_pending_update";
+    if (lineManagerActionable && status === "pending_line_manager_approval" && ["sick_leave", "emergency_leave", "annual_leave", "death_leave", "accompany_leave"].includes(type)) return "line_manager_approved";
+  }
+  if (decision === "reject") {
+    if (operationActionable && status === "pending_operation_review" && type !== "absence") return "rejected_schedule_pending_update";
+    if (lineManagerActionable && status === "pending_line_manager_approval") return "line_manager_rejected";
+    if (lineManagerActionable && status === "pending_operation_review" && type === "absence") return "line_manager_rejected";
+  }
+  throw new ShiftEventMutationError("not_allowed", "This Event is no longer actionable for your role.");
+}
+
+function decisionPatch(event, role, decision, actor, serverTimestamp) {
+  const status = decisionNextStatus(event, role, decision);
+  const patch = {
+    status,
+    updatedAt: serverTimestamp,
+    updatedBy: actor.employeeId,
+    updatedByName: actor.name,
+  };
+  if (status === "approved_schedule_pending_update" || status === "pending_line_manager_approval") {
+    patch.approvedAt = serverTimestamp;
+    patch.approvedBy = actor.employeeId;
+    patch.approvedByName = actor.name;
+  }
+  if (status === "rejected_schedule_pending_update") {
+    patch.rejectedAt = serverTimestamp;
+    patch.rejectedBy = actor.employeeId;
+    patch.rejectedByName = actor.name;
+  }
+  if (status === "line_manager_approved") {
+    patch.lineManagerApprovedAt = serverTimestamp;
+    patch.lineManagerApprovedBy = actor.employeeId;
+    patch.lineManagerApprovedByName = actor.name;
+  }
+  if (status === "line_manager_rejected") {
+    patch.lineManagerRejectedAt = serverTimestamp;
+    patch.lineManagerRejectedBy = actor.employeeId;
+    patch.lineManagerRejectedByName = actor.name;
+    patch.rejectedAt = serverTimestamp;
+    patch.rejectedBy = actor.employeeId;
+    patch.rejectedByName = actor.name;
+  }
+  if (status === "cancelled") {
+    patch.cancelledAt = serverTimestamp;
+    patch.cancelledBy = actor.employeeId;
+    patch.cancelledByName = actor.name;
+  }
+  return patch;
+}
+
+function isImpactActiveAfterPatch(event) {
+  return isActiveEvent(event);
+}
+
+function serializeEvent(id, data) {
+  const output = { id, ...data };
+  for (const [key, value] of Object.entries(output)) {
+    if (value && typeof value.toDate === "function") output[key] = value.toDate().toISOString();
+  }
+  return output;
+}
+
+function mutationDetails(error) {
+  if (error instanceof ShiftEventMutationError) return { mutationCode: error.code, ...error.details };
+  return {};
+}
+
+async function resolveManagerScope(db, actorEmployeeId, canonicalEmployeeId) {
+  const managerId = cleanText(actorEmployeeId);
+  const directByDoc = new Map();
+  for (const field of MANAGER_REFERENCE_FIELDS) {
+    const snap = await db.collection("employees").where(field, "==", managerId).get();
+    snap.docs.forEach((doc) => directByDoc.set(doc.id, { id: doc.id, ...(doc.data() || {}) }));
+  }
+
+  const direct = Array.from(directByDoc.values()).filter((row) => row.isActive === true);
+  const directIds = Array.from(new Set(direct
+    .map((row) => cleanText(row.employeeId || row.id))
+    .filter(Boolean)));
+  const directIdSet = new Set(directIds);
+  const directDocumentIds = new Set(direct.map((row) => row.id));
+  const secondByDoc = new Map();
+
+  for (let offset = 0; offset < directIds.length; offset += 30) {
+    const chunk = directIds.slice(offset, offset + 30);
+    for (const field of MANAGER_REFERENCE_FIELDS) {
+      const snap = await db.collection("employees").where(field, "in", chunk).get();
+      snap.docs.forEach((doc) => {
+        if (!directDocumentIds.has(doc.id)) secondByDoc.set(doc.id, { id: doc.id, ...(doc.data() || {}) });
+      });
+    }
+  }
+
+  const second = Array.from(secondByDoc.values()).filter((row) => {
+    if (row.isActive !== true) return false;
+    const reference = cleanText(row.lineManagerEmployeeId || row.lineManager || row.lineManagerId);
+    return directIdSet.has(reference);
+  });
+
+  const canonical = (value) => cleanText(canonicalEmployeeId ? canonicalEmployeeId(value) : value);
+  return new Set([
+    canonical(managerId),
+    ...direct.map((row) => canonical(row.employeeId || row.id)),
+    ...second.map((row) => canonical(row.employeeId || row.id)),
+  ].filter(Boolean));
+}
+
+async function assertActorCanCreate({ db, actor, role, event, actingSupervisor, canonicalEmployeeId, managerScope = null }) {
+  if (CREATE_ROLES.has(role)) {
+    if (role === "line_manager") {
+      const allowed = managerScope || await resolveManagerScope(db, actor.employeeId, canonicalEmployeeId);
+      const targetEmployee = cleanText(canonicalEmployeeId ? canonicalEmployeeId(event.employeeId) : event.employeeId);
+      if (!allowed.has(targetEmployee)) {
+        throw new ShiftEventMutationError("scope_denied", "This employee is outside your managed employee scope.");
+      }
+    }
+    return;
+  }
+  if (role !== "employee" || !actingSupervisor) {
+    throw new ShiftEventMutationError("not_allowed", "You do not have permission to create this Event.");
+  }
+  const rosterSnap = await db.collection("employeeRosters")
+    .where("employeeIdNormalized", "==", actor.employeeIdNormalized || actor.employeeId)
+    .limit(60)
+    .get();
+  const access = resolveActingSupervisorFromRosterDocs({
+    employeeId: actor.employeeIdNormalized || actor.employeeId,
+    employeeName: actor.name,
+    docs: rosterSnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) })),
+    now: new Date(),
+  });
+  if (!access || !slotAllowed(access, {
+    targetDate: event.startDate,
+    targetShift: normalizeShift(event.shift).toUpperCase(),
+    targetArea: normalizeGroup(event.area),
+  })) {
+    throw new ShiftEventMutationError("scope_denied", "Acting Supervisor access does not cover this operational shift.");
+  }
+  if (eventAffectedDates(event).some((date) => !slotAllowed(access, {
+    targetDate: date,
+    targetShift: normalizeShift(event.shift).toUpperCase(),
+    targetArea: normalizeGroup(event.area),
+  }))) {
+    throw new ShiftEventMutationError("scope_denied", "This Event extends outside the Acting Supervisor access window.");
+  }
+}
+
+async function loadConfirmedBookingLeaveEvents(transaction, db, dates, canonicalEmployeeId) {
+  const sortedDates = Array.from(new Set(dates.filter(isIsoDate))).sort();
+  if (!sortedDates.length) return [];
+  const labels = Array.from(new Set(sortedDates.map(periodLabelForDate)));
+  const byId = new Map();
+  for (const label of labels) {
+    const query = db.collection("bookings").where("periodLabels", "array-contains", label);
+    const snap = await transaction.get(query);
+    snap.docs.forEach((doc) => byId.set(doc.id, { id: doc.id, ...(doc.data() || {}) }));
+  }
+  const impacts = [];
+  byId.forEach((raw) => {
+    if (!isApprovedBookingStatus(raw.status)) return;
+    const employeeIdRaw = cleanText(raw.employeeId || raw.targetEmployeeId);
+    const employeeIdNormalized = cleanText(canonicalEmployeeId ? canonicalEmployeeId(raw.employeeIdNormalized || employeeIdRaw) : (raw.employeeIdNormalized || employeeIdRaw));
+    if (!employeeIdNormalized) return;
+    normalizeBookingSegments(raw).forEach((segment, index) => {
+      if (!BOOKING_LEAVE_KEYS.has(segment.leaveKey) || !isIsoDate(segment.from) || !isIsoDate(segment.to) || segment.to < segment.from) return;
+      const affectedDates = enumerateDates(segment.from, segment.to).filter((date) => sortedDates.includes(date));
+      if (!affectedDates.length) return;
+      impacts.push({
+        id: `booking_${raw.id}_${index}`,
+        employeeId: employeeIdRaw,
+        employeeIdNormalized,
+        employeeName: cleanText(raw.employeeName || raw.employee || raw.fullName || "Employee"),
+        eventType: "booking_leave",
+        eventTypeLabel: "Confirmed Booking Leave",
+        status: "operation_closed",
+        scheduleImpactStatus: "active",
+        startDate: segment.from,
+        endDate: segment.to,
+        affectedDates,
+        shift: segment.shift,
+        area: normalizeGroup(raw.area || raw.rosterType || raw.scheduleArea),
+        createdAt: raw.createdAt || null,
+        updatedAt: raw.confirmedAt || raw.updatedAt || raw.createdAt || null,
+      });
+    });
+  });
+  return impacts;
+}
+
+async function loadCoverageDocumentsForDates(transaction, db, dates) {
+  const result = new Map();
+  for (const date of Array.from(new Set(dates.filter(isIsoDate)))) {
+    const docs = [];
+    for (const rosterType of ROSTER_COVERAGE_TYPES) {
+      const ref = db.collection("rosterDailyCoverage").doc(`${date}_${rosterType}`);
+      const snap = await transaction.get(ref);
+      if (snap.exists) docs.push({ id: snap.id, rosterType, ...(snap.data() || {}) });
+    }
+    result.set(date, docs);
+  }
+  return result;
+}
+
+function coverageMemberIdentity(member, coverageDocument) {
+  const fallbackGroup = member?.rosterType || member?.sourceRosterType || member?.area || coverageDocument?.rosterType || "";
+  return codeIdentity(member?.shiftCode || member?.code, fallbackGroup);
+}
+
+function coverageMembersForShift(coverageDocuments, shift) {
+  const seen = new Set();
+  const members = [];
+  (coverageDocuments || []).forEach((coverageDocument) => {
+    const primary = shift === "night" ? coverageDocument?.onDutyStaffNight : coverageDocument?.onDutyStaffDay;
+    const lists = [Array.isArray(primary) ? primary : [], Array.isArray(coverageDocument?.coverageStaff) ? coverageDocument.coverageStaff : []];
+    lists.flat().forEach((member) => {
+      const identity = coverageMemberIdentity(member, coverageDocument);
+      if (identity.shift !== shift || !identity.code || !identity.group) return;
+      const employeeId = cleanText(member?.employeeIdNormalized || member?.employeeId);
+      const key = `${employeeId}|${identity.group}|${identity.code}|${shift}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      members.push({ employeeId, identity });
+    });
+  });
+  return members;
+}
+
+function assertTargetNotUsedByBaseCoverage(coverageByDate, events, targetEmployeeId, date, shift, target, canonicalEmployeeId) {
+  if (!target?.code || !target?.group) return;
+  const members = coverageMembersForShift(coverageByDate.get(date) || [], shift);
+  for (const member of members) {
+    const memberEmployeeId = cleanText(canonicalEmployeeId ? canonicalEmployeeId(member.employeeId) : member.employeeId);
+    if (!memberEmployeeId || memberEmployeeId === targetEmployeeId) continue;
+    if (member.identity.code !== target.code || member.identity.group !== target.group) continue;
+    const state = buildEmployeeSlotState(events, memberEmployeeId, date, shift);
+    if (state.removeEvent) continue;
+    if (state.assignmentEvent) {
+      if (state.effectiveReservedCode !== target.code || state.effectiveReservedGroup !== target.group) continue;
+    }
+    throw new ShiftEventMutationError("code_slot_conflict", `${target.code} is already occupied in the base roster on this operational shift.`, {
+      date,
+      shift,
+      code: target.code,
+      group: target.group,
+      employeeId: memberEmployeeId,
+      source: "rosterDailyCoverage",
+    });
+  }
+}
+
+async function loadEmployeeRosterDocsForMutation(transaction, db, employeeIdRaw, employeeIdNormalized) {
+  const byId = new Map();
+  if (employeeIdNormalized) {
+    const normalizedQuery = db.collection("employeeRosters").where("employeeIdNormalized", "==", employeeIdNormalized);
+    const snap = await transaction.get(normalizedQuery);
+    snap.docs.forEach((doc) => byId.set(doc.id, { id: doc.id, ...(doc.data() || {}) }));
+  }
+  if (employeeIdRaw && employeeIdRaw !== employeeIdNormalized) {
+    const rawQuery = db.collection("employeeRosters").where("employeeId", "==", employeeIdRaw);
+    const snap = await transaction.get(rawQuery);
+    snap.docs.forEach((doc) => byId.set(doc.id, { id: doc.id, ...(doc.data() || {}) }));
+  }
+  return Array.from(byId.values());
+}
+
+function assertCodeChangeBaseEligibility(event, rosterDocs) {
+  if (eventKind(event?.eventType) !== "move") return;
+  const shift = normalizeShift(event.shift);
+  for (const date of eventAffectedDates(event)) {
+    const assignment = rosterAssignmentForDate(rosterDocs, date);
+    if (!assignment) {
+      throw new ShiftEventMutationError("employee_not_working", "The employee schedule could not be verified for this operational date.", { date, shift });
+    }
+    const classified = classifyScheduleCode(assignment.code, { rosterType: assignment.rosterType });
+    const assignmentShift = classified.shift === "night" ? "night" : classified.shift === "day" ? "day" : "";
+    if (classified.isWorking !== true) {
+      throw new ShiftEventMutationError("employee_not_working", "Code Change is only available when the employee is working on the selected operational date.", { date, shift, code: assignment.code });
+    }
+    if (!assignmentShift || assignmentShift !== shift) {
+      throw new ShiftEventMutationError("source_shift_mismatch", `The employee is scheduled on the ${assignmentShift === "night" ? "Night" : assignmentShift === "day" ? "Day" : "unresolved"} shift for this date.`, {
+        date,
+        requestedShift: shift,
+        scheduledShift: assignmentShift,
+        code: assignment.code,
+      });
+    }
+  }
+}
+
+async function loadActiveEventsForDates(transaction, db, dates, canonicalEmployeeId) {
+  const byId = new Map();
+  const collect = (snap) => {
+    snap.docs.forEach((doc) => {
+      const rawEvent = { id: doc.id, ...(doc.data() || {}) };
+      const employeeId = cleanText(rawEvent.employeeIdNormalized || rawEvent.employeeId);
+      const normalizedEmployeeId = cleanText(canonicalEmployeeId ? canonicalEmployeeId(employeeId) : employeeId);
+      const event = { ...rawEvent, employeeIdNormalized: normalizedEmployeeId || employeeId };
+      if (isActiveEvent(event)) byId.set(doc.id, event);
+    });
+  };
+
+  const sortedDates = Array.from(new Set(dates.filter(isIsoDate))).sort();
+  for (let offset = 0; offset < sortedDates.length; offset += 30) {
+    const chunk = sortedDates.slice(offset, offset + 30);
+    if (!chunk.length) continue;
+    const query = db.collection("shiftEvents")
+      .where("affectedDates", "array-contains-any", chunk);
+    collect(await transaction.get(query));
+  }
+
+
+  if (sortedDates.length) {
+    const rangeStart = sortedDates[0];
+    const rangeEnd = sortedDates[sortedDates.length - 1];
+    const legacyOverlapQuery = db.collection("shiftEvents")
+      .where("startDate", "<=", rangeEnd)
+      .where("endDate", ">=", rangeStart);
+    collect(await transaction.get(legacyOverlapQuery));
+
+    const legacyStartQuery = db.collection("shiftEvents")
+      .where("startDate", ">=", rangeStart)
+      .where("startDate", "<=", rangeEnd);
+    collect(await transaction.get(legacyStartQuery));
+  }
+
+  return Array.from(byId.values());
+}
+
+function activeStateForOtherEmployees(events, targetEmployeeId, date, shift) {
+  const ids = new Set();
+  events.forEach((event) => {
+    if (!isActiveEvent(event) || !eventAffectedDates(event).includes(date)) return;
+    const eventShift = normalizeShift(event.shift);
+    if (eventShift && eventShift !== shift) return;
+    const employeeId = cleanText(event.employeeIdNormalized || event.employeeId);
+    if (employeeId && employeeId !== targetEmployeeId) ids.add(employeeId);
+  });
+  const states = [];
+  ids.forEach((employeeId) => states.push({ employeeId, state: buildEmployeeSlotState(events, employeeId, date, shift) }));
+  return states;
+}
+
+function assertTargetNotUsedByLegacyEvents(events, targetEmployeeId, date, shift, target) {
+  if (!target.code || !target.group) return;
+  const conflict = activeStateForOtherEmployees(events, targetEmployeeId, date, shift).find(({ state }) =>
+    state.effectiveReservedCode === target.code && state.effectiveReservedGroup === target.group);
+  if (conflict) {
+    throw new ShiftEventMutationError("code_slot_conflict", `${target.code} is already assigned on this operational shift.`, {
+      date,
+      shift,
+      code: target.code,
+      group: target.group,
+      employeeId: conflict.employeeId,
+      eventId: conflict.state.assignmentEvent?.id || "",
+    });
+  }
+}
+
+async function prepareEmployeeSlotLock({
+  transaction,
+  db,
+  employeeIdNormalized,
+  date,
+  shift,
+  events,
+  coverageByDate,
+  canonicalEmployeeId,
+  baseAssignment = null,
+  allowConflict = false,
+}) {
+  const employeeRef = db.collection(LOCK_COLLECTION).doc(employeeLockId(employeeIdNormalized, date, shift));
+  const employeeSnap = await transaction.get(employeeRef);
+  const previous = employeeSnap.exists ? employeeSnap.data() || {} : {};
+  const state = buildEmployeeSlotState(events, employeeIdNormalized, date, shift, baseAssignment);
+  if (state.hasConflict && !allowConflict) {
+    throw new ShiftEventMutationError("employee_slot_conflict", "More than one active assignment/leave Event exists for this employee and operational shift.", {
+      date,
+      shift,
+      employeeId: employeeIdNormalized,
+      eventIds: state.relevant.map((event) => event.id),
+    });
+  }
+
+  const previousCodeLockId = cleanText(previous.codeLockId);
+  const desiredTarget = state.effectiveReservedCode
+    ? codeIdentity(state.effectiveReservedCode, state.effectiveReservedGroup)
+    : codeIdentity("", "");
+  const targetCodeLockId = desiredTarget.code && desiredTarget.group
+    ? codeLockId(desiredTarget.group, desiredTarget.code, date, shift)
+    : "";
+  const desiredCodeLockId = targetCodeLockId && state.assignmentEvent && !state.removeEvent
+    ? targetCodeLockId
+    : "";
+  let codeRef = null;
+
+  if (targetCodeLockId) {
+    assertTargetNotUsedByLegacyEvents(events, employeeIdNormalized, date, shift, desiredTarget);
+    assertTargetNotUsedByBaseCoverage(coverageByDate || new Map(), events, employeeIdNormalized, date, shift, desiredTarget, canonicalEmployeeId);
+    codeRef = db.collection(LOCK_COLLECTION).doc(targetCodeLockId);
+    const codeSnap = await transaction.get(codeRef);
+    if (codeSnap.exists) {
+      const lock = codeSnap.data() || {};
+      const lockedEmployee = cleanText(lock.employeeIdNormalized || lock.employeeId);
+      if (lockedEmployee && lockedEmployee !== employeeIdNormalized) {
+        throw new ShiftEventMutationError("code_slot_conflict", `${desiredTarget.code} is already reserved on this operational shift.`, {
+          date,
+          shift,
+          code: desiredTarget.code,
+          group: desiredTarget.group,
+          employeeId: lockedEmployee,
+          eventId: cleanText(lock.eventId),
+        });
+      }
+    }
+  }
+
+  return {
+    employeeRef,
+    employeeExists: employeeSnap.exists,
+    previousCodeLockId,
+    desiredTarget,
+    desiredCodeLockId,
+    codeRef,
+    state,
+    employeeIdNormalized,
+    date,
+    shift,
+  };
+}
+
+function estimatedLockPlanWrites(plan) {
+  let writes = 0;
+  if (plan.desiredCodeLockId && plan.codeRef) writes += 2; // document write + server timestamp transform margin
+  if (plan.previousCodeLockId && plan.previousCodeLockId !== plan.desiredCodeLockId) writes += 1;
+  if (plan.state.relevant.length) writes += 2; // document write + server timestamp transform margin
+  else if (plan.employeeExists) writes += 1;
+  return writes;
+}
+
+function applyEmployeeSlotLockPlan({ transaction, db, plan, actor, serverTimestamp }) {
+  const {
+    employeeRef,
+    employeeExists,
+    previousCodeLockId,
+    desiredTarget,
+    desiredCodeLockId,
+    codeRef,
+    state,
+    employeeIdNormalized,
+    date,
+    shift,
+  } = plan;
+
+  if (desiredCodeLockId && codeRef) {
+    transaction.set(codeRef, {
+      kind: "code",
+      date,
+      shift,
+      group: desiredTarget.group,
+      code: desiredTarget.code,
+      employeeIdNormalized,
+      eventId: cleanText(state.assignmentEvent?.id),
+      updatedAt: serverTimestamp,
+      updatedBy: actor.employeeId,
+    }, { merge: true });
+  }
+
+  if (previousCodeLockId && previousCodeLockId !== desiredCodeLockId) {
+    transaction.delete(db.collection(LOCK_COLLECTION).doc(previousCodeLockId));
+  }
+
+  if (!state.relevant.length) {
+    if (employeeExists) transaction.delete(employeeRef);
+    return;
+  }
+
+  transaction.set(employeeRef, {
+    kind: "employee",
+    employeeIdNormalized,
+    date,
+    shift,
+    assignmentEventId: cleanText(state.assignmentEvent?.id),
+    removeEventId: cleanText(state.removeEvent?.id),
+    underlyingReservedCode: state.underlyingReservedCode,
+    underlyingReservedGroup: state.underlyingReservedGroup,
+    reservedCode: state.effectiveReservedCode,
+    reservedGroup: state.effectiveReservedGroup,
+    codeLockId: desiredCodeLockId,
+    conflicted: state.hasConflict,
+    updatedAt: serverTimestamp,
+    updatedBy: actor.employeeId,
+  }, { merge: true });
+}
+
+function mapMutationError(functions, error) {
+  if (error instanceof ShiftEventMutationError) {
+    const code = error.code === "not_allowed" || error.code === "scope_denied" ? "permission-denied"
+      : error.code === "not_found" ? "not-found"
+        : error.code === "stale_revision" || error.code.includes("conflict") || error.code === "employee_unavailable" || error.code === "duplicate_event" ? "failed-precondition"
+          : "invalid-argument";
+    return new functions.https.HttpsError(code, error.message, mutationDetails(error));
+  }
+  return error;
+}
+
+function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenticatedEmployee, normalizeRole, canonicalEmployeeId }) {
+  return async function mutateShiftEventOperational(payload = {}, context = {}) {
+    try {
+      const employee = await resolveAuthenticatedEmployee(context, payload);
+      const role = normalizeRole(employee?.data?.role);
+      const actorEmployeeIdRaw = cleanText(employee?.data?.employeeId || employee?.id);
+      const actorEmployeeIdNormalized = cleanText(canonicalEmployeeId ? canonicalEmployeeId(actorEmployeeIdRaw) : actorEmployeeIdRaw);
+      const actor = {
+        employeeId: actorEmployeeIdRaw,
+        employeeIdNormalized: actorEmployeeIdNormalized,
+        name: cleanText(employee?.data?.fullName || employee?.data?.employeeName || employee?.data?.name || actorEmployeeIdRaw),
+      };
+      const action = cleanText(payload.action).toLowerCase();
+      if (!["create", "amend", "decision"].includes(action)) {
+        throw new ShiftEventMutationError("invalid_action", "Unsupported Shift Event mutation action.");
+      }
+      const managerScope = role === "line_manager"
+        ? await resolveManagerScope(db, actor.employeeId, canonicalEmployeeId)
+        : null;
+
+      const eventId = cleanText(payload.eventId);
+      const eventRef = action === "create" ? db.collection("shiftEvents").doc() : db.collection("shiftEvents").doc(eventId);
+      if (action !== "create" && !eventId) throw new ShiftEventMutationError("invalid_event", "Event ID is required.");
+
+      if (action === "create") {
+        await assertActorCanCreate({
+          db,
+          actor,
+          role,
+          event: payload.event || {},
+          actingSupervisor: payload.actingSupervisor === true,
+          canonicalEmployeeId,
+          managerScope,
+        });
+      } else if (action === "amend" && !AMEND_ROLES.has(role)) {
+        throw new ShiftEventMutationError("not_allowed", "Only Owner or Operation can amend an applied Event.");
+      }
+
+      const serverTimestamp = admin.firestore.FieldValue.serverTimestamp();
+      const result = await db.runTransaction(async (transaction) => {
+        let current = null;
+        let nextEvent = null;
+        let revision = 1;
+        let mutationType = action;
+
+        if (action === "create") {
+          nextEvent = sanitizeCreateEvent(payload.event || {}, actor, serverTimestamp, canonicalEmployeeId);
+        } else {
+          const snap = await transaction.get(eventRef);
+          if (!snap.exists) throw new ShiftEventMutationError("not_found", "This Event is no longer available.");
+          current = { id: snap.id, ...(snap.data() || {}) };
+          if (role === "line_manager") {
+            const targetEmployee = cleanText(canonicalEmployeeId
+              ? canonicalEmployeeId(current.employeeIdNormalized || current.employeeId)
+              : (current.employeeIdNormalized || current.employeeId));
+            if (!targetEmployee || !managerScope?.has(targetEmployee)) {
+              throw new ShiftEventMutationError("scope_denied", "This Event is outside your managed employee scope.");
+            }
+          }
+          const currentRevision = Math.max(1, Number(current.operationalRevision) || 1);
+          const expectedRevision = Math.max(1, Number(payload.expectedRevision) || currentRevision);
+          if (expectedRevision !== currentRevision) {
+            throw new ShiftEventMutationError("stale_revision", "This Event was updated by someone else. Reopen it before making changes.", {
+              eventId: current.id,
+              expectedRevision,
+              currentRevision,
+            });
+          }
+
+          if (action === "amend") {
+            if (NON_AMENDABLE_STATUSES.has(normalizeStatus(current.status))) {
+              throw new ShiftEventMutationError("not_allowed", "Cancelled or rejected Events cannot be amended.");
+            }
+            nextEvent = sanitizeAmendEvent(current, payload.event || {}, actor, serverTimestamp, canonicalEmployeeId);
+            revision = nextEvent.operationalRevision;
+          } else {
+            const decision = cleanText(payload.decision).toLowerCase();
+            if (!["approve", "reject", "cancel"].includes(decision)) {
+              throw new ShiftEventMutationError("invalid_decision", "Select a valid Event decision.");
+            }
+            const expectedStatus = normalizeStatus(payload.expectedStatus || current.status);
+            if (expectedStatus !== normalizeStatus(current.status)) {
+              throw new ShiftEventMutationError("stale_revision", "This Event was already updated. Reopen it before trying again.", {
+                eventId: current.id,
+                expectedStatus,
+                currentStatus: normalizeStatus(current.status),
+              });
+            }
+            const patch = decisionPatch(current, role, decision, actor, serverTimestamp);
+            revision = Math.max(1, Number(current.operationalRevision) || 1) + 1;
+            nextEvent = { ...current, ...patch, operationalRevision: revision };
+            mutationType = decision;
+          }
+        }
+
+        const employeeIdNormalized = cleanText(canonicalEmployeeId ? canonicalEmployeeId(nextEvent.employeeId) : (nextEvent.employeeIdNormalized || nextEvent.employeeId));
+        nextEvent = { ...nextEvent, employeeIdNormalized };
+        const nextDates = eventAffectedDates(nextEvent);
+        const previousDates = current ? eventAffectedDates(current) : [];
+        const affectedDates = Array.from(new Set([...previousDates, ...nextDates]));
+        if (!affectedDates.length) throw new ShiftEventMutationError("invalid_dates", "A valid operational date is required.");
+        const shifts = Array.from(new Set([
+          normalizeShift(current?.shift),
+          normalizeShift(nextEvent.shift),
+        ].filter(Boolean)));
+
+        const shiftEvents = await loadActiveEventsForDates(transaction, db, affectedDates, canonicalEmployeeId);
+        const bookingLeaveEvents = await loadConfirmedBookingLeaveEvents(transaction, db, affectedDates, canonicalEmployeeId);
+        const activeEvents = [...shiftEvents, ...bookingLeaveEvents];
+        const withoutCurrent = activeEvents.filter((event) => event.id !== eventRef.id);
+        const proposedEvents = isImpactActiveAfterPatch(nextEvent)
+          ? [...withoutCurrent, { id: eventRef.id, ...nextEvent }]
+          : withoutCurrent;
+
+        const currentKind = current ? eventKind(current.eventType) : "neutral";
+        const nextKind = eventKind(nextEvent.eventType);
+        const needsBaseAssignment = currentKind !== "neutral" || nextKind !== "neutral";
+        const rosterDocs = needsBaseAssignment
+          ? await loadEmployeeRosterDocsForMutation(transaction, db, cleanText(nextEvent.employeeId || current?.employeeId), employeeIdNormalized)
+          : [];
+        if ((action === "create" || action === "amend") && nextKind === "move") {
+          assertCodeChangeBaseEligibility(nextEvent, rosterDocs);
+        }
+
+        if (action === "create" || action === "amend") {
+          for (const date of nextDates) {
+            const conflict = mutationConflictForCandidate(withoutCurrent, { id: eventRef.id, ...nextEvent }, employeeIdNormalized, date, normalizeShift(nextEvent.shift));
+            if (conflict) throw new ShiftEventMutationError(conflict.code, conflict.message, conflict);
+          }
+        }
+
+        const targetCoverageDates = affectedDates.filter((date) => shifts.some((shift) => {
+          const baseAssignment = baseAssignmentForOperationalSlot(rosterDocs, date, shift);
+          const state = buildEmployeeSlotState(proposedEvents, employeeIdNormalized, date, shift, baseAssignment);
+          return Boolean(state.effectiveReservedCode && state.effectiveReservedGroup);
+        }));
+        const coverageByDate = await loadCoverageDocumentsForDates(transaction, db, targetCoverageDates);
+
+        const lockPlans = [];
+        for (const date of affectedDates) {
+          for (const shift of shifts) {
+            lockPlans.push(await prepareEmployeeSlotLock({
+              transaction,
+              db,
+              employeeIdNormalized,
+              date,
+              shift,
+              events: proposedEvents,
+              coverageByDate,
+              canonicalEmployeeId,
+              baseAssignment: baseAssignmentForOperationalSlot(rosterDocs, date, shift),
+              allowConflict: action === "decision",
+            }));
+          }
+        }
+
+        const plannedTransactionWrites = lockPlans.reduce((total, plan) => total + estimatedLockPlanWrites(plan), 0) + 6;
+        if (plannedTransactionWrites > MAX_TRANSACTION_WRITES) {
+          throw new ShiftEventMutationError(
+            "mutation_too_large",
+            "This Event spans too many operational slots for one atomic save. Split it into smaller Events.",
+            { affectedDates: affectedDates.length, plannedTransactionWrites },
+          );
+        }
+
+        lockPlans.forEach((plan) => applyEmployeeSlotLockPlan({
+          transaction,
+          db,
+          plan,
+          actor,
+          serverTimestamp,
+        }));
+
+        if (action === "create") {
+          transaction.create(eventRef, nextEvent);
+          revision = 1;
+        } else if (action === "amend") {
+          const changed = changedEventFields(current, nextEvent);
+          if (!changed.length) throw new ShiftEventMutationError("no_changes", "No Event changes were detected.");
+          transaction.update(eventRef, nextEvent);
+        } else {
+          const patch = {};
+          Object.keys(nextEvent).forEach((key) => {
+            if (!current || fieldChanged(current, nextEvent, key)) patch[key] = nextEvent[key];
+          });
+          transaction.update(eventRef, patch);
+        }
+
+        const revisionRef = eventRef.collection("revisions").doc(revisionDocId(revision));
+        transaction.set(revisionRef, {
+          revision,
+          mutationType,
+          eventId: eventRef.id,
+          changedFields: current ? changedEventFields(current, nextEvent) : Object.keys(nextEvent),
+          before: current ? {
+            startDate: current.startDate || "",
+            endDate: current.endDate || "",
+            affectedDates: eventAffectedDates(current),
+            shift: normalizeShift(current.shift),
+            area: cleanText(current.area),
+            originalShiftCode: normalizeScheduleCode(current.originalShiftCode),
+            newShiftCode: normalizeScheduleCode(current.newShiftCode),
+            code: normalizeScheduleCode(current.code),
+            hours: Number(current.hours) || 0,
+            reason: cleanText(current.reason),
+            notes: cleanText(current.notes),
+            status: cleanText(current.status),
+          } : null,
+          after: {
+            startDate: nextEvent.startDate || "",
+            endDate: nextEvent.endDate || "",
+            affectedDates: eventAffectedDates(nextEvent),
+            shift: normalizeShift(nextEvent.shift),
+            area: cleanText(nextEvent.area),
+            originalShiftCode: normalizeScheduleCode(nextEvent.originalShiftCode),
+            newShiftCode: normalizeScheduleCode(nextEvent.newShiftCode),
+            code: normalizeScheduleCode(nextEvent.code),
+            hours: Number(nextEvent.hours) || 0,
+            reason: cleanText(nextEvent.reason),
+            notes: cleanText(nextEvent.notes),
+            status: cleanText(nextEvent.status),
+          },
+          actorEmployeeId: actor.employeeId,
+          actorName: actor.name,
+          createdAt: serverTimestamp,
+        }, { merge: false });
+
+        return { eventId: eventRef.id, event: nextEvent, revision, mutationType };
+      });
+
+      const persistedSnap = await db.collection("shiftEvents").doc(result.eventId).get();
+      const persistedEvent = persistedSnap.exists ? (persistedSnap.data() || {}) : result.event;
+      return {
+        ok: true,
+        eventId: result.eventId,
+        revision: result.revision,
+        mutationType: result.mutationType,
+        event: serializeEvent(result.eventId, persistedEvent),
+      };
+    } catch (error) {
+      throw mapMutationError(functions, error);
+    }
+  };
+}
+
+module.exports = {
+  ACTIVE_EVENT_STATUSES,
+  LOCK_COLLECTION,
+  ShiftEventMutationError,
+  buildEmployeeSlotState,
+  codeLockId,
+  createShiftEventMutationHandler,
+  employeeLockId,
+  eventAffectedDates,
+  eventKind,
+  eventTargetIdentity,
+  mutationConflictForCandidate,
+  periodLabelForDate,
+};

@@ -44,7 +44,7 @@ type ScheduleSnapshot = {
   hasSupervisorShift: boolean;
 };
 
-const SUPERVISOR_SHIFT_CODES = new Set(['NS', 'PN', 'AN', 'DS', 'AD', 'PD']);
+const SUPERVISOR_SHIFT_CODES = new Set(['NS', 'PN', 'AN', 'GNS', 'DS', 'AD', 'PD', 'GDS']);
 const EMPTY_SNAPSHOT: ScheduleSnapshot = {
   codeOnDate: '',
   shiftType: null,

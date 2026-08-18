@@ -36,6 +36,10 @@ for (const code of ['D46', 'N46']) {
 
 check('D50 ER CCTT + Bronch Day', () => expectClassification('D50', { shift: 'day', area: 'er', classification: 'er_coverage', displayLabel: 'D50 CCTT + Bronch' }));
 check('N50 ER CCTT + Bronch Night', () => expectClassification('N50', { shift: 'night', area: 'er', classification: 'er_coverage', displayLabel: 'N50 CCTT + Bronch' }));
+check('GDS is GC Day supervisor even from CC source', () => expectClassification('GDS', { shift: 'day', area: 'gc', classification: 'supervisor', isWorking: true }, { rosterType: 'cc', sourceRosterType: 'cc' }));
+check('GNS is GC Night supervisor even from CC source', () => expectClassification('GNS', { shift: 'night', area: 'gc', classification: 'supervisor', isWorking: true }, { rosterType: 'cc', sourceRosterType: 'cc' }));
+check('DS keeps source roster area', () => expectClassification('DS', { shift: 'day', area: 'cc', classification: 'supervisor' }, { rosterType: 'cc' }));
+check('NS keeps source roster area', () => expectClassification('NS', { shift: 'night', area: 'gc', classification: 'supervisor' }, { rosterType: 'gc' }));
 
 for (const code of ['DA', 'DA1', 'DA2', 'DA10']) {
   check(`${code} Respiratory Assistance`, () => expectClassification(code, {

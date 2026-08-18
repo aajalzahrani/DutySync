@@ -4,8 +4,8 @@ const { canonicalEmployeeId } = require("./employeeIdentity");
 const { notificationEligibility, isValidExpoPushToken } = require("./notificationReliability");
 
 const TIME_ZONE = "Asia/Riyadh";
-const DAY_CODES = new Set(["DS", "AD", "PD"]);
-const NIGHT_CODES = new Set(["NS", "AN", "PN"]);
+const DAY_CODES = new Set(["DS", "AD", "PD", "GDS"]);
+const NIGHT_CODES = new Set(["NS", "AN", "PN", "GNS"]);
 const MAX_DENIED_DEVICE_DOCS = 500;
 const MAX_DEVICES_PER_EMPLOYEE = 50;
 
@@ -87,8 +87,17 @@ async function loadOnDutySupervisorAssignments(db, now = new Date()) {
       const shiftCode = text(row?.shiftCode).toUpperCase();
       const employeeId = normalizeEmployeeId(row?.employeeIdNormalized || row?.employeeId);
       if (!context.codes.has(shiftCode) || !employeeId) return;
+      const explicitArea = text(row?.area || row?.effectiveArea).toUpperCase();
+      const effectiveGroup = shiftCode === "GDS" || shiftCode === "GNS"
+        ? "GC"
+        : explicitArea === "CC" || explicitArea === "GC"
+          ? explicitArea
+          : group;
       const list = assignments.get(employeeId) || [];
-      list.push({ group, shiftCode, serviceDate: context.serviceDate, shift: context.shift });
+      const key = `${effectiveGroup}:${shiftCode}:${context.serviceDate}:${context.shift}`;
+      if (!list.some((item) => `${item.group}:${item.shiftCode}:${item.serviceDate}:${item.shift}` === key)) {
+        list.push({ group: effectiveGroup, shiftCode, serviceDate: context.serviceDate, shift: context.shift });
+      }
       assignments.set(employeeId, list);
     });
   }

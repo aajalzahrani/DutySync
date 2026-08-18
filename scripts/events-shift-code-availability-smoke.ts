@@ -125,6 +125,10 @@ function sourceChecks() {
   ok(scheduleContext.includes("collection(db, 'shiftEvents')"), 'full availability includes active Shift Events');
   ok(scheduleContext.includes('loadConfirmedBookingLeaveImpactMap'), 'full availability includes confirmed Booking Leave impacts');
   ok(availability.includes("{ area: 'er', codes: [...codeRange(prefix, 40, 45), `${prefix}50`] }"), 'D50/N50 are native ER targets');
+  ok(availability.includes('buildSupervisorAssignmentTargets'), 'availability target catalog is extended from the canonical Supervisor assignment contract');
+  ok(availability.includes('options.includeSupervisor !== true') && availability.includes('includeSupervisor?: boolean'), 'Supervisor targets remain explicit opt-in for Code Change only');
+  ok(events.includes("includeSupervisor: eventType === 'code_change'"), 'New Event opts into Supervisor codes only for Code Change');
+  ok(dashboard.includes('includeSupervisor: true'), 'Dashboard Quick Code Change explicitly opts into Supervisor codes');
   ok(dashboard.includes('selectAvailableShiftCodeTargets'), 'Dashboard Quick Code Change uses the shared availability selector');
   ok(dashboard.includes('loadEventScheduleContext'), 'Dashboard Quick Code Change rechecks fresh effective availability before write');
   ok(/function getTileDefaultShift\(tile: SelectedCoverageTile \| null\): 'day' \| 'night'/.test(dashboard), 'Dashboard tile shift resolver exposes only assignable day/night values');
@@ -136,10 +140,15 @@ function sourceChecks() {
 }
 
 async function main() {
-  const dayTargets = buildAssignableShiftCodeTargets('day');
-  const nightTargets = buildAssignableShiftCodeTargets('night');
-  equal(dayTargets.length, 76, 'Day picker has CC39 + GC30 + ER7 targets including D50');
-  equal(nightTargets.length, 76, 'Night picker has CC39 + GC30 + ER7 targets including N50');
+  const baseDayTargets = buildAssignableShiftCodeTargets('day');
+  const baseNightTargets = buildAssignableShiftCodeTargets('night');
+  equal(baseDayTargets.length, 76, 'default Day catalog remains the existing 76 coverage targets');
+  equal(baseNightTargets.length, 76, 'default Night catalog remains the existing 76 coverage targets');
+  ok(baseDayTargets.every((item) => item.kind === 'coverage'), 'Supervisor targets are opt-in and do not leak into support assignment catalogs');
+  const dayTargets = buildAssignableShiftCodeTargets('day', { includeSupervisor: true });
+  const nightTargets = buildAssignableShiftCodeTargets('night', { includeSupervisor: true });
+  equal(dayTargets.length, 81, 'Code Change Day picker has 76 coverage targets plus 5 group-specific Supervisor targets');
+  equal(nightTargets.length, 81, 'Code Change Night picker has 76 coverage targets plus 5 group-specific Supervisor targets');
 
   equal(dayTargets.find((item) => item.code === 'D50')?.area, 'er', 'D50 is native ER Day');
   equal(nightTargets.find((item) => item.code === 'N50')?.area, 'er', 'N50 is native ER Night');
@@ -150,6 +159,12 @@ async function main() {
   ok(nightTargets.some((item) => item.area === 'er' && item.code === 'N45'), 'ER Night includes N45');
   ok(!nightTargets.some((item) => item.code === 'N46'), 'ER Night stops after N45');
   ok(dayTargets.some((item) => item.key === 'cc|D1') && dayTargets.some((item) => item.key === 'gc|D1'), 'CC D1 and GC D1 remain distinct area+code targets');
+  const expectedDaySupervisorKeys = ['cc|AD', 'cc|PD', 'cc|DS', 'gc|DS', 'gc|GDS'];
+  const expectedNightSupervisorKeys = ['cc|AN', 'cc|PN', 'cc|NS', 'gc|NS', 'gc|GNS'];
+  expectedDaySupervisorKeys.forEach((key) => ok(dayTargets.some((item) => item.key === key && item.kind === 'supervisor'), `Day Supervisor target ${key} is assignable`));
+  expectedNightSupervisorKeys.forEach((key) => ok(nightTargets.some((item) => item.key === key && item.kind === 'supervisor'), `Night Supervisor target ${key} is assignable`));
+  ok(dayTargets.some((item) => item.key === 'cc|DS') && dayTargets.some((item) => item.key === 'gc|DS'), 'DS remains distinct by operational group');
+  ok(nightTargets.some((item) => item.key === 'cc|NS') && nightTargets.some((item) => item.key === 'gc|NS'), 'NS remains distinct by operational group');
 
   const occupied = selectAvailableShiftCodeTargets({
     days: [coverageDay({
@@ -161,6 +176,15 @@ async function main() {
   ok(!occupied.some((item) => item.key === 'cc|D1'), 'occupied CC D1 is unavailable');
   ok(!occupied.some((item) => item.key === 'gc|D1'), 'occupied GC D1 is unavailable independently');
   ok(!occupied.some((item) => item.key === 'er|D50'), 'occupied D50 is unavailable from ER');
+
+  const supervisorOccupied = selectAvailableShiftCodeTargets({
+    days: [coverageDay({ day: [staff('010', 'DS', 'cc', 'day'), staff('011', 'DS', 'gc', 'day')] })],
+    shift: 'day',
+    includeSupervisor: true,
+  });
+  ok(!supervisorOccupied.some((item) => item.key === 'cc|DS'), 'occupied CC Supervisor DS is unavailable');
+  ok(!supervisorOccupied.some((item) => item.key === 'gc|DS'), 'occupied GC Supervisor DS is unavailable independently');
+  ok(supervisorOccupied.some((item) => item.key === 'cc|AD'), 'another free CC Supervisor target remains available');
 
   const ownCodeReleased = selectAvailableShiftCodeTargets({
     days: [coverageDay({ day: [staff('00123', 'D7', 'cc', 'day')] })],

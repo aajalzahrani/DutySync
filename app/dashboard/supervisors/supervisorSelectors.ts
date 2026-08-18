@@ -13,8 +13,8 @@ export const SUPERVISOR_EXPECTED_CODES = Object.freeze({
     NIGHT: Object.freeze(['AN', 'PN', 'NS'] as const),
   }),
   gc: Object.freeze({
-    DAY: Object.freeze(['DS'] as const),
-    NIGHT: Object.freeze(['NS'] as const),
+    DAY: Object.freeze(['DS', 'GDS'] as const),
+    NIGHT: Object.freeze(['NS', 'GNS'] as const),
   }),
 });
 
@@ -26,8 +26,8 @@ export function selectOnDutySupervisors(input: Readonly<{
   const staff = Array.isArray(input.coverageDay?.coverageStaff) ? input.coverageDay.coverageStaff : [];
   const ccCodes = SUPERVISOR_EXPECTED_CODES.cc[shift];
   const gcCodes = SUPERVISOR_EXPECTED_CODES.gc[shift];
-  const ccStaff = staff.filter((member) => normalizeRosterType(member.rosterType) === 'cc');
-  const gcStaff = staff.filter((member) => normalizeRosterType(member.rosterType) === 'gc');
+  const ccStaff = staff.filter((member) => effectiveSupervisorArea(member) === 'cc');
+  const gcStaff = staff.filter((member) => effectiveSupervisorArea(member) === 'gc');
 
   return Object.freeze({
     shift,
@@ -64,6 +64,14 @@ function normalizeScheduleCode(value: unknown) {
 function normalizeRosterType(value: unknown) {
   const rosterType = String(value || '').trim().toLowerCase();
   return rosterType === 'cc' || rosterType === 'gc' ? rosterType : '';
+}
+
+function effectiveSupervisorArea(member: SupervisorCoverageStaff) {
+  const code = normalizeScheduleCode(member.shiftCode);
+  if (code === 'GDS' || code === 'GNS') return 'gc';
+  return normalizeRosterType(member.area)
+    || normalizeRosterType(member.rosterType)
+    || normalizeRosterType(member.sourceRosterType);
 }
 
 function normalizeSupervisorShift(value: unknown): SupervisorShift {

@@ -10,7 +10,7 @@ const {
 const SWAP_WORKFLOW_VERSION = 4;
 const SWAP_AUTO_APPROVAL_CONFIG_VERSION = 2;
 const VALIDATION_RADIUS_DAYS = 6;
-const SUPERVISOR_SHIFT_CODES = new Set(["NS", "PN", "AN", "DS", "AD", "PD"]);
+const SUPERVISOR_SHIFT_CODES = new Set(["NS", "PN", "AN", "GNS", "DS", "AD", "PD", "GDS"]);
 
 const DEFAULT_SWAP_AUTO_APPROVAL_SETTINGS = Object.freeze({
   configVersion: SWAP_AUTO_APPROVAL_CONFIG_VERSION,

@@ -59,6 +59,8 @@ import {
 } from './swapDecisionService';
 import AdaptiveGrid from './components/AdaptiveGrid';
 import { getTabScreenContentBottomPadding } from './layout/responsiveLayout';
+import ActingSupervisorHomeCard from './actingSupervisor/ActingSupervisorHomeCard';
+import { useActingSupervisorAccess } from './actingSupervisor/useActingSupervisorAccess';
 
 const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS = 15 * 1000;
 
@@ -92,8 +94,12 @@ export default function HomeScreen({ navigation, route }: any) {
   const insets = useSafeAreaInsets();
   const tabContentBottom = getTabScreenContentBottomPadding({ bottomInset: insets.bottom, includesBottomSafeArea: true });
   const employeeId = session.viewerEmployeeId || user?.employeeId || user?.employeeIdNormalized || user?.id || '';
-  const { loading, todayShift, nextShift, nextOff, nextVacation } = useRoster(employeeId);
+  const { loading, items: rosterItems, todayShift, nextShift, nextOff, nextVacation } = useRoster(employeeId, { includePreviousOperationalDay: true });
   const currentRole = roleKey(user?.role);
+  const actingSupervisorAccess = useActingSupervisorAccess(
+    rosterItems,
+    currentRole === 'employee' && !session.isShowcaseActive,
+  );
   const showcase = session.isShowcaseActive;
   const showcaseFeatures = session.showcaseConfig?.features;
   const isOrientee = currentRole === 'orientee';
@@ -521,6 +527,13 @@ export default function HomeScreen({ navigation, route }: any) {
           <View style={s.loader}><ActivityIndicator color={colors.coral} /></View>
         ) : (
           <>
+            {!!actingSupervisorAccess && (
+              <ActingSupervisorHomeCard
+                access={actingSupervisorAccess}
+                onPress={() => navigation.navigate('Dashboard', { user, actingSupervisor: true })}
+              />
+            )}
+
             <TodayShiftCard
               item={displayedTodayShift}
               trainees={heroTrainees}
@@ -564,8 +577,8 @@ export default function HomeScreen({ navigation, route }: any) {
                   })} style={s.managementTile}>
                     <View style={s.loadStatsIcon}><Ionicons name="stats-chart-outline" size={22} color={colors.coral} /></View>
                     <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={s.loadStatsTitle}>Load Status</Text>
-                      <Text style={s.loadStatsSub}>{!loadStatsContext ? 'Loading schedule details...' : loadStatsContext?.isTransferred ? 'Loading schedule details...' : 'Enter schedule working hours'}</Text>
+                      <Text style={s.loadStatsTitle}>Load Stats</Text>
+                      <Text style={s.loadStatsSub}>{!loadStatsContext ? 'Loading schedule details...' : loadStatsContext?.isTransferred ? 'Loading schedule details...' : 'Record hours · No patients · Closed'}</Text>
                     </View>
                     <Ionicons name="chevron-forward" size={18} color={colors.mutedText} />
                 </TouchableOpacity>
