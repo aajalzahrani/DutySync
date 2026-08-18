@@ -303,6 +303,34 @@ function rowMatchesShift(row: RosterItem, shift: string) {
   return type.includes('DAY') || String(row.shiftCode || '').toUpperCase().startsWith('D') || String(row.shiftCode || '').startsWith('9') || String(row.shiftCode || '').startsWith('6');
 }
 
+type RosterCalendarLoadLifecycleOptions = {
+  isCurrent: () => boolean;
+  setLoading: (loading: boolean) => void;
+  onError: (error: unknown) => void;
+  onFinally: () => void;
+};
+
+export function createRosterCalendarLoadLifecycle({
+  isCurrent,
+  setLoading,
+  onError,
+  onFinally,
+}: RosterCalendarLoadLifecycleOptions) {
+  if (isCurrent()) setLoading(true);
+  return {
+    handleError(error: unknown) {
+      onError(error);
+    },
+    finish() {
+      try {
+        onFinally();
+      } finally {
+        if (isCurrent()) setLoading(false);
+      }
+    },
+  };
+}
+
 export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
   const normalizedId = useMemo(() => normalizeEmployeeId(employeeId), [employeeId]);
   const schedulingEmployeeId = useMemo(() => String(employeeId || '').trim(), [employeeId]);
@@ -343,6 +371,26 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
       return;
     }
 
+    let mountedItems: RosterItem[] = [];
+    let unsubscribers: Array<() => void> = [];
+    let latestEvents: CalendarEventImpact[] = [];
+    let latestBookingImpacts: CalendarEventImpact[] = [];
+
+    const lifecycle = createRosterCalendarLoadLifecycle({
+      isCurrent: () => loadSequence === loadSequenceRef.current,
+      setLoading,
+      onError: (error) => {
+        performance.failure(error);
+        performanceSettled = true;
+        console.log('useRosterCalendar error:', error);
+        if (loadSequence === loadSequenceRef.current && !mountedItems.length) setItems([]);
+      },
+      onFinally: () => {
+        if (!performanceSettled) performance.success();
+      },
+    });
+
+    try {
       const [publishedSchedule, currentUploads] = await Promise.all([
         loadPublishedSchedulingCalendar({ employeeId: schedulingEmployeeId, startDate: range.startIso, endDate: range.endIso }).catch((error) => {
           console.log('Published scheduling calendar load error:', error);
@@ -353,13 +401,6 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
       if (loadSequence !== loadSequenceRef.current) return;
       const uploadScope = buildRosterUploadScope(currentUploads);
       const key = cacheKey(normalizedId, visibleMonth, `${uploadScope}:${publishedSchedule.activeVersionIds.sort().join(',') || 'legacy'}`);
-      let mountedItems: RosterItem[] = [];
-      let unsubscribers: Array<() => void> = [];
-      let latestEvents: CalendarEventImpact[] = [];
-    let latestBookingImpacts: CalendarEventImpact[] = [];
-
-    try {
-      setLoading(true);
       const cached = await AsyncStorage.getItem(key);
       if (loadSequence !== loadSequenceRef.current) return;
       if (cached) {
@@ -453,13 +494,9 @@ export function useRosterCalendar(employeeId: string, visibleMonth: Date) {
       performance.success({ directDocuments: refs.length });
       performanceSettled = true;
     } catch (error) {
-      performance.failure(error);
-      performanceSettled = true;
-      console.log('useRosterCalendar error:', error);
-      if (loadSequence === loadSequenceRef.current && !mountedItems.length) setItems([]);
+      lifecycle.handleError(error);
     } finally {
-      if (!performanceSettled) performance.success();
-      if (loadSequence === loadSequenceRef.current) setLoading(false);
+      lifecycle.finish();
     }
   }, [normalizedId, range.end, range.endIso, range.start, range.startIso, schedulingEmployeeId, visibleMonth]);
 

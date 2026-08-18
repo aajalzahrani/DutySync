@@ -704,11 +704,13 @@ async function main() {
     assert.match(calendar, /loadSequenceRef\.current \+= 1;/);
   });
 
-  await test('current roster discovery retains its shared in-flight promise', () => {
+  await test('current roster discovery retains a context-scoped shared in-flight promise', () => {
     const source = read('app/currentRosterUploads.ts');
-    assert.match(source, /let cachedPromise:/);
-    assert.match(source, /if \(!force && cachedPromise\) return cachedPromise;/);
-    assert.match(source, /cachedPromise = loadCurrentRosterUploadsInternal\(now\)/);
+    assert.match(source, /const entries = new Map<string, CurrentRosterUploadsCacheEntry>\(\);/);
+    assert.match(source, /const contextKey = getCurrentRosterSelectionContextKey\(now\);/);
+    assert.match(source, /if \(!force && entry\?\.cachedPromise\) return entry\.cachedPromise;/);
+    assert.match(source, /entry\.cachedPromise = promise;/);
+    assert.match(source, /createCurrentRosterUploadsCache\(loadCurrentRosterUploadsInternal\)/);
   });
 
   await test('client Firebase initialization remains single-instance', () => {

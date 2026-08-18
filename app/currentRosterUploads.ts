@@ -23,15 +23,74 @@ export type CurrentRosterUploadMeta = {
 const ROSTER_TYPES: CurrentRosterType[] = ['admin', 'cc', 'gc', 'ambulatory'];
 const CACHE_TTL_MS = 60 * 1000;
 
-let cachedAt = 0;
-let cachedValue: Record<CurrentRosterType, CurrentRosterUploadMeta | null> | null = null;
-let cachedPromise: Promise<Record<CurrentRosterType, CurrentRosterUploadMeta | null>> | null = null;
+type CurrentRosterUploads = Record<CurrentRosterType, CurrentRosterUploadMeta | null>;
+
+type CurrentRosterUploadsCacheEntry = {
+  cachedAt: number;
+  cachedValue: CurrentRosterUploads | null;
+  cachedPromise: Promise<CurrentRosterUploads> | null;
+};
 
 function toIsoDate(date: Date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+export function getCurrentRosterSelectionContextKey(now: Date) {
+  const todayIso = toIsoDate(now);
+  const currentPeriod = getPeriodForDate(todayIso);
+  const nextPeriod = getPeriodForDate(new Date(currentPeriod.endDate.getTime() + 24 * 60 * 60 * 1000));
+  const previousPeriod = getPeriodForDate(new Date(currentPeriod.startDate.getTime() - 24 * 60 * 60 * 1000));
+
+  return [
+    todayIso,
+    `${currentPeriod.year}_p${currentPeriod.period}`,
+    `${nextPeriod.year}_p${nextPeriod.period}`,
+    `${previousPeriod.year}_p${previousPeriod.period}`,
+  ].join('|');
+}
+
+export function createCurrentRosterUploadsCache(
+  loader: (now: Date) => Promise<CurrentRosterUploads>,
+  getCurrentTime = () => Date.now(),
+  ttlMs = CACHE_TTL_MS,
+) {
+  const entries = new Map<string, CurrentRosterUploadsCacheEntry>();
+
+  return async (now = new Date(), force = false) => {
+    const contextKey = getCurrentRosterSelectionContextKey(now);
+    const currentTime = getCurrentTime();
+    let entry = entries.get(contextKey);
+
+    if (!force && entry?.cachedValue && currentTime - entry.cachedAt < ttlMs) return entry.cachedValue;
+    if (!force && entry?.cachedPromise) return entry.cachedPromise;
+
+    if (!entry) {
+      entry = { cachedAt: 0, cachedValue: null, cachedPromise: null };
+      entries.set(contextKey, entry);
+    }
+
+    const promise = loader(now)
+      .then((value) => {
+        const currentEntry = entries.get(contextKey);
+        if (currentEntry?.cachedPromise === promise) {
+          currentEntry.cachedValue = value;
+          currentEntry.cachedAt = getCurrentTime();
+          currentEntry.cachedPromise = null;
+        }
+        return value;
+      })
+      .catch((error) => {
+        const currentEntry = entries.get(contextKey);
+        if (currentEntry?.cachedPromise === promise) currentEntry.cachedPromise = null;
+        throw error;
+      });
+
+    entry.cachedPromise = promise;
+    return promise;
+  };
 }
 
 function readMillis(value: any) {
@@ -207,24 +266,10 @@ async function loadCurrentRosterUploadsInternal(now: Date) {
   });
 }
 
-export async function loadCurrentRosterUploads(now = new Date(), force = false) {
-  const currentTime = Date.now();
-  if (!force && cachedValue && currentTime - cachedAt < CACHE_TTL_MS) return cachedValue;
-  if (!force && cachedPromise) return cachedPromise;
+const loadCurrentRosterUploadsCached = createCurrentRosterUploadsCache(loadCurrentRosterUploadsInternal);
 
-  cachedPromise = loadCurrentRosterUploadsInternal(now)
-    .then((value) => {
-      cachedValue = value;
-      cachedAt = Date.now();
-      cachedPromise = null;
-      return value;
-    })
-    .catch((error) => {
-      cachedPromise = null;
-      throw error;
-    });
-
-  return cachedPromise;
+export function loadCurrentRosterUploads(now = new Date(), force = false) {
+  return loadCurrentRosterUploadsCached(now, force);
 }
 
 export function buildRosterDocIdsForEmployee(
