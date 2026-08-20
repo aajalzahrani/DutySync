@@ -1,4 +1,5 @@
 import * as Application from 'expo-application';
+import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -12,6 +13,7 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,9 +21,10 @@ import Ionicons from './icons/DutySyncIonicons';
 import { doc, getDoc, serverTimestamp } from 'firebase/firestore';
 import { httpsCallable } from './viewAs/guardedFunctions';
 
-import { EmptyBox, FieldRow, PremiumCard, canUseDashboard, roleKey, ui } from './DutySyncUI';
+import { EmptyBox, FieldRow, PremiumCard, canUseDashboard, getInitials, roleKey, ui } from './DutySyncUI';
 import { auth, cloudFunctions, db } from './firebaseConfig';
 import { colors, shadow } from './theme';
+import { ProfileDetailHeroGraphic, type ProfileDetailHeroKind } from './profile/ProfilePremiumVisuals';
 import RosterImport from './components/RosterImport';
 import {
   PERSONNEL_BLOCKING_CERTIFICATE_DEFAULTS,
@@ -56,16 +59,114 @@ type GroupKey =
   | 'broadcastNotification'
   | 'personnelFileControls';
 
+type DetailTone = 'blue' | 'sage' | 'coral' | 'lavender' | 'teal' | 'amber';
+
+type DetailMeta = {
+  title: string;
+  subtitle: string;
+  eyebrow: string;
+  tone: DetailTone;
+  kind: ProfileDetailHeroKind;
+};
+
+const DETAIL_TONES: Record<DetailTone, { accent: string; soft: string; border: string; gradient: readonly [string, string, string] }> = {
+  blue: { accent: '#4E79BD', soft: '#EEF5FF', border: '#D7E5F8', gradient: ['#071C38', '#0B2B52', '#173B66'] },
+  sage: { accent: '#3C835D', soft: '#EEF8F1', border: '#D7E8DC', gradient: ['#071C38', '#103A3B', '#174C43'] },
+  coral: { accent: '#C65B4E', soft: '#FFF1EC', border: '#F1D3CA', gradient: ['#071C38', '#3A2638', '#67352E'] },
+  lavender: { accent: '#6651C7', soft: '#F5F1FF', border: '#E0D9F8', gradient: ['#071C38', '#292953', '#3B326E'] },
+  teal: { accent: '#278783', soft: '#EDF9F7', border: '#D2EAE6', gradient: ['#071C38', '#123C49', '#19565A'] },
+  amber: { accent: '#A96E17', soft: '#FFF7E8', border: '#F0DFB9', gradient: ['#071C38', '#3D3326', '#5D4525'] },
+};
+
 const TAP_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 } as const;
 
+type BroadcastAudienceKind = 'all' | 'specific_employee' | 'on_duty_now' | 'next_shift' | 'operational_group' | 'role_group';
+type BroadcastOperationalGroup = 'cc' | 'gc' | 'er';
+type BroadcastOperationalSlot = 'current' | 'next';
+type BroadcastRoleGroup = 'supervisor' | 'line_manager' | 'operation';
+
+type BroadcastAudience = {
+  kind: BroadcastAudienceKind;
+  employeeDocumentId?: string;
+  employeeId?: string;
+  employeeName?: string;
+  group?: BroadcastOperationalGroup;
+  slot?: BroadcastOperationalSlot;
+  role?: BroadcastRoleGroup;
+};
+
+type BroadcastEmployeeCandidate = {
+  employeeDocumentId: string;
+  employeeId: string;
+  employeeName: string;
+  email?: string;
+  role: string;
+  department?: string;
+  sourceLabel?: string;
+  accessAllowed?: boolean;
+  accessReason?: string;
+};
+
+type BroadcastRecipientPreviewRow = {
+  employeeId: string;
+  employeeDocumentId?: string;
+  employeeName: string;
+  role: string;
+  department?: string;
+  sourceLabel?: string;
+  group?: string;
+  shift?: string;
+  shiftCode?: string;
+};
+
 type BroadcastPreview = {
+  previewVersion?: number;
+  previewToken?: string;
+  broadcastId?: string;
   eligibleCount: number;
   excludedCount: number;
   excludedReasons: Record<string, number>;
+  targetLabel?: string;
+  audience?: BroadcastAudience;
+  context?: { serviceDate?: string; shift?: string; window?: string } | null;
+  recipientPreview?: BroadcastRecipientPreviewRow[];
+  hiddenRecipientCount?: number;
+  verifiedAtMs?: number;
+  expiresAtMs?: number;
 };
 
 const broadcastPreviewCache = new Map<string, BroadcastPreview>();
 const broadcastPreviewInFlight = new Map<string, Promise<BroadcastPreview>>();
+
+function broadcastAudienceKey(audience: BroadcastAudience) {
+  return [
+    audience.kind,
+    audience.role || '',
+    audience.group || '',
+    audience.slot || '',
+    audience.employeeDocumentId || '',
+    audience.employeeId || '',
+  ].join(':');
+}
+
+function broadcastPreviewIsFresh(preview: BroadcastPreview | null | undefined, safetyMs = 0) {
+  return !!preview?.previewToken && Number(preview.expiresAtMs || 0) > Date.now() + Math.max(0, safetyMs);
+}
+
+function broadcastReasonLabel(reason: string) {
+  const labels: Record<string, string> = {
+    no_active_device: 'No active notification device',
+    manual_disabled: 'Account disabled',
+    legacy_inactive: 'Inactive account',
+    source_not_started: 'Access has not started',
+    source_expired: 'Access expired',
+    access_blocked: 'Access unavailable',
+    missing_employee_profile: 'Schedule record has no employee profile',
+    missing_employee_id: 'Employee ID missing',
+    employee_not_found: 'Employee record not found',
+  };
+  return labels[reason] || reason.replace(/_/g, ' ');
+}
 
 function createBroadcastId() {
   return `broadcast_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
@@ -77,15 +178,26 @@ function normalizeRole(role: any) {
 
 function GroupActionRow({ icon, title, subtitle, onPress, tone = colors.coral }: any) {
   return (
-    <TouchableOpacity style={s.actionRow} onPress={onPress} activeOpacity={0.88} delayPressIn={0} hitSlop={TAP_HIT_SLOP}>
-      <View style={s.actionIconWrap}>
+    <TouchableOpacity
+      style={s.actionRow}
+      onPress={onPress}
+      activeOpacity={0.88}
+      delayPressIn={0}
+      hitSlop={TAP_HIT_SLOP}
+      accessibilityRole="button"
+      accessibilityLabel={`${title}${subtitle ? `. ${subtitle}` : ''}`}
+      accessibilityHint="Opens this Profile action"
+    >
+      <View style={[s.actionIconWrap, { backgroundColor: `${tone}18`, borderColor: `${tone}25` }]}>
         <Ionicons name={icon} size={21} color={tone} />
       </View>
-      <View style={{ flex: 1 }}>
+      <View style={s.actionCopy}>
         <Text style={s.actionTitle}>{title}</Text>
         {!!subtitle && <Text style={s.actionSubtitle}>{subtitle}</Text>}
       </View>
-      <Ionicons name="chevron-forward" size={20} color={colors.mutedText} />
+      <View style={[s.actionArrow, { backgroundColor: `${tone}10` }]}>
+        <Ionicons name="arrow-forward" size={17} color={tone} />
+      </View>
     </TouchableOpacity>
   );
 }
@@ -94,7 +206,16 @@ function SettingRow({ label, value, onValueChange, disabled }: any) {
   return (
     <View style={s.settingRow}>
       <Text style={s.settingLabel}>{label}</Text>
-      <Switch value={!!value} onValueChange={onValueChange} disabled={disabled} trackColor={{ false: colors.border, true: colors.sage }} thumbColor="#fff" />
+      <Switch
+        value={!!value}
+        onValueChange={onValueChange}
+        disabled={disabled}
+        trackColor={{ false: '#D9DEE6', true: colors.sage }}
+        thumbColor="#fff"
+        accessibilityRole="switch"
+        accessibilityLabel={label}
+        accessibilityState={{ checked: !!value, disabled: !!disabled }}
+      />
     </View>
   );
 }
@@ -106,6 +227,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
   const biometric = useBiometricLock();
   const groupKey = (route?.params?.groupKey || 'myProfile') as GroupKey;
   const insets = useSafeAreaInsets();
+  const { width, fontScale } = useWindowDimensions();
   const demo = isDemoUser(user);
 
   useEffect(() => {
@@ -127,15 +249,26 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
   const [broadcasting, setBroadcasting] = useState(false);
   const [broadcastTitle, setBroadcastTitle] = useState('');
   const [broadcastBody, setBroadcastBody] = useState('');
+  // targetScope remains part of the callable payload for backward compatibility with installed clients.
   const [broadcastTargetScope, setBroadcastTargetScope] = useState<'all' | 'supervisor' | 'line_manager' | 'operation'>('all');
+  const [broadcastAudienceKind, setBroadcastAudienceKind] = useState<BroadcastAudienceKind>('all');
+  const [broadcastRoleGroup, setBroadcastRoleGroup] = useState<BroadcastRoleGroup>('supervisor');
+  const [broadcastOperationalGroup, setBroadcastOperationalGroup] = useState<BroadcastOperationalGroup>('cc');
+  const [broadcastOperationalSlot, setBroadcastOperationalSlot] = useState<BroadcastOperationalSlot>('current');
+  const [broadcastEmployeeQuery, setBroadcastEmployeeQuery] = useState('');
+  const [broadcastEmployeeResults, setBroadcastEmployeeResults] = useState<BroadcastEmployeeCandidate[]>([]);
+  const [selectedBroadcastEmployee, setSelectedBroadcastEmployee] = useState<BroadcastEmployeeCandidate | null>(null);
+  const [searchingBroadcastEmployees, setSearchingBroadcastEmployees] = useState(false);
+  const [broadcastEmployeeSearchError, setBroadcastEmployeeSearchError] = useState('');
   const [broadcastId, setBroadcastId] = useState(createBroadcastId);
   const broadcastPreviewAccountKey = String(user?.authUid || auth.currentUser?.uid || user?.employeeDocumentId || user?.employeeId || 'anonymous');
-  const initialBroadcastPreviewKey = `${broadcastPreviewAccountKey}:all`;
-  const [broadcastPreview, setBroadcastPreview] = useState<BroadcastPreview | null>(broadcastPreviewCache.get(initialBroadcastPreviewKey) || null);
+  const [broadcastPreview, setBroadcastPreview] = useState<BroadcastPreview | null>(null);
   const [broadcastPreviewVerified, setBroadcastPreviewVerified] = useState(false);
   const [loadingBroadcastPreview, setLoadingBroadcastPreview] = useState(false);
   const [broadcastPreviewError, setBroadcastPreviewError] = useState('');
+  const broadcastDraftRevisionRef = useRef(0);
   const [loadingPersonnelFileControls, setLoadingPersonnelFileControls] = useState(false);
+  const [personnelFileControlsError, setPersonnelFileControlsError] = useState('');
   const [savingPersonnelFileControls, setSavingPersonnelFileControls] = useState(false);
   const [personnelFileControls, setPersonnelFileControls] = useState({
     blockSwap: true,
@@ -151,6 +284,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
       if (groupKey !== 'personnelFileControls' || !ownerOnly || demo) return;
       try {
         setLoadingPersonnelFileControls(true);
+        setPersonnelFileControlsError('');
         const snap = await getDoc(doc(db, 'settings', 'personnelFile'));
         const data: any = snap.exists() ? snap.data() : {};
         if (!mounted) return;
@@ -165,6 +299,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
         });
       } catch (error) {
         console.log('Personnel file controls load error:', error);
+        if (mounted) setPersonnelFileControlsError('Personnel File controls could not be verified. Existing settings are hidden until the data can be loaded safely.');
       } finally {
         if (mounted) setLoadingPersonnelFileControls(false);
       }
@@ -177,87 +312,210 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
     };
   }, [demo, groupKey, ownerOnly]);
 
-  useEffect(() => {
-    if (groupKey !== 'broadcastNotification' || !ownerOnly || demo) return;
-    let active = true;
-    async function loadPreview() {
-      const previewKey = `${broadcastPreviewAccountKey}:${broadcastTargetScope}`;
-      const cachedPreview = broadcastPreviewCache.get(previewKey) || null;
-      if (cachedPreview) setBroadcastPreview(cachedPreview);
-      setBroadcastPreviewVerified(false);
-      setLoadingBroadcastPreview(!cachedPreview);
-      setBroadcastPreviewError('');
-      const performance = startPerformancePhase('broadcast-notification', 'recipient-preview');
-      try {
-        let request = broadcastPreviewInFlight.get(previewKey);
-        if (!request) {
-          request = (async () => {
-            const currentAuthUser = auth.currentUser;
-            if (!currentAuthUser) {
-              const authError: any = new Error('Authentication is required.');
-              authError.code = 'unauthenticated';
-              throw authError;
-            }
-            const idToken = await currentAuthUser.getIdToken();
-            const callable = httpsCallable(cloudFunctions, 'previewBroadcastRecipients');
-            const response: any = await callable({ targetScope: broadcastTargetScope, idToken });
-            return response?.data as BroadcastPreview;
-          })();
-          broadcastPreviewInFlight.set(previewKey, request);
-          void request.finally(() => {
-            if (broadcastPreviewInFlight.get(previewKey) === request) {
-              broadcastPreviewInFlight.delete(previewKey);
-            }
-          }).catch(() => null);
-        }
-        const nextPreview = await request;
-        if (!nextPreview || typeof nextPreview.eligibleCount !== 'number') {
-          const responseError: any = new Error('Recipient preview response is invalid.');
-          responseError.code = 'invalid-response';
-          throw responseError;
-        }
-        broadcastPreviewCache.set(previewKey, nextPreview);
-        performance.success({ eligible: nextPreview.eligibleCount, excluded: nextPreview.excludedCount });
-        if (active) {
-          setBroadcastPreview(nextPreview);
-          setBroadcastPreviewVerified(true);
-        }
-      } catch (error) {
-        performance.failure(error);
-        console.log('Broadcast preview error:', error);
-        if (active) {
-          if (!cachedPreview) setBroadcastPreview(null);
-          setBroadcastPreviewError(dataLoadErrorMessage(
-            error,
-            'Recipient preview is unavailable. Sending is disabled until it can be verified.',
-          ));
-        }
-      } finally {
-        if (active) setLoadingBroadcastPreview(false);
-      }
+  const broadcastAudience = useMemo<BroadcastAudience>(() => {
+    if (broadcastAudienceKind === 'specific_employee') {
+      return {
+        kind: 'specific_employee',
+        employeeDocumentId: selectedBroadcastEmployee?.employeeDocumentId || '',
+        employeeId: selectedBroadcastEmployee?.employeeId || '',
+        employeeName: selectedBroadcastEmployee?.employeeName || '',
+      };
     }
-    void loadPreview();
-    return () => { active = false; };
-  }, [broadcastPreviewAccountKey, broadcastTargetScope, demo, groupKey, ownerOnly]);
+    if (broadcastAudienceKind === 'role_group') {
+      return { kind: 'role_group', role: broadcastRoleGroup };
+    }
+    if (broadcastAudienceKind === 'operational_group') {
+      return { kind: 'operational_group', group: broadcastOperationalGroup, slot: broadcastOperationalSlot };
+    }
+    return { kind: broadcastAudienceKind };
+  }, [broadcastAudienceKind, broadcastOperationalGroup, broadcastOperationalSlot, broadcastRoleGroup, selectedBroadcastEmployee]);
 
-  const groupMeta = useMemo(() => {
-    const map: Record<GroupKey, { title: string; subtitle: string }> = {
-      myProfile: { title: 'My Profile', subtitle: 'Employee details and app information.' },
-      security: { title: 'Security', subtitle: 'App unlock and device security.' },
-      notifications: { title: 'Notifications', subtitle: 'Turn push notifications on or off for this device.' },
-      notificationHealth: { title: 'Notification Health', subtitle: 'Monitor denied permissions and current on-duty delivery risk.' },
-      communicationDirectory: { title: 'Communication Directory', subtitle: 'Reach the right RCA contact quickly.' },
-      myTools: { title: 'My Tools', subtitle: 'Personal tools and quick references.' },
-      management: { title: 'Management Tools', subtitle: 'Management tools for schedule review and Personnel Files.' },
-      operation: { title: 'Operation', subtitle: 'Operational controls, portal, schedule upload, and settings.' },
-      owner: { title: 'Owner', subtitle: 'Owner-only actions and protection controls.' },
-      policies: { title: 'Policies', subtitle: 'Privacy Policy and User Policy.' },
-      about: { title: 'About', subtitle: 'App details and support contact.' },
-      broadcastNotification: { title: 'Broadcast Notification', subtitle: 'Send one title and body to the selected employee group.' },
-      personnelFileControls: { title: 'Personnel File Controls', subtitle: 'Control blocking rules for Swap and Days Off.' },
+  function invalidateBroadcastPreview() {
+    broadcastDraftRevisionRef.current += 1;
+    setBroadcastPreviewVerified(false);
+    setBroadcastPreview(null);
+    setBroadcastPreviewError('');
+  }
+
+  function selectBroadcastAudienceKind(kind: BroadcastAudienceKind) {
+    setBroadcastAudienceKind(kind);
+    if (kind === 'all' || kind === 'specific_employee' || kind === 'on_duty_now' || kind === 'next_shift' || kind === 'operational_group') {
+      setBroadcastTargetScope('all');
+    } else {
+      setBroadcastTargetScope(broadcastRoleGroup);
+    }
+    invalidateBroadcastPreview();
+  }
+
+  function updateBroadcastTitle(value: string) {
+    setBroadcastTitle(value);
+    invalidateBroadcastPreview();
+  }
+
+  function updateBroadcastBody(value: string) {
+    setBroadcastBody(value);
+    invalidateBroadcastPreview();
+  }
+
+  function selectBroadcastRoleGroup(role: BroadcastRoleGroup) {
+    setBroadcastRoleGroup(role);
+    setBroadcastTargetScope(role);
+    invalidateBroadcastPreview();
+  }
+
+  function selectBroadcastOperationalGroup(group: BroadcastOperationalGroup) {
+    setBroadcastOperationalGroup(group);
+    invalidateBroadcastPreview();
+  }
+
+  function selectBroadcastOperationalSlot(slot: BroadcastOperationalSlot) {
+    setBroadcastOperationalSlot(slot);
+    invalidateBroadcastPreview();
+  }
+
+  function selectBroadcastEmployee(candidate: BroadcastEmployeeCandidate) {
+    setSelectedBroadcastEmployee(candidate);
+    setBroadcastEmployeeQuery(candidate.employeeName || candidate.employeeId || '');
+    setBroadcastEmployeeResults([]);
+    setBroadcastEmployeeSearchError('');
+    invalidateBroadcastPreview();
+  }
+
+  async function searchBroadcastEmployeeDirectory() {
+    if (!ownerOnly || searchingBroadcastEmployees) return;
+    const query = broadcastEmployeeQuery.trim();
+    if (!query) {
+      setBroadcastEmployeeResults([]);
+      setBroadcastEmployeeSearchError('Enter a name, employee ID, email, or department.');
+      return;
+    }
+    try {
+      setSearchingBroadcastEmployees(true);
+      setBroadcastEmployeeSearchError('');
+      const currentAuthUser = auth.currentUser;
+      if (!currentAuthUser) throw new Error('Authentication is required.');
+      const idToken = await currentAuthUser.getIdToken();
+      const callable = httpsCallable(cloudFunctions, 'previewBroadcastRecipients');
+      const response: any = await callable({ action: 'search_employee', query, idToken });
+      const candidates = Array.isArray(response?.data?.candidates) ? response.data.candidates as BroadcastEmployeeCandidate[] : [];
+      setBroadcastEmployeeResults(candidates);
+      if (!candidates.length) setBroadcastEmployeeSearchError('No employee record matched this search. Try another name or employee ID.');
+    } catch (error) {
+      console.log('Broadcast employee search error:', error);
+      setBroadcastEmployeeResults([]);
+      setBroadcastEmployeeSearchError(dataLoadErrorMessage(error, 'Employee search is unavailable. Please try again.'));
+    } finally {
+      setSearchingBroadcastEmployees(false);
+    }
+  }
+
+  async function verifyBroadcastRecipients() {
+    if (!ownerOnly || loadingBroadcastPreview) return;
+    const title = broadcastTitle.trim();
+    const body = broadcastBody.trim();
+    if (!title || !body) {
+      Alert.alert('Complete the message', 'Enter the broadcast title and message before verifying recipients.');
+      return;
+    }
+    if (broadcastAudience.kind === 'specific_employee' && !broadcastAudience.employeeDocumentId && !broadcastAudience.employeeId) {
+      Alert.alert('Select an employee', 'Search for and select the employee who should receive this broadcast.');
+      return;
+    }
+
+    const audienceKey = broadcastAudienceKey(broadcastAudience);
+    const previewKey = `${broadcastPreviewAccountKey}:${broadcastId}:${audienceKey}:${title}:${body}`;
+    const requestRevision = broadcastDraftRevisionRef.current;
+    const cachedPreview = broadcastPreviewCache.get(previewKey) || null;
+    if (broadcastPreviewIsFresh(cachedPreview, 10_000)) {
+      setBroadcastPreview(cachedPreview);
+      const cachedHasRecipients = Number(cachedPreview.eligibleCount || 0) > 0;
+      setBroadcastPreviewVerified(cachedHasRecipients);
+      setBroadcastPreviewError(cachedHasRecipients ? '' : 'No eligible recipients were found for this audience. Choose a different audience and verify again.');
+      return;
+    }
+
+    setBroadcastPreviewVerified(false);
+    setLoadingBroadcastPreview(true);
+    setBroadcastPreviewError('');
+    const performance = startPerformancePhase('broadcast-notification', 'recipient-preview');
+    try {
+      let request = broadcastPreviewInFlight.get(previewKey);
+      if (!request) {
+        request = (async () => {
+          const currentAuthUser = auth.currentUser;
+          if (!currentAuthUser) {
+            const authError: any = new Error('Authentication is required.');
+            authError.code = 'unauthenticated';
+            throw authError;
+          }
+          const idToken = await currentAuthUser.getIdToken();
+          const callable = httpsCallable(cloudFunctions, 'previewBroadcastRecipients');
+          const response: any = await callable({
+            action: 'preview_v2',
+            targetScope: broadcastTargetScope, idToken,
+            audience: broadcastAudience,
+            title,
+            body,
+            broadcastId,
+          });
+          return response?.data as BroadcastPreview;
+        })();
+        broadcastPreviewInFlight.set(previewKey, request);
+        void request.finally(() => {
+          if (broadcastPreviewInFlight.get(previewKey) === request) broadcastPreviewInFlight.delete(previewKey);
+        }).catch(() => null);
+      }
+      const nextPreview = await request;
+      if (requestRevision !== broadcastDraftRevisionRef.current) {
+        performance.success({ stale: true });
+        return;
+      }
+      if (!nextPreview || typeof nextPreview.eligibleCount !== 'number' || !nextPreview.previewToken) {
+        const responseError: any = new Error('Recipient preview response is invalid.');
+        responseError.code = 'invalid-response';
+        throw responseError;
+      }
+      broadcastPreviewCache.set(previewKey, nextPreview);
+      performance.success({ eligible: nextPreview.eligibleCount, excluded: nextPreview.excludedCount });
+      setBroadcastPreview(nextPreview);
+      const hasRecipients = Number(nextPreview.eligibleCount || 0) > 0;
+      setBroadcastPreviewVerified(hasRecipients);
+      if (!hasRecipients) setBroadcastPreviewError('No eligible recipients were found for this audience. Choose a different audience and verify again.');
+    } catch (error) {
+      performance.failure(error);
+      console.log('Broadcast preview error:', error);
+      setBroadcastPreview(null);
+      setBroadcastPreviewError(dataLoadErrorMessage(
+        error,
+        'Recipient preview is unavailable. Sending is disabled until it can be verified.',
+      ));
+    } finally {
+      setLoadingBroadcastPreview(false);
+    }
+  }
+
+
+  const groupMeta = useMemo<DetailMeta>(() => {
+    const map: Record<GroupKey, DetailMeta> = {
+      myProfile: { title: 'My Details', subtitle: 'Your DutySync work identity and account details.', eyebrow: 'WORK IDENTITY', tone: 'blue', kind: 'details' },
+      security: { title: 'Security', subtitle: 'Secure app unlock and device authentication.', eyebrow: 'ACCOUNT SECURITY', tone: 'sage', kind: 'security' },
+      notifications: { title: 'Notifications', subtitle: 'Control push delivery for this device.', eyebrow: 'DEVICE ALERTS', tone: 'coral', kind: 'notifications' },
+      notificationHealth: { title: 'Notification Health', subtitle: 'Review permission and current on-duty delivery readiness.', eyebrow: 'OPERATIONS HEALTH', tone: 'sage', kind: 'health' },
+      communicationDirectory: { title: 'Communication Directory', subtitle: 'Reach the right DutySync and RCA contacts quickly.', eyebrow: 'PEOPLE & CONTACTS', tone: 'blue', kind: 'directory' },
+      myTools: { title: 'My Tools', subtitle: 'Utilities and quick references for everyday work.', eyebrow: 'PERSONAL TOOLKIT', tone: 'teal', kind: 'tools' },
+      management: { title: 'Management', subtitle: 'People, schedules, and Personnel File access for your role.', eyebrow: 'WORKFORCE MANAGEMENT', tone: 'blue', kind: 'management' },
+      operation: { title: 'Operations', subtitle: 'Operational workspaces, monitoring, imports, and controls.', eyebrow: 'OPERATIONS WORKSPACE', tone: 'coral', kind: 'operation' },
+      owner: { title: 'Owner Space', subtitle: 'Protected owner-only controls and account administration.', eyebrow: 'OWNER CONTROL', tone: 'amber', kind: 'owner' },
+      policies: { title: 'Policies', subtitle: 'DutySync privacy and user policy information.', eyebrow: 'POLICIES & PRIVACY', tone: 'lavender', kind: 'policies' },
+      about: { title: 'About DutySync', subtitle: 'App version, role access, support, and product information.', eyebrow: 'APP INFORMATION', tone: 'blue', kind: 'about' },
+      broadcastNotification: { title: 'Broadcast Notification', subtitle: 'Build, verify and send an exact recipient audience with confidence.', eyebrow: 'OWNER BROADCAST', tone: 'coral', kind: 'broadcast' },
+      personnelFileControls: { title: 'Personnel File Controls', subtitle: 'Configure the existing Personnel File enforcement rules.', eyebrow: 'OWNER ENFORCEMENT', tone: 'sage', kind: 'personnel' },
     };
     return map[groupKey] || map.myProfile;
   }, [groupKey]);
+
+  const detailTone = DETAIL_TONES[groupMeta.tone];
+  const compactDetailHero = width < 370 || fontScale > 1.16;
 
   async function updateNotificationsEnabled(nextEnabled: boolean) {
     try {
@@ -386,8 +644,37 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
     }
   }
 
+  function confirmBroadcastSend() {
+    if (!broadcastPreviewVerified || !broadcastPreview?.previewToken || broadcasting) return;
+    if (!broadcastPreviewIsFresh(broadcastPreview)) {
+      invalidateBroadcastPreview();
+      Alert.alert('Recipient Preview Expired', 'Verify recipients again before sending. DutySync will not send from an expired snapshot.');
+      return;
+    }
+    const recipientCount = Number(broadcastPreview.eligibleCount || 0);
+    if (!recipientCount) {
+      Alert.alert('No eligible recipients', 'Verify a different audience before sending.');
+      return;
+    }
+    const targetLabel = broadcastPreview.targetLabel || 'selected audience';
+    Alert.alert(
+      'Send Broadcast?',
+      `${targetLabel} · ${recipientCount} verified recipient${recipientCount === 1 ? '' : 's'}\n\nDutySync will send to the exact verified recipient snapshot shown in this preview.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Send Broadcast', onPress: () => { void sendBroadcast(); } },
+      ],
+      { cancelable: true },
+    );
+  }
+
   async function sendBroadcast() {
-    if (!ownerOnly || broadcasting) return;
+    if (!ownerOnly || broadcasting || !broadcastPreviewVerified || !broadcastPreview?.previewToken) return;
+    if (!broadcastPreviewIsFresh(broadcastPreview)) {
+      invalidateBroadcastPreview();
+      Alert.alert('Recipient Preview Expired', 'Verify recipients again before sending.');
+      return;
+    }
     const title = broadcastTitle.trim();
     const body = broadcastBody.trim();
     if (!title || !body) {
@@ -398,31 +685,50 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
     try {
       setBroadcasting(true);
       const currentAuthUser = auth.currentUser;
-      if (!currentAuthUser) {
-        throw new Error('Please sign in again before sending a broadcast.');
-      }
+      if (!currentAuthUser) throw new Error('Please sign in again before sending a broadcast.');
       const idToken = await currentAuthUser.getIdToken(true);
       const callable = httpsCallable(cloudFunctions, 'sendBroadcastNotification');
-      await callable({ title, body, idToken, targetScope: broadcastTargetScope, broadcastId });
+      const response: any = await callable({
+        title,
+        body,
+        idToken,
+        targetScope: broadcastTargetScope,
+        broadcastId,
+        previewToken: broadcastPreview.previewToken,
+      });
+      const sentCount = Number(response?.data?.recipientCount || broadcastPreview.eligibleCount || 0);
       setBroadcastTitle('');
       setBroadcastBody('');
+      setBroadcastAudienceKind('all');
+      setBroadcastTargetScope('all');
+      setSelectedBroadcastEmployee(null);
+      setBroadcastEmployeeQuery('');
+      setBroadcastEmployeeResults([]);
+      setBroadcastPreview(null);
+      setBroadcastPreviewVerified(false);
       setBroadcastId(createBroadcastId());
-      Alert.alert('Sent', 'Broadcast notification sent successfully.');
+      Alert.alert('Broadcast Sent', `${sentCount} verified recipient${sentCount === 1 ? '' : 's'} received the broadcast workflow.`);
       navigation.goBack();
-    } catch (error) {
+    } catch (error: any) {
       console.log('Broadcast send error:', error);
-      Alert.alert('Send failed', 'Authentication is required. Please sign out and sign in again.');
+      const code = String(error?.code || '').toLowerCase();
+      if (code.includes('failed-precondition') || code.includes('permission-denied')) {
+        setBroadcastPreviewVerified(false);
+        setBroadcastPreviewError('Recipient verification is no longer valid. Verify the audience again before sending.');
+      }
+      Alert.alert('Send failed', dataLoadErrorMessage(error, 'The broadcast could not be sent right now. Verify recipients again, then retry.'));
     } finally {
       setBroadcasting(false);
     }
   }
 
+
   function renderRowList(items: Array<{ key: string; title: string; subtitle: string; icon: keyof typeof Ionicons.glyphMap; onPress: () => void }>) {
     return (
-      <PremiumCard>
+      <PremiumCard style={s.actionListCard}>
         {items.map((item, index) => (
           <View key={item.key}>
-            <GroupActionRow {...item} />
+            <GroupActionRow {...item} tone={detailTone.accent} />
             {index < items.length - 1 && <View style={s.divider} />}
           </View>
         ))}
@@ -435,42 +741,69 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
       case 'myProfile':
         return (
           <>
-            <PremiumCard>
-              <FieldRow label="Employee ID" value={user?.employeeId || 'Not available'} />
-              <FieldRow label="Line Manager" value={user?.lineManagerName || user?.lineManagerEmployeeId || 'Not available'} />
-              <FieldRow label="App Version" value={`${Application.nativeApplicationVersion || 'App'} (${Application.nativeBuildVersion || 'Build'})`} />
-            </PremiumCard>
-            <Text style={s.accountSectionTitle}>Account</Text>
-            <PremiumCard>
-              <TouchableOpacity
-                testID="my-profile-delete-account"
-                style={[s.deleteAccountRow, accountDeletionState === 'deleting' && s.disabledRow]}
-                onPress={beginAccountDeletion}
-                disabled={accountDeletionState === 'deleting'}
-                activeOpacity={0.86}
-                accessibilityRole="button"
-                accessibilityLabel="Delete Account"
-                accessibilityHint="Permanently deletes your DutySync account after two confirmation steps"
-                accessibilityState={{ disabled: accountDeletionState === 'deleting', busy: accountDeletionState === 'deleting' }}
-              >
-                <View style={s.deleteAccountIcon}>
-                  {accountDeletionState === 'deleting'
-                    ? <ActivityIndicator color={colors.red} />
-                    : <Ionicons name="trash-outline" size={22} color={colors.red} />}
+            <PremiumCard style={s.identityDetailCard}>
+              <View style={s.identityDetailTop}>
+                <View style={[s.identityBadge, { backgroundColor: detailTone.soft }]}>
+                  <Ionicons name="id-card-outline" size={24} color={detailTone.accent} />
                 </View>
-                <View style={s.deleteAccountCopy}>
-                  <Text style={s.deleteAccountTitle}>{accountDeletionState === 'deleting' ? 'Deleting Account...' : 'Delete Account'}</Text>
-                  <Text style={s.deleteAccountSubtitle}>Permanently delete your DutySync account and associated account data.</Text>
+                <View style={s.identityDetailCopy}>
+                  <Text style={s.blockTitle}>{user?.fullName || user?.employeeName || 'DutySync User'}</Text>
+                  <Text style={s.blockSubtitle}>{String(user?.role || 'employee').replace(/_/g, ' ')}</Text>
                 </View>
-                {accountDeletionState !== 'deleting' && <Ionicons name="chevron-forward" size={20} color={colors.red} />}
-              </TouchableOpacity>
+              </View>
+              <View style={s.detailFacts}>
+                <FieldRow label="Employee ID" value={user?.employeeId || 'Not available'} />
+                <FieldRow label="Line Manager" value={user?.lineManagerName || user?.lineManagerEmployeeId || 'Not available'} />
+                <FieldRow label="App Version" value={`${Application.nativeApplicationVersion || 'App'} (${Application.nativeBuildVersion || 'Build'})`} />
+              </View>
             </PremiumCard>
+
+            {session.isViewAsActive ? (
+              <View style={s.readOnlyAccountCard}>
+                <Ionicons name="lock-closed-outline" size={20} color={colors.purple} />
+                <View style={s.readOnlyAccountCopy}>
+                  <Text style={s.readOnlyAccountTitle}>Account actions stay with your real account</Text>
+                  <Text style={s.readOnlyAccountText}>Delete Account and other account-level changes are intentionally unavailable while View As is active.</Text>
+                </View>
+              </View>
+            ) : (
+              <>
+                <View style={s.subsectionHeading}>
+                  <Text style={s.subsectionEyebrow}>ACCOUNT</Text>
+                  <Text style={s.subsectionTitleLarge}>Danger zone</Text>
+                </View>
+                <PremiumCard style={s.dangerCard}>
+                  <TouchableOpacity
+                    testID="my-profile-delete-account"
+                    style={[s.deleteAccountRow, accountDeletionState === 'deleting' && s.disabledRow]}
+                    onPress={beginAccountDeletion}
+                    disabled={accountDeletionState === 'deleting'}
+                    activeOpacity={0.86}
+                    accessibilityRole="button"
+                    accessibilityLabel="Delete Account"
+                    accessibilityHint="Permanently deletes your DutySync account after two confirmation steps"
+                    accessibilityState={{ disabled: accountDeletionState === 'deleting', busy: accountDeletionState === 'deleting' }}
+                  >
+                    <View style={s.deleteAccountIcon}>
+                      {accountDeletionState === 'deleting'
+                        ? <ActivityIndicator color={colors.red} />
+                        : <Ionicons name="trash-outline" size={22} color={colors.red} />}
+                    </View>
+                    <View style={s.deleteAccountCopy}>
+                      <Text style={s.deleteAccountTitle}>{accountDeletionState === 'deleting' ? 'Deleting Account...' : 'Delete Account'}</Text>
+                      <Text style={s.deleteAccountSubtitle}>Permanently delete your DutySync account and associated account data.</Text>
+                    </View>
+                    {accountDeletionState !== 'deleting' && <Ionicons name="chevron-forward" size={20} color={colors.red} />}
+                  </TouchableOpacity>
+                </PremiumCard>
+              </>
+            )}
           </>
         );
       case 'notifications':
         if (session.isViewAsActive) {
           return (
-            <PremiumCard>
+            <PremiumCard style={s.surfaceCard}>
               <Text style={s.blockTitle}>Notifications on this device</Text>
               <Text style={s.blockSubtitle}>Device notification controls stay tied to your real device and are unavailable in View As.</Text>
             </PremiumCard>
@@ -479,7 +812,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
         const permissionDenied = currentDeviceState?.permissionStatus === 'denied';
         const deviceEnabled = currentDeviceState?.enabled === true;
         return (
-          <PremiumCard>
+          <PremiumCard style={s.surfaceCard}>
             {!currentDeviceState && !demo ? (
               <ActivityIndicator color={colors.coral} style={{ marginVertical: 18 }} />
             ) : (
@@ -492,12 +825,15 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                     value={deviceEnabled}
                     onValueChange={updateNotificationsEnabled}
                     disabled={savingNotificationsSetting || demo || permissionDenied}
-                    trackColor={{ false: colors.border, true: colors.sage }}
+                    trackColor={{ false: '#D9DEE6', true: colors.sage }}
                     thumbColor="#fff"
+                    accessibilityRole="switch"
+                    accessibilityLabel="Notifications on this device"
+                    accessibilityState={{ checked: deviceEnabled, disabled: savingNotificationsSetting || demo || permissionDenied }}
                   />
                 </View>
                 {permissionDenied && (
-                  <TouchableOpacity style={s.secondaryBtn} onPress={() => Linking.openSettings()} activeOpacity={0.86}>
+                  <TouchableOpacity style={s.secondaryBtn} onPress={() => Linking.openSettings()} activeOpacity={0.86} accessibilityRole="button" accessibilityLabel="Open device notification settings">
                     <Text style={s.secondaryBtnText}>Open Settings</Text>
                   </TouchableOpacity>
                 )}
@@ -523,7 +859,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                 ? 'Available on iPhone and Android.'
                 : 'Secure device authentication is unavailable.';
         return (
-          <PremiumCard>
+          <PremiumCard style={s.surfaceCard}>
             <View style={s.securityHero}>
               <View style={s.securityIcon}>
                 <Ionicons name="finger-print-outline" size={25} color={colors.coral} />
@@ -548,8 +884,11 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                 value={biometric.enabled}
                 onValueChange={(value) => { void updateBiometricUnlock(value); }}
                 disabled={!biometric.hydrated || biometric.busy || (!ready && !biometric.enabled)}
-                trackColor={{ false: colors.border, true: colors.sage }}
+                trackColor={{ false: '#D9DEE6', true: colors.sage }}
                 thumbColor="#fff"
+                accessibilityRole="switch"
+                accessibilityLabel="Secure app unlock"
+                accessibilityState={{ checked: biometric.enabled, disabled: !biometric.hydrated || biometric.busy || (!ready && !biometric.enabled) }}
               />
             </View>
             {biometric.enabled && (
@@ -761,7 +1100,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
       case 'about':
         return (
           <>
-            <PremiumCard>
+            <PremiumCard style={s.surfaceCard}>
               <FieldRow label="App" value="DutySync" />
               <FieldRow label="Version" value={`${Application.nativeApplicationVersion || 'App'} (${Application.nativeBuildVersion || 'Build'})`} />
               <FieldRow label="Role Access" value={canUseDashboard(user?.role) ? 'Dashboard enabled' : 'Standard employee access'} />
@@ -777,70 +1116,386 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
             ])}
           </>
         );
-      case 'broadcastNotification':
+      case 'broadcastNotification': {
         if (!ownerOnly) return <EmptyBox title="Access restricted" subtitle="This section is available to the Owner role only." />;
+        const audienceColumns = width >= 760 && fontScale <= 1.08 ? 3 : width >= 390 && fontScale <= 1.16 ? 2 : 1;
+        const audienceTileWidth: '31.7%' | '48.5%' | '100%' = audienceColumns === 3 ? '31.7%' : audienceColumns === 2 ? '48.5%' : '100%';
+        const audienceOptions: Array<{ kind: BroadcastAudienceKind; title: string; subtitle: string; icon: keyof typeof Ionicons.glyphMap; tone: string; soft: string }> = [
+          { kind: 'all', title: 'All Eligible', subtitle: 'Everyone currently eligible for DutySync notifications.', icon: 'people-outline', tone: '#4E79BD', soft: '#EEF5FF' },
+          { kind: 'specific_employee', title: 'Specific Employee', subtitle: 'Find one Staff or Orientee record by name or ID.', icon: 'person-add-outline', tone: '#6651C7', soft: '#F4F0FF' },
+          { kind: 'on_duty_now', title: 'On Duty Now', subtitle: 'Everyone working in the current effective DutySync shift, including active coverage assignments.', icon: 'radio-outline', tone: '#C65B4E', soft: '#FFF0EB' },
+          { kind: 'next_shift', title: 'Next Shift', subtitle: 'Everyone scheduled in the next effective DutySync shift, including active coverage assignments.', icon: 'time-outline', tone: '#7B63CC', soft: '#F3F0FF' },
+          { kind: 'operational_group', title: 'Operational Group', subtitle: 'Target CC, GC or ER on the current or next shift.', icon: 'grid-outline', tone: '#2B7655', soft: '#EDF8F1' },
+          { kind: 'role_group', title: 'Role Group', subtitle: 'Supervisors, Line Managers or Operation.', icon: 'git-network-outline', tone: '#A96E17', soft: '#FFF6E5' },
+        ];
+        const previewRows = Array.isArray(broadcastPreview?.recipientPreview) ? broadcastPreview!.recipientPreview! : [];
+        const contextLabel = broadcastPreview?.context?.serviceDate
+          ? `${broadcastPreview.context.shift === 'night' ? 'Night' : 'Day'} · ${broadcastPreview.context.serviceDate}`
+          : '';
+        const canVerifyAudience = broadcastAudience.kind !== 'specific_employee' || !!selectedBroadcastEmployee;
         return (
-          <PremiumCard>
-            <Text style={s.blockTitle}>Broadcast Notification</Text>
-            <Text style={s.blockSubtitle}>Send one title and body to all active employees or a selected management group.</Text>
-            <TextInput
-              value={broadcastTitle}
-              onChangeText={setBroadcastTitle}
-              placeholder="Title"
-              placeholderTextColor={colors.mutedText}
-              style={s.input}
-            />
-            <TextInput
-              value={broadcastBody}
-              onChangeText={setBroadcastBody}
-              placeholder="Message"
-              placeholderTextColor={colors.mutedText}
-              multiline
-              style={[s.input, s.textarea]}
-            />
-            <View style={s.scopeWrap}>
+          <>
+            <View style={s.broadcastSteps}>
               {[
-                { key: 'all', label: 'All' },
-                { key: 'supervisor', label: 'Supervisor' },
-                { key: 'line_manager', label: 'Line Manager' },
-                { key: 'operation', label: 'Operation' },
-              ].map((item) => (
-                <TouchableOpacity
-                  key={item.key}
-                  style={[s.scopeChip, broadcastTargetScope === item.key && s.scopeChipActive]}
-                  onPress={() => setBroadcastTargetScope(item.key as any)}
-                  activeOpacity={0.88}
-                >
-                  <Text style={[s.scopeChipText, broadcastTargetScope === item.key && s.scopeChipTextActive]}>{item.label}</Text>
-                </TouchableOpacity>
+                { n: '1', label: 'Message', active: true },
+                { n: '2', label: 'Audience', active: true },
+                { n: '3', label: 'Verify', active: broadcastPreviewVerified },
+              ].map((step, index) => (
+                <React.Fragment key={step.n}>
+                  <View style={s.broadcastStepItem}>
+                    <View style={[s.broadcastStepDot, step.active && s.broadcastStepDotActive]}><Text style={[s.broadcastStepNumber, step.active && s.broadcastStepNumberActive]}>{step.n}</Text></View>
+                    <Text style={[s.broadcastStepLabel, step.active && s.broadcastStepLabelActive]}>{step.label}</Text>
+                  </View>
+                  {index < 2 && <View style={[s.broadcastStepLine, index === 0 && s.broadcastStepLineActive]} />}
+                </React.Fragment>
               ))}
             </View>
-            {loadingBroadcastPreview ? (
-              <ActivityIndicator color={colors.coral} style={{ marginVertical: 10 }} />
-            ) : broadcastPreview ? (
-              <View style={s.previewBox}>
-                <Text style={s.previewTitle}>{broadcastPreview.eligibleCount} eligible, {broadcastPreview.excludedCount} excluded</Text>
-                {Object.entries(broadcastPreview.excludedReasons).map(([reason, count]) => (
-                  <Text key={reason} style={s.previewReason}>{reason.replace(/_/g, ' ')}: {count}</Text>
-                ))}
+
+            <PremiumCard style={s.composerCard}>
+              <View style={s.composerHeader}>
+                <View style={[s.composerIcon, { backgroundColor: detailTone.soft }]}>
+                  <Ionicons name="create-outline" size={22} color={detailTone.accent} />
+                </View>
+                <View style={s.composerCopy}>
+                  <Text style={s.blockTitle}>Compose message</Text>
+                  <Text style={s.blockSubtitle}>Message and audience are locked together when recipients are verified.</Text>
+                </View>
               </View>
-            ) : null}
-            {!!broadcastPreviewError && <Text style={s.previewError}>{broadcastPreviewError}</Text>}
-            <TouchableOpacity style={[s.primaryBtn, (broadcasting || !broadcastPreviewVerified) && { opacity: 0.65 }]} onPress={sendBroadcast} disabled={broadcasting || !broadcastPreviewVerified} activeOpacity={0.88}>
-              {broadcasting ? <ActivityIndicator color="#fff" /> : <Text style={s.primaryBtnText}>Send to Selected Group</Text>}
+              <Text style={s.fieldLabel}>Title</Text>
+              <TextInput
+                value={broadcastTitle}
+                onChangeText={updateBroadcastTitle}
+                placeholder="Broadcast title"
+                placeholderTextColor={colors.mutedText}
+                style={s.input}
+                maxLength={120}
+                accessibilityLabel="Broadcast title"
+              />
+              <Text style={s.fieldLabel}>Message</Text>
+              <TextInput
+                value={broadcastBody}
+                onChangeText={updateBroadcastBody}
+                placeholder="Write the message employees should receive"
+                placeholderTextColor={colors.mutedText}
+                multiline
+                maxLength={1000}
+                style={[s.input, s.textarea]}
+                accessibilityLabel="Broadcast message"
+              />
+              <View style={s.characterRow}>
+                <Text style={s.characterText}>{broadcastTitle.length}/120 title</Text>
+                <Text style={s.characterText}>{broadcastBody.length}/1000 message</Text>
+              </View>
+            </PremiumCard>
+
+            <PremiumCard style={s.audienceCard}>
+              <View style={s.audienceHeader}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.subsectionEyebrow}>RECIPIENT BUILDER</Text>
+                  <Text style={s.subsectionTitleLarge}>Who should receive this?</Text>
+                  <Text style={s.audienceIntro}>Choose one verified audience. Operational audiences use the current DutySync roster plus active Event and confirmed leave impacts.</Text>
+                </View>
+                <View style={[s.verifiedBadge, broadcastPreviewVerified && s.verifiedBadgeActive]}>
+                  <Ionicons name={broadcastPreviewVerified ? 'checkmark-circle' : 'shield-outline'} size={15} color={broadcastPreviewVerified ? colors.sage : colors.mutedText} />
+                  <Text style={[s.verifiedBadgeText, broadcastPreviewVerified && { color: colors.sage }]}>
+                    {broadcastPreviewVerified ? 'Verified' : 'Preview required'}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={s.audienceGrid}>
+                {audienceOptions.map((item) => {
+                  const selected = broadcastAudienceKind === item.kind;
+                  return (
+                    <TouchableOpacity
+                      key={item.kind}
+                      style={[
+                        s.audienceTile,
+                        { width: audienceTileWidth, backgroundColor: selected ? item.soft : '#FAFBFC', borderColor: selected ? `${item.tone}55` : '#E5E9EE' },
+                        selected && s.audienceTileSelected,
+                      ]}
+                      onPress={() => selectBroadcastAudienceKind(item.kind)}
+                      activeOpacity={0.88}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      accessibilityLabel={`Broadcast audience ${item.title}`}
+                    >
+                      <View style={[s.audienceTileIcon, { backgroundColor: item.soft }]}>
+                        <Ionicons name={item.icon} size={21} color={item.tone} />
+                      </View>
+                      <Text style={s.audienceTileTitle}>{item.title}</Text>
+                      <Text style={s.audienceTileSubtitle}>{item.subtitle}</Text>
+                      <View style={[s.audienceSelectionMark, selected && { backgroundColor: item.tone, borderColor: item.tone }]}>
+                        {selected && <Ionicons name="checkmark" size={13} color="#fff" />}
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {broadcastAudienceKind === 'specific_employee' && (
+                <View style={s.audienceConfigurator}>
+                  <View style={s.configuratorHeading}>
+                    <View style={s.configuratorIcon}><Ionicons name="search-outline" size={18} color="#6651C7" /></View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.configuratorTitle}>Find an employee</Text>
+                      <Text style={s.configuratorSubtitle}>Search Staff and Orientee identity fields without changing their access.</Text>
+                    </View>
+                  </View>
+                  {selectedBroadcastEmployee ? (
+                    <View style={s.selectedEmployeeCard}>
+                      <View style={s.recipientAvatar}><Text style={s.recipientAvatarText}>{getInitials(selectedBroadcastEmployee.employeeName || selectedBroadcastEmployee.employeeId)}</Text></View>
+                      <View style={s.recipientCopy}>
+                        <Text style={s.recipientName}>{selectedBroadcastEmployee.employeeName || 'Employee'}</Text>
+                        <Text style={s.recipientMeta}>{selectedBroadcastEmployee.employeeId || 'No employee ID'} · {String(selectedBroadcastEmployee.role || 'employee').replace(/_/g, ' ')}</Text>
+                        <Text style={s.recipientSubMeta}>{selectedBroadcastEmployee.sourceLabel || 'Employee'}{selectedBroadcastEmployee.department ? ` · ${selectedBroadcastEmployee.department}` : ''}</Text>
+                      </View>
+                      <TouchableOpacity
+                        style={s.changeEmployeeBtn}
+                        onPress={() => { setSelectedBroadcastEmployee(null); setBroadcastEmployeeQuery(''); invalidateBroadcastPreview(); }}
+                        accessibilityRole="button"
+                        accessibilityLabel="Change selected employee"
+                      >
+                        <Ionicons name="close" size={18} color="#6651C7" />
+                      </TouchableOpacity>
+                    </View>
+                  ) : (
+                    <>
+                      <View style={s.employeeSearchRow}>
+                        <TextInput
+                          value={broadcastEmployeeQuery}
+                          onChangeText={(value) => { setBroadcastEmployeeQuery(value); setBroadcastEmployeeSearchError(''); setBroadcastEmployeeResults([]); }}
+                          onSubmitEditing={() => { void searchBroadcastEmployeeDirectory(); }}
+                          returnKeyType="search"
+                          placeholder="Name, employee ID, email, department"
+                          placeholderTextColor={colors.mutedText}
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                          style={s.employeeSearchInput}
+                          accessibilityLabel="Search employee for broadcast"
+                        />
+                        <TouchableOpacity
+                          style={[s.employeeSearchBtn, searchingBroadcastEmployees && s.primaryBtnDisabled]}
+                          onPress={() => { void searchBroadcastEmployeeDirectory(); }}
+                          disabled={searchingBroadcastEmployees}
+                          accessibilityRole="button"
+                          accessibilityLabel="Search employee directory"
+                        >
+                          {searchingBroadcastEmployees ? <ActivityIndicator color="#fff" /> : <Ionicons name="search" size={19} color="#fff" />}
+                        </TouchableOpacity>
+                      </View>
+                      {!!broadcastEmployeeSearchError && <Text style={s.previewError}>{broadcastEmployeeSearchError}</Text>}
+                      {!!broadcastEmployeeResults.length && (
+                        <View style={s.employeeResults}>
+                          {broadcastEmployeeResults.slice(0, 12).map((candidate) => {
+                            const unavailable = candidate.accessAllowed === false;
+                            return (
+                              <TouchableOpacity
+                                key={`${candidate.employeeDocumentId}:${candidate.employeeId}`}
+                                style={[s.employeeResultRow, unavailable && s.employeeResultRowDisabled]}
+                                onPress={() => { if (!unavailable) selectBroadcastEmployee(candidate); }}
+                                disabled={unavailable}
+                                activeOpacity={0.86}
+                                accessibilityRole="button"
+                                accessibilityState={{ disabled: unavailable }}
+                                accessibilityLabel={`${candidate.employeeName}, ${candidate.employeeId}, ${unavailable ? 'unavailable' : 'select employee'}`}
+                              >
+                                <View style={[s.employeeResultAvatar, unavailable && { backgroundColor: '#F1F2F4' }]}><Text style={[s.employeeResultAvatarText, unavailable && { color: colors.mutedText }]}>{getInitials(candidate.employeeName || candidate.employeeId)}</Text></View>
+                                <View style={s.recipientCopy}>
+                                  <Text style={s.recipientName}>{candidate.employeeName || 'Employee'}</Text>
+                                  <Text style={s.recipientMeta}>{candidate.employeeId || 'No employee ID'} · {String(candidate.role || 'employee').replace(/_/g, ' ')}</Text>
+                                  <Text style={s.recipientSubMeta}>{candidate.sourceLabel || 'Employee'}{candidate.department ? ` · ${candidate.department}` : ''}</Text>
+                                </View>
+                                <View style={[s.employeeStatusChip, unavailable ? s.employeeStatusChipMuted : s.employeeStatusChipReady]}>
+                                  <Ionicons name={unavailable ? 'lock-closed-outline' : 'checkmark-circle-outline'} size={13} color={unavailable ? '#7A8088' : '#2B7655'} />
+                                  <Text style={[s.employeeStatusText, unavailable ? { color: '#7A8088' } : { color: '#2B7655' }]}>{unavailable ? 'Unavailable' : 'Select'}</Text>
+                                </View>
+                              </TouchableOpacity>
+                            );
+                          })}
+                          {broadcastEmployeeResults.length > 12 && <Text style={s.resultsMoreText}>+{broadcastEmployeeResults.length - 12} more matches · refine the search to narrow the list.</Text>}
+                        </View>
+                      )}
+                    </>
+                  )}
+                </View>
+              )}
+
+              {broadcastAudienceKind === 'operational_group' && (
+                <View style={s.audienceConfigurator}>
+                  <Text style={s.configuratorTitle}>Operational group</Text>
+                  <Text style={s.configuratorSubtitle}>ER includes its operational D40–D45 / D50 assignments under the existing DutySync code model.</Text>
+                  <View style={s.segmentRow}>
+                    {(['cc', 'gc', 'er'] as BroadcastOperationalGroup[]).map((group) => {
+                      const selected = broadcastOperationalGroup === group;
+                      return (
+                        <TouchableOpacity key={group} style={[s.segmentChip, selected && s.segmentChipActive]} onPress={() => selectBroadcastOperationalGroup(group)} accessibilityRole="button" accessibilityState={{ selected }}>
+                          <Text style={[s.segmentChipText, selected && s.segmentChipTextActive]}>{group.toUpperCase()}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                  <Text style={[s.fieldLabel, { marginTop: 12 }]}>Shift window</Text>
+                  <View style={s.segmentRow}>
+                    {([
+                      { key: 'current' as const, label: 'On Duty Now', icon: 'radio-outline' as const },
+                      { key: 'next' as const, label: 'Next Shift', icon: 'time-outline' as const },
+                    ]).map((item) => {
+                      const selected = broadcastOperationalSlot === item.key;
+                      return (
+                        <TouchableOpacity key={item.key} style={[s.segmentChip, s.segmentChipWide, selected && s.segmentChipActive]} onPress={() => selectBroadcastOperationalSlot(item.key)} accessibilityRole="button" accessibilityState={{ selected }}>
+                          <Ionicons name={item.icon} size={16} color={selected ? '#fff' : colors.navy} />
+                          <Text style={[s.segmentChipText, selected && s.segmentChipTextActive]}>{item.label}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
+
+              {broadcastAudienceKind === 'role_group' && (
+                <View style={s.audienceConfigurator}>
+                  <Text style={s.configuratorTitle}>Role group</Text>
+                  <Text style={s.configuratorSubtitle}>The existing Supervisor, Line Manager and Operation broadcast scopes remain supported.</Text>
+                  <View style={s.segmentRow}>
+                    {([
+                      { key: 'supervisor' as const, label: 'Supervisors' },
+                      { key: 'line_manager' as const, label: 'Line Managers' },
+                      { key: 'operation' as const, label: 'Operation' },
+                    ]).map((item) => {
+                      const selected = broadcastRoleGroup === item.key;
+                      return (
+                        <TouchableOpacity key={item.key} style={[s.segmentChip, selected && s.segmentChipActive]} onPress={() => selectBroadcastRoleGroup(item.key)} accessibilityRole="button" accessibilityState={{ selected }}>
+                          <Text style={[s.segmentChipText, selected && s.segmentChipTextActive]}>{item.label}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
+
+              <TouchableOpacity
+                style={[s.verifyBtn, (!canVerifyAudience || loadingBroadcastPreview || !broadcastTitle.trim() || !broadcastBody.trim()) && s.verifyBtnDisabled]}
+                onPress={() => { void verifyBroadcastRecipients(); }}
+                disabled={!canVerifyAudience || loadingBroadcastPreview || !broadcastTitle.trim() || !broadcastBody.trim()}
+                activeOpacity={0.88}
+                accessibilityRole="button"
+                accessibilityLabel="Verify broadcast recipients"
+                accessibilityState={{ disabled: !canVerifyAudience || loadingBroadcastPreview || !broadcastTitle.trim() || !broadcastBody.trim(), busy: loadingBroadcastPreview }}
+              >
+                {loadingBroadcastPreview ? <ActivityIndicator color="#fff" /> : <Ionicons name="shield-checkmark-outline" size={19} color="#fff" />}
+                <Text style={s.verifyBtnText}>{loadingBroadcastPreview ? 'Verifying recipients...' : 'Verify Recipients'}</Text>
+              </TouchableOpacity>
+              {!!broadcastPreviewError && <Text style={s.previewError}>{broadcastPreviewError}</Text>}
+            </PremiumCard>
+
+            {broadcastPreview && (
+              <PremiumCard style={broadcastPreviewVerified ? { ...s.previewCardV2, ...s.previewCardVerified } : s.previewCardV2}>
+                <View style={s.previewVerifiedHeader}>
+                  <View style={[s.previewShield, broadcastPreviewVerified && s.previewShieldVerified]}>
+                    <Ionicons name={broadcastPreviewVerified ? 'checkmark-circle' : 'shield-outline'} size={24} color={broadcastPreviewVerified ? colors.sage : colors.navy} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.previewKicker}>{broadcastPreviewVerified ? 'VERIFIED RECIPIENT SNAPSHOT' : 'RECIPIENT PREVIEW'}</Text>
+                    <Text style={s.previewTitleV2}>{broadcastPreview.targetLabel || 'Selected Audience'}</Text>
+                    {!!contextLabel && <Text style={s.previewContext}>{contextLabel} · Asia/Riyadh operational window</Text>}
+                  </View>
+                </View>
+
+                <View style={s.previewStatGrid}>
+                  <View style={s.previewStatReady}>
+                    <Text style={s.previewStatValueReady}>{broadcastPreview.eligibleCount}</Text>
+                    <Text style={s.previewStatLabel}>verified recipients</Text>
+                  </View>
+                  <View style={s.previewStatNeutral}>
+                    <Text style={s.previewStatValue}>{broadcastPreview.excludedCount}</Text>
+                    <Text style={s.previewStatLabel}>excluded</Text>
+                  </View>
+                </View>
+
+                {!!previewRows.length && (
+                  <View style={s.recipientPreviewList}>
+                    <Text style={s.recipientPreviewTitle}>Recipient preview</Text>
+                    {previewRows.slice(0, 8).map((recipient, index) => (
+                      <View key={`${recipient.employeeId}:${index}`} style={s.recipientPreviewRow}>
+                        <View style={s.recipientAvatar}><Text style={s.recipientAvatarText}>{getInitials(recipient.employeeName || recipient.employeeId)}</Text></View>
+                        <View style={s.recipientCopy}>
+                          <Text style={s.recipientName}>{recipient.employeeName || 'Employee'}</Text>
+                          <Text style={s.recipientMeta}>{recipient.employeeId || 'No employee ID'} · {String(recipient.role || 'employee').replace(/_/g, ' ')}</Text>
+                        </View>
+                        {!!recipient.group && <View style={s.recipientGroupChip}><Text style={s.recipientGroupText}>{recipient.group}{recipient.shiftCode ? ` · ${recipient.shiftCode}` : ''}</Text></View>}
+                      </View>
+                    ))}
+                    {(previewRows.length > 8 || Number(broadcastPreview.hiddenRecipientCount || 0) > 0) && (
+                      <Text style={s.resultsMoreText}>+{Math.max(0, previewRows.length - 8) + Number(broadcastPreview.hiddenRecipientCount || 0)} more verified recipients in this snapshot.</Text>
+                    )}
+                  </View>
+                )}
+
+                {!!Object.keys(broadcastPreview.excludedReasons || {}).length && (
+                  <View style={s.exclusionBox}>
+                    <View style={s.exclusionHeader}><Ionicons name="information-circle-outline" size={18} color="#8A6A2E" /><Text style={s.exclusionTitle}>Excluded from this audience</Text></View>
+                    <View style={s.exclusionWrap}>
+                      {Object.entries(broadcastPreview.excludedReasons).map(([reason, count]) => (
+                        <View key={reason} style={s.exclusionChip}><Text style={s.exclusionChipText}>{broadcastReasonLabel(reason)} · {count}</Text></View>
+                      ))}
+                    </View>
+                  </View>
+                )}
+
+                <View style={s.snapshotNotice}>
+                  <Ionicons name="lock-closed-outline" size={17} color="#6651C7" />
+                  <Text style={s.snapshotNoticeText}>Send uses this exact verified recipient snapshot. It expires after a short safety window, and changing the message or audience requires verification again.</Text>
+                </View>
+              </PremiumCard>
+            )}
+
+            <TouchableOpacity
+              style={[s.primaryBtn, (broadcasting || !broadcastPreviewVerified) && s.primaryBtnDisabled]}
+              onPress={confirmBroadcastSend}
+              disabled={broadcasting || !broadcastPreviewVerified}
+              activeOpacity={0.88}
+              accessibilityRole="button"
+              accessibilityLabel="Send verified broadcast"
+              accessibilityState={{ disabled: broadcasting || !broadcastPreviewVerified, busy: broadcasting }}
+            >
+              {broadcasting ? <ActivityIndicator color="#fff" /> : (
+                <>
+                  <Ionicons name="send-outline" size={18} color="#fff" />
+                  <Text style={s.primaryBtnText}>{broadcastPreviewVerified ? `Send to ${broadcastPreview?.eligibleCount || 0} Verified Recipient${Number(broadcastPreview?.eligibleCount || 0) === 1 ? '' : 's'}` : 'Verify Recipients to Send'}</Text>
+                </>
+              )}
             </TouchableOpacity>
-          </PremiumCard>
+          </>
         );
+      }
       case 'personnelFileControls':
         if (!ownerOnly) return <EmptyBox title="Access restricted" subtitle="This section is available to the Owner role only." />;
         return (
-          <PremiumCard>
+          <PremiumCard style={s.surfaceCard}>
             {loadingPersonnelFileControls ? (
-              <ActivityIndicator color={colors.coral} style={{ marginVertical: 18 }} />
+              <View style={s.statePanel}>
+                <ActivityIndicator color={colors.coral} />
+                <Text style={s.stateTitle}>Verifying Personnel File controls</Text>
+                <Text style={s.stateText}>Current enforcement settings are loading.</Text>
+              </View>
+            ) : personnelFileControlsError ? (
+              <View style={s.errorStatePanel}>
+                <View style={s.errorStateIcon}><Ionicons name="alert-circle-outline" size={24} color={colors.red} /></View>
+                <Text style={s.stateTitle}>Controls could not be verified</Text>
+                <Text style={s.stateText}>{personnelFileControlsError}</Text>
+              </View>
             ) : (
               <>
-                <Text style={s.blockTitle}>Link Personnel File with Requests</Text>
-                <Text style={s.blockSubtitle}>Choose which actions are blocked when a required blocking certificate is missing or expired.</Text>
+                <View style={s.controlIntro}>
+                  <View style={[s.controlIntroIcon, { backgroundColor: detailTone.soft }]}>
+                    <Ionicons name="shield-checkmark-outline" size={23} color={detailTone.accent} />
+                  </View>
+                  <View style={s.controlIntroCopy}>
+                    <Text style={s.blockTitle}>Link Personnel File with Requests</Text>
+                    <Text style={s.blockSubtitle}>Choose which existing actions are blocked when a required blocking certificate is missing or expired.</Text>
+                  </View>
+                </View>
                 <SettingRow
                   label="Link Personnel File with Swap"
                   value={personnelFileControls.blockSwap}
@@ -855,7 +1510,8 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                 />
 
                 <View style={s.subsection}>
-                  <Text style={s.subsectionTitle}>Blocking Certificates</Text>
+                  <Text style={s.subsectionEyebrow}>ENFORCEMENT</Text>
+                  <Text style={s.subsectionTitleLarge}>Blocking Certificates</Text>
                   <Text style={s.helperText}>Expired or missing records below can block Swap or Days Off when enabled.</Text>
                   {Object.entries(PERSONNEL_BLOCKING_CERTIFICATE_LABELS).map(([key, label]) => (
                     <SettingRow
@@ -890,23 +1546,51 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
         keyboardVerticalOffset={Platform.OS === 'ios' ? 12 : 0}
       >
         <ScrollView
-          contentContainerStyle={[ui.scroll, { paddingBottom: Math.max(insets.bottom + 96, 120) }]}
+          contentContainerStyle={[s.scrollContent, { paddingBottom: Math.max(insets.bottom + 96, 120) }]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         >
-          <View style={s.headerRow}>
-            <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()} activeOpacity={0.86} hitSlop={TAP_HIT_SLOP}>
-              <Ionicons name="arrow-back" size={24} color={colors.text} />
-            </TouchableOpacity>
-            <View style={{ flex: 1 }}>
-              <Text style={s.kicker}>DutySync</Text>
-              <Text style={s.title}>{groupMeta.title}</Text>
-              <Text style={s.subtitle}>{groupMeta.subtitle}</Text>
+          <View style={s.contentShell}>
+            <LinearGradient
+              colors={detailTone.gradient}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={s.detailHero}
+            >
+              <View pointerEvents="none" style={[s.heroOrb, { backgroundColor: `${detailTone.accent}22` }]} />
+              <View style={s.heroTopRow}>
+                <TouchableOpacity
+                  style={s.backBtn}
+                  onPress={() => navigation.goBack()}
+                  activeOpacity={0.86}
+                  hitSlop={TAP_HIT_SLOP}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Back from ${groupMeta.title}`}
+                >
+                  <Ionicons name="arrow-back" size={22} color="#FFFFFF" />
+                </TouchableOpacity>
+                <View style={s.heroModePill}>
+                  <View style={[s.heroModeDot, { backgroundColor: detailTone.accent }]} />
+                  <Text style={s.heroModeText}>{session.isViewAsActive ? 'READ-ONLY PREVIEW' : groupMeta.eyebrow}</Text>
+                </View>
+              </View>
+
+              <View style={s.heroMainRow}>
+                <View style={s.heroCopy}>
+                  <Text style={s.title}>{groupMeta.title}</Text>
+                  <Text style={s.subtitle}>{groupMeta.subtitle}</Text>
+                </View>
+                <View style={[s.heroGraphic, compactDetailHero && s.heroGraphicCompact]}>
+                  <ProfileDetailHeroGraphic kind={groupMeta.kind} tone={groupMeta.tone} compact={compactDetailHero} />
+                </View>
+              </View>
+            </LinearGradient>
+
+            <View style={s.bodyWrap}>
+              {renderGroupContent()}
             </View>
           </View>
-
-          {renderGroupContent()}
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -914,259 +1598,507 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
 }
 
 const s = StyleSheet.create({
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    marginBottom: 18,
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingTop: Platform.OS === 'ios' ? 10 : 14,
   },
-  backBtn: {
-    width: 56,
-    height: 56,
-    borderRadius: 20,
-    backgroundColor: '#fff',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.lightBorder,
+  contentShell: {
+    width: '100%',
+    maxWidth: 940,
+    alignSelf: 'center',
+  },
+  bodyWrap: {
+    marginTop: 14,
+  },
+  detailHero: {
+    minHeight: 178,
+    borderRadius: 30,
+    padding: 18,
+    overflow: 'hidden',
     ...shadow.soft,
   },
-  kicker: {
-    color: colors.coral,
-    fontSize: 13,
+  heroOrb: {
+    position: 'absolute',
+    width: 220,
+    height: 220,
+    borderRadius: 110,
+    right: -82,
+    top: -98,
+  },
+  heroTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  backBtn: {
+    width: 46,
+    height: 46,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.10)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+  },
+  heroModePill: {
+    minHeight: 30,
+    borderRadius: 15,
+    paddingHorizontal: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    backgroundColor: 'rgba(255,255,255,0.09)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.10)',
+  },
+  heroModeDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  heroModeText: {
+    color: '#D9E5F2',
+    fontSize: 10.5,
     fontWeight: '900',
+    letterSpacing: 0.7,
+  },
+  heroMainRow: {
+    marginTop: 13,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  heroCopy: {
+    flex: 1,
+    minWidth: 0,
   },
   title: {
-    color: colors.text,
-    fontSize: 30,
+    color: '#FFFDFC',
+    fontSize: 28,
+    lineHeight: 33,
     fontWeight: '900',
-    letterSpacing: -0.4,
+    letterSpacing: -0.55,
   },
   subtitle: {
-    color: colors.mutedText,
-    fontSize: 13,
-    fontWeight: '800',
-    marginTop: 3,
-    lineHeight: 18,
+    color: '#D9E3EF',
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontWeight: '600',
+    marginTop: 5,
+    maxWidth: 560,
+  },
+  heroGraphic: {
+    width: 150,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroGraphicCompact: {
+    width: 112,
+  },
+  actionListCard: {
+    paddingVertical: 4,
+    paddingHorizontal: 14,
+    borderRadius: 25,
+    backgroundColor: 'rgba(255,255,255,0.96)',
   },
   actionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
-    minHeight: 64,
-    paddingVertical: 8,
+    gap: 12,
+    minHeight: 76,
+    paddingVertical: 10,
   },
   actionIconWrap: {
-    width: 46,
-    height: 46,
-    borderRadius: 16,
+    width: 48,
+    height: 48,
+    borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.coralSoft,
+    borderWidth: 1,
+  },
+  actionCopy: {
+    flex: 1,
+    minWidth: 0,
   },
   actionTitle: {
     color: colors.text,
-    fontSize: 17,
+    fontSize: 16,
+    lineHeight: 20,
     fontWeight: '900',
   },
   actionSubtitle: {
     color: colors.mutedText,
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: 12.5,
+    fontWeight: '600',
     marginTop: 4,
-    lineHeight: 17,
+    lineHeight: 18,
   },
-  divider: {
-    height: 1,
-    backgroundColor: 'rgba(16,33,61,0.07)',
-    marginVertical: 4,
-  },
-  accountSectionTitle: {
-    color: colors.text,
-    fontSize: 16,
-    fontWeight: '900',
-    marginTop: 22,
-    marginBottom: 10,
-  },
-  deleteAccountRow: {
-    minHeight: 76,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-  },
-  disabledRow: {
-    opacity: 0.65,
-  },
-  deleteAccountIcon: {
-    width: 46,
-    height: 46,
-    borderRadius: 16,
-    backgroundColor: colors.redSoft,
+  actionArrow: {
+    width: 34,
+    height: 34,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  deleteAccountCopy: {
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: 'rgba(16,33,61,0.09)',
+    marginLeft: 60,
+  },
+  surfaceCard: {
+    borderRadius: 26,
+    backgroundColor: 'rgba(255,255,255,0.96)',
+  },
+  identityDetailCard: {
+    borderRadius: 26,
+    paddingTop: 16,
+    backgroundColor: 'rgba(255,255,255,0.97)',
+  },
+  identityDetailTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 13,
+    marginBottom: 8,
+  },
+  identityBadge: {
+    width: 52,
+    height: 52,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  identityDetailCopy: {
     flex: 1,
     minWidth: 0,
   },
-  deleteAccountTitle: {
-    color: colors.red,
-    fontSize: 16,
-    fontWeight: '900',
-  },
-  deleteAccountSubtitle: {
-    color: colors.mutedText,
-    fontSize: 12,
-    fontWeight: '700',
-    lineHeight: 17,
+  detailFacts: {
     marginTop: 4,
   },
   blockTitle: {
     color: colors.text,
     fontSize: 18,
+    lineHeight: 22,
     fontWeight: '900',
-    marginBottom: 6,
-  },
-  securityHero: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginBottom: 14,
-  },
-  securityIcon: {
-    width: 46,
-    height: 46,
-    borderRadius: 15,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.coralSoft,
-  },
-  securitySettingCopy: {
-    flex: 1,
-    paddingRight: 14,
-  },
-  securityStatus: {
-    marginTop: 4,
-    color: colors.mutedText,
-    fontSize: 12,
-    lineHeight: 17,
-    fontWeight: '600',
   },
   blockSubtitle: {
     color: colors.mutedText,
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '600',
     lineHeight: 18,
+    marginTop: 4,
     marginBottom: 14,
   },
+  readOnlyAccountCard: {
+    borderRadius: 22,
+    padding: 15,
+    flexDirection: 'row',
+    gap: 12,
+    backgroundColor: '#F4F0FF',
+    borderWidth: 1,
+    borderColor: '#DED6F8',
+  },
+  readOnlyAccountCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  readOnlyAccountTitle: {
+    color: '#42368D',
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  readOnlyAccountText: {
+    marginTop: 4,
+    color: '#665F83',
+    fontSize: 12.5,
+    lineHeight: 18,
+    fontWeight: '600',
+  },
+  subsectionHeading: {
+    marginTop: 8,
+    marginBottom: 10,
+    paddingHorizontal: 2,
+  },
+  subsectionEyebrow: {
+    color: colors.coral,
+    fontSize: 10.5,
+    fontWeight: '900',
+    letterSpacing: 0.8,
+  },
+  subsectionTitleLarge: {
+    color: colors.text,
+    fontSize: 18,
+    fontWeight: '900',
+    marginTop: 2,
+  },
+  dangerCard: {
+    borderRadius: 24,
+    backgroundColor: '#FFF7F6',
+    borderColor: '#F0D3D0',
+  },
+  deleteAccountRow: {
+    minHeight: 76,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 13,
+  },
+  disabledRow: { opacity: 0.65 },
+  deleteAccountIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 17,
+    backgroundColor: colors.redSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deleteAccountCopy: { flex: 1, minWidth: 0 },
+  deleteAccountTitle: { color: colors.red, fontSize: 16, fontWeight: '900' },
+  deleteAccountSubtitle: { color: '#786E72', fontSize: 12.5, fontWeight: '600', lineHeight: 18, marginTop: 4 },
+  securityHero: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 },
+  securityIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.sageSoft,
+  },
+  securitySettingCopy: { flex: 1, paddingRight: 12 },
+  securityStatus: { marginTop: 4, color: colors.mutedText, fontSize: 12.5, lineHeight: 18, fontWeight: '600' },
   settingRow: {
-    minHeight: 56,
+    minHeight: 60,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(16,33,61,0.07)',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(16,33,61,0.09)',
     paddingVertical: 10,
   },
-  settingLabel: {
-    flex: 1,
-    color: colors.text,
-    fontSize: 14,
-    fontWeight: '800',
-    lineHeight: 19,
-  },
-  helperText: {
-    color: colors.mutedText,
-    fontSize: 12,
-    fontWeight: '700',
-    lineHeight: 17,
-    marginTop: 8,
-  },
-  input: {
-    minHeight: 56,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: colors.lightBorder,
-    backgroundColor: colors.cream,
-    paddingHorizontal: 16,
-    color: colors.text,
-    fontSize: 15,
-    fontWeight: '800',
-    marginBottom: 12,
-  },
-  textarea: {
-    minHeight: 120,
-    paddingTop: 16,
-    textAlignVertical: 'top',
-  },
-  scopeWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-    marginBottom: 14,
-  },
-  scopeChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 16,
-    backgroundColor: colors.cream,
-    borderWidth: 1,
-    borderColor: colors.lightBorder,
-  },
-  scopeChipActive: {
-    backgroundColor: colors.navy,
-    borderColor: colors.navy,
-  },
-  scopeChipText: {
-    color: colors.text,
-    fontSize: 12,
-    fontWeight: '900',
-  },
-  scopeChipTextActive: {
-    color: '#fff',
-  },
-  previewBox: { borderRadius: 16, backgroundColor: colors.cream, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, marginBottom: 12 },
-  previewTitle: { color: colors.text, fontSize: 14, fontWeight: '900', marginBottom: 6 },
-  previewReason: { color: colors.mutedText, fontSize: 12, fontWeight: '700', lineHeight: 17, textTransform: 'capitalize' },
-  previewError: { color: colors.red, fontSize: 12, fontWeight: '800', lineHeight: 17, marginBottom: 12 },
-  primaryBtn: {
-    minHeight: 56,
-    borderRadius: 20,
-    backgroundColor: colors.navy,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 4,
-  },
-  primaryBtnText: {
-    color: '#fff',
-    fontSize: 15,
-    fontWeight: '900',
-  },
+  settingLabel: { flex: 1, color: colors.text, fontSize: 14, fontWeight: '800', lineHeight: 19 },
+  helperText: { color: colors.mutedText, fontSize: 12.5, fontWeight: '600', lineHeight: 18, marginTop: 8 },
   secondaryBtn: {
     minHeight: 48,
     borderRadius: 17,
     borderWidth: 1,
-    borderColor: colors.lightBorder,
+    borderColor: '#D9E0E9',
+    backgroundColor: '#FFFDFC',
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 12,
   },
-  secondaryBtnText: {
-    color: colors.navy,
-    fontSize: 14,
-    fontWeight: '900',
-  },
-  subsection: {
-    marginTop: 18,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(16,33,61,0.08)',
-    paddingTop: 16,
-  },
-  subsectionTitle: {
+  secondaryBtnText: { color: colors.navy, fontSize: 14, fontWeight: '900' },
+  composerCard: { borderRadius: 26, backgroundColor: 'rgba(255,255,255,0.97)' },
+  composerHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 2 },
+  composerIcon: { width: 48, height: 48, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  composerCopy: { flex: 1, minWidth: 0 },
+  fieldLabel: { color: colors.navy, fontSize: 12.5, fontWeight: '900', marginBottom: 7, marginTop: 2 },
+  input: {
+    minHeight: 56,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#DDE3EA',
+    backgroundColor: '#FFFDFC',
+    paddingHorizontal: 15,
     color: colors.text,
-    fontSize: 16,
-    fontWeight: '900',
-    marginBottom: 6,
+    fontSize: 15,
+    fontWeight: '700',
+    marginBottom: 12,
   },
+  textarea: { minHeight: 122, paddingTop: 15, textAlignVertical: 'top' },
+  broadcastSteps: {
+    minHeight: 54,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 6,
+    marginBottom: 12,
+  },
+  broadcastStepItem: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  broadcastStepDot: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#ECEFF3',
+    borderWidth: 1,
+    borderColor: '#DDE2E8',
+  },
+  broadcastStepDotActive: { backgroundColor: colors.navy, borderColor: colors.navy },
+  broadcastStepNumber: { color: colors.mutedText, fontSize: 11.5, fontWeight: '900' },
+  broadcastStepNumberActive: { color: '#fff' },
+  broadcastStepLabel: { color: colors.mutedText, fontSize: 11.5, fontWeight: '800' },
+  broadcastStepLabelActive: { color: colors.navy },
+  broadcastStepLine: { flex: 1, height: 1, backgroundColor: '#E0E4E9', marginHorizontal: 8 },
+  broadcastStepLineActive: { backgroundColor: '#B8C7DA' },
+  characterRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 12, marginTop: -4 },
+  characterText: { color: colors.mutedText, fontSize: 10.5, fontWeight: '700' },
+  audienceIntro: { color: colors.mutedText, fontSize: 12.5, lineHeight: 18, fontWeight: '600', marginTop: 6, maxWidth: 620 },
+  verifiedBadgeActive: { backgroundColor: colors.sageSoft },
+  audienceGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  audienceTile: {
+    minHeight: 150,
+    borderRadius: 22,
+    borderWidth: 1,
+    padding: 14,
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  audienceTileSelected: { transform: [{ translateY: -1 }] },
+  audienceTileIcon: { width: 44, height: 44, borderRadius: 15, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+  audienceTileTitle: { color: colors.text, fontSize: 14.5, lineHeight: 18, fontWeight: '900', paddingRight: 22 },
+  audienceTileSubtitle: { color: colors.mutedText, fontSize: 11.8, lineHeight: 16.5, fontWeight: '600', marginTop: 5, paddingRight: 2 },
+  audienceSelectionMark: {
+    position: 'absolute',
+    right: 12,
+    top: 12,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: '#DDE2E7',
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  audienceConfigurator: {
+    marginTop: 14,
+    borderRadius: 22,
+    padding: 14,
+    backgroundColor: '#F8F7FC',
+    borderWidth: 1,
+    borderColor: '#E6E1F4',
+  },
+  configuratorHeading: { flexDirection: 'row', alignItems: 'flex-start', gap: 11, marginBottom: 12 },
+  configuratorIcon: { width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EEE9FF' },
+  configuratorTitle: { color: colors.text, fontSize: 14.5, lineHeight: 18, fontWeight: '900' },
+  configuratorSubtitle: { color: colors.mutedText, fontSize: 11.8, lineHeight: 17, fontWeight: '600', marginTop: 4 },
+  employeeSearchRow: { flexDirection: 'row', gap: 9, alignItems: 'center' },
+  employeeSearchInput: {
+    flex: 1,
+    minHeight: 52,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: '#DDD9EA',
+    backgroundColor: '#FFFDFC',
+    paddingHorizontal: 14,
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  employeeSearchBtn: { width: 52, height: 52, borderRadius: 17, backgroundColor: '#6651C7', alignItems: 'center', justifyContent: 'center' },
+  employeeResults: { marginTop: 10, borderRadius: 18, overflow: 'hidden', borderWidth: 1, borderColor: '#E2E4EA', backgroundColor: '#fff' },
+  employeeResultRow: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 11, paddingVertical: 9, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E8EAF0' },
+  employeeResultRowDisabled: { opacity: 0.62, backgroundColor: '#F8F9FA' },
+  employeeResultAvatar: { width: 42, height: 42, borderRadius: 15, backgroundColor: '#EDE9FF', alignItems: 'center', justifyContent: 'center' },
+  employeeResultAvatarText: { color: '#5141A9', fontSize: 12, fontWeight: '900' },
+  employeeStatusChip: { minHeight: 28, borderRadius: 14, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  employeeStatusChipReady: { backgroundColor: '#E8F6EE' },
+  employeeStatusChipMuted: { backgroundColor: '#EFF1F3' },
+  employeeStatusText: { fontSize: 10, fontWeight: '900' },
+  selectedEmployeeCard: { minHeight: 76, borderRadius: 19, backgroundColor: '#fff', borderWidth: 1, borderColor: '#DCD5F4', padding: 11, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  changeEmployeeBtn: { width: 40, height: 40, borderRadius: 14, backgroundColor: '#F0ECFF', alignItems: 'center', justifyContent: 'center' },
+  segmentRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
+  segmentChip: { minHeight: 42, borderRadius: 15, paddingHorizontal: 12, borderWidth: 1, borderColor: '#DDE2E8', backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  segmentChipWide: { flexGrow: 1 },
+  segmentChipActive: { backgroundColor: colors.navy, borderColor: colors.navy },
+  segmentChipText: { color: colors.navy, fontSize: 11.5, fontWeight: '900' },
+  segmentChipTextActive: { color: '#fff' },
+  verifyBtn: { minHeight: 54, borderRadius: 18, marginTop: 16, backgroundColor: '#C65B4E', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, ...shadow.soft },
+  verifyBtnDisabled: { opacity: 0.48 },
+  verifyBtnText: { color: '#fff', fontSize: 14, fontWeight: '900' },
+  previewCardV2: { borderRadius: 27, backgroundColor: '#FFFDFC', borderWidth: 1, borderColor: '#E1E6ED' },
+  previewCardVerified: { borderColor: '#CFE5D7', backgroundColor: '#FBFEFC' },
+  previewVerifiedHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  previewShield: { width: 52, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EEF2F7' },
+  previewShieldVerified: { backgroundColor: colors.sageSoft },
+  previewKicker: { color: colors.coral, fontSize: 10.5, fontWeight: '900', letterSpacing: 0.75 },
+  previewTitleV2: { color: colors.text, fontSize: 18, lineHeight: 22, fontWeight: '900', marginTop: 2 },
+  previewContext: { color: colors.mutedText, fontSize: 11.5, fontWeight: '700', marginTop: 4 },
+  previewStatGrid: { flexDirection: 'row', gap: 10, marginTop: 14 },
+  previewStatReady: { flex: 1, minHeight: 72, borderRadius: 18, backgroundColor: colors.sageSoft, padding: 12, justifyContent: 'center' },
+  previewStatNeutral: { flex: 1, minHeight: 72, borderRadius: 18, backgroundColor: '#F0F3F7', padding: 12, justifyContent: 'center' },
+  previewStatValueReady: { color: '#2B7655', fontSize: 24, lineHeight: 27, fontWeight: '900' },
+  previewStatValue: { color: colors.navy, fontSize: 24, lineHeight: 27, fontWeight: '900' },
+  previewStatLabel: { color: colors.mutedText, fontSize: 10.5, fontWeight: '900', marginTop: 2 },
+  recipientPreviewList: { marginTop: 14, borderRadius: 20, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E4E8ED', paddingHorizontal: 12, paddingVertical: 10 },
+  recipientPreviewTitle: { color: colors.navy, fontSize: 12, fontWeight: '900', marginBottom: 5 },
+  recipientPreviewRow: { minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E5E8EC' },
+  recipientAvatar: { width: 38, height: 38, borderRadius: 14, backgroundColor: '#E8EFF8', alignItems: 'center', justifyContent: 'center' },
+  recipientAvatarText: { color: colors.navy, fontSize: 11, fontWeight: '900' },
+  recipientCopy: { flex: 1, minWidth: 0 },
+  recipientName: { color: colors.text, fontSize: 13, lineHeight: 17, fontWeight: '900' },
+  recipientMeta: { color: colors.mutedText, fontSize: 10.8, lineHeight: 15, fontWeight: '700', marginTop: 2, textTransform: 'capitalize' },
+  recipientSubMeta: { color: '#77718B', fontSize: 10.2, lineHeight: 14, fontWeight: '600', marginTop: 1 },
+  recipientGroupChip: { minHeight: 27, borderRadius: 13, paddingHorizontal: 8, backgroundColor: '#EEF5FF', alignItems: 'center', justifyContent: 'center' },
+  recipientGroupText: { color: '#42699C', fontSize: 9.8, fontWeight: '900' },
+  resultsMoreText: { color: colors.mutedText, fontSize: 10.8, lineHeight: 16, fontWeight: '700', paddingVertical: 8 },
+  exclusionBox: { marginTop: 12, borderRadius: 18, backgroundColor: '#FFF8E9', borderWidth: 1, borderColor: '#EFE0B8', padding: 11 },
+  exclusionHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  exclusionTitle: { color: '#74592B', fontSize: 11.5, fontWeight: '900' },
+  exclusionWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
+  exclusionChip: { minHeight: 28, borderRadius: 14, paddingHorizontal: 8, backgroundColor: '#FFFDFC', borderWidth: 1, borderColor: '#EDDEB8', justifyContent: 'center' },
+  exclusionChipText: { color: '#785F34', fontSize: 9.8, fontWeight: '800' },
+  snapshotNotice: { marginTop: 12, borderRadius: 18, padding: 11, backgroundColor: '#F4F0FF', flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  snapshotNoticeText: { flex: 1, color: '#5F5780', fontSize: 10.8, lineHeight: 16, fontWeight: '700' },
+  audienceCard: { borderRadius: 26, backgroundColor: '#FFFDFC' },
+  audienceHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 14 },
+  verifiedBadge: {
+    minHeight: 30,
+    borderRadius: 15,
+    paddingHorizontal: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#F5F6F8',
+  },
+  verifiedBadgeText: { color: colors.mutedText, fontSize: 10.5, fontWeight: '900' },
+  scopeWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 9, marginBottom: 14 },
+  scopeChip: {
+    minHeight: 46,
+    paddingHorizontal: 13,
+    borderRadius: 17,
+    backgroundColor: '#F6F8FA',
+    borderWidth: 1,
+    borderColor: '#E1E6EC',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  scopeChipActive: { backgroundColor: colors.navy, borderColor: colors.navy },
+  scopeChipText: { color: colors.text, fontSize: 12.5, fontWeight: '900' },
+  scopeChipTextActive: { color: '#fff' },
+  previewLoading: { minHeight: 74, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 9 },
+  previewLoadingText: { color: colors.mutedText, fontSize: 12.5, fontWeight: '700' },
+  previewBox: { borderRadius: 20, backgroundColor: '#F6F8FB', borderWidth: 1, borderColor: '#E0E6ED', padding: 13, marginBottom: 4 },
+  previewTopRow: { flexDirection: 'row', gap: 9, marginBottom: 7 },
+  previewCountBadge: { flex: 1, minHeight: 58, borderRadius: 16, padding: 10, justifyContent: 'center', backgroundColor: colors.sageSoft },
+  previewCountBadgeMuted: { flex: 1, minHeight: 58, borderRadius: 16, padding: 10, justifyContent: 'center', backgroundColor: '#EFF2F6' },
+  previewCount: { color: '#2B7655', fontSize: 20, fontWeight: '900' },
+  previewCountMuted: { color: colors.navy, fontSize: 20, fontWeight: '900' },
+  previewCountLabel: { color: colors.mutedText, fontSize: 10.5, fontWeight: '900', marginTop: 1 },
+  previewReason: { color: colors.mutedText, fontSize: 12, fontWeight: '600', lineHeight: 17, textTransform: 'capitalize' },
+  previewError: { color: colors.red, fontSize: 12.5, fontWeight: '800', lineHeight: 18, marginTop: 8 },
+  primaryBtn: {
+    minHeight: 58,
+    borderRadius: 20,
+    backgroundColor: colors.navy,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 9,
+    marginTop: 2,
+    ...shadow.soft,
+  },
+  primaryBtnDisabled: { opacity: 0.56 },
+  primaryBtnText: { color: '#fff', fontSize: 15, fontWeight: '900' },
+  controlIntro: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 4 },
+  controlIntroIcon: { width: 48, height: 48, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  controlIntroCopy: { flex: 1, minWidth: 0 },
+  subsection: { marginTop: 18, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(16,33,61,0.10)', paddingTop: 16 },
+  statePanel: { minHeight: 164, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 22 },
+  errorStatePanel: { minHeight: 174, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 22 },
+  errorStateIcon: { width: 52, height: 52, borderRadius: 18, backgroundColor: colors.redSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 10 },
+  stateTitle: { color: colors.text, fontSize: 15, fontWeight: '900', textAlign: 'center', marginTop: 8 },
+  stateText: { color: colors.mutedText, fontSize: 12.5, lineHeight: 18, fontWeight: '600', textAlign: 'center', marginTop: 5 },
 });

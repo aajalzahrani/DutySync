@@ -32,6 +32,7 @@ import { startPerformancePhase } from './app/performance/performanceLogger';
 import ViewAsBanner from './app/viewAs/ViewAsBanner';
 import ExecutiveShowcaseBanner from './app/showcase/ExecutiveShowcaseBanner';
 import ExecutiveShowcaseControlScreen from './app/showcase/ExecutiveShowcaseControlScreen';
+import ProfileJourneyHero from './app/profile/ProfileJourneyChrome';
 import { blockedDuringExecutiveShowcase, withExecutiveShowcaseFeature } from './app/showcase/ExecutiveShowcaseGate';
 import type { ExecutiveShowcaseFeatureKey } from './app/showcase/executiveShowcaseTypes';
 
@@ -293,11 +294,11 @@ function OnboardingScreen({ navigation, route }: any) {
   const user = route?.params?.user;
   const [page, setPage] = useState(0);
   const slides = [
-    { icon: 'calendar-outline', title: 'Your schedule, instantly', text: 'Open DutySync and see today, next duty, off days, and the monthly calendar from saved schedule data.' },
-    { icon: 'sparkles-outline', title: 'Smart shift swaps', text: 'Find safer matches, reduce repeated alerts, and track every step from one swap center.' },
-    { icon: 'notifications-outline', title: 'Alerts with actions', text: 'Important updates stay readable, with the right action available based on your role.' },
-    { icon: 'cloud-offline-outline', title: 'Fast and light', text: 'The app shows cached data first, then refreshes only the limited records it needs.' },
-  ];
+    { icon: 'calendar-outline', title: 'Your schedule, instantly', text: 'Open DutySync and see today, next duty, off days, and the monthly calendar from saved schedule data.', kind: 'details', tone: 'blue' },
+    { icon: 'sparkles-outline', title: 'Smart shift swaps', text: 'Find safer matches, reduce repeated alerts, and track every step from one swap center.', kind: 'tools', tone: 'teal' },
+    { icon: 'notifications-outline', title: 'Alerts with actions', text: 'Important updates stay readable, with the right action available based on your role.', kind: 'notifications', tone: 'coral' },
+    { icon: 'cloud-offline-outline', title: 'Fast and light', text: 'The app shows cached data first, then refreshes only the limited records it needs.', kind: 'security', tone: 'sage' },
+  ] as const;
   const current = slides[page];
   const canReturn = !!user && navigation.canGoBack?.() === true;
 
@@ -325,33 +326,30 @@ function OnboardingScreen({ navigation, route }: any) {
   return (
     <SafeAreaView style={onboarding.screen} edges={['top', 'bottom']}>
       <ScrollView contentContainerStyle={onboarding.scroll} showsVerticalScrollIndicator={false}>
-      <View style={onboarding.topBar}>
-        <View style={onboarding.topBarStart}>
-          {canReturn && (
-            <TouchableOpacity
-              onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
-              style={onboarding.backBtn}
-              accessibilityRole="button"
-              accessibilityLabel="Go back"
-              hitSlop={10}
-            >
-              <Ionicons name="arrow-back" size={22} color={colors.text} />
-            </TouchableOpacity>
-          )}
-          <Image source={require('./assets/icon.png')} style={onboarding.logoSmall} />
-        </View>
-        <TouchableOpacity onPress={finish} style={onboarding.skipBtn}>
-          <Text style={onboarding.skipText}>Skip</Text>
-        </TouchableOpacity>
-      </View>
+      <ProfileJourneyHero
+        title={current.title}
+        subtitle={current.text}
+        eyebrow="DUTYSYNC APP TOUR"
+        kind={current.kind}
+        tone={current.tone}
+        onBack={canReturn ? () => goBackOrFallback(navigation, APP_HOME_FALLBACK) : undefined}
+        rightAccessory={(
+          <TouchableOpacity onPress={finish} style={onboarding.heroSkipBtn} accessibilityRole="button" accessibilityLabel="Skip app tour">
+            <Text style={onboarding.heroSkipText}>Skip</Text>
+          </TouchableOpacity>
+        )}
+      />
 
       <View style={onboarding.stage}>
-        <View style={onboarding.heroIcon}>
-          <Ionicons name={current.icon as any} size={54} color={colors.coral} />
+        <View style={onboarding.stageSignal}>
+          <View style={onboarding.stageIcon}>
+            <Ionicons name={current.icon as any} size={22} color={colors.coral} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={onboarding.stageLabel}>STEP {page + 1} OF {slides.length}</Text>
+            <Text style={onboarding.stageCopy}>A quick guided look at the parts of DutySync you will use most.</Text>
+          </View>
         </View>
-        <Text style={onboarding.kicker}>DutySync</Text>
-        <Text style={onboarding.title}>{current.title}</Text>
-        <Text style={onboarding.body}>{current.text}</Text>
         <View style={onboarding.dots}>
           {slides.map((_, index) => <View key={index} style={[onboarding.dot, page === index && onboarding.dotActive]} />)}
         </View>
@@ -935,8 +933,11 @@ const onboarding = {
   },
   scroll: {
     flexGrow: 1,
-    paddingHorizontal: 24,
-    paddingTop: 18,
+    width: '100%' as const,
+    maxWidth: 900,
+    alignSelf: 'center' as const,
+    paddingHorizontal: 18,
+    paddingTop: 10,
     paddingBottom: 18,
   },
   topBar: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const },
@@ -945,7 +946,13 @@ const onboarding = {
   logoSmall: { width: 54, height: 54, borderRadius: 16 },
   skipBtn: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 999, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder },
   skipText: { color: colors.mutedText, fontSize: 12, fontWeight: '900' as const },
-  stage: { flex: 1, justifyContent: 'center' as const, alignItems: 'flex-start' as const },
+  stage: { flex: 1, justifyContent: 'center' as const, alignItems: 'stretch' as const, paddingVertical: 22 },
+  stageSignal: { flexDirection: 'row' as const, gap: 12, alignItems: 'center' as const, backgroundColor: '#FFFFFF', borderRadius: 22, borderWidth: 1, borderColor: colors.lightBorder, padding: 15 },
+  stageIcon: { width: 46, height: 46, borderRadius: 16, backgroundColor: colors.coralSoft, alignItems: 'center' as const, justifyContent: 'center' as const },
+  stageLabel: { color: colors.coral, fontSize: 10.5, fontWeight: '900' as const, letterSpacing: 0.6 },
+  stageCopy: { color: colors.text, fontSize: 13.5, lineHeight: 19, fontWeight: '800' as const, marginTop: 3 },
+  heroSkipBtn: { minWidth: 46, height: 46, borderRadius: 17, paddingHorizontal: 10, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },
+  heroSkipText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' as const },
   heroIcon: { width: 132, height: 132, borderRadius: 38, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: colors.coralSoft, borderWidth: 1, borderColor: colors.lightBorder, marginBottom: 24 },
   kicker: { color: colors.coral, fontSize: 16, fontWeight: '900' as const },
   title: { color: colors.text, fontSize: 34, lineHeight: 40, fontWeight: '900' as const, marginTop: 8 },

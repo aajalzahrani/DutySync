@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
 import SemanticTextInput from './components/SemanticTextInput';
 import AdaptiveGrid from './components/AdaptiveGrid';
+import { LoadSignalTile, LoadStatsHero } from './components/OperationalPremiumVisuals';
 import { doc, getDoc } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
@@ -439,17 +440,39 @@ export default function LoadStatsScreen({ route, navigation }: any) {
     }
   }
 
+  const incompletePresentationAreas = group === 'clinics'
+    ? areas.filter((area) => !String(hours[area] || '').trim())
+    : findIncompleteLoadStatsAreas({ areas, values: hours, operationalStates });
+  const readyAreaCount = Math.max(0, areas.length - incompletePresentationAreas.length);
+  const activeAreaCount = group === 'clinics'
+    ? areas.filter((area) => Number(hours[area] || 0) > 0).length
+    : areas.filter((area) => operationalStates[area] === 'active').length;
+  const inactiveAreaCount = group === 'clinics'
+    ? incompletePresentationAreas.length
+    : areas.filter((area) => operationalStates[area] === 'no_patients' || operationalStates[area] === 'closed').length;
+  const groupLabel = group === 'clinics' ? 'CLINICS' : group.toUpperCase();
+  const shiftLabel = group === 'clinics' ? 'Clinic Period' : shiftInfo.shift === 'DAY' ? 'Day Shift' : 'Night Shift';
+
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
-      <ScrollView {...keyboardAwareScrollProps} contentContainerStyle={ui.scroll} showsVerticalScrollIndicator={false}>
-        <AppHeader
-          title={`Load Stats · ${group.toUpperCase()}`}
-          subtitle={routeContextActive && routeDisplayLabel ? routeDisplayLabel : group === 'clinics' ? 'Enter clinic staffing needs' : 'Enter shift working hours'}
-          user={user}
+      <ScrollView {...keyboardAwareScrollProps} contentContainerStyle={[ui.scroll, s.scrollContent]} showsVerticalScrollIndicator={false}>
+        <LoadStatsHero
           navigation={navigation}
-          backFallback={APP_HOME_FALLBACK}
-          showBack
+          groupLabel={groupLabel}
+          dateLabel={formatShortDate(shiftInfo.date)}
+          shiftLabel={shiftLabel}
+          contextLabel={routeContextActive && routeDisplayLabel ? routeDisplayLabel : group === 'clinics' ? 'Clinic staffing needs' : 'Enter shift working hours'}
+          readyCount={readyAreaCount}
+          totalCount={areas.length}
+          loading={loading}
+          error={readStatus === 'error'}
         />
+
+        <AdaptiveGrid minItemWidth={104} maxColumns={3} gap={10} style={s.signalGrid} testID="load-stats-signal-grid">
+          <LoadSignalTile label={group === 'clinics' ? 'Entered' : 'Ready'} value={readyAreaCount} icon="checkmark-circle-outline" tone="sage" />
+          <LoadSignalTile label={group === 'clinics' ? 'With need' : 'Active'} value={activeAreaCount} icon={group === 'clinics' ? 'people-outline' : 'pulse-outline'} tone="blue" />
+          <LoadSignalTile label={group === 'clinics' ? 'Remaining' : 'Inactive'} value={inactiveAreaCount} icon="time-outline" tone={inactiveAreaCount > 0 ? 'coral' : 'purple'} />
+        </AdaptiveGrid>
 
         {actingSupervisorRequested && actingSupervisorAccess && (
           <View style={s.actingScopeCard}>
@@ -504,17 +527,17 @@ export default function LoadStatsScreen({ route, navigation }: any) {
           </View>
         )}
 
-        <PremiumCard style={s.card}>
+        <PremiumCard style={{ ...s.card, ...s.contextCard }}>
           {!actingSupervisorRequested && (
             <>
-              <Text style={s.sectionTitle}>{group === 'clinics' ? 'Clinic Period' : 'Shift Period'}</Text>
+              <View style={s.sectionHeadingRow}><View style={s.sectionHeadingIcon}><Ionicons name="calendar-outline" size={17} color={colors.coral} /></View><Text style={s.sectionTitle}>{group === 'clinics' ? 'Clinic Period' : 'Shift Period'}</Text></View>
               <View style={s.chipRow}>
                 <ChoiceChip label="This Shift" active={period === 'this' && !routeContextActive} onPress={() => selectPeriod('this')} />
                 <ChoiceChip label="Next Shift" active={period === 'next' && !routeContextActive} onPress={() => selectPeriod('next')} />
               </View>
               {group !== 'clinics' && (
                 <>
-                  <Text style={s.sectionTitle}>Shift</Text>
+                  <View style={s.sectionHeadingRow}><View style={s.sectionHeadingIcon}><Ionicons name="pulse-outline" size={17} color={colors.blue} /></View><Text style={s.sectionTitle}>Shift</Text></View>
                   <View style={s.chipRow}>
                     <ChoiceChip label="Day" active={shiftInfo.shift === 'DAY'} onPress={() => selectShift('DAY')} />
                     <ChoiceChip label="Night" active={shiftInfo.shift === 'NIGHT'} onPress={() => selectShift('NIGHT')} />
@@ -534,8 +557,8 @@ export default function LoadStatsScreen({ route, navigation }: any) {
         </PremiumCard>
 
         {canPickGroup && (
-          <PremiumCard style={s.card}>
-            <Text style={s.sectionTitle}>Area</Text>
+          <PremiumCard style={{ ...s.card, ...s.contextCard }}>
+            <View style={s.sectionHeadingRow}><View style={s.sectionHeadingIcon}><Ionicons name="medical-outline" size={17} color={colors.purple} /></View><Text style={s.sectionTitle}>Area</Text></View>
             <View style={s.chipRow}>
               <ChoiceChip label="CC" active={group === 'cc'} onPress={() => setGroup('cc')} />
               <ChoiceChip label="GC" active={group === 'gc'} onPress={() => setGroup('gc')} />
@@ -561,7 +584,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
             {group !== 'clinics' && (
               <View style={s.progressPill}>
                 <Text style={s.progressValue}>
-                  {areas.length - findIncompleteLoadStatsAreas({ areas, values: hours, operationalStates }).length}/{areas.length}
+                  {readyAreaCount}/{areas.length}
                 </Text>
                 <Text style={s.progressLabel}>ready</Text>
               </View>
@@ -648,7 +671,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
 
 function ChoiceChip({ label, active, onPress }: any) {
   return (
-    <TouchableOpacity style={[s.chip, active && s.chipActive]} onPress={onPress} activeOpacity={0.88}>
+    <TouchableOpacity style={[s.chip, active && s.chipActive]} onPress={onPress} activeOpacity={0.88} accessibilityRole="button" accessibilityState={{ selected: active }}>
       <Text style={[s.chipText, active && s.chipTextActive]}>{label}</Text>
     </TouchableOpacity>
   );
@@ -842,28 +865,33 @@ const s = StyleSheet.create({
   actingPeriodTitle: { color: 'rgba(255,255,255,0.74)', fontSize: 11, fontWeight: '900', marginTop: 5 },
   actingPeriodTitleActive: { color: '#FFFFFF' },
   actingPeriodArrow: { width: 25, alignItems: 'center', justifyContent: 'center' },
+  scrollContent: { paddingBottom: 34 },
+  signalGrid: { marginBottom: 12 },
   card: { marginBottom: 12 },
-  sectionTitle: { color: colors.text, fontSize: 14, fontWeight: '900', marginBottom: 10 },
+  contextCard: { backgroundColor: '#FFFCF8' },
+  sectionHeadingRow: { flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 10 },
+  sectionHeadingIcon: { width: 34, height: 34, borderRadius: 13, backgroundColor: colors.cream2, alignItems: 'center', justifyContent: 'center' },
+  sectionTitle: { color: colors.text, fontSize: 15, lineHeight: 19, fontWeight: '900' },
   chipRow: { flexDirection: 'row', gap: 10, marginBottom: 14, flexWrap: 'wrap' },
-  chip: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 999, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder },
+  chip: { minHeight: 44, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 999, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center' },
   chipActive: { backgroundColor: colors.navy, borderColor: colors.navy },
-  chipText: { color: colors.mutedText, fontSize: 12, fontWeight: '900' },
+  chipText: { color: colors.mutedText, fontSize: 12.5, fontWeight: '900' },
   chipTextActive: { color: '#fff' },
-  shiftSummary: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 },
+  shiftSummary: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2, paddingHorizontal: 11, borderRadius: 14, backgroundColor: colors.cream, borderWidth: 1, borderColor: colors.lightBorder },
   shiftSummaryText: { color: colors.text, fontSize: 13, fontWeight: '900' },
   lastUpdated: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 8 },
   loadErrorText: { color: colors.coral, fontSize: 12, fontWeight: '900', marginTop: 6 },
   entryHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 14 },
-  entryHeaderIcon: { width: 40, height: 40, borderRadius: 15, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
+  entryHeaderIcon: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
   entryHeaderText: { flex: 1, minWidth: 0 },
   entryGuideText: { color: colors.mutedText, fontSize: 12, lineHeight: 17, fontWeight: '700' },
-  progressPill: { minWidth: 58, borderRadius: 16, paddingHorizontal: 10, paddingVertical: 7, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center' },
-  progressValue: { color: colors.navy, fontSize: 14, fontWeight: '900' },
+  progressPill: { minWidth: 62, borderRadius: 17, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: colors.sageSoft, borderWidth: 1, borderColor: 'rgba(43,118,85,0.14)', alignItems: 'center' },
+  progressValue: { color: colors.sage, fontSize: 15, fontWeight: '900' },
   progressLabel: { color: colors.mutedText, fontSize: 9, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 0.4 },
   validationBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 14, paddingHorizontal: 11, paddingVertical: 10, marginBottom: 12, backgroundColor: colors.coralSoft, borderWidth: 1, borderColor: 'rgba(244,116,99,0.26)' },
   validationText: { flex: 1, color: colors.coral, fontSize: 12, lineHeight: 17, fontWeight: '900' },
   areaInputGrid: {},
-  inputTile: { width: '100%', borderRadius: 20, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, padding: 13, minHeight: 188 },
+  inputTile: { width: '100%', borderRadius: 22, backgroundColor: '#FFF9F2', borderWidth: 1, borderColor: colors.lightBorder, padding: 13, minHeight: 188 },
   inputTileUnresolved: { borderColor: 'rgba(244,116,99,0.45)', backgroundColor: '#FFF9F7' },
   inputTileNoPatients: { borderColor: 'rgba(43,118,85,0.24)', backgroundColor: '#F4FAF6' },
   inputTileClosed: { borderColor: 'rgba(104,83,168,0.24)', backgroundColor: '#F8F6FD' },
@@ -873,8 +901,8 @@ const s = StyleSheet.create({
   areaDotActive: { backgroundColor: colors.navy },
   areaDotNoPatients: { backgroundColor: colors.sage },
   areaDotClosed: { backgroundColor: colors.purple },
-  areaName: { color: colors.text, fontSize: 15, fontWeight: '900' },
-  areaStateLabel: { color: colors.navy, fontSize: 9, fontWeight: '900', letterSpacing: 0.45 },
+  areaName: { color: colors.text, fontSize: 16, lineHeight: 20, fontWeight: '900' },
+  areaStateLabel: { color: colors.navy, fontSize: 10, lineHeight: 13, fontWeight: '900', letterSpacing: 0.35 },
   areaStateLabelUnresolved: { color: colors.coral },
   stateChoiceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 12 },
   stateChip: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, borderRadius: 12, paddingHorizontal: 9, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder },
@@ -882,7 +910,7 @@ const s = StyleSheet.create({
   stateChipActiveSage: { backgroundColor: colors.sage, borderColor: colors.sage },
   stateChipActivePurple: { backgroundColor: colors.purple, borderColor: colors.purple },
   stateChipDisabled: { opacity: 0.55 },
-  stateChipText: { color: colors.text, fontSize: 10.5, fontWeight: '900' },
+  stateChipText: { color: colors.text, fontSize: 11, fontWeight: '900' },
   stateChipTextActive: { color: '#fff' },
   requiredText: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 6, lineHeight: 17 },
   inactiveDetail: { color: colors.text },

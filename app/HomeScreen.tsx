@@ -7,6 +7,7 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -15,17 +16,19 @@ import Ionicons from './icons/DutySyncIonicons';
 import { collection, doc, getDoc, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
-import { RosterItem, toIsoDate, useRoster } from './useRoster';
+import { buildEmployeeScheduleTimeline, RosterItem, toIsoDate, useRoster } from './useRoster';
+import {
+  getMillisecondsUntilNextHomeBoundary,
+  resolveHomeRosterSlot,
+  resolveHomeTodaySnapshot,
+} from './home/homeTodayClock';
 import { useNotificationCenter } from './notifications/NotificationProvider';
 import NotificationPermissionRecoveryCard from './notifications/NotificationPermissionRecoveryCard';
 import { useAppSession } from './session/AppSessionContext';
 import { colors, shadow } from './theme';
 import {
-  ActionTile,
-  AppHeader,
   EmptyBox,
-  SectionTitle,
-  StatusBadge,
+  getInitials,
   roleKey,
   formatHumanDate,
   ui,
@@ -61,6 +64,7 @@ import AdaptiveGrid from './components/AdaptiveGrid';
 import { getTabScreenContentBottomPadding } from './layout/responsiveLayout';
 import ActingSupervisorHomeCard from './actingSupervisor/ActingSupervisorHomeCard';
 import { useActingSupervisorAccess } from './actingSupervisor/useActingSupervisorAccess';
+import { HomeEducationLearningGraphic, HomeInstrumentGraphic, HomeShiftRhythmGraphic } from './home/HomePremiumVisuals';
 
 const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS = 15 * 1000;
 
@@ -94,7 +98,14 @@ export default function HomeScreen({ navigation, route }: any) {
   const insets = useSafeAreaInsets();
   const tabContentBottom = getTabScreenContentBottomPadding({ bottomInset: insets.bottom, includesBottomSafeArea: true });
   const employeeId = session.viewerEmployeeId || user?.employeeId || user?.employeeIdNormalized || user?.id || '';
-  const { loading, items: rosterItems, todayShift, nextShift, nextOff, nextVacation } = useRoster(employeeId, { includePreviousOperationalDay: true });
+  const { loading, items: rosterItems, todayShift, nextShift } = useRoster(employeeId, { includePreviousOperationalDay: true });
+  const [homeClockNow, setHomeClockNow] = useState(() => new Date());
+  const homeTimeline = useMemo(() => buildEmployeeScheduleTimeline(rosterItems), [rosterItems]);
+  const homeTodaySnapshot = useMemo(
+    () => resolveHomeTodaySnapshot(homeTimeline, homeClockNow),
+    [homeTimeline, homeClockNow],
+  );
+  const homeTodayShift = homeTodaySnapshot.todayShift;
   const currentRole = roleKey(user?.role);
   const actingSupervisorAccess = useActingSupervisorAccess(
     rosterItems,
@@ -103,6 +114,7 @@ export default function HomeScreen({ navigation, route }: any) {
   const showcase = session.isShowcaseActive;
   const showcaseFeatures = session.showcaseConfig?.features;
   const isOrientee = currentRole === 'orientee';
+  const homeRosterOrienteeMode = isOrientee || !!homeTodayShift?.isOrientee;
   const isOwner = currentRole === 'owner' && !isDemoUser(user);
   const { unreadCount } = useNotificationCenter();
 
@@ -129,9 +141,32 @@ export default function HomeScreen({ navigation, route }: any) {
   const canManageEducation = (!showcase || showcaseFeatures?.education === true) && canSeeEducationalManagementEntry(user?.role);
 
   useEffect(() => {
+    let boundaryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const syncHomeClock = () => {
+      if (boundaryTimer) clearTimeout(boundaryTimer);
+      const now = new Date();
+      setHomeClockNow(now);
+      boundaryTimer = setTimeout(syncHomeClock, getMillisecondsUntilNextHomeBoundary(now));
+    };
+
+    syncHomeClock();
+    const unsubscribe = navigation?.addListener?.('focus', syncHomeClock);
+    const appSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') syncHomeClock();
+    });
+
+    return () => {
+      if (boundaryTimer) clearTimeout(boundaryTimer);
+      unsubscribe?.();
+      appSub.remove();
+    };
+  }, [navigation]);
+
+  useEffect(() => {
     const refreshKey = [
       employeeId,
-      isOrientee ? 'orientee' : 'staff',
+      homeRosterOrienteeMode ? 'orientee-duty' : 'staff',
       showLoadStatsCard ? 'load-stats' : 'basic',
       loading ? 'roster-loading' : 'roster-ready',
       todayShift?.date || '',
@@ -177,7 +212,7 @@ export default function HomeScreen({ navigation, route }: any) {
 
   useEffect(() => {
     void loadHomeRosterLink();
-  }, [employeeId, isOrientee, todayShift?.date, todayShift?.shiftCode, todayShift?.rosterType, todayShift?.uploadKey, todayShift?.scheduleSortTime]);
+  }, [employeeId, homeRosterOrienteeMode, homeTodaySnapshot.rosterSlot.date, homeTodaySnapshot.rosterSlot.shift, homeTodayShift?.date, homeTodayShift?.shiftCode, homeTodayShift?.rosterType, homeTodayShift?.uploadKey, homeTodayShift?.scheduleSortTime]);
 
   useEffect(() => {
     const refresh = () => { void loadHomeRosterLink(); };
@@ -190,7 +225,7 @@ export default function HomeScreen({ navigation, route }: any) {
       unsubscribe?.();
       appSub.remove();
     };
-  }, [employeeId, isOrientee, navigation, todayShift?.date, todayShift?.shiftCode, todayShift?.rosterType, todayShift?.uploadKey, todayShift?.scheduleSortTime]);
+  }, [employeeId, homeRosterOrienteeMode, navigation, homeTodaySnapshot.rosterSlot.date, homeTodaySnapshot.rosterSlot.shift, homeTodayShift?.date, homeTodayShift?.shiftCode, homeTodayShift?.rosterType, homeTodayShift?.uploadKey, homeTodayShift?.scheduleSortTime]);
 
   async function loadOwnerAutoApprovalStatus() {
     if (!isOwner || session.verificationStatus !== 'verified') {
@@ -355,7 +390,7 @@ export default function HomeScreen({ navigation, route }: any) {
   }
 
   function loadHomeRosterLink() {
-    if (!employeeId || (!isOrientee && (!todayShift?.shiftCode || !todayShift?.rosterType))) {
+    if (!employeeId || (!homeRosterOrienteeMode && (!homeTodayShift?.shiftCode || !homeTodayShift?.rosterType))) {
       homeRosterLinkRequestRef.current += 1;
       setHeroTrainees([]);
       setHomeRosterLink(null);
@@ -370,16 +405,16 @@ export default function HomeScreen({ navigation, route }: any) {
       return Promise.resolve();
     }
 
-    const shiftInfo = getHomeShiftInfo('this');
+    const shiftInfo = homeTodaySnapshot.rosterSlot;
     const requestKey = [
       employeeId,
       isOrientee ? 'orientee' : 'staff',
       shiftInfo.date,
       shiftInfo.shift,
-      todayShift?.shiftCode || '',
-      todayShift?.rosterType || '',
-      todayShift?.uploadKey || '',
-      todayShift?.scheduleSortTime || 0,
+      homeTodayShift?.shiftCode || '',
+      homeTodayShift?.rosterType || '',
+      homeTodayShift?.uploadKey || '',
+      homeTodayShift?.scheduleSortTime || 0,
     ].join('|');
     const now = Date.now();
     const current = homeRosterLinkLoadRef.current;
@@ -390,7 +425,7 @@ export default function HomeScreen({ navigation, route }: any) {
 
     const requestId = ++homeRosterLinkRequestRef.current;
     const operation = (async () => {
-      if (isOrientee) setLoadingHomeRosterLink(true);
+      if (homeRosterOrienteeMode) setLoadingHomeRosterLink(true);
       const rosterTypes = ['cc', 'gc', 'admin', 'ambulatory'];
       const snaps = await Promise.all(
         rosterTypes.map((rosterType) =>
@@ -404,15 +439,15 @@ export default function HomeScreen({ navigation, route }: any) {
       const baseInput = {
         employeeId,
         employeeName: user?.fullName || user?.employeeName || user?.name,
-        isOrientee,
-        todayShift,
+        isOrientee: homeRosterOrienteeMode,
+        todayShift: homeTodayShift,
         date: shiftInfo.date,
         selectedShift: shiftInfo.shift,
         coverageDocuments,
       };
       const preliminary = resolveHomeRosterLink(baseInput);
       let manualAssignments: any[] = [];
-      if (isOrientee && preliminary.displayShift && preliminary.orienteeEntry) {
+      if (homeRosterOrienteeMode && preliminary.displayShift && preliminary.orienteeEntry) {
         const manualRequest = buildOrienteeScheduleTrainerRequest({
           employeeId,
           isOrientee: true,
@@ -430,7 +465,7 @@ export default function HomeScreen({ navigation, route }: any) {
         ? resolveHomeRosterLink({ ...baseInput, manualAssignments })
         : preliminary;
       setHomeRosterLink(resolved);
-      if (isOrientee && resolved.displayShift && resolved.trainer) {
+      if (homeRosterOrienteeMode && resolved.displayShift && resolved.trainer) {
         primeOrienteeScheduleTrainer({
           employeeId,
           isOrientee: true,
@@ -461,20 +496,23 @@ export default function HomeScreen({ navigation, route }: any) {
     return promise;
   }
 
-  const nearestOffLeave = useMemo(() => chooseNearestOffLeave(nextVacation, nextOff), [nextVacation, nextOff]);
-  const displayedTodayShift = homeRosterLink?.displayShift || todayShift;
+  const nearestOffLeave = useMemo(
+    () => chooseNearestOffLeave(homeTodaySnapshot.nextVacation, homeTodaySnapshot.nextOff),
+    [homeTodaySnapshot.nextVacation, homeTodaySnapshot.nextOff],
+  );
+  const linkedDisplaySlot = homeRosterLink?.displayShift
+    ? resolveHomeRosterSlot(homeRosterLink.displayShift, homeTodaySnapshot.rosterSlot)
+    : null;
+  const activeHomeRosterLink = linkedDisplaySlot
+    && linkedDisplaySlot.date === homeTodaySnapshot.rosterSlot.date
+    && linkedDisplaySlot.shift === homeTodaySnapshot.rosterSlot.shift
+    ? homeRosterLink
+    : null;
+  const displayedTodayShift = activeHomeRosterLink?.displayShift || homeTodayShift;
 
   return (
     <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
       <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: tabContentBottom }]} showsVerticalScrollIndicator={false}>
-        <AppHeader
-          title={greeting()}
-          subtitle={`${user?.fullName || 'Employee'}  ${formatRole(user?.role)}`}
-          user={user}
-          unreadCount={unreadCount}
-          onBell={() => navigation.navigate('Alerts', { user })}
-        />
-
         {!showcase && <NotificationPermissionRecoveryCard shiftCode={displayedTodayShift?.shiftCode || ''} />}
 
         {isOwner && (
@@ -489,12 +527,12 @@ export default function HomeScreen({ navigation, route }: any) {
             accessibilityLabel="Open Swap Auto Approval owner control"
           >
             <View style={s.ownerControlIcon}>
-              <Ionicons name="flash-outline" size={24} color={colors.coral} />
+              <Ionicons name="flash-outline" size={20} color={colors.coral} />
             </View>
             <View style={s.ownerControlCopy}>
               <Text style={s.ownerControlKicker}>OWNER CONTROL</Text>
               <Text style={s.ownerControlTitle}>Swap Auto Approval</Text>
-              <Text style={s.ownerControlSub}>
+              <Text style={s.ownerControlSub} numberOfLines={1}>
                 {ownerAutoApprovalError
                   ? 'Status unavailable - open the control to retry'
                   : 'Smart Swaps only - 12-hour cutoff'}
@@ -523,7 +561,7 @@ export default function HomeScreen({ navigation, route }: any) {
           </TouchableOpacity>
         )}
 
-        {loading || (isOrientee && loadingHomeRosterLink) ? (
+        {loading || (homeRosterOrienteeMode && loadingHomeRosterLink) ? (
           <View style={s.loader}><ActivityIndicator color={colors.coral} /></View>
         ) : (
           <>
@@ -536,106 +574,136 @@ export default function HomeScreen({ navigation, route }: any) {
 
             <TodayShiftCard
               item={displayedTodayShift}
-              trainees={heroTrainees}
-              orienteeArea={homeRosterLink?.orienteeArea}
-              orienteeTrainer={homeRosterLink?.trainer}
+              displayName={user?.fullName || user?.employeeName || user?.name || 'Employee'}
+              trainees={activeHomeRosterLink ? heroTrainees : []}
+              orienteeArea={activeHomeRosterLink?.orienteeArea}
+              orienteeTrainer={activeHomeRosterLink?.trainer}
+              unreadCount={unreadCount}
+              calendarDateLabel={homeTodaySnapshot.calendarDateLabel}
+              greeting={homeTodaySnapshot.greetingPeriod}
+              overnightCarry={homeTodaySnapshot.isOvernightCarry}
+              onAlerts={() => navigation.navigate('Alerts', { user })}
             />
 
-            <AdaptiveGrid minItemWidth={146} maxColumns={2} gap={12} style={s.grid2} testID="home-shift-grid">
-              <MiniShiftCard title="Next Duty" item={nextShift} empty="No upcoming shift" tone="purple" />
-              <MiniShiftCard title="Nearest Off/Leave" item={nearestOffLeave} empty="No upcoming off or leave" tone="sage" />
-            </AdaptiveGrid>
+            {(!showcase || showcaseFeatures?.education === true) && (
+              <EducationalHomeCard
+                loading={loadingEducationalActivities}
+                summary={educationalSummary}
+                canManage={canManageEducation}
+                onOpen={() => navigation.navigate('EducationalActivities', {
+                  user,
+                  initialTab: educationalSummary?.recommendedTab || 'available',
+                  fromHome: true,
+                  prefetchBookings: true,
+                  availablePreview: educationalHomePreview,
+                  bookingPreview: educationalSummary?.nextBooking || null,
+                })}
+                onManage={() => navigation.navigate('EducationalActivityManagement', { user })}
+              />
+            )}
 
-            <AdaptiveGrid minItemWidth={150} maxColumns={2} gap={12} style={s.homeCardGrid} testID="home-action-grid">
-              {!showcase && !isOrientee && personnelFileCardEnabled && (
-                <PersonnelFileHomeCard
-                  loading={loadingPersonnelFile}
-                  file={personnelFile}
-                  onPress={() => navigation.navigate('PersonnelFile', { user })}
-                />
-              )}
-
+            <AdaptiveGrid minItemWidth={104} maxColumns={3} gap={10} style={s.homeInstrumentGrid} testID="home-shift-grid">
+              <MiniShiftCard title="Next Duty" item={homeTodaySnapshot.nextShift} empty="No upcoming shift" tone="purple" graphic="next" />
+              <MiniShiftCard title="Off / Leave" item={nearestOffLeave} empty="No upcoming off or leave" tone="sage" graphic="off" />
               {(!showcase || showcaseFeatures?.schedule === true) && (
-                <ActionTile
+                <HomeInstrumentTile
                   icon="calendar-outline"
-                  title="Schedule Calendar"
+                  title="Schedule"
+                  value="Calendar"
                   subtitle="Monthly shift view"
                   tone="blue"
+                  graphic="schedule"
                   onPress={() => navigation.navigate('Calendar', { user })}
                 />
               )}
+            </AdaptiveGrid>
 
-              {showLoadStatsCard && (
-                <TouchableOpacity activeOpacity={0.88} onPress={() => navigation.navigate('LoadStats', {
-                    user,
-                    group: loadStatsContext?.group,
-                    initialGroup: loadStatsContext?.group,
-                    rosterUploadId: loadStatsContext?.rosterUploadId,
-                    date: loadStatsContext?.date,
-                    shift: loadStatsContext?.shift,
-                    displayLabel: loadStatsContext ? `${String(loadStatsContext.group || '').toUpperCase()} ${loadStatsContext.shift === 'NIGHT' ? 'Night' : 'Day'} Shift` : '',
-                  })} style={s.managementTile}>
-                    <View style={s.loadStatsIcon}><Ionicons name="stats-chart-outline" size={22} color={colors.coral} /></View>
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={s.loadStatsTitle}>Load Stats</Text>
-                      <Text style={s.loadStatsSub}>{!loadStatsContext ? 'Loading schedule details...' : loadStatsContext?.isTransferred ? 'Loading schedule details...' : 'Record hours · No patients · Closed'}</Text>
-                    </View>
-                    <Ionicons name="chevron-forward" size={18} color={colors.mutedText} />
-                </TouchableOpacity>
-              )}
-              {!showcase && (
-                <ActionTile
+            {!showcase && (
+              <AdaptiveGrid minItemWidth={104} maxColumns={3} gap={10} style={s.homeInstrumentGrid} testID="home-action-grid">
+                {!isOrientee && personnelFileCardEnabled && (
+                  <PersonnelFileHomeCard
+                    loading={loadingPersonnelFile}
+                    file={personnelFile}
+                    onPress={() => navigation.navigate('PersonnelFile', { user })}
+                  />
+                )}
+
+                {showLoadStatsCard && (
+                  <HomeInstrumentTile
+                    icon="stats-chart-outline"
+                    title="Load Stats"
+                    value="Working Hours"
+                    subtitle={loadStatsContext?.isTransferred ? 'Transferred area' : 'Record shift load'}
+                    tone="amber"
+                    graphic="load"
+                    onPress={() => navigation.navigate('LoadStats', {
+                      user,
+                      group: loadStatsContext?.group,
+                      initialGroup: loadStatsContext?.group,
+                      rosterUploadId: loadStatsContext?.rosterUploadId,
+                      date: loadStatsContext?.date,
+                      shift: loadStatsContext?.shift,
+                      displayLabel: loadStatsContext ? `${String(loadStatsContext.group || '').toUpperCase()} ${loadStatsContext.shift === 'NIGHT' ? 'Night' : 'Day'} Shift` : '',
+                    })}
+                  />
+                )}
+
+                <HomeInstrumentTile
                   icon="barcode-outline"
-                  title="Respiratory Equipment"
-                  subtitle="Scan, search and update device location"
-                  tone="sage"
+                  title="Equipment"
+                  value="Scan & locate"
+                  subtitle="Device location"
+                  tone="teal"
+                  graphic="equipment"
                   onPress={() => navigation.navigate('RespiratoryEquipment', { user })}
                 />
-              )}
+              </AdaptiveGrid>
+            )}
 
-              {(!showcase || showcaseFeatures?.education === true) && (
-                <EducationalHomeCard
-                  loading={loadingEducationalActivities}
-                  summary={educationalSummary}
-                  canManage={canManageEducation}
-                  onOpen={() => navigation.navigate('EducationalActivities', {
-                    user,
-                    initialTab: educationalSummary?.recommendedTab || 'available',
-                    fromHome: true,
-                    prefetchBookings: true,
-                    availablePreview: educationalHomePreview,
-                    bookingPreview: educationalSummary?.nextBooking || null,
-                  })}
-                  onManage={() => navigation.navigate('EducationalActivityManagement', { user })}
-                />
-              )}
-
-            </AdaptiveGrid>
             {unreadCount > 0 && (
               <>
-                <SectionTitle title="Important Alerts" action="View All" onPress={() => navigation.navigate('Alerts', { user })} />
-                <TouchableOpacity activeOpacity={0.85} onPress={() => navigation.navigate('Alerts', { user })}>
-                  <View style={s.alertCard}>
-                    <View style={s.alertIcon}><Ionicons name="notifications-outline" size={22} color={colors.purple} /></View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.alertTitle}>You have important updates</Text>
-                      <Text style={s.alertSub}>{unreadCount} unread alert{unreadCount > 1 ? 's' : ''}</Text>
-                    </View>
-                    <Ionicons name="chevron-forward" size={20} color={colors.mutedText} />
+                <HomeSectionHeader
+                  icon="notifications-outline"
+                  title="Alerts"
+                  action="View all"
+                  onPress={() => navigation.navigate('Alerts', { user })}
+                />
+                <TouchableOpacity
+                  activeOpacity={0.86}
+                  onPress={() => navigation.navigate('Alerts', { user })}
+                  style={s.attentionCard}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open alerts. ${unreadCount} unread alert${unreadCount === 1 ? '' : 's'}`}
+                >
+                  <View style={s.attentionIcon}>
+                    <Ionicons name="notifications-outline" size={21} color="#A56B13" />
                   </View>
+                  <View style={s.attentionCopy}>
+                    <Text style={s.attentionTitle}>You have important updates</Text>
+                    <Text style={s.attentionSub}>{unreadCount} unread alert{unreadCount > 1 ? 's' : ''}</Text>
+                  </View>
+                  <View style={s.attentionCount}>
+                    <Text style={s.attentionCountText}>{unreadCount > 99 ? '99+' : unreadCount}</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={19} color={colors.navy} />
                 </TouchableOpacity>
               </>
             )}
 
             {!isOrientee && (!showcase || showcaseFeatures?.requests === true) && (
               <>
-                <SectionTitle title="Recent Requests" action="View All" onPress={() => navigation.navigate('RequestsTab', { user })} />
+                <HomeSectionHeader
+                  icon="document-text-outline"
+                  title="Recent Requests"
+                  action="View all"
+                  onPress={() => navigation.navigate('RequestsTab', { user })}
+                />
                 {loadingRequests ? (
                   <View style={s.loaderSmall}><ActivityIndicator color={colors.coral} /></View>
                 ) : recentRequests.length ? (
-                  <View style={s.listCard}>
-                    {recentRequests.map((item) => (
-                      <RequestRow key={item.id} item={item} />
+                  <View style={s.requestListCard}>
+                    {recentRequests.map((item, index) => (
+                      <RequestRow key={item.id} item={item} isLast={index === recentRequests.length - 1} />
                     ))}
                   </View>
                 ) : (
@@ -653,27 +721,86 @@ export default function HomeScreen({ navigation, route }: any) {
 }
 
 
+function HomeInstrumentTile({
+  icon,
+  title,
+  value,
+  subtitle,
+  tone,
+  graphic,
+  graphicStatus = 'ok',
+  onPress,
+}: {
+  icon: any;
+  title: string;
+  value: string;
+  subtitle: string;
+  tone: 'blue' | 'lavender' | 'sage' | 'amber' | 'teal' | 'coral';
+  graphic: 'schedule' | 'personnel' | 'load' | 'equipment';
+  graphicStatus?: 'ok' | 'warning' | 'neutral';
+  onPress: () => void;
+}) {
+  const toneMap = {
+    blue: { bg: '#F2F7FF', border: '#D7E4F8', iconBg: '#E4EEFF', fg: '#345EA8' },
+    lavender: { bg: '#F7F5FF', border: '#E2DDF9', iconBg: '#ECE8FF', fg: '#6651C7' },
+    sage: { bg: '#F2F9F4', border: '#D9EBDD', iconBg: '#E4F3E7', fg: '#3C835D' },
+    amber: { bg: '#FFF8EA', border: '#F4E0B8', iconBg: '#FFF0CD', fg: '#B87516' },
+    teal: { bg: '#EFF9F9', border: '#D5ECEC', iconBg: '#DFF2F1', fg: '#278783' },
+    coral: { bg: '#FFF4F0', border: '#F3D7CF', iconBg: '#FFE5DD', fg: '#C55B4F' },
+  } as const;
+  const t = toneMap[tone];
+  return (
+    <TouchableOpacity
+      activeOpacity={0.86}
+      onPress={onPress}
+      style={[s.instrumentCard, { backgroundColor: t.bg, borderColor: t.border }]}
+      accessibilityRole="button"
+      accessibilityLabel={`${title}. ${value}. ${subtitle}`}
+    >
+      <View style={s.instrumentTopRow}>
+        <View style={[s.instrumentIcon, { backgroundColor: t.iconBg }]}>
+          <Ionicons name={icon} size={19} color={t.fg} />
+        </View>
+        <Text
+          style={[s.instrumentTitle, title === 'Equipment' && s.instrumentTitleSingle]}
+          numberOfLines={title === 'Equipment' ? 1 : 2}
+          adjustsFontSizeToFit={title === 'Equipment'}
+          minimumFontScale={0.92}
+        >{title}</Text>
+      </View>
+      <Text style={s.instrumentValue} numberOfLines={2}>{value}</Text>
+      <Text style={s.instrumentSub} numberOfLines={2}>{subtitle}</Text>
+      <View style={s.instrumentGraphicWrap}>
+        <HomeInstrumentGraphic kind={graphic} tone={tone} status={graphicStatus} />
+      </View>
+    </TouchableOpacity>
+  );
+}
+
 function PersonnelFileHomeCard({ loading, file, onPress }: { loading: boolean; file: PersonnelFileRecord | null; onPress: () => void }) {
   const summary = file?.summary || {};
   const actionNeeded = Number(summary.expired || 0) > 0 || Number(summary.missingRequired || 0) > 0 || Number(summary.actionNeeded || 0) > 0 || Number(summary.blockingIssues || 0) > 0;
-  const title = actionNeeded ? 'Action needed' : file ? 'File looks good' : 'Pending sync';
+  const value = loading
+    ? 'Checking...'
+    : actionNeeded
+      ? 'Action needed'
+      : file
+        ? 'Up to date'
+        : 'Pending sync';
   const subtitle = file
-    ? `${Number(summary.active || 0)} Active • ${Number(summary.nearlyExpired || 0)} Expiring • ${Number(summary.expired || 0)} Expired`
-    : 'Your file will appear after sync';
+    ? `${Number(summary.active || 0)} active · ${Number(summary.expired || 0)} expired`
+    : 'Awaiting personnel sync';
   return (
-    <TouchableOpacity activeOpacity={0.88} onPress={onPress}>
-      <View style={[s.personnelCard, actionNeeded && s.personnelCardAlert]}>
-        <View style={[s.personnelIcon, actionNeeded && s.personnelIconAlert]}>
-          <Ionicons name="folder-open-outline" size={23} color={actionNeeded ? colors.red : colors.sage} />
-        </View>
-        <View style={{ flex: 1 }}>
-          <Text style={s.personnelTitle}>Personnel File</Text>
-          <Text style={s.personnelSub}>{loading ? 'Checking personnel file...' : subtitle}</Text>
-          <Text style={[s.personnelState, actionNeeded && { color: colors.red }]}>{title}</Text>
-        </View>
-        <Ionicons name="chevron-forward" size={20} color={colors.mutedText} />
-      </View>
-    </TouchableOpacity>
+    <HomeInstrumentTile
+      icon="folder-open-outline"
+      title="Personnel File"
+      value={value}
+      subtitle={subtitle}
+      tone={actionNeeded ? 'coral' : 'lavender'}
+      graphic="personnel"
+      graphicStatus={loading || !file ? 'neutral' : actionNeeded ? 'warning' : 'ok'}
+      onPress={onPress}
+    />
   );
 }
 
@@ -690,6 +817,8 @@ function EducationalHomeCard({
   onOpen: () => void;
   onManage: () => void;
 }) {
+  const { width, fontScale } = useWindowDimensions();
+  const compact = width < 380 || fontScale > 1.12;
   const hasMandatoryAction = Number(summary?.mandatoryActionCount || 0) > 0;
   const hasSelfBookable = Number(summary?.selfBookableCount || 0) > 0;
   const hasManaged = Number(summary?.managedActivityCount || 0) > 0;
@@ -736,41 +865,69 @@ function EducationalHomeCard({
     badge = 'MANAGED';
   }
 
+  const accent = hasMandatoryAction ? '#B9443A' : '#6651C7';
+  const badgeBackground = hasMandatoryAction ? '#FFF0EE' : '#EEEAFE';
+
   return (
-    <View style={s.educationCardShell}>
+    <View style={[s.educationCardShell, hasMandatoryAction && s.educationCardShellUrgent]}>
       <LinearGradient
         colors={hasMandatoryAction
-          ? ['#281454', '#5C2BA8', '#8B3E8C']
-          : ['#071B38', '#173E74', '#5A4FC4']}
+          ? ['#FFF8F4', '#FFF0EE', '#F8EEFF']
+          : ['#FCFBFF', '#F1F2FF', '#EAF6FC']}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={StyleSheet.absoluteFillObject}
       />
-      <View style={s.educationOrbLarge} />
-      <View style={s.educationOrbSmall} />
-      <TouchableOpacity style={s.educationCardMain} onPress={onOpen} activeOpacity={0.88}>
-        <View style={s.educationCardTopRow}>
-          <View style={s.educationCardIcon}>
-            {loading && !summary
-              ? <ActivityIndicator size="small" color="#FFFFFF" />
-              : <Ionicons name={icon} size={21} color="#FFFFFF" />}
+      <View pointerEvents="none" style={s.educationTintOrb} />
+      <View style={[s.educationCardBody, compact && s.educationCardBodyCompact]}>
+        <TouchableOpacity
+          style={s.educationCardMain}
+          onPress={onOpen}
+          activeOpacity={0.88}
+          accessibilityRole="button"
+          accessibilityLabel={`Education. ${headline}. ${detail}`}
+        >
+          <View style={s.educationCardTitleRow}>
+            <View style={[s.educationCardIcon, { backgroundColor: badgeBackground }]}>
+              {loading && !summary
+                ? <ActivityIndicator size="small" color={accent} />
+                : <Ionicons name={icon} size={21} color={accent} />}
+            </View>
+            <Text style={s.educationCardSectionTitle}>Education</Text>
+            <View style={[s.educationCardBadge, { backgroundColor: badgeBackground }]}>
+              <Text style={[s.educationCardBadgeText, { color: accent }]}>{badge}</Text>
+            </View>
           </View>
-          <View style={s.educationCardBadge}>
-            <Text style={s.educationCardBadgeText}>{badge}</Text>
+          <Text style={[s.educationCardKicker, { color: accent }]}>{kicker}</Text>
+          <Text style={s.educationCardHeadline} numberOfLines={compact ? 3 : 2}>{headline}</Text>
+          <Text style={s.educationCardDetail} numberOfLines={compact ? 3 : 2}>{detail}</Text>
+        </TouchableOpacity>
+        {!compact && (
+          <View style={s.educationGraphicWrap}>
+            <HomeEducationLearningGraphic />
           </View>
-        </View>
-        <Text style={s.educationCardKicker}>{kicker}</Text>
-        <Text style={s.educationCardHeadline} numberOfLines={2}>{headline}</Text>
-        <Text style={s.educationCardDetail} numberOfLines={2}>{detail}</Text>
-      </TouchableOpacity>
+        )}
+      </View>
       <View style={s.educationCardFooter}>
-        <TouchableOpacity style={s.educationCardPrimaryAction} onPress={onOpen} activeOpacity={0.85}>
-          <Text style={s.educationCardPrimaryText}>Open Hub</Text>
-          <Ionicons name="arrow-forward" size={15} color="#FFFFFF" />
+        <TouchableOpacity
+          style={s.educationCardPrimaryAction}
+          onPress={onOpen}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel="Open Education learning hub"
+        >
+          <Text style={s.educationCardPrimaryText}>Open Learning</Text>
+          <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
         </TouchableOpacity>
         {canManage && (
-          <TouchableOpacity style={s.educationCardManageAction} onPress={onManage} activeOpacity={0.85}>
-            <Ionicons name="construct-outline" size={15} color="#FFFFFF" />
+          <TouchableOpacity
+            style={s.educationCardManageAction}
+            onPress={onManage}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel="Manage Education activities"
+          >
+            <Ionicons name="construct-outline" size={16} color={colors.navy} />
             <Text style={s.educationCardManageText}>Manage</Text>
           </TouchableOpacity>
         )}
@@ -821,68 +978,140 @@ function buildUserAdjustmentKeys(value: any) {
 
 function TodayShiftCard({
   item,
+  displayName,
   trainees,
   orienteeArea,
   orienteeTrainer,
+  unreadCount,
+  calendarDateLabel,
+  greeting,
+  overnightCarry,
+  onAlerts,
 }: {
   item: RosterItem | null;
+  displayName: string;
   trainees?: Array<{ name: string; code: string }>;
   orienteeArea?: string;
   orienteeTrainer?: HomeOrienteeTrainerSummary | null;
+  unreadCount: number;
+  calendarDateLabel: string;
+  greeting: 'morning' | 'afternoon' | 'evening';
+  overnightCarry: boolean;
+  onAlerts: () => void;
 }) {
   const code = item?.shiftCode?.trim() || 'OFF';
   const label = item?.shiftLabel || 'Off Duty';
   const time = item?.startTime && item?.endTime ? `${item.startTime} - ${item.endTime}` : item?.shiftType === 'VACATION' ? 'Approved leave' : 'No shift today';
   const source = item?.rosterSource || (item?.sourceFile ? item.sourceFile.replace(/\.xlsx?$/i, '') : 'Schedule');
   const status = item?.shiftType === 'OFF' || !item ? 'Rest day' : item?.shiftType === 'VACATION' ? 'Leave day' : 'Working day';
-  const icon = item?.shiftType === 'NIGHT_SHIFT' ? 'moon' : item?.shiftType === 'VACATION' ? 'leaf' : item?.shiftType === 'OFF' || !item ? 'home' : 'sunny';
+  const isNight = item?.shiftType === 'NIGHT_SHIFT';
+  const dayKind = overnightCarry ? 'Overnight shift' : isNight ? 'Night shift' : item?.shiftType === 'VACATION' ? 'Leave' : item?.shiftType === 'OFF' || !item ? 'Off duty' : 'Day shift';
   const trainerNames = Array.isArray(trainees) ? trainees : [];
+  const firstName = String(displayName || 'Employee').trim().split(/\s+/)[0] || 'Employee';
 
   return (
-    <LinearGradient colors={[colors.navy, colors.navy2, '#06172D']} style={s.heroCard}>
-      <View style={s.heroPattern} />
-      <View style={s.heroRow}>
-        <View style={{ flex: 1 }}>
-          <Text style={s.heroKicker}>Today's Shift</Text>
-          <Text style={s.heroTitle}>{label}</Text>
-          <View style={s.codePill}><Text style={s.codeText}>Code: {code}</Text></View>
-          <Text style={s.sourceText}>Source: {source}</Text>
-          {item?.isOrientee ? (
-            <View style={s.heroTraineeBox}>
-              <Ionicons name="person-outline" size={15} color="#BFE4FF" />
-              <View style={s.heroRosterDetails}>
-                {!!orienteeArea && (
-                  <Text style={s.heroTraineeText}>Area: {formatHomeRosterArea(orienteeArea)}</Text>
-                )}
-                <Text style={s.heroTraineeText}>
-                  {orienteeTrainer?.name
-                    ? `Trainer: ${orienteeTrainer.name} (${orienteeTrainer.code || orienteeTrainer.expectedCode})`
-                    : orienteeTrainer?.status === 'not_found'
-                      ? `Trainer: Not found${orienteeTrainer.expectedCode ? ` (${orienteeTrainer.expectedCode})` : ''}`
-                      : 'Trainer: Not assigned'}
-                </Text>
+    <LinearGradient colors={['#071C38', '#0B2347', '#06172D']} style={s.heroCard}>
+      <View pointerEvents="none" style={s.heroOrbLarge} />
+      <View pointerEvents="none" style={s.heroOrbSmall} />
+
+      <View style={s.heroTopRow}>
+        <View style={s.heroGreetingRow}>
+          <Ionicons name={isNight ? 'moon' : 'sunny'} size={19} color={isNight ? '#B5A9FF' : '#FFD45D'} />
+          <Text style={s.heroGreeting}>Good {greeting}, <Text style={s.heroGreetingName}>{firstName}</Text></Text>
+        </View>
+        <View style={s.heroTopActions}>
+          <View style={s.heroPulsePill}>
+            <Ionicons name="pulse-outline" size={17} color="#70D59B" />
+            <View style={s.heroPulseCopy}>
+              <Text style={s.heroPulseKicker}>MY DAY</Text>
+              <Text style={s.heroPulseText} numberOfLines={1}>{status}</Text>
+            </View>
+            <View style={s.heroPulseDot} />
+          </View>
+          <TouchableOpacity
+            style={s.heroAlertButton}
+            onPress={onAlerts}
+            activeOpacity={0.82}
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            accessibilityRole="button"
+            accessibilityLabel={unreadCount > 0 ? `Open alerts, ${unreadCount} unread` : 'Open alerts'}
+          >
+            <Ionicons name="notifications-outline" size={19} color="#D9E8FA" />
+            {unreadCount > 0 && (
+              <View style={s.heroAlertBadge}>
+                <Text style={s.heroAlertBadgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
               </View>
-            </View>
-          ) : null}
-          {trainerNames.length ? (
-            <View style={s.heroTraineeBox}>
-              <Ionicons name="school-outline" size={15} color="#BFE4FF" />
-              <Text style={s.heroTraineeText} numberOfLines={2}>
-                {trainerNames.length === 1
-                  ? `Trainee: ${trainerNames[0].name} (${trainerNames[0].code})`
-                  : `Trainees: ${trainerNames.map((entry) => `${entry.name} (${entry.code})`).join(', ')}`}
-              </Text>
-            </View>
-          ) : null}
+            )}
+          </TouchableOpacity>
         </View>
-        <View style={s.shiftIcon}><Ionicons name={icon as any} size={34} color="#FFD577" /></View>
       </View>
-      <View style={s.heroBottom}>
-        <View>
-          <Text style={s.heroTime}>{time}</Text>
-          <Text style={s.heroDate}>{item?.date ? formatHumanDate(item.date, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' }) : formatHumanDate(new Date(), { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })}</Text>
+
+      <View style={s.heroMainRow}>
+        <View style={s.heroIdentityBlock}>
+          <Text style={s.heroKicker}>Today's Shift</Text>
+          <Text style={s.heroCode} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72}>{code}</Text>
+          <Text style={s.heroShiftLabel} numberOfLines={2}>{label}</Text>
+          <View style={s.heroTimeRow}>
+            <Ionicons name="time-outline" size={15} color="rgba(255,255,255,0.72)" />
+            <Text style={s.heroTime}>{time}</Text>
+          </View>
         </View>
-        <View style={s.heroStatus}><Text style={s.heroStatusText}>{status}</Text></View>
+        <View style={s.heroGraphicWrap}>
+          <HomeShiftRhythmGraphic
+            night={isNight}
+            startTime={item?.startTime}
+            endTime={item?.endTime}
+          />
+        </View>
+      </View>
+
+      <View style={s.heroChipRow}>
+        <View style={s.heroChipCoral}>
+          <Ionicons name={isNight ? 'moon-outline' : item?.shiftType === 'VACATION' ? 'leaf-outline' : item?.shiftType === 'OFF' || !item ? 'home-outline' : 'sunny-outline'} size={14} color="#FFFFFF" />
+          <Text style={s.heroChipCoralText}>{dayKind}</Text>
+        </View>
+        {!!orienteeArea && (
+          <View style={s.heroChipLavender}>
+            <Text style={s.heroChipLavenderText}>{formatHomeRosterArea(orienteeArea)}</Text>
+          </View>
+        )}
+        <View style={s.heroChipNeutral}>
+          <Ionicons name="layers-outline" size={13} color="#D9E8FA" />
+          <Text style={s.heroChipNeutralText} numberOfLines={1}>{source}</Text>
+        </View>
+      </View>
+
+      {item?.isOrientee ? (
+        <View style={s.heroTraineeBox}>
+          <Ionicons name="person-outline" size={16} color="#C6E6FF" />
+          <View style={s.heroRosterDetails}>
+            {!!orienteeArea && (
+              <Text style={s.heroTraineeText}>Area: {formatHomeRosterArea(orienteeArea)}</Text>
+            )}
+            <Text style={s.heroTraineeText}>
+              {orienteeTrainer?.name
+                ? `Trainer: ${orienteeTrainer.name} (${orienteeTrainer.code || orienteeTrainer.expectedCode})`
+                : orienteeTrainer?.status === 'not_found'
+                  ? `Trainer: Not found${orienteeTrainer.expectedCode ? ` (${orienteeTrainer.expectedCode})` : ''}`
+                  : 'Trainer: Not assigned'}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+      {trainerNames.length ? (
+        <View style={s.heroTraineeBox}>
+          <Ionicons name="school-outline" size={16} color="#C6E6FF" />
+          <Text style={s.heroTraineeText} numberOfLines={2}>
+            {trainerNames.length === 1
+              ? `Trainee: ${trainerNames[0].name} (${trainerNames[0].code})`
+              : `Trainees: ${trainerNames.map((entry) => `${entry.name} (${entry.code})`).join(', ')}`}
+          </Text>
+        </View>
+      ) : null}
+
+      <View style={s.heroFooterMeta}>
+        <Text style={s.heroDate}>{calendarDateLabel}</Text>
+        <View style={s.heroStatus}><View style={s.heroStatusDot} /><Text style={s.heroStatusText}>{status}</Text></View>
       </View>
     </LinearGradient>
   );
@@ -899,44 +1128,112 @@ function formatHomeRosterArea(value: string) {
   return area ? area.toUpperCase() : '';
 }
 
-function MiniShiftCard({ title, item, empty, tone }: { title: string; item: RosterItem | null; empty: string; tone: 'purple' | 'sage' }) {
+function MiniShiftCard({
+  title,
+  item,
+  empty,
+  tone,
+  graphic,
+}: {
+  title: string;
+  item: RosterItem | null;
+  empty: string;
+  tone: 'purple' | 'sage';
+  graphic: 'next' | 'off';
+}) {
   const isSage = tone === 'sage';
+  const backgroundColor = isSage ? '#F2F9F1' : '#FFF3EE';
+  const borderColor = isSage ? '#D9E9D7' : '#F2D5CC';
+  const accent = isSage ? '#4A8056' : '#D76757';
+  const iconBackground = isSage ? '#E2F0DF' : '#FFE0D7';
+  const value = item?.shiftCode || (item ? 'OFF' : '—');
+  const date = item?.date ? formatHumanDate(item.date, { weekday: 'short', month: 'short', day: 'numeric' }) : empty;
+  const time = item?.startTime && item?.endTime ? `${item.startTime} – ${item.endTime}` : item?.shiftLabel || '';
   return (
-    <View style={s.miniCard}>
-      <View style={s.miniHead}>
-        <Text style={[s.miniTitle, { color: isSage ? colors.sage : colors.purple }]}>{title}</Text>
-        <View style={[s.miniIcon, { backgroundColor: isSage ? colors.sageSoft : colors.purpleSoft }]}>
-          <Ionicons name={isSage ? 'leaf-outline' : 'calendar-outline'} size={20} color={isSage ? colors.sage : colors.purple} />
+    <View
+      style={[s.instrumentCard, { backgroundColor, borderColor }]}
+      accessible
+      accessibilityLabel={`${title}. ${item ? `${value}. ${date}. ${time}` : empty}`}
+    >
+      <View style={s.instrumentTopRow}>
+        <View style={[s.instrumentIcon, { backgroundColor: iconBackground }]}>
+          <Ionicons name={isSage ? 'sunny-outline' : 'calendar-outline'} size={19} color={accent} />
         </View>
+        <Text style={s.instrumentTitle} numberOfLines={2}>{title}</Text>
       </View>
-      {item ? (
-        <>
-          <Text style={s.miniCode}>{item.shiftCode || 'OFF'}</Text>
-          <Text numberOfLines={2} style={s.miniLabel}>{item.shiftLabel}</Text>
-          <Text style={s.miniSub}>{formatHumanDate(item.date, { weekday: 'short', month: 'short', day: 'numeric' })}</Text>
-          {!!item.startTime && !!item.endTime && <Text style={s.miniSub}>{item.startTime} - {item.endTime}</Text>}
-        </>
-      ) : (
-        <Text style={s.miniEmpty}>{empty}</Text>
-      )}
+      <Text style={s.instrumentValue} numberOfLines={1}>{value}</Text>
+      <Text style={s.instrumentSub} numberOfLines={2}>{date}</Text>
+      {!!time && <Text style={s.instrumentMeta} numberOfLines={1}>{time}</Text>}
+      <View style={s.instrumentGraphicWrap}>
+        <HomeInstrumentGraphic kind={graphic} tone={isSage ? 'sage' : 'coral'} />
+      </View>
     </View>
   );
 }
 
-function RequestRow({ item }: { item: RecentRequest }) {
+function HomeSectionHeader({
+  icon,
+  title,
+  action,
+  onPress,
+}: {
+  icon: any;
+  title: string;
+  action: string;
+  onPress: () => void;
+}) {
+  return (
+    <View style={s.homeSectionHeader}>
+      <View style={s.homeSectionTitleRow}>
+        <Ionicons name={icon} size={19} color={colors.navy} />
+        <Text style={s.homeSectionTitle}>{title}</Text>
+      </View>
+      <TouchableOpacity
+        activeOpacity={0.8}
+        onPress={onPress}
+        style={s.homeSectionAction}
+        accessibilityRole="button"
+        accessibilityLabel={`${action} ${title}`}
+      >
+        <Text style={s.homeSectionActionText}>{action}</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+function RequestRow({ item, isLast }: { item: RecentRequest; isLast: boolean }) {
   const type = normalizeRequestType(item.type);
   const period = [item.from, item.to].filter(Boolean).join('  ');
   const icon = type.includes('Swap') ? 'swap-horizontal-outline' : type.includes('OFF') ? 'leaf-outline' : 'airplane-outline';
   const tone = type.includes('Swap') ? colors.purpleSoft : type.includes('OFF') ? colors.blueSoft : colors.sageSoft;
   const fg = type.includes('Swap') ? colors.purple : type.includes('OFF') ? colors.blue : colors.sage;
   return (
-    <View style={s.requestRow}>
-      <View style={[s.requestIcon, { backgroundColor: tone }]}><Ionicons name={icon as any} size={20} color={fg} /></View>
-      <View style={{ flex: 1 }}>
-        <Text style={s.requestTitle}>{type}</Text>
-        <Text style={s.requestSub}>{period || formatHumanDate(item.createdAt)}</Text>
+    <View style={[s.requestRow, isLast && s.requestRowLast]}>
+      <View style={[s.requestIcon, { backgroundColor: tone }]}>
+        <Ionicons name={icon as any} size={20} color={fg} />
       </View>
-      <StatusBadge status={item.status} />
+      <View style={s.requestCopy}>
+        <Text style={s.requestTitle} numberOfLines={1}>{type}</Text>
+        <Text style={s.requestSub} numberOfLines={2}>{period || formatHumanDate(item.createdAt)}</Text>
+      </View>
+      <RequestStatusPill status={item.status} />
+    </View>
+  );
+}
+
+function RequestStatusPill({ status }: { status: string }) {
+  const value = String(status || 'Pending');
+  const lower = value.toLowerCase();
+  const approved = lower.includes('approved') || lower.includes('confirmed');
+  const rejected = lower.includes('rejected') || lower.includes('cancelled');
+  const sent = lower.includes('sent');
+  const backgroundColor = approved ? '#E6F3E8' : rejected ? '#FDE8E4' : sent ? '#EEEAFE' : '#FFF0E4';
+  const color = approved ? '#2B7655' : rejected ? '#B9443A' : sent ? '#6651C7' : '#A85A21';
+  const icon = approved ? 'checkmark-circle-outline' : rejected ? 'close-circle-outline' : sent ? 'paper-plane-outline' : 'time-outline';
+  return (
+    <View style={[s.requestStatusPill, { backgroundColor }]}>
+      <Ionicons name={icon as any} size={14} color={color} />
+      <Text style={[s.requestStatusText, { color }]} numberOfLines={1}>{value}</Text>
     </View>
   );
 }
@@ -948,13 +1245,6 @@ function SummaryItem({ value, label }: { value: number; label: string }) {
       <Text style={s.summaryLabel}>{label}</Text>
     </View>
   );
-}
-
-function greeting() {
-  const hour = new Date().getHours();
-  if (hour < 12) return 'Good morning';
-  if (hour < 18) return 'Good afternoon';
-  return 'Good evening';
 }
 
 function formatRole(role?: string) {
@@ -982,70 +1272,93 @@ function chooseNearestOffLeave(nextVacation?: RosterItem | null, nextOff?: Roste
 }
 
 const s = StyleSheet.create({
-  ownerControlCard: { flexDirection: 'row', alignItems: 'center', gap: 13, backgroundColor: '#fff', borderRadius: 24, borderWidth: 1, borderColor: '#FFD8D2', padding: 16, marginBottom: 14, ...shadow.soft },
+  ownerControlCard: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#fff', borderRadius: 20, borderWidth: 1, borderColor: '#FFD8D2', paddingHorizontal: 12, paddingVertical: 10, marginBottom: 10, ...shadow.soft },
   ownerControlCardOn: { borderColor: '#A6DEC2', backgroundColor: '#F7FCF9' },
-  ownerControlIcon: { width: 48, height: 48, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coralSoft },
+  ownerControlIcon: { width: 40, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coralSoft },
   ownerControlCopy: { flex: 1, minWidth: 0 },
-  ownerControlKicker: { color: colors.coral, fontSize: 10, fontWeight: '900', letterSpacing: 1.1 },
-  ownerControlTitle: { color: colors.text, fontSize: 17, fontWeight: '900', marginTop: 2 },
-  ownerControlSub: { color: colors.mutedText, fontSize: 12, fontWeight: '700', lineHeight: 17, marginTop: 3 },
-  ownerControlTrailing: { alignItems: 'center', flexDirection: 'row', gap: 8 },
-  ownerControlStatus: { minWidth: 46, height: 30, borderRadius: 999, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  ownerControlKicker: { color: colors.coral, fontSize: 9, lineHeight: 11, fontWeight: '900', letterSpacing: 1.05 },
+  ownerControlTitle: { color: colors.text, fontSize: 15.5, lineHeight: 19, fontWeight: '900', marginTop: 1 },
+  ownerControlSub: { color: colors.mutedText, fontSize: 11, fontWeight: '700', lineHeight: 14, marginTop: 1 },
+  ownerControlTrailing: { alignItems: 'center', flexDirection: 'row', gap: 6 },
+  ownerControlStatus: { minWidth: 44, height: 28, borderRadius: 999, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 9 },
   ownerControlStatusOff: { backgroundColor: colors.redSoft },
   ownerControlStatusOn: { backgroundColor: colors.sageSoft },
   ownerControlStatusText: { color: colors.red, fontSize: 12, fontWeight: '900' },
   ownerControlStatusTextOn: { color: colors.sage },
   loader: { paddingVertical: 80 },
   loaderSmall: { paddingVertical: 22 },
-  grid2: { marginBottom: 2 },
-  homeCardGrid: { marginBottom: 10 },
-  educationCardShell: { minHeight: 210, borderRadius: 26, overflow: 'hidden', ...shadow.soft },
-  educationCardMain: { flex: 1, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 10, minHeight: 160 },
-  educationCardTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  educationCardIcon: { width: 42, height: 42, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.15)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)' },
-  educationCardBadge: { paddingHorizontal: 9, paddingVertical: 6, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.14)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.13)' },
-  educationCardBadgeText: { color: '#FFFFFF', fontSize: 9, fontWeight: '900', letterSpacing: 0.8 },
-  educationCardKicker: { color: 'rgba(255,255,255,0.68)', fontSize: 10, fontWeight: '900', letterSpacing: 1.05, marginTop: 14 },
-  educationCardHeadline: { color: '#FFFFFF', fontSize: 18, fontWeight: '900', letterSpacing: -0.35, lineHeight: 22, marginTop: 4 },
-  educationCardDetail: { color: 'rgba(255,255,255,0.72)', fontSize: 11, fontWeight: '700', lineHeight: 16, marginTop: 6 },
-  educationCardFooter: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingBottom: 12 },
-  educationCardPrimaryAction: { flex: 1, minHeight: 36, borderRadius: 13, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.16)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)' },
-  educationCardPrimaryText: { color: '#FFFFFF', fontSize: 11, fontWeight: '900' },
-  educationCardManageAction: { minHeight: 36, borderRadius: 13, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },
-  educationCardManageText: { color: '#FFFFFF', fontSize: 10, fontWeight: '900' },
-  educationOrbLarge: { position: 'absolute', width: 150, height: 150, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.06)', right: -52, top: -48 },
-  educationOrbSmall: { position: 'absolute', width: 74, height: 74, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.05)', left: -18, bottom: 18 },
+  homeInstrumentGrid: { marginBottom: 10 },
+  educationCardShell: { minHeight: 174, borderRadius: 25, overflow: 'hidden', borderWidth: 1, borderColor: '#DDE2FA', marginBottom: 12 },
+  educationCardShellUrgent: { borderColor: '#F0CEC8' },
+  educationTintOrb: { position: 'absolute', width: 170, height: 170, borderRadius: 85, backgroundColor: 'rgba(102,81,199,0.055)', right: -48, top: -70 },
+  educationCardBody: { minHeight: 120, flexDirection: 'row', alignItems: 'center', paddingLeft: 15, paddingRight: 7, paddingTop: 12 },
+  educationCardBodyCompact: { paddingRight: 16 },
+  educationCardMain: { flex: 1, minWidth: 0, paddingBottom: 8 },
+  educationGraphicWrap: { width: 134, alignItems: 'center', justifyContent: 'center', marginLeft: 4 },
+  educationCardTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  educationCardIcon: { width: 38, height: 38, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  educationCardSectionTitle: { color: colors.navy, fontSize: 17, lineHeight: 21, fontWeight: '900', letterSpacing: -0.25 },
+  educationCardBadge: { marginLeft: 'auto', paddingHorizontal: 8, paddingVertical: 5, borderRadius: 999 },
+  educationCardBadgeText: { fontSize: 9.5, lineHeight: 12, fontWeight: '900', letterSpacing: 0.5 },
+  educationCardKicker: { fontSize: 10.5, lineHeight: 14, fontWeight: '900', letterSpacing: 0.9, marginTop: 9 },
+  educationCardHeadline: { color: colors.navy, fontSize: 17.5, lineHeight: 22, fontWeight: '900', letterSpacing: -0.35, marginTop: 2 },
+  educationCardDetail: { color: '#5F6F87', fontSize: 12.5, lineHeight: 17, fontWeight: '700', marginTop: 3 },
+  educationCardFooter: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 13, paddingBottom: 12 },
+  educationCardPrimaryAction: { flex: 1, minHeight: 44, borderRadius: 15, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: colors.navy },
+  educationCardPrimaryText: { color: '#FFFFFF', fontSize: 14, lineHeight: 18, fontWeight: '900' },
+  educationCardManageAction: { minHeight: 44, borderRadius: 15, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.72)', borderWidth: 1, borderColor: '#DEE3F4' },
+  educationCardManageText: { color: colors.navy, fontSize: 12.5, lineHeight: 17, fontWeight: '900' },
+
   actionsRow: { flexDirection: 'row', gap: 14, marginBottom: 10 },
-  heroCard: { borderRadius: 28, padding: 22, marginBottom: 15, overflow: 'hidden', ...shadow.soft },
-  heroPattern: { ...StyleSheet.absoluteFillObject, opacity: 0.12, backgroundColor: 'transparent' },
-  heroRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  heroKicker: { color: 'rgba(255,255,255,0.66)', fontWeight: '900', fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.8 },
-  heroTitle: { color: '#fff', fontSize: 29, fontWeight: '900', letterSpacing: -1, marginTop: 5, lineHeight: 34, flexShrink: 1 },
-  shiftIcon: { width: 72, height: 72, borderRadius: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)' },
-  codePill: { alignSelf: 'flex-start', marginTop: 10, paddingHorizontal: 11, paddingVertical: 7, borderRadius: 999, backgroundColor: 'rgba(255,111,97,0.18)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
-  codeText: { color: '#FFD2C9', fontWeight: '900', fontSize: 12 },
-  sourceText: { color: 'rgba(255,255,255,0.72)', fontSize: 12, fontWeight: '800', marginTop: 7, lineHeight: 17, flexShrink: 1 },
-  heroTraineeBox: {
-    marginTop: 10,
-    alignSelf: 'flex-start',
-    maxWidth: '92%',
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 7,
-    borderRadius: 14,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    backgroundColor: 'rgba(84,145,214,0.18)',
-    borderWidth: 1,
-    borderColor: 'rgba(191,228,255,0.18)',
-  },
-  heroTraineeText: { color: '#D8EEFF', fontSize: 11, fontWeight: '800', lineHeight: 15, flexShrink: 1 },
+  heroCard: { borderRadius: 28, padding: 15, marginBottom: 12, overflow: 'hidden', ...shadow.soft },
+  heroOrbLarge: { position: 'absolute', width: 245, height: 245, borderRadius: 123, right: -124, top: -105, backgroundColor: 'rgba(58,93,145,0.24)' },
+  heroOrbSmall: { position: 'absolute', width: 130, height: 130, borderRadius: 65, left: -68, bottom: -70, backgroundColor: 'rgba(102,81,199,0.14)' },
+  heroTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  heroGreetingRow: { minWidth: 0, flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  heroGreeting: { color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '800', flexShrink: 1 },
+  heroGreetingName: { color: '#FF8A78', fontWeight: '900' },
+  heroTopActions: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 },
+  heroPulsePill: { minHeight: 40, maxWidth: 118, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, borderRadius: 16, backgroundColor: 'rgba(4,20,42,0.34)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
+  heroPulseCopy: { minWidth: 0, flexShrink: 1 },
+  heroPulseKicker: { color: 'rgba(255,255,255,0.60)', fontSize: 8, lineHeight: 10, fontWeight: '900', letterSpacing: 0.65 },
+  heroPulseText: { color: '#A8E9C4', fontSize: 10, lineHeight: 13, fontWeight: '900' },
+  heroPulseDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#70D59B', marginLeft: 'auto' },
+  heroAlertButton: { width: 44, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.10)' },
+  heroAlertBadge: { position: 'absolute', right: -2, top: -2, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coral, borderWidth: 2, borderColor: '#0B2347' },
+  heroAlertBadgeText: { color: '#FFFFFF', fontSize: 8.5, lineHeight: 10, fontWeight: '900' },
+  heroMainRow: { flexDirection: 'row', alignItems: 'stretch', gap: 8, marginTop: 8 },
+  heroIdentityBlock: { width: 120, minWidth: 0, paddingTop: 2 },
+  heroGraphicWrap: { flex: 1, minWidth: 0, justifyContent: 'center' },
+  heroKicker: { color: 'rgba(255,255,255,0.76)', fontWeight: '900', fontSize: 12, lineHeight: 16 },
+  heroCode: { color: '#FFFFFF', fontSize: 44, lineHeight: 47, fontWeight: '900', letterSpacing: -1.8, marginTop: 1 },
+  heroShiftLabel: { color: '#FFFFFF', fontSize: 13.5, lineHeight: 17, fontWeight: '900', marginTop: 1 },
+  heroTimeRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4 },
+  heroTime: { color: 'rgba(255,255,255,0.86)', fontSize: 11.5, lineHeight: 15, fontWeight: '800', flexShrink: 1 },
+  heroChipRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 8 },
+  heroChipCoral: { minHeight: 30, borderRadius: 999, paddingHorizontal: 9, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: colors.coral },
+  heroChipCoralText: { color: '#FFFFFF', fontSize: 10.5, lineHeight: 13, fontWeight: '900' },
+  heroChipLavender: { minHeight: 30, borderRadius: 999, paddingHorizontal: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: '#6E65D4' },
+  heroChipLavenderText: { color: '#FFFFFF', fontSize: 10.5, lineHeight: 14, fontWeight: '900', maxWidth: 115 },
+  heroChipNeutral: { maxWidth: '48%', minHeight: 30, borderRadius: 999, paddingHorizontal: 9, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.09)' },
+  heroChipNeutralText: { color: '#D9E8FA', fontSize: 10.5, lineHeight: 14, fontWeight: '800', flexShrink: 1 },
+  heroTraineeBox: { marginTop: 7, alignSelf: 'stretch', minHeight: 36, flexDirection: 'row', alignItems: 'flex-start', gap: 7, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 7, backgroundColor: 'rgba(78,139,197,0.16)', borderWidth: 1, borderColor: 'rgba(191,228,255,0.16)' },
+  heroTraineeText: { color: '#D8EEFF', fontSize: 11.5, lineHeight: 16, fontWeight: '800', flexShrink: 1 },
   heroRosterDetails: { flexShrink: 1, gap: 2 },
-  heroBottom: { marginTop: 18, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 },
-  heroTime: { color: '#fff', fontSize: 24, fontWeight: '900' },
-  heroDate: { color: 'rgba(255,255,255,0.68)', fontSize: 13, fontWeight: '700', marginTop: 5 },
-  heroStatus: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, backgroundColor: 'rgba(60,155,115,0.20)', borderWidth: 1, borderColor: 'rgba(191,242,215,0.18)' },
-  heroStatusText: { color: '#BFF2D7', fontSize: 12, fontWeight: '900' },
+  heroFooterMeta: { marginTop: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
+  heroDate: { color: 'rgba(255,255,255,0.66)', fontSize: 11.5, lineHeight: 15, fontWeight: '800', flexShrink: 1 },
+  heroStatus: { minHeight: 27, paddingHorizontal: 9, borderRadius: 999, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(60,155,115,0.16)' },
+  heroStatusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#70D59B' },
+  heroStatusText: { color: '#BFF2D7', fontSize: 10.5, lineHeight: 14, fontWeight: '900' },
+  instrumentCard: { width: '100%', minHeight: 154, borderRadius: 22, borderWidth: 1, padding: 10, overflow: 'hidden' },
+  instrumentTopRow: { minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  instrumentIcon: { width: 30, height: 30, borderRadius: 11, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  instrumentTitle: { color: colors.navy, fontSize: 13, lineHeight: 16, fontWeight: '900', flex: 1, minWidth: 0, letterSpacing: -0.2 },
+  instrumentTitleSingle: { fontSize: 12, lineHeight: 15, letterSpacing: -0.35 },
+  instrumentValue: { color: colors.navy, fontSize: 18, lineHeight: 22, fontWeight: '900', letterSpacing: -0.35, marginTop: 6 },
+  instrumentSub: { color: '#53657B', fontSize: 11.5, lineHeight: 15, fontWeight: '800', marginTop: 3 },
+  instrumentMeta: { color: '#6C7B8D', fontSize: 11.5, lineHeight: 15, fontWeight: '700', marginTop: 2 },
+  instrumentGraphicWrap: { minHeight: 48, marginTop: 'auto', paddingTop: 7 },
+
   miniCard: { flex: 1, backgroundColor: 'rgba(255,255,255,0.94)', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 24, padding: 15, marginBottom: 10, minHeight: 132, ...shadow.soft },
   miniHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   miniTitle: { fontSize: 15, fontWeight: '900', flex: 1 },
@@ -1067,15 +1380,27 @@ const s = StyleSheet.create({
   loadStatsIcon: { width: 42, height: 42, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coralSoft },
   loadStatsTitle: { color: colors.text, fontSize: 15, fontWeight: '900', lineHeight: 19 },
   loadStatsSub: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 3, lineHeight: 16 },
-  alertCard: { flexDirection: 'row', gap: 12, alignItems: 'center', backgroundColor: '#fff', borderRadius: 24, borderWidth: 1, borderColor: colors.lightBorder, padding: 16, marginBottom: 10, ...shadow.soft },
-  alertIcon: { width: 44, height: 44, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.purpleSoft },
-  alertTitle: { color: colors.text, fontSize: 15, fontWeight: '900' },
-  alertSub: { color: colors.mutedText, fontSize: 13, fontWeight: '700', marginTop: 3 },
-  listCard: { backgroundColor: 'rgba(255,255,255,0.94)', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 26, paddingHorizontal: 16, marginBottom: 16, ...shadow.soft },
-  requestRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: 'rgba(16,33,61,0.07)' },
-  requestIcon: { width: 44, height: 44, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
-  requestTitle: { color: colors.text, fontSize: 15, fontWeight: '900' },
-  requestSub: { color: colors.mutedText, fontSize: 12, fontWeight: '700', marginTop: 4 },
+  homeSectionHeader: { minHeight: 48, marginTop: 5, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  homeSectionTitleRow: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  homeSectionTitle: { color: colors.navy, fontSize: 17, lineHeight: 21, fontWeight: '900', letterSpacing: -0.2 },
+  homeSectionAction: { minHeight: 44, minWidth: 62, paddingHorizontal: 4, alignItems: 'flex-end', justifyContent: 'center' },
+  homeSectionActionText: { color: colors.coral, fontSize: 12.5, lineHeight: 16, fontWeight: '900' },
+  attentionCard: { minHeight: 74, flexDirection: 'row', gap: 11, alignItems: 'center', backgroundColor: '#FFF9EC', borderRadius: 20, borderWidth: 1, borderColor: '#F1DCB0', paddingHorizontal: 13, paddingVertical: 11, marginBottom: 8 },
+  attentionIcon: { width: 42, height: 42, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFF0C9' },
+  attentionCopy: { flex: 1, minWidth: 0 },
+  attentionTitle: { color: colors.navy, fontSize: 14, lineHeight: 18, fontWeight: '900' },
+  attentionSub: { color: '#6C6F72', fontSize: 12, lineHeight: 16, fontWeight: '700', marginTop: 2 },
+  attentionCount: { minWidth: 30, height: 30, borderRadius: 15, paddingHorizontal: 7, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F7E4B8' },
+  attentionCountText: { color: '#8D5A15', fontSize: 11.5, lineHeight: 14, fontWeight: '900' },
+  requestListCard: { backgroundColor: 'rgba(255,255,255,0.88)', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 20, paddingHorizontal: 11, marginBottom: 14, overflow: 'hidden' },
+  requestRow: { minHeight: 66, flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: 'rgba(16,33,61,0.07)' },
+  requestRowLast: { borderBottomWidth: 0 },
+  requestIcon: { width: 38, height: 38, borderRadius: 14, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  requestCopy: { flex: 1, minWidth: 0 },
+  requestTitle: { color: colors.navy, fontSize: 14, lineHeight: 18, fontWeight: '900' },
+  requestSub: { color: '#667386', fontSize: 11.5, lineHeight: 15, fontWeight: '700', marginTop: 3 },
+  requestStatusPill: { maxWidth: 108, minHeight: 28, borderRadius: 999, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, flexShrink: 1 },
+  requestStatusText: { fontSize: 11.5, lineHeight: 14, fontWeight: '900', flexShrink: 1 },
   summaryCard: { borderRadius: 24, backgroundColor: colors.navy, paddingVertical: 18, paddingHorizontal: 10, flexDirection: 'row', marginBottom: 10, ...shadow.soft },
   summaryItem: { flex: 1, alignItems: 'center', borderLeftWidth: 1, borderLeftColor: 'rgba(255,255,255,0.10)' },
   summaryValue: { color: '#fff', fontSize: 24, fontWeight: '900' },

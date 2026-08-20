@@ -12,6 +12,7 @@ import { hasCompletedOnboarding } from './onboarding';
 import { useAppSession } from './session/AppSessionContext';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { setDoc } from './viewAs/guardedFirestore';
+import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 
 export default function PrivacyPolicyScreen({ navigation, route, user: propUser, requireAccept = false, onAccept }: any) {
   const { currentUser, setSessionUser } = useAppSession();
@@ -65,18 +66,15 @@ export default function PrivacyPolicyScreen({ navigation, route, user: propUser,
 
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
-      <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 110 }]} showsVerticalScrollIndicator={false}>
-        <View style={s.header}>
-          {!mustAccept && (
-            <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Go back">
-              <Ionicons name="arrow-back" size={22} color={colors.text} />
-            </TouchableOpacity>
-          )}
-          <View style={{ flex: 1 }}>
-            <Text style={s.title}>Privacy & User Policy</Text>
-            <Text style={s.sub}>Version {POLICY_VERSION}</Text>
-          </View>
-        </View>
+      <ScrollView contentContainerStyle={[ui.scroll, s.journeyScroll, { paddingBottom: 110 }]} showsVerticalScrollIndicator={false}>
+        <ProfileJourneyHero
+          title="Privacy & User Policy"
+          subtitle="DutySync privacy, authorized-use, and user responsibility terms."
+          eyebrow={`POLICY · VERSION ${POLICY_VERSION}`}
+          kind="policies"
+          tone="lavender"
+          onBack={!mustAccept ? () => goBackOrFallback(navigation, APP_HOME_FALLBACK) : undefined}
+        />
 
         {mustAccept && (
           <View style={s.notice}>
@@ -132,6 +130,7 @@ function PolicyPoint({ text }: { text: string }) {
 }
 
 const s = StyleSheet.create({
+  journeyScroll: { width: '100%', maxWidth: 900, alignSelf: 'center', paddingTop: 10 },
   header: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 18 },
   backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
   title: { color: colors.text, fontSize: 26, fontWeight: '900', lineHeight: 31 },

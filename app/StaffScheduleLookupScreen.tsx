@@ -19,6 +19,7 @@ import { colors, shadow } from './theme';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { useAppSession } from './session/AppSessionContext';
 import { getDemoEmployees, isDemoUser } from './demoData';
+import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 
 type Props = {
   navigation: any;
@@ -115,25 +116,18 @@ export default function StaffScheduleLookupScreen({ navigation, route }: Props) 
 
   return (
     <SafeAreaView style={ui.screen} edges={isPortalPresentation ? [] : ["top", "bottom"]}>
-      <ScrollView contentContainerStyle={ui.scroll} showsVerticalScrollIndicator={false}>
-        {!isPortalPresentation && <View style={s.headerCard}>
-          <TouchableOpacity
-            style={s.headerBackButton}
-            onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
-            hitSlop={10}
-          >
-            <Ionicons name="arrow-back" size={22} color={colors.text} />
-          </TouchableOpacity>
-          <View style={s.headerIcon}>
-            <Ionicons name="search-outline" size={22} color={colors.coral} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={s.title}>Staff Schedule Lookup</Text>
-            <Text style={s.subtitle}>Search and view any employee's official schedule.</Text>
-          </View>
-        </View>}
+      <ScrollView contentContainerStyle={[ui.scroll, s.journeyScroll]} showsVerticalScrollIndicator={false}>
+        {!isPortalPresentation && (
+          <ProfileJourneyHero
+            title="Staff Schedule Lookup"
+            subtitle="Search and view any employee's official schedule."
+            eyebrow="WORKFORCE SCHEDULE"
+            kind="management"
+            tone="blue"
+            onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+            preview={session.isViewAsActive}
+          />
+        )}
 
         <View style={s.searchCard}>
           <Text style={s.searchLabel}>Search employee</Text>
@@ -281,6 +275,7 @@ function initials(employee: Employee) {
 }
 
 const s = StyleSheet.create({
+  journeyScroll: { width: '100%', maxWidth: 980, alignSelf: 'center', paddingTop: 10 },
   headerCard: {
     backgroundColor: colors.card,
     borderRadius: 22,

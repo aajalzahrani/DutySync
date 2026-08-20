@@ -41,6 +41,7 @@ import { FieldRow, PremiumCard, roleKey, ui } from './DutySyncUI';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { useAppSession } from './session/AppSessionContext';
 import { setDoc, updateDoc, writeBatch } from './viewAs/guardedFirestore';
+import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 import {
   canonicalEmployeeId,
   employeeNameKey,
@@ -757,16 +758,16 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
   return (
     <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 150 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <View style={s.header}>
-            <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Go back">
-              <Ionicons name="arrow-back" size={22} color={colors.text} />
-            </TouchableOpacity>
-            <View style={{ flex: 1 }}>
-              <Text style={s.title}>Employee Management</Text>
-              <Text style={s.sub}>Search, edit, import, update, and delete employees.</Text>
-            </View>
-          </View>
+        <ScrollView contentContainerStyle={[ui.scroll, s.journeyScroll, { paddingBottom: 150 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <ProfileJourneyHero
+            title="Employee Management"
+            subtitle="Search, edit, import, update, and manage workforce accounts."
+            eyebrow="WORKFORCE ADMINISTRATION"
+            kind="management"
+            tone="blue"
+            onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+            preview={session.isViewAsActive}
+          />
 
           <PremiumCard>
             <Text style={s.cardTitle}>Search Employee</Text>
@@ -1450,6 +1451,7 @@ function hasEmployeeChanged(existing: any, next: any, includeRole: boolean) {
 }
 
 const s = StyleSheet.create({
+  journeyScroll: { width: '100%', maxWidth: 1040, alignSelf: 'center', paddingTop: 10 },
   header: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 18 },
   backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
   title: { color: colors.text, fontSize: 26, fontWeight: '900' },

@@ -20,6 +20,7 @@ import { colors, shadow } from './theme';
 import { PremiumCard, roleKey, ui } from './DutySyncUI';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { useAppSession } from './session/AppSessionContext';
+import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 
 export default function OwnerPasswordResetScreen({ navigation, route }: any) {
   const session = useAppSession();
@@ -86,16 +87,16 @@ export default function OwnerPasswordResetScreen({ navigation, route }: any) {
   return (
     <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 150 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <View style={s.header}>
-            <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Go back">
-              <Ionicons name="arrow-back" size={22} color={colors.text} />
-            </TouchableOpacity>
-            <View style={{ flex: 1 }}>
-              <Text style={s.title}>Reset Employee Password</Text>
-              <Text style={s.sub}>No employee list is loaded. Enter Employee ID or email only.</Text>
-            </View>
-          </View>
+        <ScrollView contentContainerStyle={[ui.scroll, s.journeyScroll, { paddingBottom: 150 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <ProfileJourneyHero
+            title="Reset Employee Password"
+            subtitle="Set a protected temporary password using a single targeted employee lookup."
+            eyebrow="OWNER SECURITY"
+            kind="security"
+            tone="amber"
+            onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+            preview={session.isViewAsActive}
+          />
 
           {!isOwner && (
             <PremiumCard>
@@ -136,6 +137,7 @@ function friendlyError(message: string) {
 }
 
 const s = StyleSheet.create({
+  journeyScroll: { width: '100%', maxWidth: 820, alignSelf: 'center', paddingTop: 10 },
   header: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 18 },
   backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
   title: { color: colors.text, fontSize: 26, fontWeight: '900' },

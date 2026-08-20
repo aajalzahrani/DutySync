@@ -1,15 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator, Alert, FlatList, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
 import { collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, where } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { AppHeader, FieldRow, PremiumCard, roleKey, ui } from './DutySyncUI';
+import { FieldRow, PremiumCard, roleKey, ui } from './DutySyncUI';
 import DutySyncAdBanner from './DutySyncAdBanner';
-import { APP_HOME_FALLBACK } from './navigation/navigationBackPolicy';
+import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import OfficialScheduleExportModal from './OfficialScheduleExportModal';
 import {
   defaultCoverageSettings,
@@ -29,7 +29,7 @@ import {
   resolveOrienteeTargetContext,
   trainerMatchesOrienteeShift,
 } from './orienteeUtils';
-import { getOperationalShiftSlots, type OperationalShiftCode } from './shiftTiming';
+import { addIsoDateDays, getOperationalShiftSlots, type OperationalShiftCode } from './shiftTiming';
 import { loadConfirmedBookingLeaveImpactMap, loadConfirmedBookingLeaveImpactMapStrict } from './bookingScheduleImpact';
 import { isDemoUser } from './demoData';
 import {
@@ -70,6 +70,7 @@ import {
 import type { DashboardContext, DashboardLoadToken } from './dashboard/dashboardTypes';
 import { createClinicMidnightScheduler, type ClinicMidnightScheduler } from './dashboard/clinicMidnightRollover';
 import OnDutySupervisorsCard from './dashboard/supervisors/OnDutySupervisorsCard';
+import { DashboardChapter, DashboardLoadingState, OperationsDashboardHero } from './dashboard/OperationsDashboardExperience';
 import { dataLoadErrorMessage } from './dataLoading/dataLoadingCore';
 import { startPerformancePhase } from './performance/performanceLogger';
 import { usePortalPresentation } from './portal/PortalPresentationContext';
@@ -1072,6 +1073,17 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     ),
     [weeklyCoverage, educationCalendarContext.tomorrowDateKey],
   );
+  const upcomingEducationDateKey = useMemo(
+    () => addIsoDateDays(educationCalendarContext.todayDateKey, 2),
+    [educationCalendarContext.todayDateKey],
+  );
+  const upcomingEducationSelection = useMemo(
+    () => selectEducationCoverageForDate<OnDutyStaffMember, OrienteeStaffMember, CoverageDay>(
+      weeklyCoverage,
+      upcomingEducationDateKey,
+    ),
+    [weeklyCoverage, upcomingEducationDateKey],
+  );
   const todayEducationTile = buildEducationTile(
     'Today 9D',
     'school-outline',
@@ -1082,6 +1094,12 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     'Tomorrow 9D',
     'calendar-number-outline',
     tomorrowEducationSelection,
+    getEducationIdealCount(c),
+  );
+  const upcomingEducationTile = buildEducationTile(
+    'Upcoming 9D',
+    'calendar-outline',
+    upcomingEducationSelection,
     getEducationIdealCount(c),
   );
   const clinicCoverageDays = useMemo(() => {
@@ -1097,8 +1115,10 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       selectCoverageTile(todayEducationTile);
     } else if (selected?.title === 'Tomorrow 9D' && selected.date !== tomorrowEducationTile.date) {
       selectCoverageTile(tomorrowEducationTile);
+    } else if (selected?.title === 'Upcoming 9D' && selected.date !== upcomingEducationTile.date) {
+      selectCoverageTile(upcomingEducationTile);
     }
-  }, [educationCalendarContext.todayDateKey, educationCalendarContext.tomorrowDateKey]);
+  }, [educationCalendarContext.todayDateKey, educationCalendarContext.tomorrowDateKey, upcomingEducationDateKey]);
 
   const weeklySharedMax = useMemo(
     () => weeklyCoverage.reduce((maxValue, item) => Math.max(maxValue, safeNumber(item.dayShift), safeNumber(item.nightShift)), 1),
@@ -1146,8 +1166,9 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
 
   const activeShift = currentCoverageShift === 'night' ? 'Night' : 'Day';
   const totalActive = selectCoverageTotalForShift(today, currentCoverageShift);
-  const dayMetricCoverage = currentCoverageShift === 'day' ? today : nextCoverageShift === 'day' ? nextCoverage : today;
-  const nightMetricCoverage = currentCoverageShift === 'night' ? today : nextCoverageShift === 'night' ? nextCoverage : today;
+  const currentCcCount = currentCoverageShift === 'night' ? safeNumber(today.ccNight) : safeNumber(today.ccDay);
+  const currentGcCount = currentCoverageShift === 'night' ? safeNumber(today.gcNight) : safeNumber(today.gcDay);
+  const currentErCount = currentCoverageShift === 'night' ? safeNumber(today.erNight) : safeNumber(today.erDay);
   const lastRefreshDate = useMemo(() => toDate(data?.lastRefreshAt), [data?.lastRefreshAt]);
   const metaRefreshDate = lastRefreshDate;
   const canRefresh = isOwnerUser || !metaRefreshDate || Date.now() - metaRefreshDate.getTime() >= refreshCooldownMs;
@@ -1218,32 +1239,49 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
           {
             paddingBottom: route?.name === 'DashboardTab' && !isPortalPresentation
               ? getTabScreenContentBottomPadding({ bottomInset: insets.bottom, includesBottomSafeArea: false })
-              : isPortalPresentation ? 28 : 32,
+              : isPortalPresentation ? 30 : Math.max(36, insets.bottom + 16),
           },
         ]}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
-        {!isPortalPresentation && (
-          <AppHeader
-            title={actingSupervisorAccess ? 'Shift Dashboard' : 'Dashboard'}
-            subtitle={actingSupervisorAccess ? `${actingSupervisorAreaLabel(actingSupervisorAccess.area)} · Acting Supervisor` : 'Operations Overview'}
-            user={user}
-            navigation={navigation}
-            backFallback={APP_HOME_FALLBACK}
-            showBack={route?.name === 'Dashboard'}
-          />
-        )}
+        {!isPortalPresentation
+          && route?.name === 'Dashboard'
+          && (loading || !summary || (actingSupervisorRequested && (actingRosterLoading || !actingSupervisorAccess)))
+          && (
+            <TouchableOpacity
+              style={s.dashboardBackUtility}
+              onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+              activeOpacity={0.86}
+              hitSlop={HIT_SLOP_10}
+              accessibilityRole="button"
+              accessibilityLabel="Go back"
+            >
+              <Ionicons name="arrow-back" size={20} color={colors.navy} />
+            </TouchableOpacity>
+          )}
         {actingSupervisorRequested && (actingRosterLoading || !actingSupervisorAccess) ? (
           <ActingSupervisorAccessGate loading={actingRosterLoading} onHome={() => navigation?.navigate?.('Home')} />
         ) : loading ? (
-          <ActivityIndicator color={colors.coral} style={{ marginTop: 60 }} />
+          <DashboardLoadingState />
         ) : !summary && loadError ? (
           <PremiumCard style={s.dashboardErrorCard}>
-            <Ionicons name="cloud-offline-outline" size={30} color={colors.coral} />
+            <View style={s.dashboardErrorIcon}>
+              <Ionicons name="cloud-offline-outline" size={28} color={colors.coral} />
+            </View>
+            <Text style={s.dashboardErrorEyebrow}>LIVE OPERATIONS</Text>
             <Text style={s.dashboardErrorTitle}>Dashboard unavailable</Text>
             <Text style={s.dashboardErrorText}>{loadError}</Text>
-            <TouchableOpacity style={s.dashboardRetryButton} onPress={() => void loadDashboard(true, true)}>
-              <Text style={s.dashboardRetryText}>Retry</Text>
+            <TouchableOpacity
+              style={s.dashboardRetryButton}
+              onPress={() => void loadDashboard(true, true)}
+              activeOpacity={0.86}
+              hitSlop={HIT_SLOP_10}
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading dashboard"
+            >
+              <Ionicons name="refresh-outline" size={17} color="#FFFFFF" />
+              <Text style={s.dashboardRetryText}>Try Again</Text>
             </TouchableOpacity>
           </PremiumCard>
         ) : (
@@ -1255,212 +1293,250 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
                 nextCount={safeNumber(shiftCoverageBlocks[1]?.total)}
                 refreshing={refreshing}
                 onRefresh={refreshData}
+                showBack={!isPortalPresentation && route?.name === 'Dashboard'}
+                onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
               />
-            ) : isPortalPresentation ? (
-              <View style={s.portalHero}>
-                <View style={s.portalHeroTop}>
-                  <View style={s.portalHeroTitleRow}>
-                    <View style={s.portalHeroMark}><Ionicons name="pulse-outline" size={20} color={colors.coral} /></View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.portalKicker}>LIVE OPERATIONS</Text>
-                      <Text style={s.portalHeroTitle}>Operational overview</Text>
-                      <Text style={s.portalHeroSubtitle}>{formatShortDate(today.date)} Â· {activeShift} shift</Text>
-                    </View>
-                  </View>
-                  <TouchableOpacity style={[s.portalRefreshButton, !canRefresh && s.refreshOrbDisabled]} onPress={refreshData} disabled={refreshing || !canRefresh} hitSlop={HIT_SLOP_10}>
-                    {refreshing ? <ActivityIndicator color="#fff" /> : <Ionicons name="refresh" size={18} color="#fff" />}
-                    <Text style={s.portalRefreshText}>{refreshing ? 'Refreshing' : 'Refresh'}</Text>
-                  </TouchableOpacity>
-                </View>
-                <View style={s.portalMetricGrid}>
-                  <PortalDashboardMetric icon="sunny-outline" label="Day staff" value={dayMetricCoverage.dayShift} tone="warm" />
-                  <PortalDashboardMetric icon="moon-outline" label="Night staff" value={nightMetricCoverage.nightShift} tone="navy" />
-                  <PortalDashboardMetric icon={currentCoverageShift === 'night' ? 'moon-outline' : 'sunny-outline'} label="Current shift" value={activeShift} tone="coral" />
-                  <PortalDashboardMetric icon="people-outline" label="Active total" value={totalActive} tone="success" />
-                </View>
-                <View style={s.portalHeroFooter}>
-                  <Ionicons name="time-outline" size={15} color={colors.mutedText} />
-                  <Text style={s.portalHeroFooterText}>Last refresh: {lastRefreshDate ? formatDateTime(lastRefreshDate) : 'Not available'}{nextRefresh ? ` Â· Next ${formatTime(nextRefresh)}` : ' Â· Refresh ready'}</Text>
-                </View>
-              </View>
             ) : (
-            <View style={s.liveCard}>
-              <View style={s.liveTop}>
-                <View>
-                  <Text style={s.kicker}>RCA</Text>
-                  <Text style={s.liveTitle}>Live Dashboard</Text>
-                </View>
-                <TouchableOpacity style={[s.refreshOrb, !canRefresh && s.refreshOrbDisabled]} onPress={refreshData} disabled={refreshing || !canRefresh} hitSlop={HIT_SLOP_10}>
-                  {refreshing ? <ActivityIndicator color="#fff" /> : <Ionicons name="refresh" size={28} color="#fff" />}
-                </TouchableOpacity>
-              </View>
-
-              <View style={s.shiftPillRow}>
-                <View style={s.shiftPill}>
-                  <Ionicons name={currentCoverageShift === 'night' ? 'moon-outline' : 'sunny-outline'} size={18} color="#FFD577" />
-                  <Text style={s.shiftPillText}>{activeShift} Shift</Text>
-                </View>
-                <Text style={s.liveDate}>{formatShortDate(today.date)}</Text>
-              </View>
-
-              <View style={s.heroMetrics}>
-                <HeroMetric icon="sunny-outline" label="Day" value={dayMetricCoverage.dayShift} />
-                <HeroMetric icon="moon-outline" label="Night" value={nightMetricCoverage.nightShift} />
-              </View>
-
-              <View style={s.liveFoot}>
-                <Ionicons name="time-outline" size={17} color="rgba(255,255,255,0.72)" />
-                <Text style={s.liveFootText}>
-                  Last: {lastRefreshDate ? formatDateTime(lastRefreshDate) : 'Not available'} {nextRefresh ? `- Next: ${formatTime(nextRefresh)}` : '- Refresh ready'}
-                </Text>
-              </View>
-            </View>
-
+              <OperationsDashboardHero
+                portal={isPortalPresentation}
+                roleLabel={formatDashboardRoleLabel(currentRole)}
+                dateLabel={formatShortDate(today.date)}
+                shiftLabel={activeShift}
+                totalActive={totalActive}
+                ccCount={currentCcCount}
+                gcCount={currentGcCount}
+                erCount={currentErCount}
+                pendingRequests={safeNumber(data.requestsSnapshot?.pending)}
+                refreshing={refreshing}
+                canRefresh={canRefresh}
+                lastRefreshLabel={lastRefreshDate ? formatTime(lastRefreshDate) : 'Not yet'}
+                nextRefreshLabel={canRefresh ? 'Ready' : undefined}
+                onRefresh={refreshData}
+                showBack={!isPortalPresentation && route?.name === 'Dashboard'}
+                onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+              />
             )}
 
-            <SectionHeader icon="pulse-outline" title="Coverage" subtitle="Active shift appears first" />
-            <PremiumCard style={StyleSheet.flatten([s.sectionCard, isPortalPresentation && s.portalSectionCard])}>
-              {shiftCoverageBlocks.map((block, index) => (
-                <React.Fragment key={block.key}>
-                  {index > 0 && <Divider />}
-                  <CoverageShiftBlock
-                    title={block.title}
-                    subtitle={formatShortDate(block.date)}
-                    total={block.total}
-                    items={block.items}
-                    onTilePress={selectCoverageTile}
-                  />
-                </React.Fragment>
-              ))}
-            </PremiumCard>
-
-            <SectionHeader icon="people-outline" title="On-Duty Supervisors" subtitle="Current and next operational shifts" />
-            <OnDutySupervisorsCard
-              allowedArea={actingSupervisorAccess?.area}
-              current={{
-                date: currentSlot.date,
-                dateLabel: formatShortDate(currentSlot.date),
-                shift: currentSlot.shift,
-                coverageDay: today,
-              }}
-              next={{
-                date: nextSlot.date,
-                dateLabel: formatShortDate(nextSlot.date),
-                shift: nextSlot.shift,
-                coverageDay: nextCoverage,
-              }}
+            <DashboardChapter
+              eyebrow="RIGHT NOW"
+              title="Live Operations"
+              subtitle={actingSupervisorAccess ? 'Your assigned area across the current and immediate next shift' : 'Current and next shift readiness at a glance'}
+              icon="pulse-outline"
+              tone="coral"
             />
+
+            <AdaptiveGrid
+              minItemWidth={isPortalPresentation ? 410 : 280}
+              maxColumns={isPortalPresentation ? 2 : 1}
+              gap={isPortalPresentation ? 14 : 0}
+              style={s.dashboardModuleGrid}
+              testID="dashboard-live-operations-grid"
+            >
+              <View style={s.dashboardModule}>
+                <SectionHeader icon="pulse-outline" title="Coverage" subtitle="Active shift appears first" tone="coral" />
+                <PremiumCard style={StyleSheet.flatten([s.sectionCard, isPortalPresentation && s.portalSectionCard])}>
+                  {shiftCoverageBlocks.map((block, index) => (
+                    <React.Fragment key={block.key}>
+                      {index > 0 && <Divider />}
+                      <CoverageShiftBlock
+                        title={block.title}
+                        subtitle={formatShortDate(block.date)}
+                        total={block.total}
+                        items={block.items}
+                        onTilePress={selectCoverageTile}
+                      />
+                    </React.Fragment>
+                  ))}
+                </PremiumCard>
+              </View>
+
+              <View style={s.dashboardModule}>
+                <SectionHeader icon="people-outline" title="On-Duty Supervisors" subtitle="Current and next operational shifts" tone="sage" />
+                <OnDutySupervisorsCard
+                  allowedArea={actingSupervisorAccess?.area}
+                  current={{
+                    date: currentSlot.date,
+                    dateLabel: formatShortDate(currentSlot.date),
+                    shift: currentSlot.shift,
+                    coverageDay: today,
+                  }}
+                  next={{
+                    date: nextSlot.date,
+                    dateLabel: formatShortDate(nextSlot.date),
+                    shift: nextSlot.shift,
+                    coverageDay: nextCoverage,
+                  }}
+                />
+              </View>
+            </AdaptiveGrid>
 
             {!actingSupervisorAccess && (
               <>
-            <SectionHeader icon="analytics-outline" title="Weekly View" subtitle="7 days forward" />
-            <PremiumCard style={StyleSheet.flatten([s.sectionCard, isPortalPresentation && s.portalSectionCard])}>
-              <View style={s.weekHeader}>
-                <View>
-                </View>
-                <Text style={s.bigNumber}>{totalActive}</Text>
-              </View>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.weekGraph}>
-                {weeklyCoverage.map((item) => (
-                  <WeeklyBar key={item.date} item={item} maxValue={weeklySharedMax} />
-                ))}
-              </ScrollView>
-            </PremiumCard>
-
-            <SectionHeader icon="heart-outline" title="Clinics" subtitle="Next clinic days" />
-            <ClinicsDayCard
-              title="Clinics Today"
-              date={dashboardContext.clinicCalendarDateKey}
-              item={clinicCoverageDays[0]}
-              settings={c}
-              onTilePress={selectCoverageTile}
-            />
-            <ClinicsDayCard
-              title="Next Clinic Day"
-              date={dashboardContext.nextClinicCalendarDateKey}
-              item={clinicCoverageDays[1]}
-              settings={c}
-              onTilePress={selectCoverageTile}
-            />
-
-            <SectionHeader icon="school-outline" title="Education" subtitle="Educator coverage" />
-            <PremiumCard style={StyleSheet.flatten([s.sectionCard, isPortalPresentation && s.portalSectionCard])}>
-              <AdaptiveGrid minItemWidth={150} maxColumns={2} gap={10} style={s.educationRow} testID="dashboard-education-grid">
-                <ClinicTile
-                  icon="school-outline"
-                  title="Today 9D"
-                  label="Education"
-                  value={todayEducationTile.value}
-                  ideal={getEducationIdealCount(c)}
-                  staffCount={todayEducationTile.value}
-                  orienteeCount={todayEducationTile.orienteeStaff?.length || 0}
-                  onPress={() => selectCoverageTile(todayEducationTile)}
+                <DashboardChapter
+                  eyebrow="FORWARD LOOK"
+                  title="Planning Ahead"
+                  subtitle="Seven-day staffing, clinics, education and on-call coverage"
+                  icon="calendar-outline"
+                  tone="blue"
                 />
-                <ClinicTile
-                  icon="calendar-number-outline"
-                  title="Tomorrow 9D"
-                  label="Education"
-                  value={tomorrowEducationTile.value}
-                  ideal={getEducationIdealCount(c)}
-                  staffCount={tomorrowEducationTile.value}
-                  orienteeCount={tomorrowEducationTile.orienteeStaff?.length || 0}
-                  onPress={() => selectCoverageTile(tomorrowEducationTile)}
-                />
-              </AdaptiveGrid>
-            </PremiumCard>
 
-            <SectionHeader icon="call-outline" title="On-call This Week" subtitle="7 days forward" />
-            <PremiumCard style={StyleSheet.flatten([s.sectionCard, isPortalPresentation && s.portalSectionCard])}>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.onCallRail}>
-                {onCallWeek.length ? onCallWeek.map((item) => <OnCallChip key={item.date} item={item} />) : (
-                  <Text style={s.emptyText}>Upload Admin-On Call schedule to show this week's on-call.</Text>
+                <SectionHeader icon="analytics-outline" title="Weekly View" subtitle="Day and night staffing · 7 days forward" tone="blue" />
+                <PremiumCard style={StyleSheet.flatten([s.sectionCard, isPortalPresentation && s.portalSectionCard])}>
+                  <View style={s.weekHeader}>
+                    <View style={s.weekLeadCopy}>
+                      <Text style={s.weekEyebrow}>SHIFT TREND</Text>
+                      <Text style={s.weekLeadTitle}>Staffing through the week</Text>
+                    </View>
+                    <View style={s.weekLegend}>
+                      <View style={s.weekLegendItem}><View style={[s.weekLegendDot, s.weekDayBar]} /><Text style={s.weekLegendText}>Day</Text></View>
+                      <View style={s.weekLegendItem}><View style={[s.weekLegendDot, s.weekNightBar]} /><Text style={s.weekLegendText}>Night</Text></View>
+                    </View>
+                  </View>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.weekGraph}>
+                    {weeklyCoverage.map((item) => (
+                      <WeeklyBar key={item.date} item={item} maxValue={weeklySharedMax} />
+                    ))}
+                  </ScrollView>
+                </PremiumCard>
+
+                <SectionHeader icon="heart-outline" title="Clinics" subtitle="Today and the next clinic day" tone="sage" />
+                <AdaptiveGrid
+                  minItemWidth={isPortalPresentation ? 360 : 280}
+                  maxColumns={isPortalPresentation ? 2 : 1}
+                  gap={isPortalPresentation ? 12 : 0}
+                  style={s.dashboardModuleGrid}
+                  testID="dashboard-clinics-days-grid"
+                >
+                  <ClinicsDayCard
+                    title="Clinics Today"
+                    date={dashboardContext.clinicCalendarDateKey}
+                    item={clinicCoverageDays[0]}
+                    settings={c}
+                    onTilePress={selectCoverageTile}
+                  />
+                  <ClinicsDayCard
+                    title="Next Clinic Day"
+                    date={dashboardContext.nextClinicCalendarDateKey}
+                    item={clinicCoverageDays[1]}
+                    settings={c}
+                    onTilePress={selectCoverageTile}
+                  />
+                </AdaptiveGrid>
+
+                <SectionHeader icon="school-outline" title="Education" subtitle="Three-day educator and orientee coverage" tone="purple" />
+                <PremiumCard style={StyleSheet.flatten([s.sectionCard, s.educationSurface, isPortalPresentation && s.portalSectionCard])}>
+                  <AdaptiveGrid minItemWidth={86} maxColumns={3} gap={8} style={s.educationRow} testID="dashboard-education-grid">
+                    <EducationDayTile
+                      label="Today"
+                      icon="school-outline"
+                      tile={todayEducationTile}
+                      ideal={getEducationIdealCount(c)}
+                      onPress={() => selectCoverageTile(todayEducationTile)}
+                    />
+                    <EducationDayTile
+                      label="Tomorrow"
+                      icon="calendar-number-outline"
+                      tile={tomorrowEducationTile}
+                      ideal={getEducationIdealCount(c)}
+                      onPress={() => selectCoverageTile(tomorrowEducationTile)}
+                    />
+                    <EducationDayTile
+                      label="Upcoming"
+                      icon="calendar-outline"
+                      tile={upcomingEducationTile}
+                      ideal={getEducationIdealCount(c)}
+                      onPress={() => selectCoverageTile(upcomingEducationTile)}
+                    />
+                  </AdaptiveGrid>
+                </PremiumCard>
+
+                <SectionHeader icon="call-outline" title="On-call This Week" subtitle="Seven-day on-call roster" tone="coral" />
+                <PremiumCard style={StyleSheet.flatten([s.sectionCard, isPortalPresentation && s.portalSectionCard])}>
+                  {onCallWeek.length ? (
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.onCallRail}>
+                      {onCallWeek.map((item) => <OnCallChip key={item.date} item={item} />)}
+                    </ScrollView>
+                  ) : (
+                    <View style={s.inlineEmptyState}>
+                      <View style={s.inlineEmptyIcon}><Ionicons name="call-outline" size={20} color={colors.mutedText} /></View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={s.inlineEmptyTitle}>No on-call schedule available</Text>
+                        <Text style={s.inlineEmptyText}>This week’s on-call roster has not been published to the dashboard.</Text>
+                      </View>
+                    </View>
+                  )}
+                </PremiumCard>
+
+                <DashboardChapter
+                  eyebrow="WORKFLOW"
+                  title="Operational Signals"
+                  subtitle="Requests, schedule freshness and publishing tools"
+                  icon="git-network-outline"
+                  tone="purple"
+                />
+
+                <AdaptiveGrid
+                  minItemWidth={isPortalPresentation ? 360 : 280}
+                  maxColumns={isPortalPresentation ? 2 : 1}
+                  gap={isPortalPresentation ? 14 : 0}
+                  style={s.dashboardModuleGrid}
+                  testID="dashboard-workflow-signals-grid"
+                >
+                  <View style={s.dashboardModule}>
+                    <SectionHeader icon="swap-horizontal-outline" title="Requests" subtitle="Request and swap movement" tone="purple" />
+                    <PremiumCard style={StyleSheet.flatten([s.sectionCard, s.requestSurface, isPortalPresentation && s.portalSectionCard])}>
+                      <View style={s.requestSignalRail} testID="dashboard-request-grid">
+                        <RequestStat title="Pending" value={data.requestsSnapshot?.pending ?? 0} color={colors.amber} icon="time-outline" />
+                        <RequestStat title="Approved" value={data.requestsSnapshot?.approved ?? 0} color={colors.sage} icon="checkmark-circle-outline" />
+                        <RequestStat title="Rejected" value={data.requestsSnapshot?.rejected ?? 0} color={colors.coral} icon="close-circle-outline" />
+                        <RequestStat title="Swap" value={data.requestsSnapshot?.shiftSwapRequests ?? 0} color={colors.purple} icon="swap-horizontal-outline" />
+                      </View>
+                      <StatusBarRow data={data.requestsSnapshot || {}} />
+                    </PremiumCard>
+                  </View>
+
+                  <View style={s.dashboardModule}>
+                    <SectionHeader icon="cloud-done-outline" title="Schedule Status" subtitle="Latest imported schedule data" tone="sage" />
+                    <ScheduleStatusPanel status={data.scheduleStatus || {}} />
+                  </View>
+                </AdaptiveGrid>
+
+                <DutySyncAdBanner placement="dashboard" />
+
+                {canExportOfficialSchedule && (
+                  <>
+                    <SectionHeader icon="document-text-outline" title="Official Schedule Export" subtitle="Create the operational schedule package" tone="coral" />
+                    <TouchableOpacity
+                      style={[s.exportCard, isPortalPresentation && s.portalExportCard]}
+                      onPress={() => setOfficialExportVisible(true)}
+                      activeOpacity={0.88}
+                      hitSlop={HIT_SLOP_8}
+                      accessibilityRole="button"
+                      accessibilityLabel="Export official schedule"
+                    >
+                      <View style={s.exportGraphic}>
+                        <View style={s.exportPaperBack} />
+                        <View style={s.exportPaperFront}>
+                          <Ionicons name="document-text-outline" size={22} color={colors.coral} />
+                          <View style={s.exportPaperLine} />
+                          <View style={[s.exportPaperLine, s.exportPaperLineShort]} />
+                        </View>
+                        <View style={s.exportCheck}><Ionicons name="checkmark" size={16} color="#FFFFFF" /></View>
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={s.exportEyebrow}>OWNER · OPERATION</Text>
+                        <Text style={s.exportTitle}>Export Official Schedule</Text>
+                        <Text style={s.exportSub}>Build the approved PDF or Excel package with signatures and optional appendix.</Text>
+                      </View>
+                      <View style={s.exportChevron}><Ionicons name="chevron-forward" size={20} color={colors.navy} /></View>
+                    </TouchableOpacity>
+                  </>
                 )}
-              </ScrollView>
-            </PremiumCard>
-
-            <SectionHeader icon="swap-horizontal-outline" title="Requests" subtitle="Request and swap movement" />
-            <PremiumCard style={StyleSheet.flatten([s.sectionCard, isPortalPresentation && s.portalSectionCard])}>
-              <AdaptiveGrid minItemWidth={118} maxColumns={4} gap={10} style={s.requestGrid} testID="dashboard-request-grid">
-                <RequestStat title="Pending" value={data.requestsSnapshot?.pending ?? 0} color={colors.amber} />
-                <RequestStat title="Approved" value={data.requestsSnapshot?.approved ?? 0} color={colors.sage} />
-                <RequestStat title="Rejected" value={data.requestsSnapshot?.rejected ?? 0} color={colors.coral} />
-                <RequestStat title="Swap" value={data.requestsSnapshot?.shiftSwapRequests ?? 0} color={colors.purple} />
-              </AdaptiveGrid>
-              <StatusBarRow data={data.requestsSnapshot || {}} />
-            </PremiumCard>
-
-            <SectionHeader icon="cloud-done-outline" title="Schedule Status" subtitle="Latest imported schedule data" />
-            <PremiumCard style={StyleSheet.flatten([s.sectionCard, isPortalPresentation && s.portalSectionCard])}>
-              <FieldRow label="Last Upload" value={data.scheduleStatus?.lastUpload || 'Not available'} />
-              <FieldRow label="Uploaded By" value={data.scheduleStatus?.uploadedBy || 'Not available'} />
-              <FieldRow label="Covered Period" value={data.scheduleStatus?.coveredPeriod || 'Not available'} />
-              <FieldRow label="Total Employees" value={data.scheduleStatus?.totalEmployees || 'Not available'} />
-              <FieldRow label="Total Orientees" value={data.scheduleStatus?.totalOrientees || '0'} />
-              <FieldRow label="Total Synced" value={data.scheduleStatus?.totalSynced || data.scheduleStatus?.totalEmployees || 'Not available'} />
-            </PremiumCard>
-
-            <DutySyncAdBanner placement="dashboard" />
-
-            {canExportOfficialSchedule && (
-              <>
-                <SectionHeader icon="document-text-outline" title="Official Schedule Export" subtitle="PDF package with signatures" />
-                <TouchableOpacity style={[s.exportCard, isPortalPresentation && s.portalExportCard]} onPress={() => setOfficialExportVisible(true)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
-                  <View style={s.exportIcon}>
-                    <Ionicons name="document-text-outline" size={24} color={colors.coral} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={s.exportTitle}>Export Official Schedule</Text>
-                    <Text style={s.exportSub}>A4 landscape PDF with prepared and approved signature blocks.</Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={22} color={colors.mutedText} />
-                </TouchableOpacity>
               </>
             )}
-              </>
-            )}
-
           </>
         )}
+
         <CoverageStaffModal
           selected={selectedCoverageTile}
           user={user}
@@ -1491,7 +1567,6 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     </SafeAreaView>
   );
 }
-
 
 function scopeDashboardContextForActingSupervisor(
   baseContext: DashboardContext,
@@ -1567,12 +1642,16 @@ function ActingSupervisorDashboardHero({
   nextCount,
   refreshing,
   onRefresh,
+  showBack,
+  onBack,
 }: {
   access: ActingSupervisorAccess;
   currentCount: number;
   nextCount: number;
   refreshing: boolean;
   onRefresh: () => void;
+  showBack?: boolean;
+  onBack?: () => void;
 }) {
   const isNight = access.assignment.shift === 'NIGHT';
   const remaining = actingSupervisorMinutesRemaining(access);
@@ -1583,14 +1662,28 @@ function ActingSupervisorDashboardHero({
       <View pointerEvents="none" style={s.actingHeroOrbSmall} />
 
       <View style={s.actingHeroTop}>
-        <View style={s.actingHeroIdentity}>
-          <View style={s.actingHeroIcon}>
-            <Ionicons name={isNight ? 'moon' : 'sunny'} size={22} color="#FFFFFF" />
-          </View>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={s.actingHeroKicker}>ACTING SUPERVISOR · {access.code}</Text>
-            <Text style={s.actingHeroTitle}>{actingSupervisorAreaLabel(access.area)} Shift Command</Text>
-            <Text style={s.actingHeroSub}>{phase} · Access until {formatActingSupervisorExpiry(access)}</Text>
+        <View style={s.actingHeroIdentityRail}>
+          {showBack && !!onBack && (
+            <TouchableOpacity
+              style={s.actingHeroBack}
+              onPress={onBack}
+              activeOpacity={0.86}
+              hitSlop={HIT_SLOP_10}
+              accessibilityRole="button"
+              accessibilityLabel="Go back"
+            >
+              <Ionicons name="arrow-back" size={18} color="#FFFFFF" />
+            </TouchableOpacity>
+          )}
+          <View style={s.actingHeroIdentity}>
+            <View style={s.actingHeroIcon}>
+              <Ionicons name={isNight ? 'moon' : 'sunny'} size={22} color="#FFFFFF" />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={s.actingHeroKicker}>ACTING SUPERVISOR · {access.code}</Text>
+              <Text style={s.actingHeroTitle}>{actingSupervisorAreaLabel(access.area)} Shift Command</Text>
+              <Text style={s.actingHeroSub}>{phase} · Access until {formatActingSupervisorExpiry(access)}</Text>
+            </View>
           </View>
         </View>
         <TouchableOpacity
@@ -2249,13 +2342,27 @@ async function loadOnCallForwardWeek(context: DashboardContext) {
   return snaps.map((snap, index) => snap.exists() ? { date: dates[index], ...snap.data() } : { date: dates[index], onCallName: '' });
 }
 
-function SectionHeader({ icon, title, subtitle }: any) {
+function SectionHeader({ icon, title, subtitle, tone = 'coral' }: any) {
   const portal = usePortalPresentation();
   const compact = portal?.density === 'compact';
+  const toneStyle = tone === 'sage'
+    ? s.sectionIconSage
+    : tone === 'purple'
+      ? s.sectionIconPurple
+      : tone === 'blue'
+        ? s.sectionIconBlue
+        : s.sectionIconCoral;
+  const iconColor = tone === 'sage'
+    ? '#2B7655'
+    : tone === 'purple'
+      ? colors.purple
+      : tone === 'blue'
+        ? colors.blue
+        : '#B9443A';
   return (
     <View style={[s.sectionHeader, compact && s.portalSectionHeader]}>
-      <View style={[s.sectionIcon, compact && s.portalSectionIcon]}><Ionicons name={icon} size={compact ? 17 : 20} color={colors.coral} /></View>
-      <View style={{ flex: 1 }}>
+      <View style={[s.sectionIcon, toneStyle, compact && s.portalSectionIcon]}><Ionicons name={icon} size={compact ? 17 : 19} color={iconColor} /></View>
+      <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={[s.sectionTitle, compact && s.portalSectionTitle]}>{title}</Text>
         <Text style={[s.sectionSub, compact && s.portalSectionSub]}>{subtitle}</Text>
       </View>
@@ -2263,52 +2370,38 @@ function SectionHeader({ icon, title, subtitle }: any) {
   );
 }
 
-function HeroMetric({ icon, label, value }: any) {
-  return (
-    <View style={s.heroMetric}>
-      <View style={s.heroIcon}><Ionicons name={icon} size={24} color="#FFD577" /></View>
-      <Text style={s.heroValue}>{value}</Text>
-      <Text style={s.heroLabel}>{label}</Text>
-    </View>
-  );
-}
-
-function PortalDashboardMetric({ icon, label, value, tone }: any) {
-  const toneStyle = tone === 'warm'
-    ? s.portalMetricWarm
-    : tone === 'navy'
-      ? s.portalMetricNavy
-      : tone === 'success'
-        ? s.portalMetricSuccess
-        : s.portalMetricCoral;
-  const iconColor = tone === 'navy' ? colors.navy : tone === 'success' ? colors.sage : colors.coral;
-  return (
-    <View style={[s.portalMetricCard, toneStyle]}>
-      <View style={s.portalMetricTop}>
-        <View style={s.portalMetricIcon}><Ionicons name={icon} size={18} color={iconColor} /></View>
-        <Text style={s.portalMetricLabel}>{label}</Text>
-      </View>
-      <Text numberOfLines={1} style={s.portalMetricValue}>{value}</Text>
-    </View>
-  );
+function formatDashboardRoleLabel(role: string) {
+  if (role === 'owner') return 'Owner';
+  if (role === 'operation') return 'Operation';
+  if (role === 'line_manager') return 'Line Manager';
+  if (role === 'supervisor') return 'Supervisor';
+  return 'Operations';
 }
 
 function CoverageShiftBlock({ title, subtitle, total, items, onTilePress }: any) {
   const portal = usePortalPresentation();
   const compact = portal?.density === 'compact';
   return (
-    <View>
+    <View style={s.coverageShiftCanvas}>
       <View style={s.coverageBlockHead}>
-        <View style={{ flex: 1 }}>
+        <View style={s.coverageBlockTitleWrap}>
+          <View style={s.coverageBlockPulse}>
+            <Ionicons name="pulse-outline" size={16} color={colors.coral} />
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={[s.cardTitle, compact && s.portalCardTitle]}>{title}</Text>
           <Text style={[s.cardSub, compact && s.portalCardSub]}>{subtitle}</Text>
+          </View>
         </View>
-        <Text style={[s.coverageTotal, compact && s.portalCoverageTotal]}>{total}</Text>
+        <View style={s.coverageTotalWrap}>
+          <Text style={s.coverageTotalLabel}>ON DUTY</Text>
+          <Text style={[s.coverageTotal, compact && s.portalCoverageTotal]}>{total}</Text>
+        </View>
       </View>
       <AdaptiveGrid
-        minItemWidth={compact ? 150 : 112}
+        minItemWidth={compact ? 150 : 88}
         maxColumns={compact ? 4 : 3}
-        gap={compact ? 8 : 10}
+        gap={8}
         style={[s.coverageGrid, compact && s.portalCoverageGrid]}
         testID="dashboard-coverage-grid"
       >
@@ -2330,19 +2423,37 @@ function CoverageTile({ title, value, ideal, icon, staff, needByHours, finalNeed
   const required = Number.isFinite(Number(needByHours)) ? Number(needByHours) : null;
   const finalNeedValue = Number.isFinite(Number(finalNeed)) ? Number(finalNeed) : numericIdeal;
   const need = finalNeedValue - numericValue;
+  const identity = coverageTileIdentity(title);
+  const statusLabel = diff < 0 ? `Short ${Math.abs(diff)}` : 'On target';
   return (
-    <TouchableOpacity style={[s.coverageTile, portalCompact && s.portalCoverageTile]} onPress={onPress} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+    <TouchableOpacity
+      style={[s.coverageTile, { backgroundColor: identity.surface }, portalCompact && s.portalCoverageTile]}
+      onPress={onPress}
+      activeOpacity={0.88}
+      hitSlop={HIT_SLOP_8}
+      accessibilityRole="button"
+      accessibilityLabel={`${title}, ${numericValue} of ${numericIdeal}, ${diff < 0 ? `short ${Math.abs(diff)}` : 'on target'}. View staff`}
+    >
+      <View pointerEvents="none" style={[s.coverageTileOrb, { backgroundColor: identity.orb }]} />
+      <View pointerEvents="none" style={[s.coverageTileAccent, { backgroundColor: identity.accent }]} />
       <View style={s.tileTop}>
-        <View style={[s.tileIcon, portalCompact && s.portalTileIcon]}><Ionicons name={icon} size={portalCompact ? 18 : 22} color={statusColor} /></View>
-        <Text style={[s.tilePct, { color: statusColor }]}>{pct}%</Text>
+        <View style={[s.tileIcon, { backgroundColor: identity.soft }, portalCompact && s.portalTileIcon]}>
+          <Ionicons name={icon} size={portalCompact ? 18 : 20} color={identity.icon} />
+        </View>
+        <View style={[s.tilePercentPill, { backgroundColor: diff < 0 ? '#FFF0EC' : '#EEF8F2' }]}>
+          <Text style={[s.tilePct, { color: statusColor }]}>{pct}%</Text>
+        </View>
       </View>
+      <Text style={s.tileTitle}>{title}</Text>
       <View style={s.valueLine}>
         <Text style={[s.tileValue, portalCompact && s.portalTileValue]}>{numericValue}</Text>
         <Text style={s.tileIdeal}>/{numericIdeal}</Text>
       </View>
-      <Text style={s.tileTitle}>{title}</Text>
       <ProgressLine pct={pct} color={statusColor} />
-      <Text style={[s.tileNote, { color: statusColor }]}>{diff < 0 ? `Short ${Math.abs(diff)}` : 'On target'}</Text>
+      <View style={[s.coverageStatusPill, { backgroundColor: diff < 0 ? '#FFF0EC' : '#EEF8F2' }]}>
+        <Ionicons name={diff < 0 ? 'alert-circle-outline' : 'checkmark-circle-outline'} size={12} color={statusColor} />
+        <Text style={[s.tileNote, s.coverageStatusText, { color: statusColor }]}>{statusLabel}</Text>
+      </View>
       {loadStatsStatus === 'loading' ? (
         <Text style={s.tileMutedNote}>Refreshing load stats...</Text>
       ) : loadStatsStatus === 'error' ? (
@@ -2354,10 +2465,35 @@ function CoverageTile({ title, value, ideal, icon, staff, needByHours, finalNeed
       ) : null}
       <View style={s.tapHintRow}>
         <Ionicons name="list-outline" size={12} color={colors.mutedText} />
-        <Text style={s.tapHintText}>{staffCount ? `${staffCount} names` : 'View names'}</Text>
+        <Text style={s.tapHintText} numberOfLines={1}>{staffCount ? `${staffCount} names` : 'View names'}</Text>
+        <Ionicons name="chevron-forward" size={12} color={colors.mutedText} />
       </View>
     </TouchableOpacity>
   );
+}
+
+function coverageTileIdentity(title: string) {
+  if (String(title).startsWith('CC')) {
+    return { accent: colors.coral, soft: '#FFF0EC', surface: '#FFFCFA', icon: '#B9443A', orb: 'rgba(244,116,99,0.055)' };
+  }
+  if (String(title).startsWith('GC')) {
+    return { accent: colors.sage, soft: '#EEF8F2', surface: '#FBFEFC', icon: '#2B7655', orb: 'rgba(60,155,115,0.055)' };
+  }
+  if (String(title).startsWith('ER')) {
+    return { accent: colors.purple, soft: '#F3F0FF', surface: '#FCFBFF', icon: colors.purple, orb: 'rgba(102,81,199,0.055)' };
+  }
+  return { accent: colors.blue, soft: '#EDF7FE', surface: '#FAFDFF', icon: colors.blue, orb: 'rgba(37,99,235,0.05)' };
+}
+
+function clinicTileIdentity(title: string) {
+  const key = String(title || '').trim().toLowerCase();
+  if (key === 'pft') return { surface: '#F8FCFF', soft: '#EAF6FE', icon: '#2563A6' };
+  if (key === 'pr') return { surface: '#F8FCF9', soft: '#E9F7EF', icon: '#2B7655' };
+  if (key === 'bronch') return { surface: '#FBFAFF', soft: '#F0EDFF', icon: colors.purple };
+  if (key === 'amb') return { surface: '#FFFBF8', soft: '#FFF0EC', icon: '#B9443A' };
+  if (key.includes('today 9d')) return { surface: '#FBFAFF', soft: '#F0EDFF', icon: colors.purple };
+  if (key.includes('tomorrow 9d')) return { surface: '#F8FCFF', soft: '#EAF6FE', icon: '#2563A6' };
+  return { surface: '#FCFAF7', soft: colors.cream2, icon: colors.navy };
 }
 
 
@@ -2386,8 +2522,7 @@ function CoverageStaffModal({
   onClose: () => void;
   settings: any;
 }) {
-  const { width: screenWidth } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
+  const { width: screenWidth, fontScale } = useWindowDimensions();
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<'staff' | 'load'>('staff');
   const [addOpen, setAddOpen] = useState(false);
@@ -2481,7 +2616,14 @@ function CoverageStaffModal({
   const unmatchedOrientees = orienteeStatusProjection.summary.unmatched;
   const unassignedOrientees = orienteeStatusProjection.summary.unassigned;
   const compactModal = screenWidth < 380;
-  const staffCardColumns = compactModal ? 1 : 2;
+  const isClinicStaffTile = ['pft', 'pr', 'bronchoscopy', 'ambulatory'].includes(selectedArea);
+  const isEducationStaffTile = selectedArea === 'educator9d' || selectedArea === 'education';
+  const denseStaffGrid = isClinicStaffTile || isEducationStaffTile;
+  const staffCardColumns = denseStaffGrid ? ((screenWidth < 340 || fontScale > 1.15) ? 2 : 3) : (compactModal ? 1 : 2);
+  const denseStaffCardWidth = denseStaffGrid
+    ? Math.floor((Math.max(0, screenWidth - 28) - ((staffCardColumns - 1) * 8)) / staffCardColumns)
+    : undefined;
+  const trainerMatchColumns = screenWidth >= 560 ? 3 : 2;
 
   useEffect(() => {
     let mounted = true;
@@ -2604,9 +2746,42 @@ function CoverageStaffModal({
   async function readManualAssignmentsForDate(date: string, tile: SelectedCoverageTile | null) {
     const q = query(collection(db, 'orienteeManualAssignments'), where('date', '==', date), limit(200));
     const snap = await getDocs(q);
-    return snap.docs
+    const assignments = snap.docs
       .map((item) => ({ id: item.id, ...(item.data() as any) }))
       .filter((item) => item.status !== 'inactive' && assignmentMayApplyToTile(item, tile));
+
+    // The legacy date-wide query is intentionally capped. If it reaches that cap,
+    // a freshly written canonical assignment can fall outside the returned window.
+    // Supplement only saturated reads with deterministic direct IDs for the
+    // currently visible orientees. This preserves legacy compatibility without
+    // adding reads to the normal (<200 document) path.
+    if (!tile || snap.size < 200) return assignments;
+
+    const existingIds = new Set(assignments.map((item) => String(item.id || '')));
+    const expectedDocs = getRelevantOrienteesForSelectedTile(tile)
+      .map((entry) => {
+        const orienteeKey = orienteeKeyForEntry(entry, tile);
+        return {
+          orienteeKey,
+          docId: orienteeManualDocId(date, orienteeKey),
+        };
+      })
+      .filter((item, index, all) => item.docId && all.findIndex((candidate) => candidate.docId === item.docId) === index)
+      .filter((item) => !existingIds.has(item.docId));
+
+    if (!expectedDocs.length) return assignments;
+
+    const exactSnaps = await Promise.all(
+      expectedDocs.map((item) => getDoc(doc(db, 'orienteeManualAssignments', item.docId))),
+    );
+    const merged = new Map(assignments.map((item) => [String(item.id || ''), item]));
+    exactSnaps.forEach((item) => {
+      if (!item.exists()) return;
+      const assignment = { id: item.id, ...(item.data() as any) };
+      if (assignment.status === 'inactive' || !assignmentMayApplyToTile(assignment, tile)) return;
+      merged.set(item.id, assignment);
+    });
+    return Array.from(merged.values());
   }
 
   async function refreshOrienteeMatchesWithFeedback() {
@@ -3056,10 +3231,19 @@ function CoverageStaffModal({
         assignedAt: serverTimestamp(),
       };
       const docId = row.manualAssignment?.id || orienteeManualDocId(currentSelected.date, row.key);
-      await setDoc(doc(db, 'orienteeManualAssignments', docId), assignment, { merge: true });
+      const assignmentRef = doc(db, 'orienteeManualAssignments', docId);
+      await setDoc(assignmentRef, assignment, { merge: true });
+      const persistedAssignmentSnap = await getDoc(assignmentRef);
+      if (!persistedAssignmentSnap.exists()) {
+        throw Object.assign(new Error('Trainer assignment read-back failed.'), { code: 'trainer-assignment/readback-missing' });
+      }
+      const persistedAssignment = {
+        id: persistedAssignmentSnap.id,
+        ...(persistedAssignmentSnap.data() as any),
+      } as OrienteeManualAssignment;
       setManualAssignments((prev) => {
         const without = prev.filter((item) => item.orienteeKey !== row.key && item.id !== docId);
-        return [...without, { ...assignment, id: docId }];
+        return [...without, persistedAssignment];
       });
       setMatchRefreshKey((value) => value + 1);
       setPendingOrienteeAssignment(null);
@@ -3067,7 +3251,19 @@ function CoverageStaffModal({
       setTrainerSearch('');
     } catch (error) {
       console.log('Orientee manual assignment save error:', error);
-      Alert.alert('Error', 'Could not assign trainer to this trainee.');
+      const errorRecord = error && typeof error === 'object' ? (error as { code?: unknown; name?: unknown }) : null;
+      const rawCode = String(errorRecord?.code || '').trim();
+      const rawName = String(errorRecord?.name || '').trim();
+      const diagnosticCode = (rawCode || rawName || 'unknown').slice(0, 80);
+      const customerMessage = diagnosticCode === 'view-as/read-only'
+        ? 'View As is read-only. Exit preview mode before assigning a trainer.'
+        : diagnosticCode === 'executive-showcase/production-blocked'
+          ? 'Trainer assignment is unavailable while Executive Showcase is active.'
+          : 'Could not assign trainer to this trainee.';
+      Alert.alert(
+        'Assignment failed',
+        `${customerMessage}\n\nDiagnostic code: ${diagnosticCode}`,
+      );
     } finally {
       setSavingOrienteeAssignment(false);
     }
@@ -3314,38 +3510,63 @@ function CoverageStaffModal({
   const loadGap = loadCurrent - loadFinalNeed;
   const clinicRow = clinicRowKey ? loadStatsAreas?.[clinicRowKey] : null;
   const isEducationTile = selectedArea === 'educator9d' || selectedArea === 'education';
+  const secondaryTabLabel = isEducationTile ? 'Trainer Matches' : 'Load Stats';
+  const secondaryTabAccessibilityLabel = isEducationTile ? 'Trainer matches' : 'Load stats';
 
   return (
-    <Modal visible={!!selected} animationType="slide" presentationStyle="fullScreen" onRequestClose={handleCoverageRequestClose} onDismiss={handleCoverageModalDismiss}>
-      <SafeAreaView
-        style={[
-          s.staffGridScreen,
-          {
-            paddingTop: Math.max(insets.top + 8, 16),
-            paddingBottom: Math.max(insets.bottom, 12),
-          },
-        ]}
-        edges={['top', 'bottom']}
-      >
+    <Modal
+      visible={!!selected}
+      animationType="slide"
+      presentationStyle="fullScreen"
+      statusBarTranslucent={Platform.OS === 'android'}
+      navigationBarTranslucent={Platform.OS === 'android'}
+      onRequestClose={handleCoverageRequestClose}
+      onDismiss={handleCoverageModalDismiss}
+    >
+      <SafeAreaView style={s.staffGridScreen} edges={['top', 'bottom']} accessibilityViewIsModal>
+        <KeyboardAvoidingView style={s.staffGridKeyboard} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <View style={s.staffGridHeader}>
           <View style={s.staffGridTitleColumn}>
             <Text style={s.sheetTitle} numberOfLines={2}>{currentSelected?.title || 'Coverage staff'}</Text>
             <Text style={s.sheetSub}>
-              {currentSelected ? `${formatShortDate(currentSelected.date)} | ${formatSelectedShift(currentSelected.shift)} | ${currentSelected.value} counted` : ''}
+              {currentSelected ? `${formatShortDate(currentSelected.date)} · ${formatSelectedShift(currentSelected.shift)} · ${currentSelected.value} counted` : ''}
             </Text>
           </View>
-          <TouchableOpacity style={s.sheetClose} onPress={onClose} activeOpacity={0.85} hitSlop={HIT_SLOP_10}>
+          <TouchableOpacity
+            style={s.sheetClose}
+            onPress={onClose}
+            activeOpacity={0.85}
+            hitSlop={HIT_SLOP_10}
+            accessibilityRole="button"
+            accessibilityLabel="Close coverage workspace"
+          >
             <Ionicons name="close" size={22} color={colors.text} />
           </TouchableOpacity>
         </View>
 
         <View style={s.modalTabs}>
-          <TouchableOpacity style={[s.modalTab, tab === 'staff' && s.modalTabActive]} onPress={() => setTab('staff')} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+          <TouchableOpacity
+            style={[s.modalTab, tab === 'staff' && s.modalTabActive]}
+            onPress={() => setTab('staff')}
+            activeOpacity={0.88}
+            hitSlop={HIT_SLOP_8}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: tab === 'staff' }}
+            accessibilityLabel="Staff list"
+          >
             <Text style={[s.modalTabText, tab === 'staff' && s.modalTabTextActive]}>Staff List</Text>
           </TouchableOpacity>
           {supportsLoadStats && (
-            <TouchableOpacity style={[s.modalTab, tab === 'load' && s.modalTabActive]} onPress={() => setTab('load')} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
-              <Text style={[s.modalTabText, tab === 'load' && s.modalTabTextActive]}>Load Stats</Text>
+            <TouchableOpacity
+              style={[s.modalTab, tab === 'load' && s.modalTabActive]}
+              onPress={() => setTab('load')}
+              activeOpacity={0.88}
+              hitSlop={HIT_SLOP_8}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: tab === 'load' }}
+              accessibilityLabel={secondaryTabAccessibilityLabel}
+            >
+              <Text style={[s.modalTabText, tab === 'load' && s.modalTabTextActive]}>{secondaryTabLabel}</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -3487,32 +3708,78 @@ function CoverageStaffModal({
                 (() => {
                   const memberOrientees = getMatchedOrienteesForMember(member, selectedArea, staffCardOrientees, currentSelected?.shift, manualAssignments, currentSelected);
                   return (
-                    <TouchableOpacity style={[s.staffGridCard, member.isExcluded && s.staffGridCardExcluded]} onPress={() => showMemberActions(member)} activeOpacity={canUseStaffActions ? 0.82 : 1} disabled={!canUseStaffActions} hitSlop={canUseStaffActions ? HIT_SLOP_8 : undefined}>
-                      <View style={s.staffGridTop}>
-                        <View style={[s.staffMiniAvatar, member.isExcluded && s.staffMiniAvatarExcluded]}>
-                          <Text style={s.staffAvatarText}>{initials(member.employeeName)}</Text>
-                        </View>
-                        <View style={[s.shiftCodeBadgeSmall, member.isExcluded && s.shiftCodeBadgeExcluded]}>
-                          <Text style={s.shiftCodeText}>{member.shiftCode}</Text>
-                        </View>
-                      </View>
-                      <Text style={[s.staffGridName, member.isExcluded && s.staffGridTextExcluded]} numberOfLines={2}>{member.employeeName}</Text>
-                      {member.isExcluded && <Text style={s.excludedBadge}>Excluded</Text>}
-                      <Text style={s.staffGridMeta} numberOfLines={1}>{member.employeeId || member.employeeIdNormalized || 'No ID'}</Text>
-                      <Text style={s.staffGridArea} numberOfLines={1}>
-                        {['D50', 'N50'].includes(String(member.shiftCode || '').trim().toUpperCase()) ? 'ER · CCTT + BRONCH' : (member.categoryLabel || member.areaLabel || member.area || '').toString().toUpperCase()}
-                      </Text>
-                      {memberOrientees.length ? (
-                        <View style={s.orienteeBadgeBox}>
-                          <Text style={s.orienteeBadgeTitle}>
-                            {memberOrientees.length === 1 ? 'Trainee' : `Trainees (${memberOrientees.length})`}
+                    <TouchableOpacity style={[s.staffGridCard, denseStaffGrid && s.staffGridCardDense, denseStaffGrid && denseStaffCardWidth ? { flex: 0, width: denseStaffCardWidth } : null, member.isExcluded && s.staffGridCardExcluded]} onPress={() => showMemberActions(member)} activeOpacity={canUseStaffActions ? 0.82 : 1} disabled={!canUseStaffActions} hitSlop={canUseStaffActions ? HIT_SLOP_8 : undefined}>
+                      {denseStaffGrid ? (
+                        <>
+                          <View style={s.staffDenseTop}>
+                            <View style={[s.staffMiniAvatar, s.staffMiniAvatarDense, member.isExcluded && s.staffMiniAvatarExcluded]}>
+                              <Text style={[s.staffAvatarText, s.staffAvatarTextDense]}>{initials(member.employeeName)}</Text>
+                            </View>
+                            <View style={[s.shiftCodeBadgeSmall, s.shiftCodeBadgeDense, member.isExcluded && s.shiftCodeBadgeExcluded]}>
+                              <Text style={[s.shiftCodeText, s.shiftCodeTextDense]}>{member.shiftCode}</Text>
+                            </View>
+                          </View>
+                          <Text style={[s.staffGridName, s.staffGridNameDense, member.isExcluded && s.staffGridTextExcluded]} numberOfLines={2}>{member.employeeName}</Text>
+                          <Text style={[s.staffGridMeta, s.staffGridMetaDense]} numberOfLines={1}>{member.employeeId || member.employeeIdNormalized || 'No ID'}</Text>
+                          <Text style={[s.staffGridArea, s.staffGridAreaDense]} numberOfLines={2}>
+                            {['D50', 'N50'].includes(String(member.shiftCode || '').trim().toUpperCase()) ? 'ER · CCTT + BRONCH' : (member.categoryLabel || member.areaLabel || member.area || '').toString().toUpperCase()}
                           </Text>
-                          <Text style={s.orienteeBadgeNames} numberOfLines={3}>
-                            {memberOrientees.map((entry) => `${entry.employeeName} (${entry.orienteeCode || 'O'})`).join(', ')}
-                          </Text>
-                        </View>
-                      ) : null}
-                      {canUseStaffActions && <Text style={s.staffActionHint}>{canAdjust ? (member.isExcluded ? 'Tap to include' : 'Tap to adjust') : 'Tap to add event'}</Text>}
+                          {member.isExcluded && <Text style={[s.excludedBadge, s.excludedBadgeDense]}>Excluded</Text>}
+                          {memberOrientees.length ? (
+                            <View style={[s.orienteeBadgeBox, s.orienteeBadgeBoxDense]}>
+                              <Text style={[s.orienteeBadgeTitle, s.orienteeBadgeTitleDense]}>
+                                {memberOrientees.length === 1 ? 'Trainee' : `Trainees ${memberOrientees.length}`}
+                              </Text>
+                              <Text style={[s.orienteeBadgeNames, s.orienteeBadgeNamesDense]} numberOfLines={2}>
+                                {memberOrientees.map((entry) => `${entry.employeeName} (${entry.orienteeCode || 'O'})`).join(', ')}
+                              </Text>
+                            </View>
+                          ) : null}
+                          {canUseStaffActions && (
+                            <View style={[s.staffActionRail, s.staffActionRailDense]}>
+                              <Text style={[s.staffActionHint, s.staffActionHintDense]} numberOfLines={1}>{canAdjust ? (member.isExcluded ? 'Tap to include' : 'Tap to adjust') : 'Tap to act'}</Text>
+                              <Ionicons name="chevron-forward" size={12} color={colors.mutedText} />
+                            </View>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <View style={s.staffIdentityRow}>
+                            <View style={[s.staffMiniAvatar, member.isExcluded && s.staffMiniAvatarExcluded]}>
+                              <Text style={s.staffAvatarText}>{initials(member.employeeName)}</Text>
+                            </View>
+                            <View style={s.staffIdentityCopy}>
+                              <Text style={[s.staffGridName, member.isExcluded && s.staffGridTextExcluded]} numberOfLines={2}>{member.employeeName}</Text>
+                              <Text style={s.staffGridMeta} numberOfLines={1}>{member.employeeId || member.employeeIdNormalized || 'No ID'}</Text>
+                            </View>
+                            <View style={[s.shiftCodeBadgeSmall, member.isExcluded && s.shiftCodeBadgeExcluded]}>
+                              <Text style={s.shiftCodeText}>{member.shiftCode}</Text>
+                            </View>
+                          </View>
+                          <View style={s.staffMetaRail}>
+                            <Text style={s.staffGridArea} numberOfLines={1}>
+                              {['D50', 'N50'].includes(String(member.shiftCode || '').trim().toUpperCase()) ? 'ER · CCTT + BRONCH' : (member.categoryLabel || member.areaLabel || member.area || '').toString().toUpperCase()}
+                            </Text>
+                            {member.isExcluded && <Text style={s.excludedBadge}>Excluded</Text>}
+                          </View>
+                          {memberOrientees.length ? (
+                            <View style={s.orienteeBadgeBox}>
+                              <Text style={s.orienteeBadgeTitle}>
+                                {memberOrientees.length === 1 ? 'Trainee' : `Trainees (${memberOrientees.length})`}
+                              </Text>
+                              <Text style={s.orienteeBadgeNames} numberOfLines={2}>
+                                {memberOrientees.map((entry) => `${entry.employeeName} (${entry.orienteeCode || 'O'})`).join(', ')}
+                              </Text>
+                            </View>
+                          ) : null}
+                          {canUseStaffActions && (
+                            <View style={s.staffActionRail}>
+                              <Text style={s.staffActionHint}>{canAdjust ? (member.isExcluded ? 'Tap to include' : 'Tap to adjust') : 'Tap to add event'}</Text>
+                              <Ionicons name="chevron-forward" size={13} color={colors.mutedText} />
+                            </View>
+                          )}
+                        </>
+                      )}
                     </TouchableOpacity>
                   );
                 })()
@@ -3524,8 +3791,14 @@ function CoverageStaffModal({
             <View style={s.loadStatsHeaderBox}>
               <View style={s.loadStatsHeaderRow}>
                 <View style={s.loadStatsHeaderText}>
-                  <Text style={s.loadStatsHeaderTitle}>Load Stats | {String(currentSelected?.area || '').toUpperCase()}</Text>
-                  <Text style={s.loadStatsHeaderSub}>{formatLoadUpdated(effectiveLoadStats, effectiveLoadStatsStatus)}</Text>
+                  <Text style={s.loadStatsHeaderTitle}>
+                    {isEducationTile ? 'Trainer Matches' : `Load Stats | ${String(currentSelected?.area || '').toUpperCase()}`}
+                  </Text>
+                  <Text style={s.loadStatsHeaderSub}>
+                    {isEducationTile
+                      ? `${currentSelected?.title || 'Education'} · ${formatShortDate(currentSelected?.date || '')} · ${formatSelectedShift(currentSelected?.shift)}`
+                      : formatLoadUpdated(effectiveLoadStats, effectiveLoadStatsStatus)}
+                  </Text>
                   {(loadStatsClosedCount > 0 || loadStatsNoPatientsCount > 0) && (
                     <View style={s.loadStatsStateSummaryRow}>
                       {loadStatsNoPatientsCount > 0 && (
@@ -3546,7 +3819,7 @@ function CoverageStaffModal({
                 {!!selectedLoadStatsSelection && (
                   <TouchableOpacity style={s.openLoadStatsButton} onPress={openSelectedLoadStatsEditor} activeOpacity={0.86} hitSlop={HIT_SLOP_8}>
                     <Ionicons name="open-outline" size={16} color={colors.navy} />
-                    <Text style={s.openLoadStatsText}>Open Editor</Text>
+                    <Text style={s.openLoadStatsText}>{isEducationTile ? 'Load Stats' : 'Open Editor'}</Text>
                   </TouchableOpacity>
                 )}
               </View>
@@ -3604,16 +3877,26 @@ function CoverageStaffModal({
                       const isMatchedTrainer = row.status === 'matched' || row.status === 'manual';
                       const isMissingTrainer = row.status === 'unmatched' || row.status === 'unassigned';
                       return (
-                        <View key={row.key} style={[s.loadStatsRow, compactModal && s.compactLoadStatsRow, isMatchedTrainer && s.matchedOrienteeRow, isMissingTrainer && s.assignableOrienteeRow]}>
-                          <View style={s.orienteeDetailTop}>
-                            <Text style={s.loadAreaName} numberOfLines={2}>{index + 1}. {row.orienteeName} - {row.orienteeCode}</Text>
-                            <Text style={[s.orienteeStatusPill, row.status === 'matched' || row.status === 'manual' ? s.orienteeStatusMatched : row.status === 'unmatched' ? s.orienteeStatusUnmatched : s.orienteeStatusUnassigned]}>{row.status === 'manual' ? 'ASSIGNED' : row.status === 'matched' ? 'MATCHED' : row.status === 'unmatched' ? 'NEEDS TRAINER' : 'UNASSIGNED'}</Text>
+                        <View
+                          key={row.key}
+                          style={[
+                            s.loadStatsRow,
+                            isEducationTile && s.educationMatchRow,
+                            isEducationTile && (trainerMatchColumns === 3 ? s.educationMatchRowThree : s.educationMatchRowTwo),
+                            compactModal && !isEducationTile && s.compactLoadStatsRow,
+                            isMatchedTrainer && s.matchedOrienteeRow,
+                            isMissingTrainer && s.assignableOrienteeRow,
+                          ]}
+                        >
+                          <View style={[s.orienteeDetailTop, isEducationTile && s.educationOrienteeDetailTop]}>
+                            <Text style={[s.loadAreaName, isEducationTile && s.educationMatchName]} numberOfLines={2}>{index + 1}. {row.orienteeName} - {row.orienteeCode}</Text>
+                            <Text style={[s.orienteeStatusPill, isEducationTile && s.educationStatusPill, row.status === 'matched' || row.status === 'manual' ? s.orienteeStatusMatched : row.status === 'unmatched' ? s.orienteeStatusUnmatched : s.orienteeStatusUnassigned]}>{row.status === 'manual' ? 'ASSIGNED' : row.status === 'matched' ? 'MATCHED' : row.status === 'unmatched' ? 'NEEDS TRAINER' : 'UNASSIGNED'}</Text>
                           </View>
-                          <Text style={s.loadAreaMetric}>Trainer: {row.trainerName}{row.trainerCode ? ` (${row.trainerCode})` : ''}</Text>
-                          <Text style={s.loadAreaMetric}>Target: {row.targetAreaLabel} {row.targetShiftLabel}</Text>
+                          <Text style={[s.loadAreaMetric, isEducationTile && s.educationMatchMetric]}>Trainer: {row.trainerName}{row.trainerCode ? ` (${row.trainerCode})` : ''}</Text>
+                          <Text style={[s.loadAreaMetric, isEducationTile && s.educationMatchMetric]}>Target: {row.targetAreaLabel} {row.targetShiftLabel}</Text>
                           {canOpenTrainerPicker ? (
                             <TouchableOpacity
-                              style={[s.trainerActionButton, isChangeTrainer && s.trainerActionButtonChange]}
+                              style={[s.trainerActionButton, isEducationTile && s.educationTrainerActionButton, isChangeTrainer && s.trainerActionButtonChange]}
                               onPress={() => {
                                 setTrainerSearch('');
                                 setAssignOrientee(row);
@@ -3653,10 +3936,17 @@ function CoverageStaffModal({
                     <Text style={s.sheetSummaryValue}>{safeNumber(clinicRow?.patientCount).toFixed(0)}</Text>
                   </View>
                 </View>
-                <View style={s.sheetSummaryRow}>
-                  <View style={s.sheetSummaryPill}>
-                    <Text style={s.sheetSummaryLabel}>Status</Text>
-                    <Text style={[s.sheetSummaryValue, { color: loadCurrent >= Math.max(0, safeNumber(currentSelected?.ideal)) ? colors.sage : colors.coral }]}>
+                <View style={s.clinicStatusSummaryRail}>
+                  <View style={s.clinicStatusSummaryIcon}>
+                    <Ionicons
+                      name={loadCurrent >= Math.max(0, safeNumber(currentSelected?.ideal)) ? 'checkmark-circle-outline' : 'alert-circle-outline'}
+                      size={17}
+                      color={loadCurrent >= Math.max(0, safeNumber(currentSelected?.ideal)) ? colors.sage : colors.coral}
+                    />
+                  </View>
+                  <View style={s.clinicStatusSummaryCopy}>
+                    <Text style={s.clinicStatusSummaryLabel}>Coverage status</Text>
+                    <Text style={[s.clinicStatusSummaryValue, { color: loadCurrent >= Math.max(0, safeNumber(currentSelected?.ideal)) ? colors.sage : colors.coral }]}>
                       {loadCurrent >= Math.max(0, safeNumber(currentSelected?.ideal)) ? 'On target' : `Short ${Math.max(0, Math.round(Math.max(0, safeNumber(currentSelected?.ideal)) - loadCurrent))}`}
                     </Text>
                   </View>
@@ -3698,7 +3988,7 @@ function CoverageStaffModal({
                   const state = String(row.operationalStatus || '');
                   const stateLabel = loadStatsOperationalStateLabel(state, row.hours);
                   return (
-                    <View key={row.area} style={[s.loadStatsRow, compactModal && s.compactLoadStatsRow, state === 'no_patients' && s.loadStatsRowNoPatients, state === 'closed' && s.loadStatsRowClosed]}>
+                    <View key={row.area} style={[s.loadStatsRow, clinicRowKey && s.clinicLoadStatsRow, compactModal && !clinicRowKey && s.compactLoadStatsRow, state === 'no_patients' && s.loadStatsRowNoPatients, state === 'closed' && s.loadStatsRowClosed]}>
                       <View style={s.loadAreaHeader}>
                         <Text style={s.loadAreaName}>{row.area}</Text>
                         {!clinicRowKey && stateLabel && (
@@ -3758,7 +4048,7 @@ function CoverageStaffModal({
                   <View style={s.orienteePickerHeader}>
                     <Text style={s.orienteePickerLabel}>Trainee</Text>
                     <Text style={s.orienteePickerName}>{assignOrientee.orienteeName}</Text>
-                    <Text style={s.orienteePickerMeta}>{assignOrientee.orienteeCode} Â· {assignOrientee.targetAreaLabel} {assignOrientee.targetShiftLabel}</Text>
+                    <Text style={s.orienteePickerMeta}>{assignOrientee.orienteeCode} · {assignOrientee.targetAreaLabel} {assignOrientee.targetShiftLabel}</Text>
                   </View>
                   {pendingOrienteeAssignment ? (
                     <View style={s.trainerConfirmBox}>
@@ -3823,36 +4113,55 @@ function CoverageStaffModal({
                           </TouchableOpacity>
                         )}
                       </View>
-                      <ScrollView style={{ maxHeight: 360 }} contentContainerStyle={s.actionGrid} showsVerticalScrollIndicator={false}>
-                        {filteredTrainersForAssignOrientee.length ? filteredTrainersForAssignOrientee.map((trainer) => (
-                          <TouchableOpacity
-                            key={staffKey(trainer)}
-                            style={[s.actionButton, s.trainerCandidateButton, compactModal && s.compactTrainerCandidateButton, ((trainer as TrainerCandidate).__currentTrainer || savingOrienteeAssignment) && s.actionButtonDisabled]}
-                            onPress={() => confirmOrienteeManualAssignment(assignOrientee, trainer)}
-                            activeOpacity={(trainer as TrainerCandidate).__currentTrainer || savingOrienteeAssignment ? 1 : 0.88}
-                            disabled={(trainer as TrainerCandidate).__currentTrainer || savingOrienteeAssignment}
-                            hitSlop={HIT_SLOP_8}
-                          >
-                            {savingOrienteeAssignment ? <ActivityIndicator color={colors.navy} /> : <Text style={s.actionButtonText}>{trainer.employeeName}</Text>}
-                            <View style={s.trainerBadgeRow}>
-                              {(trainer as TrainerCandidate).__currentTrainer ? (
-                                <Text style={[s.trainerBadge, s.trainerBadgeCurrent]}>Current</Text>
-                              ) : null}
-                              {(trainer as TrainerCandidate).__suggestedTrainer ? (
-                                <Text style={[s.trainerBadge, s.trainerBadgeSuggested]}>Suggested</Text>
+                      <ScrollView style={{ maxHeight: 390 }} contentContainerStyle={s.trainerCandidateList} showsVerticalScrollIndicator={false}>
+                        {filteredTrainersForAssignOrientee.length ? filteredTrainersForAssignOrientee.map((trainer) => {
+                          const trainerCandidate = trainer as TrainerCandidate;
+                          const trainerDisabled = !!trainerCandidate.__currentTrainer || savingOrienteeAssignment;
+                          return (
+                            <TouchableOpacity
+                              key={staffKey(trainer)}
+                              style={[s.trainerCandidateRow, trainerDisabled && s.actionButtonDisabled]}
+                              onPress={() => confirmOrienteeManualAssignment(assignOrientee, trainer)}
+                              activeOpacity={trainerDisabled ? 1 : 0.88}
+                              disabled={trainerDisabled}
+                              hitSlop={HIT_SLOP_8}
+                              accessibilityRole="button"
+                              accessibilityState={{ disabled: trainerDisabled }}
+                              accessibilityLabel={`${trainer.employeeName || 'Trainer'}, ${formatAreaLabel(trainer.area || trainer.category)}, ${trainer.shiftCode || ''}`}
+                            >
+                              <View style={s.trainerCandidateAvatar}>
+                                <Text style={s.trainerCandidateAvatarText}>{initials(trainer.employeeName)}</Text>
+                              </View>
+                              <View style={s.trainerCandidateCopy}>
+                                <Text style={s.trainerCandidateName} numberOfLines={2}>{trainer.employeeName}</Text>
+                                <Text style={s.trainerCandidateMeta} numberOfLines={2}>{formatAreaLabel(trainer.area || trainer.category)} · {trainer.shiftCode} · {formatOrienteeShiftLabel(trainer.shift)}</Text>
+                                <View style={s.trainerBadgeRow}>
+                                  {trainerCandidate.__currentTrainer ? (
+                                    <Text style={[s.trainerBadge, s.trainerBadgeCurrent]}>Current</Text>
+                                  ) : null}
+                                  {trainerCandidate.__suggestedTrainer ? (
+                                    <Text style={[s.trainerBadge, s.trainerBadgeSuggested]}>Suggested</Text>
+                                  ) : (
+                                    <Text style={[s.trainerBadge, s.trainerBadgeAvailable]}>Available</Text>
+                                  )}
+                                </View>
+                              </View>
+                              {savingOrienteeAssignment ? (
+                                <ActivityIndicator color={colors.navy} />
                               ) : (
-                                <Text style={[s.trainerBadge, s.trainerBadgeAvailable]}>Available</Text>
+                                <View style={s.trainerCandidateArrow}>
+                                  <Ionicons name={trainerCandidate.__currentTrainer ? 'checkmark' : 'chevron-forward'} size={17} color={trainerCandidate.__currentTrainer ? colors.sage : colors.navy} />
+                                </View>
                               )}
-                            </View>
-                            <Text style={s.actionButtonSub}>{formatAreaLabel(trainer.area || trainer.category)} | {trainer.shiftCode} | {formatOrienteeShiftLabel(trainer.shift)}</Text>
-                          </TouchableOpacity>
-                        )) : (
+                            </TouchableOpacity>
+                          );
+                        }) : (
                           <View style={s.staffEmptyBox}>
                             <Ionicons name="information-circle-outline" size={24} color={colors.mutedText} />
                             <Text style={s.emptyText}>No trainers found</Text>
                           </View>
                         )}
-                        <TouchableOpacity style={[s.actionButton, compactModal && s.compactActionButton, s.actionButtonCancel, savingOrienteeAssignment && s.actionButtonDisabled]} onPress={() => { if (savingOrienteeAssignment) return; setPendingOrienteeAssignment(null); setAssignOrientee(null); setTrainerSearch(''); }} activeOpacity={savingOrienteeAssignment ? 1 : 0.88} disabled={savingOrienteeAssignment} hitSlop={HIT_SLOP_8}>
+                        <TouchableOpacity style={[s.trainerPickerCancel, savingOrienteeAssignment && s.actionButtonDisabled]} onPress={() => { if (savingOrienteeAssignment) return; setPendingOrienteeAssignment(null); setAssignOrientee(null); setTrainerSearch(''); }} activeOpacity={savingOrienteeAssignment ? 1 : 0.88} disabled={savingOrienteeAssignment} hitSlop={HIT_SLOP_8}>
                           <Text style={s.actionButtonCancelText}>Cancel</Text>
                         </TouchableOpacity>
                       </ScrollView>
@@ -3940,16 +4249,21 @@ function CoverageStaffModal({
                   </View>
                   <Text style={s.actionTitle}>Quick Code Change</Text>
                   <Text style={s.actionSub}>Apply a Code Change directly to schedule views and tracking.</Text>
-                  <PremiumCard style={{ marginBottom: 12 }}>
+                  <PremiumCard style={s.quickCodeInfoCard}>
                     <FieldRow label="Employee" value={quickCodeChangeMember.employeeName || 'Staff'} />
                     <FieldRow label="Schedule date" value={formatShortDate(currentSelected?.date || '')} />
                     <FieldRow label="Shift" value={getTileDefaultShift(currentSelected) === 'night' ? 'Night' : 'Day'} />
                     <FieldRow label="Current code" value={normalizeAssignableShiftCode(quickCodeChangeMember.shiftCode) || 'Not available'} />
                   </PremiumCard>
-                  <Text style={s.addStaffTitle}>New code</Text>
+                  <View style={s.codeRailHeader}>
+                    <Text style={s.addStaffTitle}>New code</Text>
+                    {quickCodeChangeTargets.length > 3 ? (
+                      <View style={s.codeRailHint}><Text style={s.codeRailHintText}>Swipe for more</Text><Ionicons name="arrow-forward" size={13} color={colors.mutedText} /></View>
+                    ) : null}
+                  </View>
                   {quickCodeChangeTargets.length ? (
                     <View style={s.codePickerBox}>
-                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.codePillRow}>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.codePillRow} style={s.codePickerScroller} keyboardShouldPersistTaps="handled">
                         {quickCodeChangeTargets.map((target) => {
                           const selectedTarget = quickCodeChangeTarget?.key === target.key;
                           return (
@@ -4023,6 +4337,7 @@ function CoverageStaffModal({
             </View>
           </View>
         )}
+        </KeyboardAvoidingView>
       </SafeAreaView>
     </Modal>
   );
@@ -4078,9 +4393,9 @@ function ClinicsDayCard({ title, date, item, settings, onTilePress }: any) {
         <Text style={s.coverageTotal}>{clinicDay.activePftClinic + clinicDay.activePrClinic + clinicDay.activeBronchoscopyClinic + clinicDay.activeAmbulatoryClinic}</Text>
       </View>
       <AdaptiveGrid
-        minItemWidth={compact ? 150 : 138}
-        maxColumns={compact ? 4 : 2}
-        gap={10}
+        minItemWidth={compact ? 112 : 86}
+        maxColumns={compact ? 4 : 3}
+        gap={8}
         style={s.clinicGrid}
         testID="dashboard-clinic-grid"
       >
@@ -4093,36 +4408,93 @@ function ClinicsDayCard({ title, date, item, settings, onTilePress }: any) {
             value={tile.value}
             ideal={tile.ideal}
             staffCount={tile.value}
+            dense
             onPress={() => onTilePress?.(tile)}
           />
         ))}
+        {!compact ? <View pointerEvents="none" style={s.clinicGridSpacer} /> : null}
+        {!compact ? <View pointerEvents="none" style={s.clinicGridSpacer} /> : null}
       </AdaptiveGrid>
     </PremiumCard>
   );
 }
 
-function ClinicTile({ icon, title, label, value, ideal, wide, onPress, staffCount, orienteeCount }: any) {
+function EducationDayTile({ label, icon, tile, ideal, onPress }: any) {
+  const staffCount = Math.max(0, safeNumber(tile?.value));
+  const target = Math.max(0, safeNumber(ideal));
+  const orienteeCount = Array.isArray(tile?.orienteeStaff) ? tile.orienteeStaff.length : 0;
+  const hasTarget = target > 0;
+  const pct = hasTarget ? percentOf(staffCount, target) : 0;
+  const good = hasTarget && staffCount >= target;
+  const statusColor = !hasTarget ? colors.blue : good ? colors.sage : colors.coral;
+  const statusText = !hasTarget ? 'No target' : good ? 'On target' : `Short ${Math.max(0, target - staffCount)}`;
+
+  return (
+    <TouchableOpacity
+      style={s.educationDayTile}
+      onPress={onPress}
+      activeOpacity={0.88}
+      hitSlop={HIT_SLOP_8}
+      accessibilityRole="button"
+      accessibilityLabel={`${label} education, ${staffCount} of ${target} educators, ${orienteeCount} orientees. View details`}
+    >
+      <View style={s.educationDayTop}>
+        <View style={s.educationDayIcon}><Ionicons name={icon} size={17} color={colors.purple} /></View>
+        <View style={s.educationCodePill}><Text style={s.educationCodePillText}>9D</Text></View>
+      </View>
+      <Text style={s.educationDayTitle} numberOfLines={1}>{label}</Text>
+      <Text style={s.educationDayDate} numberOfLines={1}>{formatTinyDate(tile?.date || '')}</Text>
+      <View style={s.educationMetricLine}>
+        <View style={s.educationStaffMetric}>
+          <Text style={s.educationStaffValue}>{staffCount}</Text>
+          <Text style={s.educationStaffTarget}>/{target}</Text>
+        </View>
+        <View style={s.educationOrienteePill}>
+          <Ionicons name="people-outline" size={12} color={colors.purple} />
+          <Text style={s.educationOrienteePillText}>{orienteeCount}</Text>
+        </View>
+      </View>
+      <ProgressLine pct={pct} color={statusColor} />
+      <Text style={[s.educationDayStatus, { color: statusColor }]} numberOfLines={1}>{statusText}</Text>
+    </TouchableOpacity>
+  );
+}
+
+function ClinicTile({ icon, title, label, value, ideal, wide, dense, onPress, staffCount, orienteeCount }: any) {
   const portal = usePortalPresentation();
   const portalCompact = portal?.density === 'compact';
   const numericValue = safeNumber(value);
   const numericIdeal = Math.max(0, safeNumber(ideal));
-  const pct = percentOf(numericValue, numericIdeal);
-  const good = numericIdeal > 0 ? numericValue >= numericIdeal : numericValue > 0;
-  const color = good ? colors.sage : colors.coral;
+  const hasStaffingTarget = numericIdeal > 0;
+  const pct = hasStaffingTarget ? percentOf(numericValue, numericIdeal) : 0;
+  const good = hasStaffingTarget && numericValue >= numericIdeal;
+  const color = !hasStaffingTarget ? colors.blue : good ? colors.sage : colors.coral;
+  const coverageNote = !hasStaffingTarget ? 'No staffing target' : good ? 'On target' : `Short ${Math.max(0, numericIdeal - numericValue)}`;
+  const identity = clinicTileIdentity(title);
   return (
-    <TouchableOpacity style={[s.clinicTile, portalCompact && s.portalClinicTile]} onPress={onPress} activeOpacity={0.88} disabled={!onPress} hitSlop={onPress ? HIT_SLOP_8 : undefined}>
+    <TouchableOpacity
+      style={[s.clinicTile, dense && s.clinicTileDense, { backgroundColor: identity.surface }, portalCompact && s.portalClinicTile]}
+      onPress={onPress}
+      activeOpacity={0.88}
+      disabled={!onPress}
+      hitSlop={onPress ? HIT_SLOP_8 : undefined}
+      accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityLabel={onPress ? (hasStaffingTarget ? `${title}, ${numericValue} of ${numericIdeal}. View staff` : `${title}, ${numericValue} counted, no staffing target. View staff`) : undefined}
+    >
       <View style={s.clinicTop}>
-        <View style={[s.tileIcon, portalCompact && s.portalTileIcon]}><Ionicons name={icon} size={portalCompact ? 18 : 21} color={color} /></View>
-        <Text style={[s.tilePct, { color }]}>{pct}%</Text>
+        <View style={[s.tileIcon, dense && s.clinicTileIconDense, { backgroundColor: identity.soft }, portalCompact && s.portalTileIcon]}><Ionicons name={icon} size={portalCompact ? 18 : dense ? 17 : 21} color={identity.icon} /></View>
+        <View style={[s.clinicStatusPill, dense && s.clinicStatusPillDense, { backgroundColor: !hasStaffingTarget ? '#EDF7FE' : good ? '#EEF8F2' : '#FFF0EC' }]}>
+          <Text style={[s.tilePct, dense && s.clinicTilePctDense, { color }]}>{hasStaffingTarget ? `${pct}%` : '—'}</Text>
+        </View>
       </View>
-      <View style={s.valueLine}>
-        <Text style={[s.tileValue, portalCompact && s.portalTileValue]}>{numericValue}</Text>
-        <Text style={s.tileIdeal}>/{numericIdeal}</Text>
+      <View style={[s.valueLine, dense && s.clinicValueLineDense]}>
+        <Text style={[s.tileValue, dense && s.clinicTileValueDense, portalCompact && s.portalTileValue]}>{numericValue}</Text>
+        <Text style={[s.tileIdeal, dense && s.clinicTileIdealDense]}>/{numericIdeal}</Text>
       </View>
-      <Text style={s.tileTitle} numberOfLines={1}>{title}</Text>
-      <Text style={s.tileLabel} numberOfLines={1}>{label}</Text>
+      <Text style={[s.tileTitle, dense && s.clinicTileTitleDense]} numberOfLines={1}>{title}</Text>
+      <Text style={[s.tileLabel, dense && s.clinicTileLabelDense]} numberOfLines={dense ? 2 : 1}>{label}</Text>
       <ProgressLine pct={pct} color={color} />
-      <Text style={[s.tileNote, { color }]}>{good ? 'On target' : `Short ${Math.max(0, numericIdeal - numericValue)}`}</Text>
+      <Text style={[s.tileNote, dense && s.clinicTileNoteDense, { color }]} numberOfLines={dense ? 2 : undefined}>{coverageNote}</Text>
       {Number.isFinite(Number(orienteeCount)) ? (
         <Text style={s.tileMutedNote}>Orientees: {Number(orienteeCount || 0)}</Text>
       ) : null}
@@ -4142,7 +4514,10 @@ function OnCallChip({ item }: any) {
   const name = formatOnCallName(item.onCallName || item.name || item.code || '');
   return (
     <View style={[s.onCallChip, compact && s.portalOnCallChip]}>
-      <Text style={s.onCallDate}>{formatTinyDate(item.date)}</Text>
+      <View style={s.onCallChipTop}>
+        <Text style={s.onCallDate}>{formatTinyDate(item.date)}</Text>
+        <View style={s.onCallIcon}><Ionicons name="call-outline" size={14} color="#B9443A" /></View>
+      </View>
       <Text style={[s.onCallName, name.length > 18 && s.onCallNameCompact]} numberOfLines={2}>
         {name || 'Not assigned'}
       </Text>
@@ -4169,14 +4544,56 @@ function formatOnCallName(value: any) {
   return `${words[0]} ${words[words.length - 1]}`;
 }
 
-function RequestStat({ title, value, color }: any) {
+function ScheduleStatusPanel({ status }: { status: any }) {
+  const portal = usePortalPresentation();
+  const compact = portal?.density === 'compact';
+  const totalEmployees = status?.totalEmployees || 'Not available';
+  const totalSynced = status?.totalSynced || status?.totalEmployees || 'Not available';
+  return (
+    <PremiumCard style={StyleSheet.flatten([s.scheduleStatusCard, compact && s.portalSectionCard])}>
+      <View style={s.scheduleStatusTop}>
+        <View style={s.scheduleStatusMark}>
+          <Ionicons name="cloud-done-outline" size={22} color="#2B7655" />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={s.scheduleStatusEyebrow}>CURRENT SOURCE</Text>
+          <Text style={s.scheduleStatusTitle} numberOfLines={2}>{status?.lastUpload || 'Schedule status unavailable'}</Text>
+          <Text style={s.scheduleStatusBy} numberOfLines={1}>Uploaded by {status?.uploadedBy || 'Not available'}</Text>
+        </View>
+      </View>
+      <AdaptiveGrid minItemWidth={126} maxColumns={2} gap={9} style={s.scheduleStatusGrid} testID="dashboard-schedule-status-grid">
+        <ScheduleStatusFact icon="calendar-outline" label="Covered Period" value={status?.coveredPeriod || 'Not available'} />
+        <ScheduleStatusFact icon="sync-outline" label="Total Synced" value={totalSynced} />
+        <ScheduleStatusFact icon="people-outline" label="Employees" value={totalEmployees} />
+        <ScheduleStatusFact icon="school-outline" label="Orientees" value={status?.totalOrientees || '0'} />
+      </AdaptiveGrid>
+    </PremiumCard>
+  );
+}
+
+function ScheduleStatusFact({ icon, label, value }: { icon: any; label: string; value: any }) {
+  return (
+    <View style={s.scheduleStatusFact}>
+      <View style={s.scheduleStatusFactIcon}><Ionicons name={icon} size={16} color={colors.navy} /></View>
+      <Text style={s.scheduleStatusFactLabel}>{label}</Text>
+      <Text style={s.scheduleStatusFactValue} numberOfLines={2}>{String(value ?? 'Not available')}</Text>
+    </View>
+  );
+}
+
+function RequestStat({ title, value, color, icon }: any) {
   const portal = usePortalPresentation();
   const compact = portal?.density === 'compact';
   return (
-    <View style={[s.requestStat, compact && s.portalRequestStat]}>
-      <View style={[s.requestDot, { backgroundColor: color }]} />
+    <View style={[s.requestStat, { backgroundColor: `${color}0D` }, compact && s.portalRequestStat]}>
+      <View style={s.requestStatTop}>
+        <View style={[s.requestIcon, { backgroundColor: `${color}18` }]}>
+          <Ionicons name={icon || 'ellipse-outline'} size={16} color={color} />
+        </View>
+        <View style={[s.requestDot, { backgroundColor: color }]} />
+      </View>
       <Text style={[s.requestValue, compact && s.portalRequestValue]}>{value}</Text>
-      <Text style={s.requestTitle}>{title}</Text>
+      <Text style={s.requestTitle} numberOfLines={1}>{title}</Text>
     </View>
   );
 }
@@ -4406,7 +4823,7 @@ function operationalSlotsFromDashboardContext(context: DashboardContext): Return
 }
 
 function buildEducationTile(
-  title: 'Today 9D' | 'Tomorrow 9D',
+  title: 'Today 9D' | 'Tomorrow 9D' | 'Upcoming 9D',
   icon: string,
   selection: EducationCoverageSelection<CoverageDay, OnDutyStaffMember, OrienteeStaffMember>,
   ideal: number,
@@ -4907,11 +5324,17 @@ function initials(name: string) {
 }
 
 const s = StyleSheet.create({
+  dashboardBackUtility: { width: 44, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cream2, borderWidth: 0, marginBottom: 12, shadowOpacity: 0, elevation: 0 },
   actingGateCard: {
     marginTop: 26,
-    paddingVertical: 30,
+    paddingVertical: 28,
     alignItems: 'center',
-    borderRadius: 28,
+    borderRadius: 26,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 0,
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
   },
   actingGateIcon: {
     width: 58,
@@ -4940,18 +5363,20 @@ const s = StyleSheet.create({
   actingHeroOrbLarge: { position: 'absolute', width: 230, height: 230, borderRadius: 115, right: -116, top: -138, backgroundColor: 'rgba(255,122,89,0.18)' },
   actingHeroOrbSmall: { position: 'absolute', width: 120, height: 120, borderRadius: 60, left: -62, bottom: -78, backgroundColor: 'rgba(102,81,199,0.18)' },
   actingHeroTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  actingHeroIdentityRail: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  actingHeroBack: { width: 42, height: 42, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.11)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.10)', alignItems: 'center', justifyContent: 'center' },
   actingHeroIdentity: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
   actingHeroIcon: { width: 48, height: 48, borderRadius: 17, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' },
-  actingHeroKicker: { color: '#FFD8CC', fontSize: 10, fontWeight: '900', letterSpacing: 1.05 },
+  actingHeroKicker: { color: '#FFD8CC', fontSize: 10.5, lineHeight: 14, fontWeight: '900', letterSpacing: 1.05 },
   actingHeroTitle: { color: '#FFFFFF', fontSize: 21, lineHeight: 26, fontWeight: '900', marginTop: 3 },
-  actingHeroSub: { color: 'rgba(255,255,255,0.66)', fontSize: 11, fontWeight: '800', marginTop: 4 },
+  actingHeroSub: { color: 'rgba(255,255,255,0.74)', fontSize: 12.5, lineHeight: 17, fontWeight: '800', marginTop: 4 },
   actingHeroRefresh: { width: 42, height: 42, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.11)', alignItems: 'center', justifyContent: 'center' },
   actingHeroScope: { flexDirection: 'row', alignItems: 'stretch', marginTop: 20, gap: 10 },
   actingHeroSlot: { flex: 1, minHeight: 126, borderRadius: 22, padding: 14, backgroundColor: 'rgba(255,255,255,0.09)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)' },
-  actingHeroSlotKicker: { color: 'rgba(255,255,255,0.46)', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
+  actingHeroSlotKicker: { color: 'rgba(255,255,255,0.62)', fontSize: 10.5, lineHeight: 14, fontWeight: '900', letterSpacing: 0.85 },
   actingHeroSlotTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 },
   actingHeroSlotTitle: { color: '#FFFFFF', fontSize: 16, fontWeight: '900' },
-  actingHeroSlotDate: { color: 'rgba(255,255,255,0.62)', fontSize: 10, fontWeight: '800', marginTop: 5 },
+  actingHeroSlotDate: { color: 'rgba(255,255,255,0.74)', fontSize: 12, lineHeight: 16, fontWeight: '800', marginTop: 5 },
   actingHeroSlotCount: { color: '#FFFFFF', fontSize: 22, fontWeight: '900', marginTop: 'auto' },
   actingHeroFlow: { width: 26, alignItems: 'center', justifyContent: 'center' },
   actingHeroFlowLine: { width: 1, flex: 1, backgroundColor: 'rgba(255,255,255,0.13)' },
@@ -4959,8 +5384,8 @@ const s = StyleSheet.create({
   actingHeroFooter: { flexDirection: 'row', alignItems: 'center', gap: 10, justifyContent: 'space-between', marginTop: 16, flexWrap: 'wrap' },
   actingHeroStatusPill: { flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.10)', paddingHorizontal: 11, paddingVertical: 8 },
   actingHeroLiveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#65D49B' },
-  actingHeroStatusText: { color: '#FFFFFF', fontSize: 10, fontWeight: '900' },
-  actingHeroFooterText: { color: 'rgba(255,255,255,0.58)', fontSize: 10, fontWeight: '800', flexShrink: 1 },
+  actingHeroStatusText: { color: '#FFFFFF', fontSize: 12, lineHeight: 16, fontWeight: '900' },
+  actingHeroFooterText: { color: 'rgba(255,255,255,0.72)', fontSize: 12, lineHeight: 16, fontWeight: '800', flexShrink: 1 },
   liveCard: {
     backgroundColor: colors.navy,
     borderRadius: 28,
@@ -4992,99 +5417,192 @@ const s = StyleSheet.create({
   heroLabel: { color: 'rgba(255,255,255,0.70)', fontSize: 13, fontWeight: '900' },
   liveFoot: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 16 },
   liveFootText: { color: 'rgba(255,255,255,0.72)', fontSize: 11, fontWeight: '800', flex: 1 },
-  exportCard: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 92, borderRadius: 22, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 14, marginBottom: 16, ...shadow.soft },
+  exportCard: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 102, borderRadius: 22, backgroundColor: '#FFF5F1', borderWidth: 0, padding: 13, marginBottom: 16, overflow: 'hidden', shadowOpacity: 0, shadowRadius: 0, shadowOffset: { width: 0, height: 0 }, elevation: 0 },
   exportIcon: { width: 52, height: 52, borderRadius: 18, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
-  exportTitle: { color: colors.text, fontSize: 16, fontWeight: '900' },
-  exportSub: { color: colors.mutedText, fontSize: 12, lineHeight: 18, fontWeight: '800', marginTop: 3 },
-  sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 8, marginBottom: 10 },
-  sectionIcon: { width: 46, height: 46, borderRadius: 16, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
-  sectionTitle: { color: colors.text, fontSize: 24, fontWeight: '900' },
-  sectionSub: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 2 },
-  sectionCard: { marginBottom: 16 },
-  cardTitle: { color: colors.text, fontSize: 18, fontWeight: '900' },
-  cardSub: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 3 },
-  coverageBlockHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, justifyContent: 'space-between' },
-  coverageTotal: { color: colors.coral, fontSize: 26, fontWeight: '900' },
-  coverageGrid: { marginTop: 14 },
-  coverageTile: { width: '100%', minWidth: 0, minHeight: 122, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 10, ...shadow.soft },
+  exportTitle: { color: colors.text, fontSize: 16.5, lineHeight: 21, fontWeight: '900' },
+  exportSub: { color: '#5F6B7C', fontSize: 12.5, lineHeight: 18, fontWeight: '700', marginTop: 3 },
+  exportGraphic: { width: 72, height: 76, position: 'relative', justifyContent: 'center', alignItems: 'center' },
+  exportPaperBack: { position: 'absolute', width: 42, height: 54, borderRadius: 12, backgroundColor: '#E7F6FD', borderWidth: 0, transform: [{ rotate: '-8deg' }], left: 8, top: 9 },
+  exportPaperFront: { width: 48, height: 60, borderRadius: 13, backgroundColor: '#FFF9F2', borderWidth: 0, padding: 9, transform: [{ rotate: '3deg' }] },
+  exportPaperLine: { height: 4, width: 25, borderRadius: 2, backgroundColor: 'rgba(16,33,61,0.11)', marginTop: 7 },
+  exportPaperLineShort: { width: 17, marginTop: 5 },
+  exportCheck: { position: 'absolute', right: 4, bottom: 4, width: 30, height: 30, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.sage, borderWidth: 2, borderColor: '#FFFFFF' },
+  exportEyebrow: { color: '#B9443A', fontSize: 10.5, lineHeight: 14, fontWeight: '900', letterSpacing: 0.7 },
+  exportChevron: { width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cream2 },
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 5, marginBottom: 9 },
+  sectionIcon: { width: 40, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
+  sectionIconCoral: { backgroundColor: '#FFF0EC', borderColor: '#F7D2CB' },
+  sectionIconSage: { backgroundColor: '#EEF8F2', borderColor: '#CFE8D9' },
+  sectionIconPurple: { backgroundColor: '#F3F0FF', borderColor: '#DED8FA' },
+  sectionIconBlue: { backgroundColor: '#EDF7FE', borderColor: '#CFE9F7' },
+  sectionTitle: { color: colors.text, fontSize: 20, lineHeight: 25, fontWeight: '900', letterSpacing: -0.35 },
+  sectionSub: { color: '#5F6B7C', fontSize: 12.5, lineHeight: 17, fontWeight: '700', marginTop: 1 },
+  sectionCard: { marginBottom: 14, borderRadius: 22, backgroundColor: '#FFFFFF', borderWidth: 0, padding: 14, shadowOpacity: 0, shadowRadius: 0, shadowOffset: { width: 0, height: 0 }, elevation: 0 },
+  dashboardModuleGrid: { width: '100%' },
+  dashboardModule: { width: '100%', minWidth: 0 },
+  cardTitle: { color: colors.text, fontSize: 17, lineHeight: 22, fontWeight: '900' },
+  cardSub: { color: '#5F6B7C', fontSize: 12.5, lineHeight: 17, fontWeight: '700', marginTop: 2 },
+  coverageShiftCanvas: { position: 'relative', overflow: 'visible' },
+  coverageBlockHead: { flexDirection: 'row', alignItems: 'center', gap: 10, justifyContent: 'space-between' },
+  coverageBlockTitleWrap: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 9 },
+  coverageBlockPulse: { width: 34, height: 34, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFF0EC', borderWidth: 0 },
+  coverageTotalWrap: { alignItems: 'flex-end', justifyContent: 'center', minWidth: 54 },
+  coverageTotalLabel: { color: '#7A8492', fontSize: 9.5, lineHeight: 12, fontWeight: '900', letterSpacing: 0.55 },
+  coverageTotal: { color: colors.coral, fontSize: 27, lineHeight: 31, fontWeight: '900' },
+  coverageGrid: { marginTop: 12 },
+  coverageTile: {
+    width: '100%',
+    minWidth: 0,
+    minHeight: 178,
+    borderRadius: 18,
+    padding: 9,
+    overflow: 'hidden',
+    borderWidth: 0,
+    shadowColor: 'transparent',
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 0,
+  },
+  coverageTileOrb: { position: 'absolute', width: 54, height: 54, borderRadius: 27, right: -18, top: -22 },
+  coverageTileAccent: { position: 'absolute', left: 12, right: 12, top: 0, height: 3, borderBottomLeftRadius: 3, borderBottomRightRadius: 3, opacity: 0.92 },
   fullWidthTile: { width: '100%', minWidth: 0 },
-  tileTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  tileIcon: { width: 38, height: 38, borderRadius: 14, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
-  tilePct: { fontSize: 10, fontWeight: '900' },
-  valueLine: { flexDirection: 'row', alignItems: 'flex-end', marginTop: 11 },
+  tileTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 5 },
+  tileIcon: { width: 34, height: 34, borderRadius: 12, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
+  tilePercentPill: { minHeight: 24, borderRadius: 999, paddingHorizontal: 6, paddingVertical: 4, alignItems: 'center', justifyContent: 'center' },
+  tilePct: { fontSize: 12.5, lineHeight: 16, fontWeight: '900' },
+  valueLine: { flexDirection: 'row', alignItems: 'flex-end', marginTop: 5 },
   tileValue: { color: colors.text, fontSize: 24, lineHeight: 28, fontWeight: '900' },
-  tileIdeal: { color: colors.mutedText, fontSize: 12, fontWeight: '900', marginBottom: 2 },
-  tileTitle: { color: colors.mutedText, fontSize: 11, fontWeight: '900', marginTop: 4 },
-  tileLabel: { color: colors.mutedText, fontSize: 10, fontWeight: '800', marginTop: 2 },
-  tileNote: { fontSize: 10, fontWeight: '900', marginTop: 6 },
-  tileMutedNote: { color: colors.mutedText, fontSize: 9, fontWeight: '900', marginTop: 6 },
-  progressBg: { height: 7, borderRadius: 999, backgroundColor: colors.cream2, overflow: 'hidden', marginTop: 9 },
+  tileIdeal: { color: '#5F6B7C', fontSize: 12.5, lineHeight: 16, fontWeight: '800', marginBottom: 2 },
+  tileTitle: { color: colors.text, fontSize: 12.5, lineHeight: 16, fontWeight: '900', marginTop: 7 },
+  tileLabel: { color: '#5F6B7C', fontSize: 12.5, lineHeight: 17, fontWeight: '700', marginTop: 2 },
+  tileNote: { fontSize: 12.5, lineHeight: 17, fontWeight: '900', marginTop: 6 },
+  tileMutedNote: { color: '#5F6B7C', fontSize: 12.5, lineHeight: 17, fontWeight: '700', marginTop: 6 },
+  coverageStatusPill: { alignSelf: 'flex-start', minHeight: 25, flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 999, paddingHorizontal: 7, paddingVertical: 4, marginTop: 8 },
+  coverageStatusText: { marginTop: 0, fontSize: 11.5, lineHeight: 15 },
+  progressBg: { height: 6, borderRadius: 999, backgroundColor: colors.cream2, overflow: 'hidden', marginTop: 8 },
   progressFill: { height: '100%', borderRadius: 999 },
-  divider: { height: 1, backgroundColor: colors.lightBorder, marginVertical: 20 },
-  weekHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
+  divider: { height: 1, backgroundColor: 'rgba(16,33,61,0.055)', marginVertical: 16 },
+  weekHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' },
+  weekLeadCopy: { flex: 1, minWidth: 170 },
+  weekEyebrow: { color: colors.blue, fontSize: 10.5, lineHeight: 14, fontWeight: '900', letterSpacing: 0.85 },
+  weekLeadTitle: { color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '900', marginTop: 2 },
+  weekLegend: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  weekLegendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  weekLegendDot: { width: 9, height: 9, borderRadius: 5 },
+  weekLegendText: { color: '#5F6B7C', fontSize: 12.5, lineHeight: 16, fontWeight: '800' },
   bigNumber: { color: colors.coral, fontSize: 30, fontWeight: '900' },
-  weekGraph: { alignItems: 'stretch', gap: 10, marginTop: 16, paddingRight: 4 },
-  weekItem: { width: 122, minHeight: 126, borderRadius: 18, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, paddingVertical: 12, paddingHorizontal: 10, ...shadow.soft },
+  weekGraph: { alignItems: 'stretch', gap: 10, marginTop: 14, paddingRight: 4, paddingBottom: 2 },
+  weekItem: { width: 126, minHeight: 126, borderRadius: 18, backgroundColor: '#FFF9F2', borderWidth: 0, paddingVertical: 11, paddingHorizontal: 11, shadowOpacity: 0, elevation: 0 },
   weekDayBar: { backgroundColor: colors.coral },
   weekNightBar: { backgroundColor: colors.navy },
-  weekDate: { color: colors.text, fontSize: 11, fontWeight: '900' },
+  weekDate: { color: colors.text, fontSize: 12.5, lineHeight: 16, fontWeight: '900' },
   weekMetricRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, gap: 8 },
-  weekMetricLabel: { color: colors.mutedText, fontSize: 10, fontWeight: '900' },
-  weekMetricValue: { color: colors.text, fontSize: 11, fontWeight: '900' },
+  weekMetricLabel: { color: '#5F6B7C', fontSize: 12.5, lineHeight: 16, fontWeight: '800' },
+  weekMetricValue: { color: colors.text, fontSize: 12.5, lineHeight: 16, fontWeight: '900' },
   weekTrack: { height: 8, borderRadius: 999, backgroundColor: colors.cream2, overflow: 'hidden', marginTop: 6 },
   weekTrackFill: { height: '100%', borderRadius: 999 },
-  weekNums: { color: colors.mutedText, fontSize: 10, fontWeight: '900', marginTop: 10 },
-  clinicGrid: { marginTop: 14 },
-  clinicTile: { width: '100%', minWidth: 0, minHeight: 136, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 10, ...shadow.soft },
-  clinicTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  weekNums: { color: '#5F6B7C', fontSize: 12.5, lineHeight: 16, fontWeight: '800', marginTop: 10 },
+  clinicGrid: { marginTop: 11 },
+  clinicTile: { width: '100%', minWidth: 0, minHeight: 132, borderRadius: 17, backgroundColor: '#FFFFFF', borderWidth: 0, padding: 9, shadowOpacity: 0, elevation: 0 },
+  clinicTileDense: { minHeight: 122, borderRadius: 16, padding: 8 },
+  clinicTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 5 },
+  clinicTileIconDense: { width: 29, height: 29, borderRadius: 10 },
+  clinicStatusPill: { minHeight: 25, borderRadius: 999, paddingHorizontal: 7, paddingVertical: 4, alignItems: 'center', justifyContent: 'center' },
+  clinicStatusPillDense: { minHeight: 22, paddingHorizontal: 5, paddingVertical: 3 },
+  clinicTilePctDense: { fontSize: 12, lineHeight: 15 },
+  clinicValueLineDense: { marginTop: 4 },
+  clinicTileValueDense: { fontSize: 21, lineHeight: 24 },
+  clinicTileIdealDense: { fontSize: 11.5, lineHeight: 14, marginBottom: 1 },
+  clinicTileTitleDense: { fontSize: 12.5, lineHeight: 16, marginTop: 5 },
+  clinicTileLabelDense: { fontSize: 10.5, lineHeight: 13, minHeight: 26, marginTop: 1 },
+  clinicTileNoteDense: { fontSize: 12, lineHeight: 15, marginTop: 4 },
+  clinicGridSpacer: { width: '100%', minHeight: 0 },
+  educationSurface: { padding: 10 },
   educationRow: {},
+  educationDayTile: { width: '100%', minWidth: 0, minHeight: 126, borderRadius: 16, backgroundColor: '#FBFAFF', padding: 8, borderWidth: 0, shadowOpacity: 0, elevation: 0 },
+  educationDayTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 5 },
+  educationDayIcon: { width: 29, height: 29, borderRadius: 10, backgroundColor: '#F0EDFF', alignItems: 'center', justifyContent: 'center' },
+  educationCodePill: { minHeight: 22, borderRadius: 999, backgroundColor: '#EEF3F8', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, paddingVertical: 3 },
+  educationCodePillText: { color: colors.navy, fontSize: 11.5, lineHeight: 14, fontWeight: '900' },
+  educationDayTitle: { color: colors.text, fontSize: 12.5, lineHeight: 16, fontWeight: '900', marginTop: 6 },
+  educationDayDate: { color: colors.mutedText, fontSize: 10.5, lineHeight: 13, fontWeight: '800', marginTop: 1 },
+  educationMetricLine: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 5, marginTop: 5 },
+  educationStaffMetric: { flexDirection: 'row', alignItems: 'flex-end' },
+  educationStaffValue: { color: colors.text, fontSize: 21, lineHeight: 24, fontWeight: '900' },
+  educationStaffTarget: { color: colors.mutedText, fontSize: 11.5, lineHeight: 14, fontWeight: '800', marginBottom: 1 },
+  educationOrienteePill: { minHeight: 24, borderRadius: 999, backgroundColor: '#F0EDFF', flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 6, paddingVertical: 4 },
+  educationOrienteePillText: { color: colors.purple, fontSize: 11.5, lineHeight: 14, fontWeight: '900' },
+  educationDayStatus: { fontSize: 12, lineHeight: 15, fontWeight: '900', marginTop: 4 },
   onCallRail: { gap: 10, paddingRight: 4 },
-  onCallChip: { width: 124, minHeight: 88, borderRadius: 18, backgroundColor: colors.cream2, padding: 12, justifyContent: 'space-between', borderWidth: 1, borderColor: colors.lightBorder },
-  onCallDate: { color: colors.coral, fontSize: 12, fontWeight: '900' },
-  onCallName: { color: colors.text, fontSize: 13, lineHeight: 17, fontWeight: '900', marginTop: 10 },
-  onCallNameCompact: { fontSize: 12, lineHeight: 16 },
+  onCallChip: { width: 132, minHeight: 88, borderRadius: 18, backgroundColor: '#FFF4E8', padding: 11, justifyContent: 'space-between', borderWidth: 0 },
+  onCallChipTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  onCallIcon: { width: 28, height: 28, borderRadius: 10, backgroundColor: '#FFF0EC', alignItems: 'center', justifyContent: 'center' },
+  onCallDate: { color: '#B9443A', fontSize: 12.5, lineHeight: 16, fontWeight: '900' },
+  onCallName: { color: colors.text, fontSize: 13.5, lineHeight: 18, fontWeight: '900', marginTop: 10 },
+  onCallNameCompact: { fontSize: 12.5, lineHeight: 17 },
   requestGrid: {},
-  requestStat: { width: '100%', minHeight: 86, borderRadius: 18, backgroundColor: colors.cream2, padding: 14 },
-  requestDot: { width: 10, height: 10, borderRadius: 5 },
-  requestValue: { color: colors.text, fontSize: 28, fontWeight: '900', marginTop: 8 },
-  requestTitle: { color: colors.mutedText, fontSize: 12, fontWeight: '900' },
-  statusBarWrap: { flexDirection: 'row', height: 12, borderRadius: 999, overflow: 'hidden', backgroundColor: colors.cream2, marginTop: 16 },
+  requestSurface: { padding: 10 },
+  requestSignalRail: { flexDirection: 'row', alignItems: 'stretch', gap: 7 },
+  requestStat: { flex: 1, minWidth: 0, minHeight: 82, borderRadius: 16, borderWidth: 0, paddingHorizontal: 8, paddingVertical: 9, justifyContent: 'space-between' },
+  requestStatTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
+  requestStatCopy: { flex: 1, minWidth: 0 },
+  requestIcon: { width: 28, height: 28, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  requestDot: { width: 6, height: 6, borderRadius: 3 },
+  requestValue: { color: colors.text, fontSize: 21, lineHeight: 24, fontWeight: '900', marginTop: 5 },
+  requestTitle: { color: '#5F6B7C', fontSize: 11.5, lineHeight: 15, fontWeight: '800', marginTop: 1 },
+  statusBarWrap: { flexDirection: 'row', height: 9, borderRadius: 999, overflow: 'hidden', backgroundColor: colors.cream2, marginTop: 12 },
+  scheduleStatusCard: { marginBottom: 14, borderRadius: 22, backgroundColor: '#FFFFFF', borderWidth: 0, padding: 14, shadowOpacity: 0, shadowRadius: 0, elevation: 0 },
+  scheduleStatusTop: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  scheduleStatusMark: { width: 44, height: 44, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EEF8F2', borderWidth: 0 },
+  scheduleStatusEyebrow: { color: '#2B7655', fontSize: 10.5, lineHeight: 14, fontWeight: '900', letterSpacing: 0.8 },
+  scheduleStatusTitle: { color: colors.text, fontSize: 15, lineHeight: 20, fontWeight: '900', marginTop: 2 },
+  scheduleStatusBy: { color: '#5F6B7C', fontSize: 12.5, lineHeight: 17, fontWeight: '700', marginTop: 2 },
+  scheduleStatusGrid: { marginTop: 13 },
+  scheduleStatusFact: { width: '100%', minHeight: 76, borderRadius: 15, backgroundColor: '#FFF7EE', borderWidth: 0, padding: 9 },
+  scheduleStatusFactIcon: { width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF', borderWidth: 0 },
+  scheduleStatusFactLabel: { color: '#5F6B7C', fontSize: 12.5, lineHeight: 16, fontWeight: '800', marginTop: 7 },
+  scheduleStatusFactValue: { color: colors.text, fontSize: 13, lineHeight: 17, fontWeight: '900', marginTop: 2 },
   statusSegment: { height: '100%' },
   emptyText: { color: colors.mutedText, fontSize: 13, fontWeight: '800', lineHeight: 19 },
+  inlineEmptyState: { minHeight: 78, flexDirection: 'row', alignItems: 'center', gap: 11, borderRadius: 18, backgroundColor: '#FFF4E8', borderWidth: 0, padding: 11 },
+  inlineEmptyIcon: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cream2 },
+  inlineEmptyTitle: { color: colors.text, fontSize: 14.5, lineHeight: 19, fontWeight: '900' },
+  inlineEmptyText: { color: '#5F6B7C', fontSize: 12.5, lineHeight: 18, fontWeight: '700', marginTop: 2 },
 
   tapHintRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 7 },
-  tapHintText: { color: colors.mutedText, fontSize: 9, fontWeight: '900' },
+  tapHintText: { color: '#5F6B7C', fontSize: 12.5, lineHeight: 16, fontWeight: '800' },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(14,28,49,0.48)', justifyContent: 'flex-end' },
   staffSheet: { height: '92%', backgroundColor: colors.cream, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 18, paddingTop: 10, paddingBottom: 20 },
   sheetHandle: { alignSelf: 'center', width: 48, height: 5, borderRadius: 999, backgroundColor: colors.lightBorder, marginBottom: 12 },
   sheetHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 12 },
-  sheetTitle: { color: colors.text, fontSize: 24, fontWeight: '900' },
-  sheetSub: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 3 },
-  sheetClose: { width: 46, height: 46, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center' },
-  sheetSummaryRow: { flexDirection: 'row', gap: 10, marginTop: 12, marginBottom: 10 },
-  sheetSummaryPill: { flex: 1, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 10, alignItems: 'center' },
-  sheetSummaryLabel: { color: colors.mutedText, fontSize: 10, fontWeight: '900' },
-  sheetSummaryValue: { color: colors.text, fontSize: 20, fontWeight: '900', marginTop: 2 },
+  sheetTitle: { color: colors.text, fontSize: 22, lineHeight: 27, fontWeight: '900', letterSpacing: -0.35 },
+  sheetSub: { color: '#5F6B7C', fontSize: 13, lineHeight: 18, fontWeight: '700', marginTop: 3 },
+  sheetClose: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.cream2, borderWidth: 0, alignItems: 'center', justifyContent: 'center' },
+  sheetSummaryRow: { flexDirection: 'row', gap: 7, marginTop: 8, marginBottom: 7 },
+  sheetSummaryPill: { flex: 1, borderRadius: 14, backgroundColor: '#FFF4E8', borderWidth: 0, paddingHorizontal: 7, paddingVertical: 8, alignItems: 'center' },
+  sheetSummaryLabel: { color: '#5F6B7C', fontSize: 11.5, lineHeight: 15, fontWeight: '800', textAlign: 'center' },
+  sheetSummaryValue: { color: colors.text, fontSize: 18, lineHeight: 22, fontWeight: '900', marginTop: 2, textAlign: 'center' },
   staffList: { marginTop: 4, flex: 1 },
   staffListContent: { gap: 9, paddingBottom: 28 },
-  staffRow: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 18, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 10 },
+  staffRow: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 17, backgroundColor: '#FFFFFF', borderWidth: 0, padding: 10 },
   staffAvatar: { width: 40, height: 40, borderRadius: 15, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
   staffAvatarText: { color: colors.coral, fontSize: 12, fontWeight: '900' },
   staffName: { color: colors.text, fontSize: 14, fontWeight: '900' },
   staffMeta: { color: colors.mutedText, fontSize: 11, fontWeight: '800', marginTop: 2 },
   shiftCodeBadge: { minWidth: 48, borderRadius: 14, backgroundColor: colors.navy, paddingHorizontal: 10, paddingVertical: 8, alignItems: 'center' },
   shiftCodeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
-  staffEmptyBox: { minHeight: 120, borderRadius: 18, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 18 },
+  staffEmptyBox: { minHeight: 108, borderRadius: 18, backgroundColor: '#FFF4E8', borderWidth: 0, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 16 },
   modalAdFooter: { marginTop: 10, marginBottom: 8 },
-  staffGridScreen: { flex: 1, backgroundColor: colors.cream, paddingHorizontal: 16 },
-  staffGridHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 12 },
+  staffGridScreen: { flex: 1, backgroundColor: colors.cream, paddingHorizontal: 14 },
+  staffGridKeyboard: { flex: 1, paddingTop: 8, paddingBottom: 8 },
+  staffGridHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 9 },
   staffGridTitleColumn: { flex: 1, minWidth: 0 },
   staffSearchBox: {
-    minHeight: 48,
-    borderRadius: 18,
+    minHeight: 46,
+    borderRadius: 16,
     backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: colors.lightBorder,
+    borderWidth: 0,
     paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
@@ -5094,35 +5612,41 @@ const s = StyleSheet.create({
   staffSearchInput: { flex: 1, minHeight: 46, color: colors.text, fontSize: 14, fontWeight: '800', padding: 0 },
   trainerSearchBox: { marginBottom: 12 },
   staffGridList: { flex: 1 },
-  staffGridContent: { paddingBottom: 110 },
+  staffGridContent: { paddingBottom: 104 },
   staffGridEmptyContent: { flexGrow: 1, justifyContent: 'center', paddingBottom: 110 },
-  staffGridRow: { gap: 10 },
+  staffGridRow: { gap: 8 },
   staffGridCard: {
     flex: 1,
     minWidth: 0,
-    minHeight: 128,
-    borderRadius: 20,
+    minHeight: 108,
+    borderRadius: 18,
     backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: colors.lightBorder,
-    padding: 12,
-    marginBottom: 10,
+    borderWidth: 0,
+    padding: 10,
+    marginBottom: 8,
   },
+  staffGridCardDense: { minHeight: 116, borderRadius: 16, padding: 8 },
+  staffDenseTop: { minHeight: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 5, marginBottom: 5 },
   staffGridCardExcluded: {
     backgroundColor: '#F1F3F5',
-    borderColor: '#D5DAE0',
     opacity: 0.72,
   },
-  staffGridTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 9 },
+  staffGridTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 7 },
+  staffIdentityRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  staffIdentityCopy: { flex: 1, minWidth: 0 },
+  staffMetaRail: { minHeight: 22, marginTop: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
+  staffActionRail: { minHeight: 26, marginTop: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
   staffMiniAvatar: {
-    width: 34,
-    height: 34,
-    borderRadius: 13,
+    width: 32,
+    height: 32,
+    borderRadius: 12,
     backgroundColor: colors.coralSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
   staffMiniAvatarExcluded: { backgroundColor: '#E3E7EC' },
+  staffMiniAvatarDense: { width: 26, height: 26, borderRadius: 9 },
+  staffAvatarTextDense: { fontSize: 10.5, lineHeight: 13 },
   shiftCodeBadgeSmall: {
     minWidth: 42,
     borderRadius: 13,
@@ -5132,65 +5656,80 @@ const s = StyleSheet.create({
     alignItems: 'center',
   },
   shiftCodeBadgeExcluded: { backgroundColor: '#7C8794' },
-  staffGridName: { color: colors.text, fontSize: 13, fontWeight: '900', lineHeight: 17, minHeight: 34, minWidth: 0 },
+  shiftCodeBadgeDense: { minWidth: 34, borderRadius: 10, paddingHorizontal: 5, paddingVertical: 4 },
+  shiftCodeTextDense: { fontSize: 11.5, lineHeight: 14 },
+  staffGridName: { color: colors.text, fontSize: 14.5, fontWeight: '900', lineHeight: 18, minWidth: 0 },
+  staffGridNameDense: { fontSize: 13, lineHeight: 16, minHeight: 32 },
   staffGridTextExcluded: { color: '#7C8794' },
-  excludedBadge: { alignSelf: 'flex-start', marginTop: 4, borderRadius: 999, backgroundColor: '#D8DEE6', color: '#56616F', paddingHorizontal: 8, paddingVertical: 3, fontSize: 9, fontWeight: '900', overflow: 'hidden' },
-  staffGridMeta: { color: colors.mutedText, fontSize: 11, fontWeight: '900', marginTop: 7 },
-  staffGridArea: { color: colors.coral, fontSize: 10, fontWeight: '900', marginTop: 4 },
+  excludedBadge: { alignSelf: 'flex-start', borderRadius: 999, backgroundColor: '#D8DEE6', color: '#56616F', paddingHorizontal: 7, paddingVertical: 3, fontSize: 10.5, lineHeight: 14, fontWeight: '900', overflow: 'hidden' },
+  staffGridMeta: { color: '#5F6B7C', fontSize: 12.5, lineHeight: 16, fontWeight: '800', marginTop: 2 },
+  staffGridMetaDense: { fontSize: 11.5, lineHeight: 14, marginTop: 2 },
+  staffGridArea: { flex: 1, minWidth: 0, color: '#B9443A', fontSize: 12, lineHeight: 16, fontWeight: '900' },
+  staffGridAreaDense: { flex: 0, fontSize: 11.5, lineHeight: 14, minHeight: 28, marginTop: 4 },
+  excludedBadgeDense: { alignSelf: 'flex-start', fontSize: 9.5, lineHeight: 12, paddingHorizontal: 5, paddingVertical: 2, marginTop: 3 },
   orienteeBadgeBox: {
-    marginTop: 8,
-    borderRadius: 14,
+    marginTop: 6,
+    borderRadius: 12,
     backgroundColor: colors.blueSoft,
-    borderWidth: 1,
-    borderColor: colors.lightBorder,
-    paddingHorizontal: 9,
-    paddingVertical: 8,
-    gap: 3,
+    borderWidth: 0,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    gap: 2,
   },
-  orienteeBadgeTitle: { color: colors.blue, fontSize: 10, fontWeight: '900' },
-  orienteeBadgeNames: { color: colors.text, fontSize: 10, lineHeight: 14, fontWeight: '800' },
+  orienteeBadgeTitle: { color: colors.blue, fontSize: 12, lineHeight: 16, fontWeight: '900' },
+  orienteeBadgeTitleDense: { fontSize: 10.5, lineHeight: 13 },
+  orienteeBadgeNames: { color: colors.text, fontSize: 12.5, lineHeight: 17, fontWeight: '800' },
+  orienteeBadgeNamesDense: { fontSize: 11.5, lineHeight: 14 },
+  orienteeBadgeBoxDense: { marginTop: 5, borderRadius: 10, paddingHorizontal: 6, paddingVertical: 5 },
+  staffActionRailDense: { minHeight: 20, marginTop: 4 },
+  staffActionHintDense: { fontSize: 10.5, lineHeight: 13 },
 
-  modalTabs: { flexDirection: 'row', gap: 10, marginBottom: 10 },
-  modalTab: { flex: 1, minHeight: 44, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center' },
-  modalTabActive: { backgroundColor: colors.navy, borderColor: colors.navy },
-  modalTabText: { color: colors.mutedText, fontSize: 12, fontWeight: '900' },
+  modalTabs: { flexDirection: 'row', gap: 4, marginBottom: 9, borderRadius: 18, backgroundColor: colors.cream2, padding: 4 },
+  modalTab: { flex: 1, minHeight: 44, borderRadius: 14, backgroundColor: 'transparent', borderWidth: 0, alignItems: 'center', justifyContent: 'center' },
+  modalTabActive: { backgroundColor: colors.navy },
+  modalTabText: { color: colors.mutedText, fontSize: 13, lineHeight: 17, fontWeight: '900' },
   modalTabTextActive: { color: '#FFFFFF' },
-  addStaffBox: { backgroundColor: '#fff', borderRadius: 18, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, marginBottom: 10 },
+  addStaffBox: { backgroundColor: '#FFFFFF', borderRadius: 17, borderWidth: 0, padding: 11, marginBottom: 9 },
   addStaffButton: { minHeight: 44, borderRadius: 16, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8 },
   addStaffButtonText: { color: '#fff', fontSize: 13, fontWeight: '900' },
   addStaffTitle: { color: colors.text, fontSize: 13, fontWeight: '900', marginBottom: 8 },
-  addStaffInput: { minHeight: 44, borderRadius: 14, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, color: colors.text, fontSize: 14, fontWeight: '800', paddingHorizontal: 12, marginBottom: 8 },
-  codePillRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  addStaffInput: { minHeight: 44, borderRadius: 14, backgroundColor: colors.cream2, borderWidth: 0, color: colors.text, fontSize: 14, fontWeight: '800', paddingHorizontal: 12, marginBottom: 8 },
+  codePillRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 2, paddingRight: 24 },
   lookupRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: -2, marginBottom: 8 },
-  lookupText: { flex: 1, color: colors.mutedText, fontSize: 11, fontWeight: '800', lineHeight: 16 },
-  codePickerBox: { marginBottom: 10 },
-  codePickerTitle: { color: colors.mutedText, fontSize: 11, fontWeight: '900', marginBottom: 7 },
+  lookupText: { flex: 1, color: colors.mutedText, fontSize: 12.5, fontWeight: '800', lineHeight: 17 },
+  codePickerBox: { marginBottom: 10, borderRadius: 16, backgroundColor: colors.cream2, borderWidth: 0, paddingVertical: 8, paddingHorizontal: 8 },
+  codePickerScroller: { marginHorizontal: -2 },
+  quickCodeInfoCard: { marginBottom: 10, borderRadius: 17, backgroundColor: '#FBF8F3', borderWidth: 0, padding: 12, shadowOpacity: 0, shadowRadius: 0, elevation: 0 },
+  codeRailHeader: { minHeight: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  codeRailHint: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 8 },
+  codeRailHintText: { color: colors.mutedText, fontSize: 11.5, lineHeight: 15, fontWeight: '800' },
+  codePickerTitle: { color: colors.mutedText, fontSize: 12, lineHeight: 16, fontWeight: '900', marginBottom: 7 },
   codePickerWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
-  codePill: { minWidth: 48, minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  codePill: { minWidth: 48, minHeight: 42, borderRadius: 12, borderWidth: 0, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
   codePillActive: { backgroundColor: colors.navy, borderColor: colors.navy },
   codePillText: { color: colors.text, fontSize: 12, fontWeight: '900' },
   codePillTextActive: { color: '#fff' },
   codePillSupervisorText: { color: colors.purple },
   supervisorPillBadge: { borderRadius: 999, backgroundColor: colors.purpleSoft, paddingHorizontal: 5, paddingVertical: 3, flexDirection: 'row', alignItems: 'center', gap: 2 },
   supervisorPillBadgeActive: { backgroundColor: 'rgba(255,255,255,0.18)' },
-  supervisorPillBadgeText: { color: colors.purple, fontSize: 8, fontWeight: '900', letterSpacing: 0.4 },
+  supervisorPillBadgeText: { color: colors.purple, fontSize: 11.5, lineHeight: 15, fontWeight: '900', letterSpacing: 0.25 },
   supervisorPillBadgeTextActive: { color: '#fff' },
-  quickConflictCard: { borderRadius: 20, borderWidth: 1, borderColor: 'rgba(255,111,97,0.30)', backgroundColor: '#FFF4F1', padding: 13, flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 12 },
+  quickConflictCard: { borderRadius: 18, borderWidth: 0, backgroundColor: '#FFF0EC', padding: 12, flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 10 },
   quickConflictIcon: { width: 40, height: 40, borderRadius: 14, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
-  quickConflictKicker: { color: colors.coral, fontSize: 9, fontWeight: '900', letterSpacing: 0.8 },
+  quickConflictKicker: { color: colors.coral, fontSize: 10.5, lineHeight: 14, fontWeight: '900', letterSpacing: 0.8 },
   quickConflictTitle: { color: colors.text, fontSize: 13.5, lineHeight: 17, fontWeight: '900', marginTop: 2 },
-  quickConflictText: { color: colors.mutedText, fontSize: 11.5, lineHeight: 17, fontWeight: '700', marginTop: 3 },
-  quickConflictMeta: { color: colors.coral, fontSize: 10, fontWeight: '900', marginTop: 5 },
+  quickConflictText: { color: colors.mutedText, fontSize: 12.5, lineHeight: 18, fontWeight: '700', marginTop: 3 },
+  quickConflictMeta: { color: colors.coral, fontSize: 11.5, lineHeight: 15, fontWeight: '900', marginTop: 5 },
   addStaffActions: { flexDirection: 'row', gap: 10 },
   smallCancelBtn: { flex: 1, minHeight: 44, borderRadius: 14, backgroundColor: colors.cream2, alignItems: 'center', justifyContent: 'center' },
   smallCancelText: { color: colors.text, fontSize: 12, fontWeight: '900' },
   smallSaveBtn: { flex: 1, minHeight: 44, borderRadius: 14, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center' },
   smallSaveText: { color: '#fff', fontSize: 12, fontWeight: '900' },
-  staffActionHint: { color: colors.mutedText, fontSize: 9, fontWeight: '900', marginTop: 6 },
+  staffActionHint: { flex: 1, minWidth: 0, color: colors.mutedText, fontSize: 11.5, lineHeight: 15, fontWeight: '900' },
   loadStatsList: { flex: 1 },
-  loadStatsContent: { paddingBottom: 110, gap: 10 },
-  loadStatsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, writingDirection: 'ltr', alignItems: 'flex-start' },
-  loadStatsHeaderBox: { borderRadius: 18, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 14, marginBottom: 2 },
+  loadStatsContent: { paddingBottom: 104, gap: 8 },
+  loadStatsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, writingDirection: 'ltr', alignItems: 'flex-start' },
+  loadStatsHeaderBox: { borderRadius: 18, backgroundColor: '#FFFFFF', borderWidth: 0, padding: 12, marginBottom: 2 },
   loadStatsHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   loadStatsHeaderText: { flex: 1, minWidth: 0 },
   loadStatsHeaderTitle: { color: colors.text, fontSize: 16, fontWeight: '900' },
@@ -5199,39 +5738,53 @@ const s = StyleSheet.create({
   loadStatsStateSummaryPill: { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 5, borderWidth: 1 },
   loadStatsStateSummaryNoPatients: { backgroundColor: colors.sageSoft, borderColor: 'rgba(43,118,85,0.18)' },
   loadStatsStateSummaryClosed: { backgroundColor: colors.purpleSoft, borderColor: 'rgba(102,81,199,0.18)' },
-  loadStatsStateSummaryText: { fontSize: 10, fontWeight: '900' },
-  openLoadStatsButton: { minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 10, backgroundColor: colors.cream2, borderRadius: 12 },
-  openLoadStatsText: { color: colors.navy, fontSize: 11, fontWeight: '900' },
-  loadStatsRow: { width: '48%', minWidth: 0, flexGrow: 0, minHeight: 96, borderRadius: 15, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 10 },
+  loadStatsStateSummaryText: { fontSize: 11.5, lineHeight: 15, fontWeight: '900' },
+  openLoadStatsButton: { minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderWidth: 0, paddingHorizontal: 10, backgroundColor: colors.cream2, borderRadius: 12 },
+  openLoadStatsText: { color: colors.navy, fontSize: 12.5, lineHeight: 16, fontWeight: '900' },
+  loadStatsRow: { width: '48%', minWidth: 0, flexGrow: 0, minHeight: 86, borderRadius: 15, backgroundColor: '#FFFFFF', borderWidth: 0, padding: 9 },
+  educationMatchRow: { width: '48%', minWidth: 0, flexGrow: 0, minHeight: 128, borderRadius: 15, padding: 9 },
+  educationMatchRowTwo: { width: '48%' },
+  educationMatchRowThree: { width: '31.5%' },
+  educationOrienteeDetailTop: { flexDirection: 'column', alignItems: 'flex-start', justifyContent: 'flex-start', gap: 5 },
+  educationMatchName: { width: '100%', fontSize: 13.5, lineHeight: 17 },
+  educationStatusPill: { alignSelf: 'flex-start', fontSize: 11.5, lineHeight: 14, paddingHorizontal: 6, paddingVertical: 3 },
+  educationMatchMetric: { fontSize: 12.5, lineHeight: 16, marginTop: 4 },
+  educationTrainerActionButton: { width: '100%', alignSelf: 'stretch', minHeight: 40, marginTop: 7, paddingHorizontal: 7 },
+  clinicLoadStatsRow: { width: '31.5%', minWidth: 0, minHeight: 76, padding: 8 },
+  clinicStatusSummaryRail: { minHeight: 52, borderRadius: 15, backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 11, paddingVertical: 8, marginTop: 1, marginBottom: 8 },
+  clinicStatusSummaryIcon: { width: 32, height: 32, borderRadius: 11, backgroundColor: colors.cream2, alignItems: 'center', justifyContent: 'center' },
+  clinicStatusSummaryCopy: { flex: 1, minWidth: 0 },
+  clinicStatusSummaryLabel: { color: colors.mutedText, fontSize: 11.5, lineHeight: 14, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 0.35 },
+  clinicStatusSummaryValue: { fontSize: 14, lineHeight: 18, fontWeight: '900', marginTop: 2 },
   loadStatsRowNoPatients: { backgroundColor: '#F4FAF6', borderColor: 'rgba(43,118,85,0.20)' },
   loadStatsRowClosed: { backgroundColor: '#F8F6FD', borderColor: 'rgba(102,81,199,0.20)' },
   compactLoadStatsRow: { width: '48%', minWidth: 0, flexGrow: 0 },
-  matchedOrienteeRow: { borderColor: 'rgba(91,161,126,0.34)', backgroundColor: '#F4FBF7' },
-  assignableOrienteeRow: { borderColor: colors.coral, backgroundColor: colors.coralSoft },
+  matchedOrienteeRow: { backgroundColor: '#F4FBF7' },
+  assignableOrienteeRow: { backgroundColor: colors.coralSoft },
   orienteeDetailTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
-  orienteeStatusPill: { overflow: 'hidden', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3, fontSize: 8, fontWeight: '900' },
+  orienteeStatusPill: { overflow: 'hidden', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4, fontSize: 11.5, lineHeight: 15, fontWeight: '900' },
   orienteeStatusMatched: { color: colors.sage, backgroundColor: '#E7F5EC' },
   orienteeStatusUnmatched: { color: colors.coral, backgroundColor: '#FFF0ED' },
   orienteeStatusUnassigned: { color: colors.amber, backgroundColor: '#FFF6DE' },
   assignHint: { color: colors.coral, fontSize: 11, fontWeight: '900', marginTop: 8 },
-  trainerActionButton: { minHeight: 44, borderRadius: 14, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, marginTop: 10 },
-  trainerActionButtonChange: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.navy },
-  trainerActionText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900', textAlign: 'center' },
+  trainerActionButton: { alignSelf: 'flex-start', minHeight: 38, borderRadius: 12, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, marginTop: 8 },
+  trainerActionButtonChange: { backgroundColor: '#EEF3F8', borderWidth: 0 },
+  trainerActionText: { color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '900', textAlign: 'center' },
   trainerActionTextChange: { color: colors.navy },
   loadAreaHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 7 },
   loadAreaName: { color: colors.text, fontSize: 15, fontWeight: '900', flex: 1, minWidth: 0 },
-  loadAreaStatePill: { overflow: 'hidden', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3, backgroundColor: colors.blueSoft, color: colors.navy, fontSize: 8.5, fontWeight: '900' },
+  loadAreaStatePill: { overflow: 'hidden', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4, backgroundColor: colors.blueSoft, color: colors.navy, fontSize: 11.5, lineHeight: 15, fontWeight: '900' },
   loadAreaStateNoPatients: { backgroundColor: colors.sageSoft, color: colors.sage },
   loadAreaStateClosed: { backgroundColor: colors.purpleSoft, color: colors.purple },
   loadAreaMetric: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 5 },
-  recheckMatchesButton: { minHeight: 46, borderRadius: 16, backgroundColor: colors.blueSoft, borderWidth: 1, borderColor: 'rgba(16,33,61,0.08)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 10 },
+  recheckMatchesButton: { minHeight: 44, borderRadius: 15, backgroundColor: colors.blueSoft, borderWidth: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 9 },
   recheckMatchesButtonDisabled: { opacity: 0.72 },
   recheckMatchesText: { color: colors.navy, fontSize: 13, fontWeight: '900' },
   recheckMatchesStatus: { marginTop: -4, marginBottom: 10, textAlign: 'center', color: colors.mutedText, fontSize: 12, fontWeight: '800' },
   inlineActionOverlay: { zIndex: 90, elevation: 50 },
   actionOverlay: { flex: 1, backgroundColor: 'rgba(14,28,49,0.54)' },
   actionOverlaySafe: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 18 },
-  actionSheet: { width: '100%', maxWidth: 520, maxHeight: '88%', borderRadius: 26, backgroundColor: '#FFFFFF', padding: 18, paddingTop: 20, ...shadow.soft },
+  actionSheet: { width: '100%', maxWidth: 520, maxHeight: '88%', borderRadius: 24, backgroundColor: '#FFFFFF', padding: 16, paddingTop: 18, borderWidth: 0, shadowOpacity: 0, shadowRadius: 0, elevation: 0 },
   actionSheetClose: {
     position: 'absolute',
     top: 12,
@@ -5239,64 +5792,68 @@ const s = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 16,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: colors.lightBorder,
+    backgroundColor: colors.cream2,
+    borderWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 5,
-    ...shadow.soft,
+    shadowOpacity: 0,
+    elevation: 0,
   },
   actionIconBox: { width: 58, height: 58, borderRadius: 22, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
   actionTitle: { color: colors.text, fontSize: 22, fontWeight: '900' },
   actionSub: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 8, marginBottom: 16 },
-  orienteePickerHeader: { borderRadius: 18, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, marginTop: 10, marginBottom: 14 },
-  orienteePickerLabel: { color: colors.mutedText, fontSize: 11, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 0.4 },
+  orienteePickerHeader: { borderRadius: 17, backgroundColor: colors.cream2, borderWidth: 0, padding: 11, marginTop: 9, marginBottom: 12 },
+  orienteePickerLabel: { color: colors.mutedText, fontSize: 11.5, lineHeight: 15, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 0.4 },
   orienteePickerName: { color: colors.text, fontSize: 18, fontWeight: '900', marginTop: 5 },
   orienteePickerMeta: { color: colors.mutedText, fontSize: 13, fontWeight: '900', marginTop: 4 },
   actionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, writingDirection: 'ltr', justifyContent: 'center' },
-  actionButton: { width: '31.5%', minWidth: 134, maxWidth: 198, flexGrow: 0, minHeight: 56, borderRadius: 18, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  actionButton: { width: '31.5%', minWidth: 134, maxWidth: 198, flexGrow: 0, minHeight: 50, borderRadius: 16, backgroundColor: colors.cream2, borderWidth: 0, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
   compactActionButton: { width: '47.5%', minWidth: 132, maxWidth: 176, flexGrow: 0 },
-  trainerCandidateButton: { width: '47%', minWidth: 150, maxWidth: 230, minHeight: 86, paddingVertical: 10, alignItems: 'center', justifyContent: 'center' },
-  compactTrainerCandidateButton: { width: '47%', minWidth: 138, maxWidth: 210 },
+  trainerCandidateList: { gap: 9, paddingBottom: 6 },
+  trainerCandidateRow: { width: '100%', minHeight: 70, borderRadius: 16, backgroundColor: '#FBF8F3', borderWidth: 0, padding: 10, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  trainerCandidateAvatar: { width: 38, height: 38, borderRadius: 14, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center' },
+  trainerCandidateAvatarText: { color: colors.purple, fontSize: 12.5, lineHeight: 16, fontWeight: '900' },
+  trainerCandidateCopy: { flex: 1, minWidth: 0 },
+  trainerCandidateName: { color: colors.text, fontSize: 14.5, lineHeight: 19, fontWeight: '900' },
+  trainerCandidateMeta: { color: colors.mutedText, fontSize: 12.5, lineHeight: 17, fontWeight: '800', marginTop: 2 },
+  trainerCandidateArrow: { width: 34, height: 34, borderRadius: 12, backgroundColor: colors.cream2, alignItems: 'center', justifyContent: 'center' },
+  trainerPickerCancel: { width: '100%', minHeight: 46, borderRadius: 15, backgroundColor: colors.cream2, borderWidth: 0, alignItems: 'center', justifyContent: 'center', marginTop: 2 },
   actionButtonPrimary: { backgroundColor: colors.navy, borderColor: colors.navy },
   actionButtonDanger: { backgroundColor: '#EF5350', borderColor: '#EF5350' },
-  actionButtonCancel: { backgroundColor: '#FFFFFF' },
+  actionButtonCancel: { backgroundColor: colors.cream2, borderWidth: 0 },
   actionButtonDisabled: { opacity: 0.68 },
   actionButtonText: { color: colors.text, fontSize: 12, fontWeight: '900', textAlign: 'center' },
-  trainerBadgeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 4 },
-  trainerBadge: { overflow: 'hidden', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2, fontSize: 9, fontWeight: '900', textAlign: 'center', marginTop: 5 },
+  trainerBadgeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-start', gap: 4, marginTop: 4 },
+  trainerBadge: { overflow: 'hidden', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4, fontSize: 11.5, lineHeight: 15, fontWeight: '900', textAlign: 'center', marginTop: 5 },
   trainerBadgeCurrent: { color: '#FFFFFF', backgroundColor: colors.navy },
   trainerBadgeSuggested: { color: colors.sage, backgroundColor: '#E7F5EC' },
   trainerBadgeAvailable: { color: colors.navy, backgroundColor: colors.blueSoft },
-  actionButtonSub: { color: colors.mutedText, fontSize: 10, fontWeight: '800', textAlign: 'center', marginTop: 3 },
+  actionButtonSub: { color: colors.mutedText, fontSize: 12, lineHeight: 16, fontWeight: '800', textAlign: 'center', marginTop: 3 },
   actionButtonPrimaryText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900', textAlign: 'center' },
   actionButtonDangerText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900', textAlign: 'center' },
   actionButtonCancelText: { color: colors.mutedText, fontSize: 12, fontWeight: '900', textAlign: 'center' },
-  trainerConfirmBox: { borderRadius: 20, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 16, gap: 12, marginTop: 4 },
+  trainerConfirmBox: { borderRadius: 18, backgroundColor: '#FBF8F3', borderWidth: 0, padding: 14, gap: 10, marginTop: 4 },
   trainerConfirmTitle: { color: colors.text, fontSize: 18, fontWeight: '900', textAlign: 'center' },
-  trainerConfirmLine: { borderRadius: 16, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, gap: 4 },
-  trainerConfirmLabel: { color: colors.mutedText, fontSize: 11, fontWeight: '900', textTransform: 'uppercase' },
+  trainerConfirmLine: { borderRadius: 15, backgroundColor: '#FFFFFF', borderWidth: 0, padding: 11, gap: 4 },
+  trainerConfirmLabel: { color: colors.mutedText, fontSize: 11.5, lineHeight: 15, fontWeight: '900', textTransform: 'uppercase' },
   trainerConfirmValue: { color: colors.text, fontSize: 14, fontWeight: '900' },
   trainerConfirmMeta: { color: colors.mutedText, fontSize: 12, fontWeight: '800', textAlign: 'center' },
   trainerConfirmActions: { flexDirection: 'row', gap: 10, marginTop: 2 },
   trainerConfirmButton: { flex: 1, minHeight: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
-  trainerConfirmCancel: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder },
+  trainerConfirmCancel: { backgroundColor: colors.cream2, borderWidth: 0 },
   trainerConfirmPrimary: { backgroundColor: colors.navy, borderWidth: 1, borderColor: colors.navy },
-  portalScreen: { backgroundColor: '#F2F5F9' },
-  portalScroll: { paddingHorizontal: 0, paddingTop: 0, paddingBottom: 28 },
+  portalScreen: { backgroundColor: '#FBF8F3' },
+  portalScroll: { paddingHorizontal: 0, paddingTop: 0, paddingBottom: 30 },
   portalHero: {
     borderRadius: 18,
     backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderWidth: 0,
     padding: 16,
     marginBottom: 14,
-    shadowColor: '#061B35',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.07,
-    shadowRadius: 22,
-    elevation: 2,
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
   },
   portalHeroTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 14 },
   portalHeroTitleRow: { minWidth: 260, flex: 1, flexDirection: 'row', alignItems: 'center', gap: 11 },
@@ -5320,11 +5877,11 @@ const s = StyleSheet.create({
   portalHeroFooterText: { flex: 1, color: colors.mutedText, fontSize: 11, lineHeight: 16, fontWeight: '700' },
   portalSectionHeader: { gap: 9, marginTop: 4, marginBottom: 8 },
   portalSectionIcon: { width: 34, height: 34, borderRadius: 10 },
-  portalSectionTitle: { fontSize: 18, lineHeight: 23 },
-  portalSectionSub: { fontSize: 11, lineHeight: 16, marginTop: 1 },
-  portalSectionCard: { borderRadius: 14, padding: 14, marginBottom: 12, shadowOpacity: 0.05, shadowRadius: 16 },
+  portalSectionTitle: { fontSize: 18.5, lineHeight: 23 },
+  portalSectionSub: { fontSize: 12, lineHeight: 16, marginTop: 1 },
+  portalSectionCard: { borderRadius: 14, padding: 14, marginBottom: 12, shadowOpacity: 0, shadowRadius: 0, elevation: 0 },
   portalCardTitle: { fontSize: 15, lineHeight: 20 },
-  portalCardSub: { fontSize: 11, lineHeight: 16, marginTop: 2 },
+  portalCardSub: { fontSize: 12, lineHeight: 16, marginTop: 2 },
   portalCoverageTotal: { fontSize: 22 },
   portalCoverageGrid: { marginTop: 11 },
   portalCoverageTile: { width: '100%', minWidth: 0, minHeight: 104, borderRadius: 13, padding: 9, shadowOpacity: 0.04, shadowRadius: 12 },
@@ -5336,10 +5893,12 @@ const s = StyleSheet.create({
   portalRequestStat: { width: '100%', minWidth: 0, minHeight: 72, borderRadius: 13, padding: 11 },
   portalRequestValue: { fontSize: 24, marginTop: 6 },
   portalExportCard: { minHeight: 76, borderRadius: 14, padding: 12, marginBottom: 12, shadowOpacity: 0.05, shadowRadius: 16 },
-  dashboardErrorCard: { alignItems: 'center', marginTop: 24, paddingVertical: 24 },
-  dashboardErrorTitle: { color: colors.text, fontSize: 18, fontWeight: '900', marginTop: 12 },
-  dashboardErrorText: { color: colors.mutedText, fontSize: 13, fontWeight: '700', lineHeight: 19, textAlign: 'center', marginTop: 6 },
-  dashboardRetryButton: { minWidth: 120, minHeight: 46, borderRadius: 16, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', marginTop: 16 },
+  dashboardErrorCard: { alignItems: 'center', marginTop: 22, paddingVertical: 28, paddingHorizontal: 20, borderRadius: 24, backgroundColor: '#FFFFFF', borderWidth: 0, shadowOpacity: 0, shadowRadius: 0, elevation: 0 },
+  dashboardErrorIcon: { width: 56, height: 56, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coralSoft, marginBottom: 12 },
+  dashboardErrorEyebrow: { color: '#B9443A', fontSize: 10.5, lineHeight: 14, fontWeight: '900', letterSpacing: 0.85 },
+  dashboardErrorTitle: { color: colors.text, fontSize: 21, lineHeight: 26, fontWeight: '900', marginTop: 4 },
+  dashboardErrorText: { color: '#5F6B7C', fontSize: 13.5, fontWeight: '700', lineHeight: 20, textAlign: 'center', marginTop: 7, maxWidth: 460 },
+  dashboardRetryButton: { minWidth: 132, minHeight: 48, flexDirection: 'row', gap: 7, borderRadius: 16, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', marginTop: 17, paddingHorizontal: 16 },
   dashboardRetryText: { color: '#FFFFFF', fontSize: 14, fontWeight: '900' },
 
 });

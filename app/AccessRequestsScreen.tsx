@@ -21,6 +21,7 @@ import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBack
 import { dataLoadErrorMessage } from './dataLoading/dataLoadingCore';
 import { startPerformancePhase } from './performance/performanceLogger';
 import { useAppSession } from './session/AppSessionContext';
+import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 
 const PRIMARY_OWNER_EMPLOYEE_ID = '7838';
 
@@ -163,19 +164,21 @@ export default function AccessRequestsScreen({ navigation, route }: any) {
   return (
     <SafeAreaView style={ui.screen} edges={isPortalPresentation ? [] : ['top', 'bottom']}>
       <ScrollView
-        contentContainerStyle={ui.scroll}
+        contentContainerStyle={[ui.scroll, s.journeyScroll]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => isOwner && loadRequests(true)} />}
         showsVerticalScrollIndicator={false}
       >
-        {!isPortalPresentation && <View style={s.header}>
-          <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Go back">
-            <Ionicons name="arrow-back" size={22} color={colors.text} />
-          </TouchableOpacity>
-          <View style={{ flex: 1 }}>
-            <Text style={s.title}>Access Requests</Text>
-            <Text style={s.sub}>Approve or reject request access submissions.</Text>
-          </View>
-        </View>}
+        {!isPortalPresentation && (
+          <ProfileJourneyHero
+            title="Access Requests"
+            subtitle="Approve or reject access submissions with protected Owner review."
+            eyebrow="OWNER ACCESS CONTROL"
+            kind="owner"
+            tone="amber"
+            onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+            preview={session.isViewAsActive}
+          />
+        )}
 
         <PremiumCard>
           <Text style={s.cardTitle}>Owner review</Text>
@@ -261,6 +264,7 @@ function isProtectedAccessRole(role: string) {
 }
 
 const s = StyleSheet.create({
+  journeyScroll: { width: '100%', maxWidth: 980, alignSelf: 'center', paddingTop: 10 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 18 },
   backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
   title: { color: colors.text, fontSize: 26, fontWeight: '900' },

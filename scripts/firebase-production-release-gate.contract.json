@@ -877,8 +877,8 @@
   },
   "criticalQueryIndexes": [
     {
-      "id": "shiftEvents-legacy-overlap",
-      "source": "functions/shiftEventMutation.js",
+      "id": "broadcast-audience-shiftEvents-legacy-overlap",
+      "source": "functions/broadcastAudience.js",
       "collectionGroup": "shiftEvents",
       "filters": [
         {
@@ -933,10 +933,39 @@
           }
         ]
       }
+    },
+    {
+      "id": "shiftEvents-legacy-overlap",
+      "source": "functions/shiftEventMutation.js",
+      "collectionGroup": "shiftEvents",
+      "filters": [
+        {
+          "field": "startDate",
+          "operator": "<="
+        },
+        {
+          "field": "endDate",
+          "operator": ">="
+        }
+      ],
+      "requiredIndex": {
+        "collectionGroup": "shiftEvents",
+        "queryScope": "COLLECTION",
+        "fields": [
+          {
+            "fieldPath": "endDate",
+            "order": "ASCENDING"
+          },
+          {
+            "fieldPath": "startDate",
+            "order": "ASCENDING"
+          }
+        ]
+      }
     }
   ],
   "querySurface": {
-    "overallSha256": "7E83A8149CA05B2924006E31C80694D5FC6C5C764BF3FEDB21D35E2631997FDE",
+    "overallSha256": "EED170A2125DB1B7884106E25C9ECD4DC09025A0B6AE1D7B169C65D5A01AC65F",
     "fileCount": 57,
     "files": {
       "app/AccessRequestsScreen.tsx": "E81E41B90962E6FF5D8E6F8098600595019181B2CD48FFB207B9C0EEE826232A",
@@ -946,7 +975,7 @@
       "app/EventsScreen.tsx": "E7922AC83EA2754D1109F19665353243FEA9C5006FC6347F8CAB7D79C071F775",
       "app/HomeScreen.tsx": "4D34B1E2045670DC48C3862E1F2640F875D7C324CE10144FC26C23109094D22F",
       "app/OfficialScheduleExportModal.tsx": "D2DC720796AD3B0C3C3D518CB073270A8D44B860222943F364FA83AB5CE2B907",
-      "app/OperationsDashboardScreen.tsx": "21C4656B798CB3C706301F594DB4A2DAD8429DEEBFFB598C8CC7EDB57B16E197",
+      "app/OperationsDashboardScreen.tsx": "852AD0BD9AC931FAFC0150F6BE223C9B5495587AAE578265E9B8808C40F8F87D",
       "app/OperationsPortalScreen.tsx": "9683D7183132532CB6FFDE6E252EC47B9EC95A99F914CC319C4846BAFB6C8B4B",
       "app/RequestsScreen.tsx": "28FC4AFFAD90CDD77A22B42CD56BDBA749AAAE73F8461468D02C56E0318A5021",
       "app/SwapApprovalsScreen.tsx": "261F867C82F1C1ED0636F64C9819A674CEA55762BDE0724728F494FF755221A3",
@@ -976,13 +1005,13 @@
       "app/useAuditLog.ts": "C7E43FC4BA8CAF88DE7D1E01DF2F83F9D9DCD72591099689DB2CF1B263A659B9",
       "app/useEmployees.ts": "0121810A75430B2514731ED63BBCB852A8037861316E2355F8D8375B0AED783A",
       "app/useRequests.ts": "62B6F208EE15B0A0BE626107C5C56FFA413C65417EBA946F7DD9115CE589911B",
-      "app/useRoster.ts": "3E88A345B2D3E5D13134527FE3C714BAEEC6ADFA6DE819E2294E682BE35559E0",
+      "app/useRoster.ts": "DEC15179E91E288ED4F2F63414A24D2C8C312C546D1BD984AF0321C1FD3F6EDC",
       "app/useRosterCalendar.ts": "BBC760F4E05C29804D219AE96BDE92187F410A228EB7930F4BA6FB479E47C376",
       "app/useSwaps.ts": "2CA015CA866DC5EE58E9709FA07E327318CE79D5F343BCBB6591733FF00FB797",
-      "app/viewAs/ViewAsSheet.tsx": "F9108438403FC0E70FB3070E8F92AC5B01A2D0A8CC7D1DF709324CE19E919EED",
       "functions/accessPrincipal.js": "954730F7FE4F861940EE8B95A4F2AF6D16BA9AE0D85E23D23424C81012BAC7AF",
       "functions/actingSupervisorAccess.js": "0D5637B84468F5F46DFA750348BAD89E23449482680E084AFB135BB77834EA43",
       "functions/appControl.js": "F9F946B5FC0475189AE815C8880DEE93A33F00D45514C6051DED35BAAD3AB236",
+      "functions/broadcastAudience.js": "2D40C558B5934BBA078D1F05406102CAD5AEF2AC9F8C3CC705332A9C06A93D11",
       "functions/educationalActivities.js": "CEDA64F71054D19B9E896340431BB3B97567370810BDCD753904D7A212EE3408",
       "functions/index.js": "F237285EF9E5CE263C76695B4A20ECC8000A8CC1CA174C9E05A79808F0A5FD1F",
       "functions/loadStatsReminder.js": "9210E2A7471CEF94294C756CFA77D48F4B4BFFB7760DCCF3D6A83E0ABC8168AC",

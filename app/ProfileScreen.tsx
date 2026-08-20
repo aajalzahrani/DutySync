@@ -1,11 +1,19 @@
-﻿import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Application from 'expo-application';
+import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import {
+  Alert,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
 
-import { AppHeader, PremiumCard, getInitials, roleKey, ui } from './DutySyncUI';
+import { roleKey, ui } from './DutySyncUI';
 import { colors, shadow } from './theme';
 import { canViewStaffPersonnelFiles } from './personnelFileService';
 import { canUseMobileSchedulingOperations } from './mobileSchedulingOperations';
@@ -15,7 +23,13 @@ import { useDemoMode } from './demo/DemoModeContext';
 import { canSeeEducationalManagementEntry } from './educationalActivities/educationalActivityGovernance';
 import ViewAsSheet from './viewAs/ViewAsSheet';
 import OperationsPulseContent from './operationsPulse/OperationsPulseContent';
+import AdaptiveGrid from './components/AdaptiveGrid';
 import { getTabScreenContentBottomPadding } from './layout/responsiveLayout';
+import {
+  ProfileIdentityOrbitGraphic,
+  ProfileInstrumentGraphic,
+  type ProfileInstrumentKind,
+} from './profile/ProfilePremiumVisuals';
 
 type GroupRow = {
   key: string;
@@ -26,14 +40,9 @@ type GroupRow = {
   featured?: boolean;
 };
 
-const TAP_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 } as const;
+type TileTone = 'blue' | 'sage' | 'coral' | 'lavender' | 'teal' | 'amber';
 
-const SECTION_DEFS = [
-  { title: 'Personal', keys: ['myProfile', 'security', 'notifications'] },
-  { title: 'Work Tools', keys: ['communicationDirectory', 'education', 'myTools', 'management'] },
-  { title: 'Administration', keys: ['viewAs', 'operation', 'schedulingEngine', 'owner'] },
-  { title: 'Support', keys: ['resetDemo', 'policies', 'about'] },
-];
+const TAP_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 } as const;
 
 function formatRoleLabel(role?: string) {
   const value = String(role || 'Employee').replace(/_/g, ' ').trim();
@@ -43,6 +52,15 @@ function formatRoleLabel(role?: string) {
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
     .join(' ');
 }
+
+const TILE_TONES: Record<TileTone, { bg: string; border: string; iconBg: string; fg: string }> = {
+  blue: { bg: '#F1F7FF', border: '#D7E5F8', iconBg: '#E3EEFF', fg: '#345EA8' },
+  sage: { bg: '#F1F8F3', border: '#D8E9DC', iconBg: '#E2F1E5', fg: '#3C835D' },
+  coral: { bg: '#FFF3EF', border: '#F2D6CE', iconBg: '#FFE4DC', fg: '#C65B4E' },
+  lavender: { bg: '#F7F4FF', border: '#E1DCF8', iconBg: '#ECE7FF', fg: '#6651C7' },
+  teal: { bg: '#EFF9F8', border: '#D4EAE8', iconBg: '#DEF1EF', fg: '#278783' },
+  amber: { bg: '#FFF8EA', border: '#F2DFB9', iconBg: '#FFF0CD', fg: '#A96E17' },
+};
 
 export default function ProfileScreen({ navigation, route }: any) {
   const session = useAppSession();
@@ -55,6 +73,7 @@ export default function ProfileScreen({ navigation, route }: any) {
   const showcase = session.isShowcaseActive;
   const showcaseFeatures = session.showcaseConfig?.features;
   const insets = useSafeAreaInsets();
+  const { width, fontScale } = useWindowDimensions();
   const normalizedRole = roleKey(user?.role);
   const verifiedForManagement = isDemoUser(user) || verificationStatus === 'verified';
   const ownerOrOperation = verifiedForManagement && ['owner', 'operation'].includes(normalizedRole);
@@ -72,8 +91,8 @@ export default function ProfileScreen({ navigation, route }: any) {
     () => [
       {
         key: 'myProfile',
-        title: 'My Profile',
-        subtitle: 'Employee ID, line manager, and app details.',
+        title: 'My Details',
+        subtitle: 'Employee ID, line manager, and account details.',
         icon: 'person-circle-outline',
         visible: true,
       },
@@ -87,7 +106,7 @@ export default function ProfileScreen({ navigation, route }: any) {
       {
         key: 'notifications',
         title: 'Notifications',
-        subtitle: 'Manage device push alerts for your account.',
+        subtitle: 'Device push alerts and preferences.',
         icon: 'notifications-outline',
         visible: true,
       },
@@ -115,7 +134,7 @@ export default function ProfileScreen({ navigation, route }: any) {
       },
       {
         key: 'management',
-        title: 'Management Tools',
+        title: 'Management',
         subtitle: 'Employee tools, schedule lookup, and Personnel Files.',
         icon: 'people-outline',
         visible: canViewManagement && !showcase,
@@ -129,7 +148,7 @@ export default function ProfileScreen({ navigation, route }: any) {
       },
       {
         key: 'operation',
-        title: 'Operation',
+        title: 'Operations',
         subtitle: 'Portal, schedule upload, and operational settings.',
         icon: 'layers-outline',
         visible: ownerOrOperation,
@@ -143,7 +162,7 @@ export default function ProfileScreen({ navigation, route }: any) {
       },
       {
         key: 'owner',
-        title: 'Owner',
+        title: 'Owner Space',
         subtitle: 'Broadcasts, access requests, reset password, and Personnel File controls.',
         icon: 'shield-checkmark-outline',
         visible: ownerOnly,
@@ -164,10 +183,8 @@ export default function ProfileScreen({ navigation, route }: any) {
       },
       {
         key: 'about',
-        title: 'About',
-        subtitle: `DutySync ${Application.nativeApplicationVersion || 'App'} (${
-          Application.nativeBuildVersion || 'Build'
-        })`,
+        title: 'About DutySync',
+        subtitle: `App ${Application.nativeApplicationVersion || 'App'} · Build ${Application.nativeBuildVersion || 'Build'}`,
         icon: 'information-circle-outline',
         visible: true,
       },
@@ -184,34 +201,32 @@ export default function ProfileScreen({ navigation, route }: any) {
     [groups],
   );
 
-  const sections = useMemo(
-    () =>
-      SECTION_DEFS.map((section) => ({
-        title: section.title,
-        rows: section.keys
-          .map((key) => groupByKey[key])
-          .filter((group): group is GroupRow => Boolean(group?.visible)),
-      })).filter((section) => section.rows.length > 0),
-    [groupByKey],
-  );
+  const visibleGroups = (keys: string[]) => keys
+    .map((key) => groupByKey[key])
+    .filter((group): group is GroupRow => Boolean(group?.visible));
+
+  const mySpaceGroups = visibleGroups(['myProfile', 'security', 'notifications']);
+  const workspaceGroups = visibleGroups(['communicationDirectory', 'myTools', 'education']);
+  const managementGroup = groupByKey.management?.visible ? groupByKey.management : null;
+  const operationGroup = groupByKey.operation?.visible ? groupByKey.operation : null;
+  const adminGroups = visibleGroups(['viewAs', 'schedulingEngine', 'owner']);
+  const supportGroups = visibleGroups(['resetDemo', 'policies', 'about']);
 
   const displayName = user?.fullName || user?.employeeName || 'DutySync User';
   const employeeId = user?.employeeId || user?.employeeNumber || 'Not available';
   const roleLabel = formatRoleLabel(user?.role);
-  const appVersion = `${Application.nativeApplicationVersion || '1.0.0'} (${
-    Application.nativeBuildVersion || '1'
-  })`;
+  const compactHero = width < 370 || fontScale > 1.16;
 
   useEffect(() => {
     if (!ownerOrOperation && profileView === 'pulse') setProfileView('profile');
   }, [ownerOrOperation, profileView]);
 
-  function renderProfileTabs() {
+  function renderProfileTabs(onDark = false) {
     if (!ownerOrOperation) return null;
     return (
-      <View style={s.profileTabs} accessibilityRole="tablist">
+      <View style={[s.profileTabs, onDark && s.profileTabsDark]} accessibilityRole="tablist">
         <TouchableOpacity
-          style={[s.profileTab, profileView === 'profile' && s.profileTabActive]}
+          style={[s.profileTab, profileView === 'profile' && (onDark ? s.profileTabActiveLight : s.profileTabActive)]}
           onPress={() => setProfileView('profile')}
           activeOpacity={0.86}
           hitSlop={TAP_HIT_SLOP}
@@ -219,11 +234,23 @@ export default function ProfileScreen({ navigation, route }: any) {
           accessibilityState={{ selected: profileView === 'profile' }}
           accessibilityLabel="Profile view"
         >
-          <Ionicons name="person-outline" size={18} color={profileView === 'profile' ? colors.white : colors.mutedText} />
-          <Text style={[s.profileTabText, profileView === 'profile' && s.profileTabTextActive]}>Profile</Text>
+          <Ionicons
+            name="person-outline"
+            size={17}
+            color={profileView === 'profile' ? (onDark ? colors.navy : colors.white) : (onDark ? '#D9E7F9' : colors.mutedText)}
+          />
+          <Text
+            style={[
+              s.profileTabText,
+              onDark && s.profileTabTextDark,
+              profileView === 'profile' && (onDark ? s.profileTabTextActiveLight : s.profileTabTextActive),
+            ]}
+          >
+            Profile
+          </Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[s.profileTab, profileView === 'pulse' && s.profileTabActive]}
+          style={[s.profileTab, profileView === 'pulse' && (onDark ? s.profileTabActiveLight : s.profileTabActive)]}
           onPress={() => setProfileView('pulse')}
           activeOpacity={0.86}
           hitSlop={TAP_HIT_SLOP}
@@ -231,8 +258,20 @@ export default function ProfileScreen({ navigation, route }: any) {
           accessibilityState={{ selected: profileView === 'pulse' }}
           accessibilityLabel="Operations Pulse report"
         >
-          <Ionicons name="pulse-outline" size={18} color={profileView === 'pulse' ? colors.white : colors.coral} />
-          <Text style={[s.profileTabText, profileView === 'pulse' && s.profileTabTextActive]}>Pulse</Text>
+          <Ionicons
+            name="pulse-outline"
+            size={17}
+            color={profileView === 'pulse' ? (onDark ? colors.navy : colors.white) : (onDark ? '#B9EBCF' : colors.coral)}
+          />
+          <Text
+            style={[
+              s.profileTabText,
+              onDark && s.profileTabTextDark,
+              profileView === 'pulse' && (onDark ? s.profileTabTextActiveLight : s.profileTabTextActive),
+            ]}
+          >
+            Pulse
+          </Text>
         </TouchableOpacity>
       </View>
     );
@@ -280,24 +319,167 @@ export default function ProfileScreen({ navigation, route }: any) {
     navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
   }
 
-  function renderGroupRow(group: GroupRow) {
+  function renderSectionHeading(icon: keyof typeof Ionicons.glyphMap, title: string, subtitle?: string) {
+    return (
+      <View style={s.sectionHeading}>
+        <View style={s.sectionHeadingIcon}>
+          <Ionicons name={icon} size={16} color={colors.navy} />
+        </View>
+        <View style={s.sectionHeadingCopy}>
+          <Text style={s.sectionHeadingTitle}>{title}</Text>
+          {!!subtitle && <Text style={s.sectionHeadingSubtitle}>{subtitle}</Text>}
+        </View>
+      </View>
+    );
+  }
+
+  function renderInstrumentTile(
+    group: GroupRow,
+    tone: TileTone,
+    kind: ProfileInstrumentKind,
+  ) {
+    const t = TILE_TONES[tone];
     return (
       <TouchableOpacity
-        style={[s.hubRow, group.featured && s.hubRowFeatured]}
-        activeOpacity={0.88}
-        delayPressIn={0}
-        hitSlop={TAP_HIT_SLOP}
+        activeOpacity={0.86}
         onPress={() => openGroup(group)}
+        style={[s.instrumentCard, { backgroundColor: t.bg, borderColor: t.border }]}
+        accessibilityRole="button"
+        accessibilityLabel={`${group.title}. ${group.subtitle}`}
+        accessibilityHint="Opens this Profile tool"
       >
-        <View style={[s.hubIconWrap, group.featured && s.hubIconWrapFeatured]}>
-          <Ionicons name={group.icon} size={21} color={group.featured ? colors.purple : colors.coral} />
+        <View style={s.instrumentTopRow}>
+          <View style={[s.instrumentIcon, { backgroundColor: t.iconBg }]}>
+            <Ionicons name={group.icon} size={19} color={t.fg} />
+          </View>
+          <Ionicons name="arrow-forward" size={16} color={t.fg} />
         </View>
-        <View style={s.hubBody}>
-          <Text style={s.hubTitle}>{group.title}</Text>
-          <Text style={s.hubSubtitle}>{group.subtitle}</Text>
+        <Text style={s.instrumentTitle} numberOfLines={2}>{group.title}</Text>
+        <Text style={s.instrumentSubtitle} numberOfLines={2}>{group.subtitle}</Text>
+        <View style={s.instrumentGraphicWrap}>
+          <ProfileInstrumentGraphic kind={kind} tone={tone} />
         </View>
-        <Ionicons name="chevron-forward" size={21} color={group.featured ? colors.purple : colors.mutedText} />
       </TouchableOpacity>
+    );
+  }
+
+  function renderGateway(
+    group: GroupRow,
+    tone: TileTone,
+    kind: ProfileInstrumentKind,
+    kicker: string,
+  ) {
+    const t = TILE_TONES[tone];
+    return (
+      <TouchableOpacity
+        activeOpacity={0.87}
+        onPress={() => openGroup(group)}
+        style={[s.gatewayCard, { backgroundColor: t.bg, borderColor: t.border }]}
+        accessibilityRole="button"
+        accessibilityLabel={`${group.title}. ${group.subtitle}`}
+        accessibilityHint="Opens this Profile workspace"
+      >
+        <LinearGradient
+          pointerEvents="none"
+          colors={['rgba(255,255,255,0.36)', 'rgba(255,255,255,0)']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={StyleSheet.absoluteFillObject}
+        />
+        <View style={s.gatewayCopy}>
+          <Text style={[s.gatewayKicker, { color: t.fg }]}>{kicker}</Text>
+          <Text style={s.gatewayTitle}>{group.title}</Text>
+          <Text style={s.gatewaySubtitle} numberOfLines={2}>{group.subtitle}</Text>
+          <View style={[s.gatewayAction, { backgroundColor: t.iconBg }]}>
+            <Text style={[s.gatewayActionText, { color: t.fg }]}>Open</Text>
+            <Ionicons name="arrow-forward" size={15} color={t.fg} />
+          </View>
+        </View>
+        <View style={s.gatewayGraphic}>
+          <ProfileInstrumentGraphic kind={kind} tone={tone} />
+        </View>
+      </TouchableOpacity>
+    );
+  }
+
+  function renderSupportRow(group: GroupRow, isLast: boolean) {
+    const destructiveReset = group.key === 'resetDemo';
+    return (
+      <TouchableOpacity
+        activeOpacity={0.86}
+        onPress={() => openGroup(group)}
+        style={[s.supportRow, !isLast && s.supportRowDivider]}
+        accessibilityRole="button"
+        accessibilityLabel={`${group.title}. ${group.subtitle}`}
+      >
+        <View style={[s.supportIcon, destructiveReset && s.supportIconCoral]}>
+          <Ionicons name={group.icon} size={20} color={destructiveReset ? colors.coral : colors.navy} />
+        </View>
+        <View style={s.supportCopy}>
+          <Text style={s.supportTitle}>{group.title}</Text>
+          <Text style={s.supportSubtitle} numberOfLines={2}>{group.subtitle}</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={19} color={colors.mutedText} />
+      </TouchableOpacity>
+    );
+  }
+
+  function renderIdentityHero() {
+    return (
+      <LinearGradient
+        colors={['#071C38', '#0B2347', '#06172D']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={s.heroCard}
+      >
+        <View pointerEvents="none" style={s.heroOrbLarge} />
+        <View pointerEvents="none" style={s.heroOrbSmall} />
+        <View style={s.heroTopRow}>
+          <View style={s.heroKickerRow}>
+            <View style={s.heroKickerIcon}>
+              <Ionicons name={session.isViewAsActive ? 'eye-outline' : 'id-card-outline'} size={15} color="#D9E9FF" />
+            </View>
+            <Text style={s.heroKicker}>{session.isViewAsActive ? 'READ-ONLY WORK IDENTITY' : 'YOUR WORK IDENTITY'}</Text>
+          </View>
+          {session.isViewAsActive && (
+            <View style={s.previewPill}>
+              <Ionicons name="lock-closed" size={11} color="#D8D2FF" />
+              <Text style={s.previewPillText}>Preview</Text>
+            </View>
+          )}
+        </View>
+
+        <View style={s.heroMainRow}>
+          <View style={s.heroCopy}>
+            <Text style={s.heroName} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.84}>{displayName}</Text>
+            <Text style={s.heroRole}>{roleLabel}</Text>
+            <View style={s.heroMetaRow}>
+              <View style={s.heroMetaPill}>
+                <Ionicons name="card-outline" size={13} color="#C7DDF8" />
+                <Text style={s.heroMetaText} numberOfLines={1}>ID {employeeId}</Text>
+              </View>
+              {!session.isViewAsActive && (
+                <View style={s.heroMetaPillSage}>
+                  <View style={s.heroMetaDot} />
+                  <Text style={s.heroMetaTextSage}>DutySync</Text>
+                </View>
+              )}
+            </View>
+          </View>
+          <View style={[s.heroGraphicWrap, compactHero && s.heroGraphicWrapCompact]}>
+            <ProfileIdentityOrbitGraphic compact={compactHero} />
+          </View>
+        </View>
+
+        {session.isViewAsActive && (
+          <View style={s.heroPreviewNotice}>
+            <Ionicons name="information-circle-outline" size={16} color="#CFC7FF" />
+            <Text style={s.heroPreviewNoticeText}>You are previewing this employee experience. Account-level changes remain protected.</Text>
+          </View>
+        )}
+
+        {renderProfileTabs(true)}
+      </LinearGradient>
     );
   }
 
@@ -305,8 +487,17 @@ export default function ProfileScreen({ navigation, route }: any) {
     return (
       <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
         <View style={s.pulseHeaderWrap}>
-          <AppHeader title="Profile" subtitle="Account and operations intelligence" user={user} />
-          {renderProfileTabs()}
+          <LinearGradient colors={['#071C38', '#0B2347', '#06172D']} style={s.pulseModeCard}>
+            <View style={s.pulseModeCopy}>
+              <Text style={s.pulseModeKicker}>OPERATIONS INTELLIGENCE</Text>
+              <Text style={s.pulseModeTitle}>Operations Pulse</Text>
+              <Text style={s.pulseModeSubtitle} numberOfLines={1}>{displayName} · {roleLabel}</Text>
+            </View>
+            <View style={s.pulseModeIcon}>
+              <Ionicons name="pulse-outline" size={23} color="#9EE4BE" />
+            </View>
+            {renderProfileTabs(true)}
+          </LinearGradient>
         </View>
         <View style={s.pulseBody}>
           <OperationsPulseContent
@@ -330,65 +521,82 @@ export default function ProfileScreen({ navigation, route }: any) {
         ]}
         showsVerticalScrollIndicator={false}
       >
-        <AppHeader title="Profile" subtitle="Account and tools" user={user} />
-        {renderProfileTabs()}
+        <View style={s.contentShell}>
+          {renderIdentityHero()}
 
-        <PremiumCard style={s.identityCard}>
-          <View style={s.identityTop}>
-            <View style={s.avatar}>
-              <Text style={s.avatarText}>{getInitials(displayName)}</Text>
+          {mySpaceGroups.length > 0 && (
+            <View style={s.sectionWrap}>
+              {renderSectionHeading('person-outline', 'My Space', 'Personal identity, access and alerts')}
+              <AdaptiveGrid minItemWidth={104} maxColumns={3} gap={10} testID="profile-myspace-grid">
+                {mySpaceGroups.map((group) => {
+                  if (group.key === 'security') return <View key={group.key}>{renderInstrumentTile(group, 'sage', 'security')}</View>;
+                  if (group.key === 'notifications') return <View key={group.key}>{renderInstrumentTile(group, 'coral', 'notifications')}</View>;
+                  return <View key={group.key}>{renderInstrumentTile(group, 'blue', 'details')}</View>;
+                })}
+              </AdaptiveGrid>
             </View>
-            <View style={s.identityCopy}>
-              <Text style={s.identityName} numberOfLines={2}>
-                {displayName}
-              </Text>
-              <View style={s.roleBadge}>
-                <Text style={s.roleBadgeText}>{roleLabel}</Text>
+          )}
+
+          {workspaceGroups.length > 0 && (
+            <View style={s.sectionWrap}>
+              {renderSectionHeading('apps-outline', 'Workspace', 'Everyday DutySync tools for your role')}
+              <AdaptiveGrid minItemWidth={104} maxColumns={3} gap={10} testID="profile-workspace-grid">
+                {workspaceGroups.map((group) => {
+                  if (group.key === 'education') return <View key={group.key}>{renderInstrumentTile(group, 'lavender', 'education')}</View>;
+                  if (group.key === 'myTools') return <View key={group.key}>{renderInstrumentTile(group, 'teal', 'tools')}</View>;
+                  return <View key={group.key}>{renderInstrumentTile(group, 'blue', 'directory')}</View>;
+                })}
+              </AdaptiveGrid>
+            </View>
+          )}
+
+          {!!managementGroup && (
+            <View style={s.sectionWrap}>
+              {renderSectionHeading('people-outline', 'Management', 'Role-based people and workforce tools')}
+              {renderGateway(managementGroup, 'blue', 'management', 'PEOPLE · SCHEDULE · PERSONNEL')}
+            </View>
+          )}
+
+          {(operationGroup || adminGroups.length > 0) && (
+            <View style={s.sectionWrap}>
+              {renderSectionHeading('shield-checkmark-outline', 'Owner / Operation', 'Administrative tools shown only for your access')}
+              {!!operationGroup && renderGateway(operationGroup, 'coral', 'operation', 'OPERATIONAL WORKSPACE')}
+              {adminGroups.length > 0 && (
+                <AdaptiveGrid minItemWidth={144} maxColumns={2} gap={10} testID="profile-admin-grid">
+                  {adminGroups.map((group) => {
+                    if (group.key === 'viewAs') return <View key={group.key}>{renderInstrumentTile(group, 'lavender', 'viewAs')}</View>;
+                    if (group.key === 'owner') return <View key={group.key}>{renderInstrumentTile(group, 'amber', 'owner')}</View>;
+                    return <View key={group.key}>{renderInstrumentTile(group, 'blue', 'schedule')}</View>;
+                  })}
+                </AdaptiveGrid>
+              )}
+            </View>
+          )}
+
+          {supportGroups.length > 0 && (
+            <View style={s.sectionWrap}>
+              {renderSectionHeading('help-circle-outline', 'Account & Support')}
+              <View style={s.supportCard}>
+                {supportGroups.map((group, index) => (
+                  <View key={group.key}>{renderSupportRow(group, index === supportGroups.length - 1)}</View>
+                ))}
               </View>
             </View>
-          </View>
+          )}
 
-          <View style={s.identityMetaRow}>
-            <View style={s.identityMetaItem}>
-              <Text style={s.metaLabel}>Employee ID</Text>
-              <Text style={s.metaValue} numberOfLines={1}>
-                {employeeId}
-              </Text>
-            </View>
-            <View style={s.identityMetaDivider} />
-            <View style={s.identityMetaItem}>
-              <Text style={s.metaLabel}>App Version</Text>
-              <Text style={s.metaValue} numberOfLines={1}>
-                {appVersion}
-              </Text>
-            </View>
-          </View>
-        </PremiumCard>
-
-        {sections.map((section) => (
-          <View key={section.title} style={s.sectionWrap}>
-            <Text style={s.sectionLabel}>{section.title}</Text>
-            <PremiumCard style={s.sectionCard}>
-              {section.rows.map((group, index) => (
-                <View key={group.key}>
-                  {renderGroupRow(group)}
-                  {index < section.rows.length - 1 && <View style={s.rowDivider} />}
-                </View>
-              ))}
-            </PremiumCard>
-          </View>
-        ))}
-
-        <TouchableOpacity
-          style={s.logoutButton}
-          activeOpacity={0.88}
-          delayPressIn={0}
-          hitSlop={TAP_HIT_SLOP}
-          onPress={handleLogout}
-        >
-          <Ionicons name="log-out-outline" size={21} color={colors.red} />
-          <Text style={s.logoutText}>Log out</Text>
-        </TouchableOpacity>
+          <TouchableOpacity
+            style={s.logoutButton}
+            activeOpacity={0.88}
+            delayPressIn={0}
+            hitSlop={TAP_HIT_SLOP}
+            onPress={handleLogout}
+            accessibilityRole="button"
+            accessibilityLabel="Log out of DutySync"
+          >
+            <Ionicons name="log-out-outline" size={20} color={colors.red} />
+            <Text style={s.logoutText}>Log out</Text>
+          </TouchableOpacity>
+        </View>
       </ScrollView>
       <ViewAsSheet visible={viewAsOpen} onClose={() => setViewAsOpen(false)} />
     </SafeAreaView>
@@ -396,211 +604,297 @@ export default function ProfileScreen({ navigation, route }: any) {
 }
 
 const s = StyleSheet.create({
-  pulseHeaderWrap: {
-    paddingHorizontal: 18,
-    paddingTop: 14,
-  },
-  pulseBody: {
-    flex: 1,
-  },
-  profileTabs: {
-    minHeight: 58,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    padding: 6,
-    marginBottom: 14,
-    borderRadius: 22,
-    backgroundColor: 'rgba(255,255,255,0.94)',
-    borderWidth: 1,
-    borderColor: colors.lightBorder,
-    ...shadow.soft,
-  },
-  profileTab: {
-    flex: 1,
-    minHeight: 46,
-    borderRadius: 17,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-  },
-  profileTabActive: {
-    backgroundColor: colors.navy,
-  },
-  profileTabText: {
-    color: colors.mutedText,
-    fontSize: 13.5,
-    fontWeight: '900',
-  },
-  profileTabTextActive: {
-    color: colors.white,
+  contentShell: {
+    width: '100%',
+    maxWidth: 980,
+    alignSelf: 'center',
   },
   scrollContent: {
     paddingHorizontal: 18,
     paddingTop: 14,
   },
-  identityCard: {
+
+  heroCard: {
+    borderRadius: 28,
     padding: 16,
-    marginBottom: 14,
-    backgroundColor: colors.navy,
-    borderColor: 'rgba(255,255,255,0.12)',
-  },
-  identityTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 13,
-  },
-  avatar: {
-    width: 56,
-    height: 56,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.14)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    marginBottom: 18,
+    overflow: 'hidden',
     ...shadow.soft,
   },
-  avatarText: {
-    color: '#fff',
-    fontSize: 20,
-    fontWeight: '900',
+  heroOrbLarge: {
+    position: 'absolute',
+    width: 280,
+    height: 280,
+    borderRadius: 140,
+    right: -130,
+    top: -116,
+    backgroundColor: 'rgba(58,93,145,0.24)',
   },
-  identityCopy: {
-    flex: 1,
+  heroOrbSmall: {
+    position: 'absolute',
+    width: 145,
+    height: 145,
+    borderRadius: 73,
+    left: -78,
+    bottom: -86,
+    backgroundColor: 'rgba(102,81,199,0.15)',
+  },
+  heroTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  heroKickerRow: {
     minWidth: 0,
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
   },
-  identityName: {
-    color: '#fff',
-    fontSize: 22,
+  heroKickerIcon: {
+    width: 29,
+    height: 29,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.09)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.10)',
+  },
+  heroKicker: {
+    color: 'rgba(255,255,255,0.70)',
+    fontSize: 10.5,
+    lineHeight: 13,
     fontWeight: '900',
-    lineHeight: 27,
+    letterSpacing: 0.75,
+    flexShrink: 1,
   },
-  roleBadge: {
-    alignSelf: 'flex-start',
-    marginTop: 8,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+  previewPill: {
+    minHeight: 29,
     borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.13)',
-  },
-  roleBadgeText: {
-    color: '#fff',
-    fontSize: 12,
-    fontWeight: '900',
-  },
-  identityMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 16,
-    paddingTop: 14,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.14)',
+    gap: 5,
+    paddingHorizontal: 9,
+    backgroundColor: 'rgba(102,81,199,0.24)',
+    borderWidth: 1,
+    borderColor: 'rgba(207,199,255,0.20)',
   },
-  identityMetaItem: {
-    flex: 1,
-    minWidth: 0,
+  previewPillText: { color: '#D8D2FF', fontSize: 10.5, fontWeight: '900' },
+  heroMainRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 8,
   },
-  identityMetaDivider: {
-    width: 1,
-    height: 34,
-    backgroundColor: 'rgba(255,255,255,0.14)',
-    marginHorizontal: 12,
+  heroCopy: { flex: 1, minWidth: 0 },
+  heroName: {
+    color: '#FFFFFF',
+    fontSize: 25,
+    lineHeight: 30,
+    fontWeight: '900',
+    letterSpacing: -0.65,
   },
-  metaLabel: {
-    color: 'rgba(255,255,255,0.65)',
-    fontSize: 12,
-    fontWeight: '800',
-    marginBottom: 4,
-  },
-  metaValue: {
-    color: '#fff',
+  heroRole: {
+    color: '#E6EFFB',
     fontSize: 14,
-    fontWeight: '900',
-  },
-  sectionWrap: {
-    marginBottom: 16,
-  },
-  sectionLabel: {
-    color: colors.mutedText,
-    fontSize: 12,
-    fontWeight: '900',
-    letterSpacing: 0.6,
-    marginBottom: 8,
-    marginLeft: 4,
-    textTransform: 'uppercase',
-  },
-  sectionCard: {
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-  },
-  hubRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    minHeight: 58,
-    paddingVertical: 10,
-  },
-  hubRowFeatured: {
-    marginVertical: 4,
-    marginHorizontal: -4,
-    paddingHorizontal: 10,
-    borderRadius: 19,
-    backgroundColor: '#F7F4FF',
-    borderWidth: 1,
-    borderColor: '#E2DBFF',
-  },
-  hubIconWrap: {
-    width: 42,
-    height: 42,
-    borderRadius: 15,
-    backgroundColor: colors.coralSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  hubIconWrapFeatured: {
-    backgroundColor: '#ECE7FF',
-    borderWidth: 1,
-    borderColor: '#DCD3FF',
-  },
-  hubBody: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  hubTitle: {
-    color: colors.text,
-    fontSize: 16,
-    fontWeight: '900',
-  },
-  hubSubtitle: {
-    color: colors.mutedText,
-    fontSize: 12,
+    lineHeight: 18,
     fontWeight: '800',
+    marginTop: 3,
+  },
+  heroMetaRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 10,
+  },
+  heroMetaPill: {
+    minHeight: 30,
+    maxWidth: '100%',
+    borderRadius: 999,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 9,
+    backgroundColor: 'rgba(255,255,255,0.09)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.10)',
+  },
+  heroMetaText: { color: '#DCE9F8', fontSize: 11.5, lineHeight: 14, fontWeight: '900', flexShrink: 1 },
+  heroMetaPillSage: {
+    minHeight: 30,
+    borderRadius: 999,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 9,
+    backgroundColor: 'rgba(60,155,115,0.16)',
+  },
+  heroMetaDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#70D59B' },
+  heroMetaTextSage: { color: '#BFF2D7', fontSize: 10.5, lineHeight: 14, fontWeight: '900' },
+  heroGraphicWrap: {
+    width: 176,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  heroGraphicWrapCompact: { width: 112 },
+  heroPreviewNotice: {
+    marginTop: 9,
+    minHeight: 39,
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 7,
+    backgroundColor: 'rgba(102,81,199,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(207,199,255,0.16)',
+  },
+  heroPreviewNoticeText: {
+    color: '#E4E0FF',
+    fontSize: 11.5,
     lineHeight: 16,
+    fontWeight: '800',
+    flex: 1,
   },
-  rowDivider: {
-    height: 1,
-    backgroundColor: colors.lightBorder,
-    marginLeft: 54,
+
+  profileTabs: {
+    minHeight: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    padding: 5,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.94)',
+    borderWidth: 1,
+    borderColor: colors.lightBorder,
+    ...shadow.soft,
   },
-  logoutButton: {
+  profileTabsDark: {
+    minHeight: 46,
+    marginTop: 11,
+    borderRadius: 17,
+    backgroundColor: 'rgba(5,20,42,0.34)',
+    borderColor: 'rgba(255,255,255,0.12)',
+    shadowOpacity: 0,
+    elevation: 0,
+  },
+  profileTab: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 15,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 6,
+  },
+  profileTabActive: { backgroundColor: colors.navy },
+  profileTabActiveLight: { backgroundColor: '#FFFFFF' },
+  profileTabText: { color: colors.mutedText, fontSize: 13.5, fontWeight: '900' },
+  profileTabTextDark: { color: '#D9E7F9' },
+  profileTabTextActive: { color: colors.white },
+  profileTabTextActiveLight: { color: colors.navy },
+
+  sectionWrap: { marginBottom: 19 },
+  sectionHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 9,
-    padding: 17,
-    borderRadius: 26,
+    marginBottom: 10,
+  },
+  sectionHeadingIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.82)',
     borderWidth: 1,
-    borderColor: colors.redSoft,
-    backgroundColor: colors.redSoft,
-    marginTop: 6,
+    borderColor: colors.lightBorder,
   },
-  logoutText: {
-    color: colors.red,
-    fontSize: 17,
-    fontWeight: '900',
+  sectionHeadingCopy: { flex: 1, minWidth: 0 },
+  sectionHeadingTitle: { color: colors.text, fontSize: 19, lineHeight: 23, fontWeight: '900', letterSpacing: -0.3 },
+  sectionHeadingSubtitle: { color: colors.mutedText, fontSize: 12.5, lineHeight: 16, fontWeight: '700', marginTop: 1 },
+
+  instrumentCard: {
+    minHeight: 168,
+    borderRadius: 23,
+    borderWidth: 1,
+    padding: 13,
+    overflow: 'hidden',
   },
+  instrumentTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 7 },
+  instrumentIcon: { width: 37, height: 37, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  instrumentTitle: { color: colors.text, fontSize: 15.5, lineHeight: 19, fontWeight: '900', marginTop: 10, minHeight: 38 },
+  instrumentSubtitle: { color: '#687487', fontSize: 12.5, lineHeight: 16, fontWeight: '700', marginTop: 2, minHeight: 32 },
+  instrumentGraphicWrap: { marginTop: 'auto', paddingTop: 6 },
+
+  gatewayCard: {
+    minHeight: 150,
+    borderRadius: 25,
+    borderWidth: 1,
+    overflow: 'hidden',
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+    gap: 12,
+    marginBottom: 10,
+  },
+  gatewayCopy: { flex: 1, minWidth: 0 },
+  gatewayKicker: { fontSize: 10.5, lineHeight: 13, fontWeight: '900', letterSpacing: 0.55 },
+  gatewayTitle: { color: colors.text, fontSize: 20, lineHeight: 24, fontWeight: '900', letterSpacing: -0.35, marginTop: 4 },
+  gatewaySubtitle: { color: '#687487', fontSize: 13, lineHeight: 18, fontWeight: '700', marginTop: 4 },
+  gatewayAction: { alignSelf: 'flex-start', minHeight: 33, borderRadius: 999, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 10 },
+  gatewayActionText: { fontSize: 12.5, fontWeight: '900' },
+  gatewayGraphic: { width: 100, minWidth: 0, alignItems: 'center', justifyContent: 'center' },
+
+  supportCard: {
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: colors.lightBorder,
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    paddingHorizontal: 13,
+    ...shadow.soft,
+  },
+  supportRow: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 10 },
+  supportRowDivider: { borderBottomWidth: 1, borderBottomColor: 'rgba(16,33,61,0.07)' },
+  supportIcon: { width: 39, height: 39, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1F5FA' },
+  supportIconCoral: { backgroundColor: colors.coralSoft },
+  supportCopy: { flex: 1, minWidth: 0 },
+  supportTitle: { color: colors.text, fontSize: 15.5, lineHeight: 19, fontWeight: '900' },
+  supportSubtitle: { color: colors.mutedText, fontSize: 12.5, lineHeight: 16, fontWeight: '700', marginTop: 2 },
+
+  logoutButton: {
+    minHeight: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: '#F5D5D2',
+    backgroundColor: '#FFF2EF',
+    marginTop: 2,
+  },
+  logoutText: { color: colors.red, fontSize: 15.5, fontWeight: '900' },
+
+  pulseHeaderWrap: { paddingHorizontal: 18, paddingTop: 14 },
+  pulseBody: { flex: 1 },
+  pulseModeCard: {
+    borderRadius: 24,
+    padding: 14,
+    overflow: 'hidden',
+    marginBottom: 8,
+    ...shadow.soft,
+  },
+  pulseModeCopy: { paddingRight: 54 },
+  pulseModeKicker: { color: '#9EE4BE', fontSize: 9.5, fontWeight: '900', letterSpacing: 0.7 },
+  pulseModeTitle: { color: '#FFFFFF', fontSize: 22, lineHeight: 26, fontWeight: '900', letterSpacing: -0.4, marginTop: 2 },
+  pulseModeSubtitle: { color: 'rgba(255,255,255,0.70)', fontSize: 11.5, lineHeight: 15, fontWeight: '800', marginTop: 2 },
+  pulseModeIcon: { position: 'absolute', right: 16, top: 17, width: 42, height: 42, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(60,155,115,0.15)', borderWidth: 1, borderColor: 'rgba(158,228,190,0.14)' },
 });
-
-
-

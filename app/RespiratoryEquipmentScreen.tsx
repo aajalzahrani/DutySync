@@ -24,6 +24,8 @@ import { colors, shadow } from './theme';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { useAppSession } from './session/AppSessionContext';
 import EquipmentPlateScannerModal from './components/EquipmentPlateScannerModal';
+import AdaptiveGrid from './components/AdaptiveGrid';
+import { EquipmentHero, EquipmentMenuCard } from './components/OperationalPremiumVisuals';
 import {
   findDemoEquipment,
   getDemoEquipmentLogs,
@@ -712,7 +714,7 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
     return (
       <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
         <ScrollView contentContainerStyle={ui.scroll}>
-          <Header navigation={navigation} title="Respiratory Equipment" subtitle="Access restricted" mode={mode} setMode={setMode} />
+          <EquipmentHero navigation={navigation} mode={mode} setMode={setMode} />
           <EmptyBox title="Access restricted" subtitle="This tool is not available for your role." />
         </ScrollView>
       </SafeAreaView>
@@ -729,15 +731,15 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={Platform.OS === 'ios' ? Math.max(insets.top - 8, 0) : 0}>
         <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: Math.max(insets.bottom + 36, 96) }]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'} showsVerticalScrollIndicator={false}>
-          <Header navigation={navigation} title="Respiratory Equipment" subtitle="Scan, search and update device location" mode={mode} setMode={setMode} />
+          <EquipmentHero navigation={navigation} mode={mode} setMode={setMode} />
 
           {mode === 'menu' && (
-            <View style={s.menuGrid}>
-              <MenuCard icon="barcode-outline" title="Update Device Location" subtitle="Scan or enter Asset Tag, Property Number, or Serial Number, then update status and location." onPress={() => setMode('update')} />
-              <MenuCard icon="search-outline" title="Search Device" subtitle="Find devices by Asset Tag, type, status, location, store, or Soiled Room." onPress={() => setMode('search')} />
-              <MenuCard icon="analytics-outline" title="Current Report" subtitle="View current status counts and recently updated devices." onPress={loadReport} loading={loading} />
-              <MenuCard icon="speedometer-outline" title="Equipment Readiness" subtitle="Counts by device type: Available, In Use, Soiled/Cleaning, Maintenance, and Missing." onPress={openReadiness} loading={loadingReadiness} />
-            </View>
+            <AdaptiveGrid minItemWidth={148} maxColumns={2} gap={10} testID="equipment-tool-grid">
+              <EquipmentMenuCard icon="barcode-outline" tone="coral" title="Update Device" subtitle="Scan, verify and update status or location." onPress={() => setMode('update')} />
+              <EquipmentMenuCard icon="search-outline" tone="blue" title="Search Device" subtitle="Find by identifier, status or location." onPress={() => setMode('search')} />
+              <EquipmentMenuCard icon="analytics-outline" tone="purple" title="Current Report" subtitle="Review the current device picture." onPress={loadReport} loading={loading} />
+              <EquipmentMenuCard icon="speedometer-outline" tone="sage" title="Readiness" subtitle="See availability and attention states by type." onPress={openReadiness} loading={loadingReadiness} />
+            </AdaptiveGrid>
           )}
 
           {mode === 'update' && (
@@ -856,14 +858,14 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
                   </TouchableOpacity>
                 ) : null}
               </View>
-              <View style={s.countGrid}>
+              <AdaptiveGrid minItemWidth={94} maxColumns={3} gap={8} style={s.countGrid} testID="equipment-report-status-grid">
                 {Object.entries(statusCounts).map(([label, count]) => (
                   <View key={label} style={s.countCard}>
                     <Text style={s.countNumber}>{count}</Text>
-                    <Text style={s.countLabel}>{label}</Text>
+                    <Text style={s.countLabel} numberOfLines={2}>{label}</Text>
                   </View>
                 ))}
-              </View>
+              </AdaptiveGrid>
               {reportRows.map((row) => (
                 <View key={getRespiratoryDocumentId(row)} style={s.reportRow}>
                   <Text style={s.reportTag}>{resolveRespiratoryEffectiveAssetTag(row) || row.assetTag}{row.propertyNumber ? ` · ${row.propertyNumber}` : ''}</Text>
@@ -895,13 +897,13 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
                     <Text style={s.readinessTitle}>{row.deviceTypeName}</Text>
                     <Text style={s.readinessTotal}>{row.total} active</Text>
                   </View>
-                  <View style={s.readinessGrid}>
+                  <AdaptiveGrid minItemWidth={92} maxColumns={3} gap={8} style={s.readinessGrid} testID={`equipment-readiness-${row.deviceTypeId}`}>
                     <ReadinessMetric label="Available" value={row.available} tone="available" onPress={() => openReadinessDetail(row, 'available', 'Available')} />
                     <ReadinessMetric label="In Use" value={row.inUse} tone="in-use" onPress={() => openReadinessDetail(row, 'in-use', 'In Use')} />
                     <ReadinessMetric label="Soiled/Cleaning" value={row.soiledCleaning} tone="in-cleaning" onPress={() => openReadinessDetail(row, 'soiled-cleaning', 'Soiled/Cleaning')} />
                     <ReadinessMetric label="Maintenance" value={row.maintenance} tone="maintenance" onPress={() => openReadinessDetail(row, 'maintenance', 'Maintenance')} />
                     <ReadinessMetric label="Missing" value={row.missing} tone="missing" onPress={() => openReadinessDetail(row, 'missing', 'Missing')} />
-                  </View>
+                  </AdaptiveGrid>
                 </View>
               )) : <Text style={s.helperText}>No active non-retired equipment found.</Text>}
 
@@ -1077,8 +1079,8 @@ const s = StyleSheet.create({
   menuIcon: { width: 48, height: 48, borderRadius: 18, backgroundColor: colors.cream, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
   menuTitle: { color: colors.text, fontSize: 18, fontWeight: '900' },
   menuSubtitle: { color: colors.mutedText, fontSize: 13, fontWeight: '700', lineHeight: 18, marginTop: 6 },
-  blockTitle: { color: colors.text, fontSize: 18, fontWeight: '900', marginBottom: 6 },
-  blockSubtitle: { color: colors.mutedText, fontSize: 13, fontWeight: '700', lineHeight: 18, marginBottom: 12 },
+  blockTitle: { color: colors.text, fontSize: 19, lineHeight: 24, fontWeight: '900', marginBottom: 5 },
+  blockSubtitle: { color: colors.mutedText, fontSize: 13, fontWeight: '800', lineHeight: 18, marginBottom: 12 },
   scanRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
   scanBtn: { minHeight: 54, borderRadius: 18, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, flexDirection: 'row', gap: 8 },
   scanBtnText: { color: '#fff', fontSize: 14, fontWeight: '900' },
@@ -1130,10 +1132,10 @@ const s = StyleSheet.create({
   reportTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   reportBtn: { borderRadius: 16, backgroundColor: colors.blueSoft, paddingHorizontal: 14, paddingVertical: 10 },
   reportBtnText: { color: colors.blue, fontSize: 12, fontWeight: '900' },
-  countGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10, marginBottom: 10 },
-  countCard: { minWidth: 92, borderRadius: 16, backgroundColor: colors.cream, borderWidth: 1, borderColor: colors.lightBorder, padding: 10 },
-  countNumber: { color: colors.text, fontSize: 18, fontWeight: '900' },
-  countLabel: { color: colors.mutedText, fontSize: 11, fontWeight: '800', marginTop: 3 },
+  countGrid: { marginTop: 12, marginBottom: 10 },
+  countCard: { width: '100%', minHeight: 82, borderRadius: 18, backgroundColor: colors.cream, borderWidth: 1, borderColor: colors.lightBorder, padding: 11, justifyContent: 'center' },
+  countNumber: { color: colors.navy, fontSize: 21, lineHeight: 25, fontWeight: '900' },
+  countLabel: { color: colors.mutedText, fontSize: 11.5, lineHeight: 15, fontWeight: '900', marginTop: 3 },
   reportRow: { borderTopWidth: 1, borderTopColor: 'rgba(16,33,61,0.07)', paddingVertical: 10 },
   reportTag: { color: colors.text, fontSize: 13, fontWeight: '900' },
   reportDevice: { color: colors.navy, fontSize: 13, fontWeight: '900', marginTop: 3 },
@@ -1142,10 +1144,10 @@ const s = StyleSheet.create({
   readinessHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
   readinessTitle: { flex: 1, color: colors.text, fontSize: 16, fontWeight: '900' },
   readinessTotal: { color: colors.mutedText, fontSize: 12, fontWeight: '900' },
-  readinessGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  readinessMetric: { minWidth: 98, borderRadius: 16, borderWidth: 1, padding: 10 },
-  readinessMetricNumber: { fontSize: 20, fontWeight: '900' },
-  readinessMetricLabel: { fontSize: 11, fontWeight: '900', marginTop: 3 },
+  readinessGrid: {},
+  readinessMetric: { width: '100%', minHeight: 82, borderRadius: 18, borderWidth: 1, padding: 10, justifyContent: 'center' },
+  readinessMetricNumber: { fontSize: 21, lineHeight: 25, fontWeight: '900' },
+  readinessMetricLabel: { fontSize: 11.5, lineHeight: 15, fontWeight: '900', marginTop: 3 },
   readinessDetailBox: { marginTop: 16, borderRadius: 18, backgroundColor: colors.cream, borderWidth: 1, borderColor: colors.lightBorder, padding: 12 },
   smallCloseBtn: { width: 38, height: 38, borderRadius: 14, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center' },
   readinessSheetBackdrop: { flex: 1, backgroundColor: 'rgba(8,21,43,0.45)', justifyContent: 'flex-end' },

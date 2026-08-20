@@ -92,6 +92,12 @@ const { createNotificationHealthHandler } = require('./notificationHealth');
 const { createActingSupervisorAccessHandler } = require('./actingSupervisorAccess');
 const { createShiftEventMutationHandler } = require('./shiftEventMutation');
 const {
+  audienceLabel: getBroadcastAudienceLabel,
+  normalizeAudience: normalizeBroadcastAudience,
+  resolveBroadcastAudience,
+  searchBroadcastEmployees,
+} = require('./broadcastAudience');
+const {
   createAccessPrincipalHandlers,
   syncAccessPrincipalForEmployee,
 } = require('./accessPrincipal');
@@ -1598,18 +1604,113 @@ async function loadBroadcastAudience(targetScope) {
   };
 }
 
+function broadcastMessageHash(title, body) {
+  return crypto.createHash('sha256').update(`${String(title || '').trim()}\n${String(body || '').trim()}`).digest('hex');
+}
+
+function assertBroadcastId(value) {
+  const clean = String(value || '').trim();
+  if (!/^[A-Za-z0-9_-]{12,80}$/.test(clean)) {
+    throw new functions.https.HttpsError('invalid-argument', 'Invalid broadcast identifier.');
+  }
+  return clean;
+}
+
+function broadcastPreviewExpiryMs() {
+  return 5 * 60 * 1000;
+}
+
 exports.previewBroadcastRecipients = functions.https.onCall(async (requestOrData, responseOrContext) => {
   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
-  await assertOwner(context, payload);
-  const targetScope = normalizeBroadcastTargetScope(payload.targetScope || 'all');
-  if (!targetScope) throw new functions.https.HttpsError('invalid-argument', 'Invalid broadcast target.');
-  const audience = await loadBroadcastAudience(targetScope);
+  const owner = await assertOwner(context, payload);
+  const action = String(payload.action || '').trim().toLowerCase();
+
+  if (action === 'search_employee') {
+    const query = String(payload.query || '').trim();
+    if (!query) return { candidates: [] };
+    const candidates = await searchBroadcastEmployees({ db, query, now: new Date() });
+    return { candidates };
+  }
+
+  // Backward-compatible v1 preview contract for installed clients that still send targetScope only.
+  if (!payload.audience || typeof payload.audience !== 'object') {
+    const targetScope = normalizeBroadcastTargetScope(payload.targetScope || 'all');
+    if (!targetScope) throw new functions.https.HttpsError('invalid-argument', 'Invalid broadcast target.');
+    const audience = await loadBroadcastAudience(targetScope);
+    return {
+      eligibleCount: audience.eligibleCount,
+      excludedCount: audience.excludedCount,
+      excludedReasons: audience.excludedReasons,
+      targetScope,
+      targetLabel: getBroadcastTargetLabel(targetScope),
+    };
+  }
+
+  const title = String(payload.title || '').trim();
+  const body = String(payload.body || '').trim();
+  if (!title || !body) {
+    throw new functions.https.HttpsError('invalid-argument', 'Enter the broadcast title and message before verifying recipients.');
+  }
+  if (title.length > 120 || body.length > 1000) {
+    throw new functions.https.HttpsError('invalid-argument', 'Title or body is too long.');
+  }
+
+  const broadcastId = assertBroadcastId(payload.broadcastId);
+  const normalizedAudience = normalizeBroadcastAudience(payload.audience, payload.targetScope || 'all');
+  if (!normalizedAudience) throw new functions.https.HttpsError('invalid-argument', 'Invalid broadcast audience.');
+
+  let resolved;
+  try {
+    resolved = await resolveBroadcastAudience({ db, audience: normalizedAudience, now: new Date() });
+  } catch (error) {
+    if (String(error?.message || '') === 'invalid_audience') {
+      throw new functions.https.HttpsError('invalid-argument', 'Invalid broadcast audience.');
+    }
+    throw error;
+  }
+
+  const verifiedAtMs = Date.now();
+  const expiresAtMs = verifiedAtMs + broadcastPreviewExpiryMs();
+  const previewToken = crypto.randomBytes(18).toString('hex');
+  const messageHash = broadcastMessageHash(title, body);
+  const recipientEmployeeIds = resolved.recipients.map((recipient) => recipient.employeeId);
+  const previewRef = db.collection('broadcastRecipientPreviews').doc(broadcastId);
+
+  await previewRef.set({
+    version: 2,
+    status: 'verified',
+    broadcastId,
+    previewToken,
+    ownerUid: owner.callerUid,
+    ownerEmployeeId: String(owner.data.employeeId || owner.id || '').trim(),
+    messageHash,
+    audience: resolved.audience,
+    targetLabel: resolved.targetLabel,
+    context: resolved.context || null,
+    recipientEmployeeIds,
+    eligibleCount: resolved.eligibleCount,
+    excludedCount: resolved.excludedCount,
+    excludedReasons: resolved.excludedReasons,
+    verifiedAtMs,
+    expiresAtMs,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: false });
+
   return {
-    eligibleCount: audience.eligibleCount,
-    excludedCount: audience.excludedCount,
-    excludedReasons: audience.excludedReasons,
-    targetScope,
-    targetLabel: getBroadcastTargetLabel(targetScope),
+    previewVersion: 2,
+    previewToken,
+    broadcastId,
+    eligibleCount: resolved.eligibleCount,
+    excludedCount: resolved.excludedCount,
+    excludedReasons: resolved.excludedReasons,
+    targetLabel: resolved.targetLabel,
+    audience: resolved.audience,
+    context: resolved.context,
+    recipientPreview: resolved.recipientPreview,
+    hiddenRecipientCount: resolved.hiddenRecipientCount,
+    verifiedAtMs,
+    expiresAtMs,
   };
 });
 
@@ -1648,7 +1749,6 @@ exports.sendBroadcastNotification = functions.https.onCall(async (requestOrData,
 
   const title = String(payload.title || "").trim();
   const body = String(payload.body || "").trim();
-  const targetScope = normalizeBroadcastTargetScope(payload.targetScope || "all");
 
   if (!title || !body) {
     throw new functions.https.HttpsError("invalid-argument", "Title and body are required.");
@@ -1658,37 +1758,120 @@ exports.sendBroadcastNotification = functions.https.onCall(async (requestOrData,
     throw new functions.https.HttpsError("invalid-argument", "Title or body is too long.");
   }
 
-  if (!targetScope) {
-    throw new functions.https.HttpsError("invalid-argument", "Invalid broadcast target.");
-  }
-
-  const audience = await loadBroadcastAudience(targetScope);
-  const recipients = audience.recipients;
-
-  if (!recipients.length) {
-    throw new functions.https.HttpsError("not-found", `No eligible ${getBroadcastTargetLabel(targetScope).toLowerCase()} found.`);
-  }
-
   const requestedBroadcastId = String(payload.broadcastId || '').trim();
   if (requestedBroadcastId && !/^[A-Za-z0-9_-]{12,80}$/.test(requestedBroadcastId)) {
     throw new functions.https.HttpsError('invalid-argument', 'Invalid broadcast identifier.');
   }
-  const broadcastRef = requestedBroadcastId ? db.collection('broadcasts').doc(requestedBroadcastId) : db.collection("broadcasts").doc();
+
+  const previewToken = String(payload.previewToken || '').trim();
+  let recipients = [];
+  let audience = null;
+  let targetScope = '';
+  let targetLabel = '';
+  let excludedCount = 0;
+  let excludedReasons = {};
+  let previewRef = null;
+  let previewData = null;
+  let broadcastRef = requestedBroadcastId ? db.collection('broadcasts').doc(requestedBroadcastId) : null;
+
+  if (previewToken) {
+    const broadcastId = assertBroadcastId(requestedBroadcastId);
+    broadcastRef = db.collection('broadcasts').doc(broadcastId);
+    previewRef = db.collection('broadcastRecipientPreviews').doc(broadcastId);
+    const previewSnap = await previewRef.get();
+    if (!previewSnap.exists) {
+      // A successful v2 send deletes its temporary preview. If the client lost the
+      // response and retries the exact same request, return the already-sent
+      // broadcast instead of creating a false failure or resolving a new audience.
+      const existingBroadcastSnap = await broadcastRef.get();
+      const existingBroadcast = existingBroadcastSnap.exists ? existingBroadcastSnap.data() || {} : null;
+      if (existingBroadcast
+        && String(existingBroadcast.status || '') === 'sent'
+        && existingBroadcast.verifiedPreviewUsed === true
+        && Number(existingBroadcast.recipientSnapshotVersion || 0) === 2
+        && String(existingBroadcast.sentByUid || '') === owner.callerUid
+        && String(existingBroadcast.title || '').trim() === title
+        && String(existingBroadcast.body || '').trim() === body) {
+        return {
+          ok: true,
+          replayed: true,
+          recipientCount: Math.max(0, Number(existingBroadcast.recipientCount) || 0),
+          excludedCount: Math.max(0, Number(existingBroadcast.excludedCount) || 0),
+          excludedReasons: existingBroadcast.excludedReasons && typeof existingBroadcast.excludedReasons === 'object'
+            ? existingBroadcast.excludedReasons
+            : {},
+          broadcastId,
+          targetScope: existingBroadcast.targetScope || null,
+          targetLabel: String(existingBroadcast.targetLabel || 'Selected audience'),
+          audience: existingBroadcast.audience && typeof existingBroadcast.audience === 'object' ? existingBroadcast.audience : null,
+          recipientSnapshotVersion: 2,
+        };
+      }
+      throw new functions.https.HttpsError('failed-precondition', 'Recipient preview is no longer available. Verify recipients again.');
+    }
+    previewData = previewSnap.data() || {};
+    if (Number(previewData.version || 0) !== 2
+      || String(previewData.status || '') !== 'verified'
+      || String(previewData.ownerUid || '') !== owner.callerUid
+      || String(previewData.previewToken || '') !== previewToken
+      || String(previewData.broadcastId || '') !== broadcastId) {
+      throw new functions.https.HttpsError('permission-denied', 'Recipient preview could not be verified for this broadcast.');
+    }
+    if (Number(previewData.expiresAtMs || 0) <= Date.now()) {
+      throw new functions.https.HttpsError('failed-precondition', 'Recipient preview expired. Verify recipients again.');
+    }
+    if (String(previewData.messageHash || '') !== broadcastMessageHash(title, body)) {
+      throw new functions.https.HttpsError('failed-precondition', 'Broadcast content changed after recipient verification. Verify recipients again.');
+    }
+
+    const snapshotIds = Array.isArray(previewData.recipientEmployeeIds)
+      ? Array.from(new Set(previewData.recipientEmployeeIds.map((value) => normalizeEmployeeIdForSecurity(value)).filter(Boolean)))
+      : [];
+    if (!snapshotIds.length) {
+      throw new functions.https.HttpsError('not-found', 'No eligible recipients were verified for this broadcast.');
+    }
+
+    recipients = snapshotIds.map((employeeId) => ({ employeeId }));
+    audience = previewData.audience && typeof previewData.audience === 'object' ? previewData.audience : null;
+    targetLabel = String(previewData.targetLabel || getBroadcastAudienceLabel(audience || {})).trim() || 'Selected audience';
+    excludedCount = Math.max(0, Number(previewData.excludedCount) || 0);
+    excludedReasons = previewData.excludedReasons && typeof previewData.excludedReasons === 'object' ? previewData.excludedReasons : {};
+  } else {
+    // Backward-compatible v1 send contract for installed clients that do not yet use a verified snapshot.
+    targetScope = normalizeBroadcastTargetScope(payload.targetScope || "all");
+    if (!targetScope) {
+      throw new functions.https.HttpsError("invalid-argument", "Invalid broadcast target.");
+    }
+    const legacyAudience = await loadBroadcastAudience(targetScope);
+    recipients = legacyAudience.recipients;
+    excludedCount = legacyAudience.excludedCount;
+    excludedReasons = legacyAudience.excludedReasons;
+    targetLabel = getBroadcastTargetLabel(targetScope);
+    if (!recipients.length) {
+      throw new functions.https.HttpsError("not-found", `No eligible ${targetLabel.toLowerCase()} found.`);
+    }
+  }
+
+  if (!broadcastRef) broadcastRef = db.collection("broadcasts").doc();
   const sentAt = admin.firestore.FieldValue.serverTimestamp();
   const preview = body.length > 240 ? `${body.slice(0, 237)}...` : body;
-  const targetLabel = getBroadcastTargetLabel(targetScope);
+  const snapshotEmployeeIds = recipients.map((recipient) => normalizeEmployeeIdForSecurity(recipient.employeeId)).filter(Boolean);
 
   await broadcastRef.set({
     title,
     body,
     preview,
-    targetScope,
+    targetScope: targetScope || null,
     targetLabel,
+    audience: audience || null,
+    recipientSnapshotVersion: previewToken ? 2 : 1,
+    recipientEmployeeIds: previewToken ? snapshotEmployeeIds : null,
+    verifiedPreviewUsed: !!previewToken,
     sentByUid: owner.callerUid,
     sentByName: String(owner.data.fullName || owner.data.employeeName || owner.data.name || owner.id || "").trim(),
     recipientCount: recipients.length,
-    excludedCount: audience.excludedCount,
-    excludedReasons: audience.excludedReasons,
+    excludedCount,
+    excludedReasons,
     createdAt: sentAt,
     status: "sending",
   }, { merge: true });
@@ -1708,8 +1891,9 @@ exports.sendBroadcastNotification = functions.https.onCall(async (requestOrData,
     targetRoute: 'Alerts',
     data: {
       status: 'sent',
-      targetScope,
+      targetScope: targetScope || '',
       targetLabel,
+      broadcastAudience: audience || null,
       broadcastId: broadcastRef.id,
       relatedId: broadcastRef.id,
       broadcastByUid: owner.callerUid,
@@ -1718,13 +1902,28 @@ exports.sendBroadcastNotification = functions.https.onCall(async (requestOrData,
       shouldPush: true,
     },
   })));
+
   await broadcastRef.set({
     status: 'sent',
     createdNotificationCount: results.filter((result) => result.created).length,
     completedAt: admin.firestore.FieldValue.serverTimestamp(),
   }, { merge: true });
 
-  return { ok: true, recipientCount: recipients.length, excludedCount: audience.excludedCount, excludedReasons: audience.excludedReasons, broadcastId: broadcastRef.id, targetScope, targetLabel };
+  if (previewRef) {
+    await previewRef.delete().catch((error) => console.log('Broadcast preview cleanup warning:', error?.message || error));
+  }
+
+  return {
+    ok: true,
+    recipientCount: recipients.length,
+    excludedCount,
+    excludedReasons,
+    broadcastId: broadcastRef.id,
+    targetScope: targetScope || null,
+    targetLabel,
+    audience: audience || null,
+    recipientSnapshotVersion: previewToken ? 2 : 1,
+  };
 });
 
 async function cleanupScheduleSyncFailureAlertsForUser(userId, limitInput = 200) {

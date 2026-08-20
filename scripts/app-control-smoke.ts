@@ -81,11 +81,18 @@ for (const callable of [
 ]) {
   check(indexSource.includes(callable), `${callable} is exported through the existing Functions runtime.`);
 }
-check(backendSource.includes('.where("authUid", "==", uid).limit(2)'), 'Backend resolves Owner from authenticated Firebase UID.');
+check(backendSource.includes('let employee = await findUniqueEmployee("authUid", uid);'), 'Backend resolves Owner from authenticated Firebase UID.');
+check(backendSource.includes('db.collection("employees").where(field, "==", clean).limit(2).get()'), 'Backend employee identity resolver requires one unique Firestore employee match.');
 check(backendSource.includes('evaluateEmployeeAccess(data, todayIsoRiyadh()).allowed'), 'Backend verifies dynamic employee access.');
 check(backendSource.includes('normalizeRole(data.role) !== "owner"'), 'Backend enforces normalized Owner role.');
 check(backendSource.includes('appControlAuditLogs'), 'Mutations create immutable audit records.');
-check(screenSource.includes("session.canonicalRole === 'owner'"), 'Shared App Control screen has an Owner boundary.');
+const authorizedMatch = screenSource.match(/const\s+authorized\s*=\s*([^;]+);/);
+check(!!authorizedMatch, 'Shared App Control screen declares an explicit authorization boundary.');
+const authorizedExpression = authorizedMatch?.[1] || '';
+check(authorizedExpression.includes("session.verificationStatus === 'verified'"), 'Shared App Control screen requires a verified session.');
+check(authorizedExpression.includes('session.effectiveAccess?.allowed'), 'Shared App Control screen requires effective employee access.');
+check(authorizedExpression.includes("session.viewerCanonicalRole === 'owner'"), 'Shared App Control screen requires the effective viewer role to be Owner.');
+check(authorizedExpression.includes('!session.isDemo'), 'Shared App Control screen excludes Demo sessions.');
 check(screenSource.includes('initialLoading'), 'Initial loading is separate from refresh.');
 check(screenSource.includes('refreshing'), 'Refreshing preserves prior content.');
 

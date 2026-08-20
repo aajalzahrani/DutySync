@@ -6,7 +6,7 @@ import SemanticTextInput from './components/SemanticTextInput';
 import { doc, getDoc, serverTimestamp } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
-import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
+import { PremiumCard, roleKey, ui } from './DutySyncUI';
 import {
   CC_AREA_ORDER,
   CLINIC_AREA_ORDER,
@@ -19,10 +19,11 @@ import {
 } from './coverageSettings';
 import DutySyncAdBanner from './DutySyncAdBanner';
 import { colors, shadow } from './theme';
-import { APP_HOME_FALLBACK, useUnsavedChangesGuard } from './navigation/navigationBackPolicy';
+import { APP_HOME_FALLBACK, goBackOrFallback, useUnsavedChangesGuard } from './navigation/navigationBackPolicy';
 import { keyboardAwareScrollProps } from './layout/keyboardAwareScroll';
 import { setDoc } from './viewAs/guardedFirestore';
 import { useAppSession } from './session/AppSessionContext';
+import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 
 type CoverageTab = 'cc' | 'gc' | 'er' | 'clinics' | 'education';
 
@@ -251,8 +252,16 @@ export default function IdealSettingsScreen({ navigation, route }: any) {
 
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
-      <ScrollView {...keyboardAwareScrollProps} contentContainerStyle={ui.scroll} showsVerticalScrollIndicator={false}>
-        <AppHeader title="Coverage Settings" subtitle="Coverage, clinics, education, and load stats" user={user} navigation={navigation} backFallback={APP_HOME_FALLBACK} showBack />
+      <ScrollView {...keyboardAwareScrollProps} contentContainerStyle={[ui.scroll, s.journeyScroll]} showsVerticalScrollIndicator={false}>
+        <ProfileJourneyHero
+          title="Coverage Settings"
+          subtitle="Coverage, clinics, education, and load-stat targets."
+          eyebrow="OPERATIONS CONFIGURATION"
+          kind="operation"
+          tone="coral"
+          onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+          preview={session.isViewAsActive}
+        />
 
         {loading ? (
           <ActivityIndicator color={colors.coral} style={{ marginTop: 60 }} />
@@ -572,6 +581,7 @@ function stableCoverageString(settings: CoverageSettingsDoc) {
 }
 
 const s = StyleSheet.create({
+  journeyScroll: { width: '100%', maxWidth: 1040, alignSelf: 'center', paddingTop: 10 },
   noteBox: {
     flexDirection: 'row',
     alignItems: 'center',

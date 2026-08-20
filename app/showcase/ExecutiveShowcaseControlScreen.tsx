@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '../icons/DutySyncIonicons';
 import { useAppSession } from '../session/AppSessionContext';
 import { colors } from '../theme';
+import ProfileJourneyHero from '../profile/ProfileJourneyChrome';
 
 export default function ExecutiveShowcaseControlScreen({ navigation }: any) {
   const session = useAppSession();
@@ -24,13 +25,14 @@ export default function ExecutiveShowcaseControlScreen({ navigation }: any) {
   return (
     <SafeAreaView style={s.screen} edges={['top', 'bottom']}>
       <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
-        <TouchableOpacity style={s.back} onPress={() => navigation.goBack()} activeOpacity={0.8}>
-          <Ionicons name="arrow-back" size={22} color={colors.navy} />
-        </TouchableOpacity>
-
-        <Text style={s.brand}>DutySync</Text>
-        <Text style={s.title}>Executive Showcase</Text>
-        <Text style={s.subtitle}>Assign the experience to a separate employee login. Your Owner account stays Standard and protected.</Text>
+        <ProfileJourneyHero
+          title="Executive Showcase"
+          subtitle="Assign the experience to a separate employee login while the Owner account stays Standard and protected."
+          eyebrow="OWNER SHOWCASE CONTROL"
+          kind="owner"
+          tone="amber"
+          onBack={() => navigation.goBack()}
+        />
 
         <View style={s.hero}>
           <View style={s.heroBadge}><Ionicons name="shield-checkmark-outline" size={20} color="#fff" /><Text style={s.heroBadgeText}>USER-ASSIGNED SANDBOX</Text></View>
@@ -67,12 +69,12 @@ export default function ExecutiveShowcaseControlScreen({ navigation }: any) {
 
 const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream },
-  content: { paddingHorizontal: 22, paddingTop: 12, paddingBottom: 40 },
+  content: { width: '100%', maxWidth: 920, alignSelf: 'center', paddingHorizontal: 18, paddingTop: 10, paddingBottom: 48 },
   back: { width: 48, height: 48, borderRadius: 17, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', marginBottom: 20, borderWidth: 1, borderColor: colors.lightBorder || colors.border },
   brand: { color: colors.coral, fontSize: 15, fontWeight: '900', letterSpacing: 0.4 },
   title: { color: colors.navy, fontSize: 36, fontWeight: '900', letterSpacing: -1.1, marginTop: 2 },
   subtitle: { color: colors.mutedText || colors.subtle, fontSize: 16, fontWeight: '700', lineHeight: 24, marginTop: 8, marginBottom: 22 },
-  hero: { backgroundColor: colors.navy, borderRadius: 30, padding: 24, overflow: 'hidden' },
+  hero: { marginTop: 16, backgroundColor: colors.navy, borderRadius: 28, padding: 22, overflow: 'hidden' },
   heroBadge: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: 'rgba(255,255,255,0.12)', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999 },
   heroBadgeText: { color: '#fff', fontSize: 11, fontWeight: '900', letterSpacing: 1.2 },
   heroNumber: { color: '#fff', fontSize: 68, lineHeight: 75, fontWeight: '900', marginTop: 18, letterSpacing: -2 },

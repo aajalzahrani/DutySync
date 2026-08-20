@@ -16,6 +16,7 @@ import {
   buildDemoPersonnelFile,
 } from './personnelFileService';
 import { getDemoEmployees, isDemoUser } from './demoData';
+import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 
 function num(value: any) {
   return Number(value || 0);
@@ -75,24 +76,16 @@ export default function StaffPersonnelFileLookupScreen({ navigation, route }: an
 
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
-      <ScrollView contentContainerStyle={ui.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-        <View style={s.headerRow}>
-          <TouchableOpacity
-            style={s.backBtn}
-            onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
-            activeOpacity={0.86}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
-          >
-            <Ionicons name="arrow-back" size={28} color={colors.text} />
-          </TouchableOpacity>
-          <View style={{ flex: 1 }}>
-            <Text style={s.kicker}>DutySync</Text>
-            <Text style={s.title}>Staff Personnel Files</Text>
-            <Text style={s.subtitle}>Search and view employee Personnel File status.</Text>
-          </View>
-        </View>
+      <ScrollView contentContainerStyle={[ui.scroll, s.journeyScroll]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <ProfileJourneyHero
+          title="Staff Personnel Files"
+          subtitle="Search and view employee Personnel File status."
+          eyebrow="COMPLIANCE ACCESS"
+          kind="personnel"
+          tone="sage"
+          onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+          preview={session.isViewAsActive}
+        />
 
         {!allowed ? (
           <EmptyBox title="Access restricted" subtitle="This page is available to Line Manager, Operation, and Owner roles." />
@@ -230,6 +223,7 @@ function RestrictionRow({ label, allowed }: { label: string; allowed: boolean })
 }
 
 const s = StyleSheet.create({
+  journeyScroll: { width: '100%', maxWidth: 980, alignSelf: 'center', paddingTop: 10 },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 18 },
   backBtn: { width: 56, height: 56, borderRadius: 20, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.lightBorder, ...shadow.soft },
   kicker: { color: colors.coral, fontSize: 13, fontWeight: '900' },

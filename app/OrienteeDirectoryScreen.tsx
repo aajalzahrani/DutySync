@@ -15,6 +15,7 @@ import { colors, shadow } from './theme';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { useAppSession } from './session/AppSessionContext';
 import { isDemoUser } from './demoData';
+import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 
 const HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -67,17 +68,16 @@ export default function OrienteeDirectoryScreen({ navigation, route }: any) {
 
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
-      <ScrollView contentContainerStyle={ui.scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false}>
-        <View style={s.headerRow}>
-          <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.85} hitSlop={HIT_SLOP} accessibilityRole="button" accessibilityLabel="Go back">
-            <Ionicons name="arrow-back" size={25} color={colors.text} />
-          </TouchableOpacity>
-          <View style={{ flex: 1 }}>
-            <Text style={s.kicker}>DutySync</Text>
-            <Text style={s.title}>Orientee Directory</Text>
-            <Text style={s.subtitle}>Search orientee contact and training profile details.</Text>
-          </View>
-        </View>
+      <ScrollView contentContainerStyle={[ui.scroll, s.journeyScroll]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false}>
+        <ProfileJourneyHero
+          title="Orientee Directory"
+          subtitle="Search orientee contact and training profile details."
+          eyebrow={isDemoUser(user) ? 'DEMO TRAINING DIRECTORY' : 'TRAINING DIRECTORY'}
+          kind="directory"
+          tone="lavender"
+          onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+          preview={session.isViewAsActive}
+        />
 
         {!allowed ? (
           <EmptyBox title="Access restricted" subtitle="This directory is available to authorized management roles." />
@@ -209,6 +209,7 @@ function ContactButton({ icon, label, disabled, onPress }: { icon: any; label: s
 }
 
 const s = StyleSheet.create({
+  journeyScroll: { width: '100%', maxWidth: 980, alignSelf: 'center', paddingTop: 10 },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 18 },
   backBtn: { width: 54, height: 54, borderRadius: 18, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
   kicker: { color: colors.coral, fontSize: 13, fontWeight: '900' },

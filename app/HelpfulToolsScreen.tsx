@@ -5,11 +5,12 @@ import SemanticTextInput from './components/SemanticTextInput';
 import Ionicons from './icons/DutySyncIonicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AppHeader, PremiumCard, ui } from './DutySyncUI';
+import { PremiumCard, ui } from './DutySyncUI';
 import DutySyncAdBanner from './DutySyncAdBanner';
 import { colors } from './theme';
-import { APP_HOME_FALLBACK } from './navigation/navigationBackPolicy';
+import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { isDemoUser } from './demoData';
+import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 
 type HelpfulSection = 'ibw' | 'rr' | 'tidal' | 'rox' | 'oxygen' | 'medication' | 'date' | 'currency';
 
@@ -168,8 +169,15 @@ export default function HelpfulToolsScreen({ navigation, route }: any) {
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-        <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 40 }]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-          <AppHeader title="Helpful Tools" user={route?.params?.user} navigation={navigation} backFallback={APP_HOME_FALLBACK} showBack />
+        <ScrollView contentContainerStyle={[ui.scroll, s.journeyScroll, { paddingBottom: 40 }]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+          <ProfileJourneyHero
+            title="Helpful Tools"
+            subtitle="Clinical and operational utilities for everyday work."
+            eyebrow="PERSONAL TOOLKIT"
+            kind="tools"
+            tone="teal"
+            onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+          />
 
           <PremiumCard>
             <Text style={s.heroTitle}>Quick tools for every shift</Text>
@@ -557,6 +565,7 @@ function convertHijriToGregorian(day: number, month: number, year: number) {
 }
 
 const s = StyleSheet.create({
+  journeyScroll: { width: '100%', maxWidth: 980, alignSelf: 'center', paddingTop: 10 },
   heroTitle: { color: colors.text, fontSize: 22, fontWeight: '900' },
   heroSub: { color: colors.mutedText, fontSize: 13, fontWeight: '800', lineHeight: 19, marginTop: 6 },
   toolGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 14 },

@@ -11,6 +11,7 @@ import { canUseMobileSchedulingOperations } from './mobileSchedulingOperations';
 import { isDemoUser } from './demoData';
 import { useDemoMode } from './demo/DemoModeContext';
 import { resolveStaffDirectoryRows } from './demo/demoDirectoryBoundary';
+import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 import {
   StaffDirectoryRecord,
   canViewStaffDirectory,
@@ -93,20 +94,18 @@ export default function StaffDirectoryScreen({ navigation, route }: any) {
 
   return (
     <SafeAreaView style={ui.screen} edges={isPortalPresentation ? [] : ['top', 'bottom']}>
-      <ScrollView contentContainerStyle={ui.scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false}>
-        {!isPortalPresentation && <View style={s.headerRow}>
-          <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.85} hitSlop={HIT_SLOP} accessibilityRole="button" accessibilityLabel="Go back">
-            <Ionicons name="arrow-back" size={25} color={colors.text} />
-          </TouchableOpacity>
-          <View style={{ flex: 1 }}>
-            <Text style={s.kicker}>DutySync</Text>
-            <View style={s.titleLine}>
-              <Text style={s.title}>Staff Directory</Text>
-              {demo && <View style={s.demoBadge}><Text style={s.demoBadgeText}>Demo</Text></View>}
-            </View>
-            <Text style={s.subtitle}>Search staff contact and work profile details.</Text>
-          </View>
-        </View>}
+      <ScrollView contentContainerStyle={[ui.scroll, s.journeyScroll]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false}>
+        {!isPortalPresentation && (
+          <ProfileJourneyHero
+            title="Staff Directory"
+            subtitle="Search staff contact and work profile details."
+            eyebrow={demo ? 'DEMO DIRECTORY' : 'PEOPLE DIRECTORY'}
+            kind="directory"
+            tone="blue"
+            onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+            preview={session.isViewAsActive}
+          />
+        )}
 
         {!allowed ? (
           <EmptyBox title="Access restricted" subtitle="This directory is available to authorized management roles." />
@@ -215,6 +214,7 @@ function ContactButton({ icon, label, disabled, onPress }: { icon: any; label: s
 }
 
 const s = StyleSheet.create({
+  journeyScroll: { width: '100%', maxWidth: 980, alignSelf: 'center', paddingTop: 10 },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 18 },
   backBtn: { width: 54, height: 54, borderRadius: 18, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
   kicker: { color: colors.coral, fontSize: 13, fontWeight: '900' },

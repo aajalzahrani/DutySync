@@ -31,10 +31,10 @@ const protectedHashes = {
   'app/educationalActivities/educationalActivityDomain.ts': '4ae2a2238c9aee73810457c40855d7905669c47600b30ff4a928fcfab0b9b6d6',
   'functions/educationalActivitiesGovernance.js': 'cc1e663e92a17fac95c0913f7934591b1b69b898665c6ead078f7168b3c7d1b6',
   'functions/educationalActivityV2.js': '1db40f541b1e3551dcdcdc6a974130e0681b5706aacecfb0d5cf61e0a9824676',
-  'functions/index.js': '13624fbe8d130df5222600210fd67fabc0fd0540b81e34d46a8eb06c74477d92',
+  'functions/index.js': '401d48550553a2c85be5e42946a27ad1b9eabe69f92fca11fcf50664209ee27d',
   'firestore.rules': '1658f06ce742b504b432f4cf8b27fd22aa9211a413f02484c20877d87bca3e85',
   'firestore.indexes.json': '44e85e56e6f06d08d18ca77c9c6c6bec6480197227a0e7a4d8c8a4d923bedb0a',
-  'App.tsx': 'ea7a8ad1234d31d6d7ef970b72f8006af96d3ed4467b7b620e38330b0343b04d',
+  'App.tsx': '96a640fbef67efed303739f5fd534b6a02eac2075ad8991e827ee75ca5dc50c5',
 };
 Object.entries(protectedHashes).forEach(([rel, expected]) => unchanged(rel, expected));
 

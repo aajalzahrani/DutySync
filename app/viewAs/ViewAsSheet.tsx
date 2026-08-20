@@ -13,15 +13,15 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, onSnapshot } from 'firebase/firestore';
 
 import Ionicons from '../icons/DutySyncIonicons';
 import AdaptiveGrid from '../components/AdaptiveGrid';
 import { getInitials } from '../DutySyncUI';
-import { evaluateEffectiveEmployeeAccess } from '../employeeAccess';
+import { evaluateEffectiveEmployeeAccess, getEmployeeSourceView } from '../employeeAccess';
 import { db } from '../firebaseConfig';
 import { colors, shadow } from '../theme';
-import { useEmployeeSearch, type Employee } from '../useEmployees';
+import type { Employee } from '../useEmployees';
 import type { CanonicalRole } from '../roles';
 import { useAppSession } from '../session/AppSessionContext';
 
@@ -40,15 +40,126 @@ function roleLabel(value: unknown) {
 }
 
 type Props = { visible: boolean; onClose: () => void };
-type ViewAsEmployee = Employee & { employeeDocumentId: string };
+type ViewAsEmployee = Employee & {
+  employeeDocumentId: string;
+  employeeIdNormalized?: string;
+  staffProfile?: Record<string, any> | null;
+  orienteeProfileSummary?: Record<string, any> | null;
+  manualOverrides?: Record<string, any>;
+  accessApproved?: boolean;
+  manuallyDisabled?: boolean;
+  identitySyncVersion?: number;
+  staffSourceActive?: boolean;
+  orienteeSourceActive?: boolean;
+  effectivePersonType?: string | null;
+};
+
+function normalizeSearchText(value: unknown) {
+  return String(value ?? '').normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function normalizeSearchId(value: unknown) {
+  const text = String(value ?? '').normalize('NFKC').trim().toLowerCase();
+  const digits = text.replace(/\D/g, '').replace(/^0+/, '');
+  return { text, digits };
+}
+
+function employeeSearchValues(employee: ViewAsEmployee) {
+  const sourceView = getEmployeeSourceView(employee);
+  return [
+    sourceView.effectiveFullName,
+    sourceView.effectiveEmail,
+    sourceView.staffImportedName,
+    sourceView.staffImportedEmail,
+    sourceView.orienteeImportedName,
+    sourceView.orienteeImportedEmail,
+    employee.fullName,
+    employee.employeeName,
+    employee.email,
+    employee.employeeId,
+    employee.employeeIdNormalized,
+    employee.employeeDocumentId,
+    employee.department,
+    employee.role,
+    employee.lineManagerName,
+    employee.staffProfile?.displayName,
+    employee.staffProfile?.staffName,
+    employee.staffProfile?.emailDisplayName,
+    employee.staffProfile?.email,
+    employee.staffProfile?.employeeId,
+    employee.orienteeProfileSummary?.displayName,
+    employee.orienteeProfileSummary?.fullName,
+    employee.orienteeProfileSummary?.emailDisplayName,
+    employee.orienteeProfileSummary?.kfmcEmail,
+    employee.orienteeProfileSummary?.email,
+    employee.orienteeProfileSummary?.employeeId,
+    employee.orienteeProfileSummary?.orienteeId,
+    employee.orienteeProfileSummary?.department,
+    employee.orienteeProfileSummary?.area,
+    employee.staffProfile?.department,
+    employee.staffProfile?.area,
+    employee.staffProfile?.homeGroup,
+  ].filter((value) => value !== undefined && value !== null && String(value).trim() !== '');
+}
+
+function employeeMatches(employee: ViewAsEmployee, rawQuery: string) {
+  const queryText = normalizeSearchText(rawQuery);
+  if (!queryText) return true;
+  const queryId = normalizeSearchId(rawQuery);
+  const values = employeeSearchValues(employee);
+  return values.some((value) => {
+    const text = normalizeSearchText(value);
+    if (text.includes(queryText)) return true;
+    if (!queryId.digits) return false;
+    const id = normalizeSearchId(value);
+    return !!id.digits && id.digits.includes(queryId.digits);
+  });
+}
+
+function resolveEmployeeId(employee: ViewAsEmployee) {
+  return String(
+    employee.employeeId
+    || employee.employeeIdNormalized
+    || employee.staffProfile?.employeeId
+    || employee.orienteeProfileSummary?.employeeId
+    || employee.orienteeProfileSummary?.orienteeId
+    || employee.id
+    || employee.employeeDocumentId
+    || '',
+  ).trim();
+}
+
+function sourceBadgeLabel(employee: ViewAsEmployee) {
+  const view = getEmployeeSourceView(employee);
+  if (view.staffSourceActive) return 'STAFF';
+  if (view.orienteeSourceActive || view.orienteeSourceNotStarted) return 'ORIENTEE';
+  if (view.hasStaffSource && view.hasOrienteeSource) return 'STAFF + ORIENTEE';
+  if (view.hasStaffSource) return 'STAFF';
+  if (view.hasOrienteeSource) return 'ORIENTEE';
+  return 'MANUAL';
+}
+
+function accessPresentation(employee: ViewAsEmployee) {
+  const access = evaluateEffectiveEmployeeAccess(employee);
+  const view = getEmployeeSourceView(employee);
+  if (access.allowed) return { label: view.accessStatus || 'Active', fg: '#2B7655', bg: '#E8F6EE', icon: 'checkmark-circle-outline' as const };
+  if (access.reason === 'source_not_started') return { label: view.accessStatus || 'Starts soon', fg: '#8B650E', bg: '#FFF3D9', icon: 'time-outline' as const };
+  if (access.reason === 'source_expired') return { label: view.accessStatus || 'Expired', fg: '#8A5A58', bg: '#F7ECEA', icon: 'calendar-outline' as const };
+  return { label: view.accessStatus || 'Unavailable', fg: '#8B4B48', bg: '#FFEAE7', icon: 'lock-closed-outline' as const };
+}
 
 function useViewAsEmployees() {
   const [employees, setEmployees] = useState<ViewAsEmployee[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    const employeeQuery = query(collection(db, 'employees'), where('isActive', '==', true));
-    const unsubscribe = onSnapshot(employeeQuery, (snapshot) => {
+    setLoading(true);
+    setError('');
+    // Owner View As intentionally reads the complete employees collection so every
+    // Firestore employee record can be found. Preview eligibility is still enforced
+    // separately through evaluateEffectiveEmployeeAccess before activation.
+    const unsubscribe = onSnapshot(collection(db, 'employees'), (snapshot) => {
       const rows = snapshot.docs.map((employeeDoc) => {
         const data = employeeDoc.data() as any;
         return {
@@ -56,17 +167,24 @@ function useViewAsEmployees() {
           id: String(data?.id || employeeDoc.id),
           employeeDocumentId: employeeDoc.id,
         } as ViewAsEmployee;
-      }).sort((a, b) => String(a.fullName || a.employeeName || '').localeCompare(String(b.fullName || b.employeeName || ''), 'en'));
+      }).sort((a, b) => {
+        const aName = getEmployeeSourceView(a).effectiveFullName || a.fullName || a.employeeName || '';
+        const bName = getEmployeeSourceView(b).effectiveFullName || b.fullName || b.employeeName || '';
+        return String(aName).localeCompare(String(bName), 'en');
+      });
       setEmployees(rows);
       setLoading(false);
-    }, () => {
+      setError('');
+    }, (snapshotError) => {
+      console.log('View As employee listener error:', snapshotError);
       setEmployees([]);
       setLoading(false);
+      setError('Employee records could not be loaded. View As search is unavailable until DutySync can read the employee directory.');
     });
     return () => unsubscribe();
   }, []);
 
-  return { employees, loading };
+  return { employees, loading, error };
 }
 
 export default function ViewAsSheet({ visible, onClose }: Props) {
@@ -77,93 +195,184 @@ export default function ViewAsSheet({ visible, onClose }: Props) {
 function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
   const insets = useSafeAreaInsets();
   const session = useAppSession();
-  const { employees, loading } = useViewAsEmployees();
-  const [query, setQuery] = useState('');
-  const eligibleEmployees = useMemo(() => employees.filter((employee) => evaluateEffectiveEmployeeAccess(employee).allowed), [employees]);
-  const matches = useEmployeeSearch(eligibleEmployees, query) as ViewAsEmployee[];
-  const visibleMatches = useMemo(() => matches.slice(0, 30), [matches]);
+  const { employees, loading, error } = useViewAsEmployees();
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const matches = useMemo(() => {
+    if (!searchQuery.trim()) return [] as ViewAsEmployee[];
+    return employees.filter((employee) => employeeMatches(employee, searchQuery));
+  }, [employees, searchQuery]);
 
   function activateRole(role: CanonicalRole) {
     session.startViewAsRole(role);
     onClose();
   }
 
-  function activateEmployee(employee: any) {
-    session.startViewAsEmployee(employee);
+  function activateEmployee(employee: ViewAsEmployee) {
+    if (!evaluateEffectiveEmployeeAccess(employee).allowed) return;
+    const access = evaluateEffectiveEmployeeAccess(employee);
+    if (!access.allowed) return;
+    const sourceView = getEmployeeSourceView(employee);
+    session.startViewAsEmployee({
+      ...employee,
+      fullName: sourceView.effectiveFullName || employee.fullName || employee.employeeName,
+      employeeName: sourceView.effectiveFullName || employee.employeeName || employee.fullName,
+      email: sourceView.effectiveEmail || employee.email,
+    });
     onClose();
   }
 
   return (
     <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
       <KeyboardAvoidingView style={s.modalRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <Pressable style={s.backdrop} onPress={onClose} />
+        <Pressable style={s.backdrop} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close View As preview" />
         <View style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 18) + 8 }]}>
           <View style={s.handle} />
           <View style={s.headerRow}>
-            <View style={s.headerIcon}><Ionicons name="eye-outline" size={22} color={colors.coral} /></View>
-            <View style={s.headerCopy}>
-              <Text style={s.kicker}>OWNER TOOL</Text>
-              <Text style={s.title}>View As</Text>
-              <Text style={s.subtitle}>Preview DutySync from another role or employee profile.</Text>
+            <View style={s.headerGraphic} pointerEvents="none">
+              <View style={s.eyeOrbitOuter} />
+              <View style={s.eyeOrbitInner} />
+              <View style={s.headerIcon}><Ionicons name="eye-outline" size={23} color="#6651C7" /></View>
+              <View style={s.headerLock}><Ionicons name="lock-closed" size={10} color="#6651C7" /></View>
             </View>
-            <TouchableOpacity accessibilityLabel="Close View As" style={s.closeButton} onPress={onClose}>
-              <Ionicons name="close" size={21} color={colors.text} />
+            <View style={s.headerCopy}>
+              <Text style={s.kicker}>OWNER PREVIEW CONSOLE</Text>
+              <Text style={s.title}>View As</Text>
+              <Text style={s.subtitle}>Preview a role or search every employee record in Firestore without changing account permissions.</Text>
+            </View>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close View As" style={s.closeButton} onPress={onClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <Ionicons name="close" size={22} color={colors.text} />
             </TouchableOpacity>
           </View>
 
           <View style={s.readOnlyNotice}>
-            <Ionicons name="lock-closed-outline" size={17} color={colors.navy} />
-            <Text style={s.readOnlyText}>Read-only preview. Actions that change DutySync are blocked until you exit.</Text>
+            <View style={s.readOnlyIcon}><Ionicons name="lock-closed-outline" size={17} color="#6651C7" /></View>
+            <View style={s.readOnlyCopy}>
+              <Text style={s.readOnlyTitle}>Read-only by design</Text>
+              <Text style={s.readOnlyText}>Mutating actions stay blocked until you exit View As. Inactive records may be searchable but cannot be previewed.</Text>
+            </View>
           </View>
 
           <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={s.scrollContent}>
-            <Text style={s.sectionLabel}>PREVIEW BY ROLE</Text>
-            <Text style={s.sectionHint}>Keeps your profile data and changes only the role experience.</Text>
+            <View style={s.sectionHeader}>
+              <View>
+                <Text style={s.sectionLabel}>PREVIEW BY ROLE</Text>
+                <Text style={s.sectionTitle}>Choose an experience</Text>
+              </View>
+              <Ionicons name="git-branch-outline" size={20} color="#6651C7" />
+            </View>
+            <Text style={s.sectionHint}>Keeps your real Owner identity and changes only the visible role experience.</Text>
             <AdaptiveGrid minItemWidth={132} maxColumns={2} gap={9} style={s.roleGrid}>
               {ROLE_OPTIONS.map((option) => (
                 <TouchableOpacity key={option.role} style={s.roleCard} activeOpacity={0.86} onPress={() => activateRole(option.role)} accessibilityRole="button" accessibilityLabel={`View as ${option.label}`}>
-                  <View style={s.roleIcon}><Ionicons name={option.icon} size={20} color={colors.coral} /></View>
-                  <Text style={s.roleTitle}>{option.label}</Text>
-                  <Ionicons name="arrow-forward-circle" size={19} color={colors.mutedText} />
+                  <View style={s.roleIcon}><Ionicons name={option.icon} size={20} color="#6651C7" /></View>
+                  <View style={s.roleCopy}>
+                    <Text style={s.roleTitle}>{option.label}</Text>
+                    <Text style={s.roleHint}>Role preview</Text>
+                  </View>
+                  <Ionicons name="arrow-forward" size={17} color="#6651C7" />
                 </TouchableOpacity>
               ))}
             </AdaptiveGrid>
 
             <View style={s.divider} />
-            <Text style={s.sectionLabel}>PREVIEW A SPECIFIC EMPLOYEE</Text>
-            <Text style={s.sectionHint}>Uses the selected employee's current DutySync profile and role.</Text>
+
+            <View style={s.sectionHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.sectionLabel}>PREVIEW A SPECIFIC EMPLOYEE</Text>
+                <Text style={s.sectionTitle}>Search employee records</Text>
+              </View>
+              {!loading && !error ? <View style={s.recordCount}><Text style={s.recordCountText}>{employees.length}</Text></View> : null}
+            </View>
+            <Text style={s.sectionHint}>Searches top-level identity plus imported Staff and Orientee source names, IDs, emails, department, area, and group fields.</Text>
+
             <View style={s.searchBox}>
-              <Ionicons name="search-outline" size={19} color={colors.mutedText} />
-              <TextInput value={query} onChangeText={setQuery} placeholder="Search name, employee ID, email, department" placeholderTextColor={colors.mutedText} style={s.searchInput} autoCapitalize="none" autoCorrect={false} returnKeyType="search" accessibilityLabel="Search employees for View As" />
-              {!!query && <TouchableOpacity accessibilityLabel="Clear employee search" onPress={() => setQuery('')}><Ionicons name="close-circle" size={19} color={colors.mutedText} /></TouchableOpacity>}
+              <Ionicons name="search-outline" size={20} color={colors.mutedText} />
+              <TextInput
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder="Search name, employee ID, email, area or group"
+                placeholderTextColor={colors.mutedText}
+                style={s.searchInput}
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="search"
+                accessibilityLabel="Search all employee records for View As"
+              />
+              {!!searchQuery && (
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear employee search" onPress={() => setSearchQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                  <Ionicons name="close-circle" size={20} color={colors.mutedText} />
+                </TouchableOpacity>
+              )}
             </View>
 
             {loading ? (
-              <View style={s.loadingRow}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading employees</Text></View>
-            ) : !query.trim() ? (
-              <View style={s.emptyState}><Ionicons name="people-outline" size={23} color={colors.mutedText} /><Text style={s.emptyTitle}>Search when you need a real employee view</Text><Text style={s.emptyText}>Type a name or employee ID to keep the list fast and focused.</Text></View>
-            ) : visibleMatches.length ? (
-              <View style={s.resultsCard}>
-                {visibleMatches.map((employee, index) => {
-                  const name = employee.fullName || employee.employeeName || 'Employee';
-                  const employeeId = String(employee.employeeId || employee.id || '').trim();
-                  return (
-                    <View key={employee.employeeDocumentId}>
-                      <TouchableOpacity style={s.employeeRow} activeOpacity={0.86} onPress={() => activateEmployee(employee)} accessibilityRole="button" accessibilityLabel={`View as ${name}`}>
-                        <View style={s.avatar}><Text style={s.avatarText}>{getInitials(name)}</Text></View>
-                        <View style={s.employeeCopy}>
-                          <Text style={s.employeeName} numberOfLines={1}>{name}</Text>
-                          <Text style={s.employeeMeta} numberOfLines={1}>{employeeId || 'No employee ID'} · {roleLabel(employee.role)}{employee.department ? ` · ${employee.department}` : ''}</Text>
-                        </View>
-                        <Ionicons name="chevron-forward" size={20} color={colors.mutedText} />
-                      </TouchableOpacity>
-                      {index < visibleMatches.length - 1 ? <View style={s.resultDivider} /> : null}
-                    </View>
-                  );
-                })}
+              <View style={s.loadingRow}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading employee records</Text></View>
+            ) : error ? (
+              <View style={s.errorState}>
+                <View style={s.errorIcon}><Ionicons name="alert-circle-outline" size={24} color={colors.red} /></View>
+                <Text style={s.emptyTitle}>Could not load employees</Text>
+                <Text style={s.emptyText}>{error}</Text>
+              </View>
+            ) : !searchQuery.trim() ? (
+              <View style={s.emptyState}>
+                <View style={s.emptyIcon}><Ionicons name="people-outline" size={25} color="#4E79BD" /></View>
+                <Text style={s.emptyTitle}>Search across {employees.length} Firestore employee record{employees.length === 1 ? '' : 's'}</Text>
+                <Text style={s.emptyText}>Type any known name, employee ID, email, department, area, or imported Staff/Orientee identity.</Text>
+              </View>
+            ) : matches.length ? (
+              <View style={s.resultsWrap}>
+                <View style={s.resultsHeader}>
+                  <Text style={s.resultsTitle}>{matches.length} match{matches.length === 1 ? '' : 'es'}</Text>
+                  <Text style={s.resultsHint}>All matching records shown</Text>
+                </View>
+                <View style={s.resultsCard}>
+                  {matches.map((employee, index) => {
+                    const sourceView = getEmployeeSourceView(employee);
+                    const access = evaluateEffectiveEmployeeAccess(employee);
+                    const status = accessPresentation(employee);
+                    const name = sourceView.effectiveFullName || employee.fullName || employee.employeeName || 'Employee';
+                    const employeeId = resolveEmployeeId(employee);
+                    const sourceLabel = sourceBadgeLabel(employee);
+                    return (
+                      <View key={employee.employeeDocumentId}>
+                        <TouchableOpacity
+                          style={[s.employeeRow, !access.allowed && s.employeeRowDisabled]}
+                          activeOpacity={access.allowed ? 0.86 : 1}
+                          onPress={() => activateEmployee(employee)}
+                          disabled={!access.allowed}
+                          accessibilityRole="button"
+                          accessibilityLabel={`${access.allowed ? 'View as' : 'Unavailable preview for'} ${name}. ${status.label}`}
+                          accessibilityState={{ disabled: !access.allowed }}
+                        >
+                          <View style={[s.avatar, sourceLabel.includes('ORIENTEE') && s.avatarOrientee]}><Text style={s.avatarText}>{getInitials(name)}</Text></View>
+                          <View style={s.employeeCopy}>
+                            <View style={s.employeeNameRow}>
+                              <Text style={s.employeeName} numberOfLines={1}>{name}</Text>
+                              <View style={s.sourceBadge}><Text style={s.sourceBadgeText}>{sourceLabel}</Text></View>
+                            </View>
+                            <Text style={s.employeeMeta} numberOfLines={2}>{employeeId ? `ID ${employeeId}` : 'No employee ID'} · {roleLabel(employee.role)}{employee.department ? ` · ${employee.department}` : ''}</Text>
+                            <View style={[s.statusBadge, { backgroundColor: status.bg }]}>
+                              <Ionicons name={status.icon} size={14} color={status.fg} />
+                              <Text style={[s.statusText, { color: status.fg }]}>{status.label}</Text>
+                            </View>
+                          </View>
+                          <View style={[s.rowAction, !access.allowed && s.rowActionDisabled]}>
+                            <Ionicons name={access.allowed ? 'arrow-forward' : 'lock-closed'} size={17} color={access.allowed ? colors.navy : colors.mutedText} />
+                          </View>
+                        </TouchableOpacity>
+                        {index < matches.length - 1 ? <View style={s.resultDivider} /> : null}
+                      </View>
+                    );
+                  })}
+                </View>
               </View>
             ) : (
-              <View style={s.emptyState}><Ionicons name="search-outline" size={23} color={colors.mutedText} /><Text style={s.emptyTitle}>No matching active employee</Text><Text style={s.emptyText}>Try another name, employee ID, email, or department.</Text></View>
+              <View style={s.emptyState}>
+                <View style={s.emptyIcon}><Ionicons name="search-outline" size={25} color="#4E79BD" /></View>
+                <Text style={s.emptyTitle}>No matching employee record</Text>
+                <Text style={s.emptyText}>Try another name, employee ID, email, department, area, or imported Staff/Orientee identity.</Text>
+              </View>
             )}
           </ScrollView>
         </View>
@@ -174,39 +383,68 @@ function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
 
 const s = StyleSheet.create({
   modalRoot: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(6,27,53,0.52)' },
-  sheet: { maxHeight: '92%', backgroundColor: colors.cream, borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingHorizontal: 18, paddingTop: 10, borderWidth: 1, borderBottomWidth: 0, borderColor: 'rgba(16,33,61,0.08)', ...shadow.soft },
+  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(6,27,53,0.58)' },
+  sheet: { maxHeight: '93%', backgroundColor: colors.cream, borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingHorizontal: 18, paddingTop: 10, borderWidth: 1, borderBottomWidth: 0, borderColor: 'rgba(16,33,61,0.08)', ...shadow.soft },
   handle: { width: 42, height: 5, borderRadius: 999, backgroundColor: 'rgba(16,33,61,0.16)', alignSelf: 'center', marginBottom: 14 },
   headerRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
-  headerIcon: { width: 44, height: 44, borderRadius: 16, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
+  headerGraphic: { width: 62, height: 62, alignItems: 'center', justifyContent: 'center' },
+  eyeOrbitOuter: { position: 'absolute', width: 60, height: 38, borderRadius: 30, borderWidth: 1, borderColor: 'rgba(102,81,199,0.24)', transform: [{ rotate: '-8deg' }] },
+  eyeOrbitInner: { position: 'absolute', width: 47, height: 31, borderRadius: 24, borderWidth: 1, borderColor: 'rgba(102,81,199,0.30)', transform: [{ rotate: '7deg' }] },
+  headerIcon: { width: 42, height: 42, borderRadius: 16, backgroundColor: '#EEEAFE', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#DDD6FB' },
+  headerLock: { position: 'absolute', right: 0, bottom: 4, width: 22, height: 22, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F8F5FF', borderWidth: 1, borderColor: '#DDD6FB' },
   headerCopy: { flex: 1, minWidth: 0 },
-  kicker: { color: colors.coral, fontSize: 10, fontWeight: '900', letterSpacing: 1.2 },
-  title: { color: colors.navy, fontSize: 25, lineHeight: 30, fontWeight: '900', marginTop: 2 },
+  kicker: { color: '#6651C7', fontSize: 10.5, fontWeight: '900', letterSpacing: 1 },
+  title: { color: colors.navy, fontSize: 26, lineHeight: 31, fontWeight: '900', marginTop: 2, letterSpacing: -0.4 },
   subtitle: { color: colors.mutedText, fontSize: 13, lineHeight: 19, fontWeight: '600', marginTop: 3 },
-  closeButton: { width: 38, height: 38, borderRadius: 14, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.lightBorder },
-  readOnlyNotice: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 14, backgroundColor: colors.amberSoft, marginTop: 14 },
-  readOnlyText: { flex: 1, color: colors.navy, fontSize: 12, lineHeight: 17, fontWeight: '800' },
+  closeButton: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.lightBorder },
+  readOnlyNotice: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingHorizontal: 12, paddingVertical: 11, borderRadius: 17, backgroundColor: '#F4F0FF', borderWidth: 1, borderColor: '#E2DBFA', marginTop: 14 },
+  readOnlyIcon: { width: 32, height: 32, borderRadius: 12, backgroundColor: '#E9E3FF', alignItems: 'center', justifyContent: 'center' },
+  readOnlyCopy: { flex: 1, minWidth: 0 },
+  readOnlyTitle: { color: '#42368D', fontSize: 12.5, fontWeight: '900' },
+  readOnlyText: { color: '#665F83', fontSize: 11.8, lineHeight: 17, fontWeight: '600', marginTop: 2 },
   scrollContent: { paddingTop: 18, paddingBottom: 12 },
-  sectionLabel: { color: colors.navy, fontSize: 11, fontWeight: '900', letterSpacing: 0.8 },
-  sectionHint: { color: colors.mutedText, fontSize: 12, lineHeight: 17, fontWeight: '600', marginTop: 4, marginBottom: 10 },
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  sectionLabel: { color: '#6651C7', fontSize: 10.5, fontWeight: '900', letterSpacing: 0.75 },
+  sectionTitle: { color: colors.navy, fontSize: 18, lineHeight: 22, fontWeight: '900', marginTop: 2 },
+  sectionHint: { color: colors.mutedText, fontSize: 12.5, lineHeight: 18, fontWeight: '600', marginTop: 5, marginBottom: 11 },
   roleGrid: {},
-  roleCard: { width: '100%', minHeight: 66, backgroundColor: '#fff', borderRadius: 18, borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 9 },
-  roleIcon: { width: 34, height: 34, borderRadius: 12, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
-  roleTitle: { flex: 1, color: colors.text, fontSize: 13, fontWeight: '900' },
+  roleCard: { width: '100%', minHeight: 72, backgroundColor: '#fff', borderRadius: 19, borderWidth: 1, borderColor: '#E4E0F3', paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  roleIcon: { width: 38, height: 38, borderRadius: 14, backgroundColor: '#F0ECFF', alignItems: 'center', justifyContent: 'center' },
+  roleCopy: { flex: 1, minWidth: 0 },
+  roleTitle: { color: colors.text, fontSize: 13.5, fontWeight: '900' },
+  roleHint: { color: colors.mutedText, fontSize: 10.5, fontWeight: '700', marginTop: 2 },
   divider: { height: 1, backgroundColor: colors.lightBorder, marginVertical: 20 },
-  searchBox: { minHeight: 50, borderRadius: 17, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 13, gap: 9 },
-  searchInput: { flex: 1, minWidth: 0, paddingVertical: 12, color: colors.text, fontSize: 14, fontWeight: '700' },
-  loadingRow: { minHeight: 96, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 9 },
+  recordCount: { minWidth: 36, height: 30, borderRadius: 15, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EAF3FF' },
+  recordCountText: { color: '#345EA8', fontSize: 12, fontWeight: '900' },
+  searchBox: { minHeight: 54, borderRadius: 18, backgroundColor: '#fff', borderWidth: 1, borderColor: '#DDE3EA', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 13, gap: 9 },
+  searchInput: { flex: 1, minWidth: 0, paddingVertical: 13, color: colors.text, fontSize: 14, fontWeight: '700' },
+  loadingRow: { minHeight: 116, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 9 },
   loadingText: { color: colors.mutedText, fontSize: 13, fontWeight: '700' },
-  emptyState: { minHeight: 114, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, marginTop: 10, borderRadius: 18, borderWidth: 1, borderStyle: 'dashed', borderColor: 'rgba(16,33,61,0.12)' },
-  emptyTitle: { color: colors.text, fontSize: 13, fontWeight: '900', marginTop: 8, textAlign: 'center' },
-  emptyText: { color: colors.mutedText, fontSize: 12, lineHeight: 17, fontWeight: '600', marginTop: 3, textAlign: 'center' },
-  resultsCard: { marginTop: 10, backgroundColor: '#fff', borderRadius: 20, borderWidth: 1, borderColor: colors.lightBorder, overflow: 'hidden' },
-  employeeRow: { minHeight: 66, paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 11 },
-  avatar: { width: 40, height: 40, borderRadius: 14, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center' },
-  avatarText: { color: '#fff', fontSize: 12, fontWeight: '900' },
+  errorState: { minHeight: 142, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, marginTop: 10, borderRadius: 20, backgroundColor: '#FFF4F2', borderWidth: 1, borderColor: '#F2D2CE' },
+  errorIcon: { width: 48, height: 48, borderRadius: 17, backgroundColor: colors.redSoft, alignItems: 'center', justifyContent: 'center' },
+  emptyState: { minHeight: 142, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, marginTop: 10, borderRadius: 20, borderWidth: 1, borderColor: '#E1E6EC', backgroundColor: '#FFFDFC' },
+  emptyIcon: { width: 50, height: 50, borderRadius: 18, backgroundColor: '#EDF5FF', alignItems: 'center', justifyContent: 'center' },
+  emptyTitle: { color: colors.text, fontSize: 14, fontWeight: '900', marginTop: 9, textAlign: 'center' },
+  emptyText: { color: colors.mutedText, fontSize: 12.5, lineHeight: 18, fontWeight: '600', marginTop: 4, textAlign: 'center' },
+  resultsWrap: { marginTop: 12 },
+  resultsHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, paddingHorizontal: 2 },
+  resultsTitle: { color: colors.navy, fontSize: 13, fontWeight: '900' },
+  resultsHint: { color: colors.mutedText, fontSize: 11, fontWeight: '700' },
+  resultsCard: { backgroundColor: '#fff', borderRadius: 22, borderWidth: 1, borderColor: '#E1E6EC', overflow: 'hidden' },
+  employeeRow: { minHeight: 90, paddingHorizontal: 12, paddingVertical: 11, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  employeeRowDisabled: { backgroundColor: '#FAFAFB' },
+  avatar: { width: 46, height: 46, borderRadius: 16, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center' },
+  avatarOrientee: { backgroundColor: '#6651C7' },
+  avatarText: { color: '#fff', fontSize: 13, fontWeight: '900' },
   employeeCopy: { flex: 1, minWidth: 0 },
-  employeeName: { color: colors.text, fontSize: 14, fontWeight: '900' },
-  employeeMeta: { color: colors.mutedText, fontSize: 11, lineHeight: 16, fontWeight: '700', marginTop: 3 },
-  resultDivider: { height: 1, backgroundColor: colors.lightBorder, marginLeft: 63 },
+  employeeNameRow: { flexDirection: 'row', alignItems: 'center', gap: 7, minWidth: 0 },
+  employeeName: { flexShrink: 1, color: colors.text, fontSize: 14.5, fontWeight: '900' },
+  sourceBadge: { minHeight: 22, borderRadius: 11, paddingHorizontal: 7, justifyContent: 'center', backgroundColor: '#F1EEFB' },
+  sourceBadgeText: { color: '#6651C7', fontSize: 9.5, fontWeight: '900', letterSpacing: 0.25 },
+  employeeMeta: { color: colors.mutedText, fontSize: 12, lineHeight: 17, fontWeight: '700', marginTop: 3 },
+  statusBadge: { alignSelf: 'flex-start', minHeight: 28, borderRadius: 14, paddingHorizontal: 8, marginTop: 7, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  statusText: { fontSize: 10.5, fontWeight: '900' },
+  rowAction: { width: 36, height: 36, borderRadius: 14, backgroundColor: '#EDF3F8', alignItems: 'center', justifyContent: 'center' },
+  rowActionDisabled: { backgroundColor: '#EFF0F2' },
+  resultDivider: { height: StyleSheet.hairlineWidth, backgroundColor: '#E5E9EF', marginLeft: 69 },
 });

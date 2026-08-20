@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors } from '../theme';
 import { useAppSession } from '../session/AppSessionContext';
 import { keyboardAwareScrollProps } from '../layout/keyboardAwareScroll';
+import ProfileJourneyHero from '../profile/ProfileJourneyChrome';
 import { APP_CONTROL_POLICY_CONFIRMATION, emptyPolicyDraft, modeLabel } from './appControlPolicy';
 import {
   cachedAppControlSnapshot,
@@ -200,14 +201,26 @@ export default function AppControlScreen({ navigation }: any) {
   return (
     <SafeAreaView style={styles.screen}>
     <ScrollView {...keyboardAwareScrollProps} contentContainerStyle={styles.content}>
-      <View style={styles.topRow}>
-        <View style={styles.titleBlock}>
-          <Text style={styles.kicker}>OWNER</Text>
-          <Text style={styles.title}>App Control</Text>
-          <Text style={styles.subtitle}>Release policy, maintenance, announcements, and history.</Text>
-        </View>
-        <Button title={refreshing ? 'Refreshing' : 'Refresh'} icon="refresh" tone="secondary" disabled={refreshing || !!busyAction} onPress={() => void refresh(true)} />
-      </View>
+      <ProfileJourneyHero
+        title="App Control"
+        subtitle="Release policy, maintenance, announcements, and protected release history."
+        eyebrow="OWNER RELEASE CONTROL"
+        kind="owner"
+        tone="amber"
+        onBack={navigation?.canGoBack?.() ? () => navigation.goBack() : undefined}
+        rightAccessory={(
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={refreshing ? 'Refreshing App Control' : 'Refresh App Control'}
+            accessibilityState={{ disabled: refreshing || !!busyAction }}
+            disabled={refreshing || !!busyAction}
+            onPress={() => void refresh(true)}
+            style={[styles.heroRefresh, (refreshing || !!busyAction) && styles.buttonDisabled]}
+          >
+            {refreshing ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Ionicons name="refresh" size={19} color="#FFFFFF" />}
+          </Pressable>
+        )}
+      />
 
       <View style={styles.tabs}>
         {(['release', 'advertisements', 'history'] as Tab[]).map((item) => (
@@ -365,26 +378,27 @@ export default function AppControlScreen({ navigation }: any) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream },
-  content: { width: '100%', maxWidth: 1260, alignSelf: 'center', padding: 20, paddingBottom: 60 },
+  content: { width: '100%', maxWidth: 1260, alignSelf: 'center', padding: 18, paddingTop: 10, paddingBottom: 60 },
+  heroRefresh: { width: 46, height: 46, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16 },
   titleBlock: { flex: 1, minWidth: 0 },
   kicker: { color: colors.coral, fontSize: 10, fontWeight: '900' },
   title: { color: colors.text, fontSize: 25, fontWeight: '900', marginTop: 3 },
   subtitle: { color: colors.mutedText, fontSize: 13, lineHeight: 19, marginTop: 4 },
-  tabs: { flexDirection: 'row', alignSelf: 'flex-start', gap: 4, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8, padding: 4, marginTop: 20 },
-  tab: { minHeight: 38, justifyContent: 'center', borderRadius: 6, paddingHorizontal: 14 },
+  tabs: { flexDirection: 'row', alignSelf: 'flex-start', gap: 5, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 19, padding: 5, marginTop: 16 },
+  tab: { minHeight: 42, justifyContent: 'center', borderRadius: 15, paddingHorizontal: 15 },
   tabActive: { backgroundColor: colors.navy },
   tabText: { color: colors.mutedText, fontSize: 12, fontWeight: '800' },
   tabTextActive: { color: '#FFFFFF' },
   sectionGap: { gap: 14, marginTop: 16 },
   statusGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  statusCard: { minWidth: 180, flexGrow: 1, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8, padding: 15 },
+  statusCard: { minWidth: 180, flexGrow: 1, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 20, padding: 16 },
   statusLabel: { color: colors.mutedText, fontSize: 9, fontWeight: '900' },
   statusValue: { color: colors.text, fontSize: 16, fontWeight: '900', marginTop: 6 },
-  panel: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8, padding: 16, gap: 12 },
+  panel: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 22, padding: 17, gap: 13 },
   panelTitle: { color: colors.text, fontSize: 15, fontWeight: '900' },
   segmented: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
-  segment: { minHeight: 38, justifyContent: 'center', backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 6, paddingHorizontal: 12 },
+  segment: { minHeight: 42, justifyContent: 'center', backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 14, paddingHorizontal: 13 },
   segmentActive: { backgroundColor: colors.coralSoft, borderColor: colors.coral },
   segmentText: { color: colors.mutedText, fontSize: 11, fontWeight: '800' },
   segmentTextActive: { color: colors.text },
@@ -393,30 +407,30 @@ const styles = StyleSheet.create({
   column: { flex: 1, minWidth: 0 },
   field: { flex: 1, minWidth: 150, gap: 5 },
   label: { color: colors.mutedText, fontSize: 10, fontWeight: '900' },
-  input: { minHeight: 43, width: '100%', color: colors.text, fontSize: 13, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 6, paddingHorizontal: 11, outlineStyle: 'none' } as any,
+  input: { minHeight: 48, width: '100%', color: colors.text, fontSize: 13.5, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 15, paddingHorizontal: 13, outlineStyle: 'none' } as any,
   inlineFields: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   switchRow: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, borderBottomWidth: 1, borderBottomColor: colors.lightBorder, paddingVertical: 6 },
   switchTitle: { color: colors.text, fontSize: 12, fontWeight: '900' },
   switchSub: { color: colors.mutedText, fontSize: 10, marginTop: 2 },
   actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
-  button: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: colors.navy, borderRadius: 7, paddingHorizontal: 14 },
+  button: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: colors.navy, borderRadius: 15, paddingHorizontal: 14 },
   buttonSecondary: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder },
   buttonDanger: { backgroundColor: '#B83C38' },
   buttonDisabled: { opacity: 0.45 },
   buttonText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
   buttonTextSecondary: { color: colors.text },
-  feedback: { backgroundColor: '#E5F5ED', borderWidth: 1, borderColor: '#9CCDB4', borderRadius: 7, padding: 12, marginTop: 14 },
+  feedback: { backgroundColor: '#E5F5ED', borderWidth: 1, borderColor: '#9CCDB4', borderRadius: 18, padding: 13, marginTop: 14 },
   feedbackError: { backgroundColor: '#FDECEB', borderColor: '#E6AAA6' },
   feedbackWarning: { backgroundColor: '#FFF4D6', borderColor: '#E7C868' },
   feedbackText: { color: colors.text, fontSize: 12, fontWeight: '800', lineHeight: 18 },
-  listRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 12, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8, padding: 14 },
+  listRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 12, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 20, padding: 15 },
   listText: { flex: 1, minWidth: 180 },
   listTitle: { color: colors.text, fontSize: 13, fontWeight: '900' },
   listMeta: { color: colors.mutedText, fontSize: 10, fontWeight: '700', marginTop: 3, textTransform: 'capitalize' },
   rowActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
-  empty: { minHeight: 150, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8 },
+  empty: { minHeight: 150, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 22 },
   emptyTitle: { color: colors.mutedText, fontSize: 13, fontWeight: '800' },
-  adPreview: { borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: colors.cream2, borderRadius: 7, padding: 12, gap: 5 },
+  adPreview: { borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: colors.cream2, borderRadius: 18, padding: 13, gap: 6 },
   previewBody: { color: colors.mutedText, fontSize: 11, lineHeight: 17 },
   historyRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10, borderTopWidth: 1, borderTopColor: colors.lightBorder, paddingTop: 10 },
   stateScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24, backgroundColor: colors.cream },

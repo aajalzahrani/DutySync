@@ -51,6 +51,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radius, spacing, typography } from '../theme';
 import { setDoc, writeBatch } from '../viewAs/guardedFirestore';
+import Ionicons from '../icons/DutySyncIonicons';
+import ProfileJourneyHero from '../profile/ProfileJourneyChrome';
 
 type Props = {
   visible: boolean;
@@ -681,16 +683,25 @@ export default function RosterImport({ visible, onClose, user }: Props) {
       <View style={[s.overlay, { paddingTop: Math.max(16, insets.top + 12), paddingBottom: Math.max(16, insets.bottom + 12) }]}>
         <KeyboardAvoidingView style={s.modalKeyboardWrap} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <View style={[s.modal, { maxHeight: Platform.OS === 'ios' ? '86%' : '90%' }]}>
-          <View style={s.header}>
-            <View>
-              <Text style={s.title}>Schedule Uploads</Text>
-              <Text style={s.subTitle}>Admin, CC, GC, Ambulatory and Education</Text>
-            </View>
+          <ProfileJourneyHero
+            title="Schedule Uploads"
+            subtitle="Manual Excel imports and OneDrive sync for approved operational schedules."
+            eyebrow="OPERATIONS IMPORT"
+            kind="operation"
+            tone="coral"
+            rightAccessory={(
+              <TouchableOpacity
+                onPress={onClose}
+                style={s.journeyCloseButton}
+                activeOpacity={0.86}
+                accessibilityRole="button"
+                accessibilityLabel="Close schedule uploads"
+              >
+                <Ionicons name="close" size={22} color="#FFFFFF" />
+              </TouchableOpacity>
+            )}
+          />
 
-            <TouchableOpacity onPress={onClose} style={s.closeButton}>
-              <Text style={s.closeText}>×</Text>
-            </TouchableOpacity>
-          </View>
 
           <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             <View style={s.tabRow}>
@@ -2537,6 +2548,7 @@ function extractPeriodStartDate(matrix: any[][]): Date | null {
 }
 
 const s = StyleSheet.create({
+  journeyCloseButton: { width: 46, height: 46, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },
   overlay: {
     flex: 1,
     backgroundColor: 'rgba(6,27,53,0.42)',

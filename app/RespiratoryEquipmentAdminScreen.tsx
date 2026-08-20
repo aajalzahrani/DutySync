@@ -25,6 +25,7 @@ import { colors, shadow } from './theme';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { useAppSession } from './session/AppSessionContext';
 import EquipmentPlateScannerModal from './components/EquipmentPlateScannerModal';
+import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 import { EquipmentIdentifierMatch, findEquipmentByUniversalIdentifier, normalizeEquipmentIdentifier } from './equipmentIdentifierUtils';
 import { EquipmentLookupRow, EquipmentLookupState, clearEquipmentLookupState, createEquipmentLookupState, updateEquipmentLookupInput } from './equipmentLookupState';
 import {
@@ -427,8 +428,8 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
   if (!allowed) {
     return (
       <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
-        <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: Math.max(insets.bottom + 36, 96) }]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
-          <Header navigation={navigation} />
+        <ScrollView contentContainerStyle={[ui.scroll, s.journeyScroll, { paddingBottom: Math.max(insets.bottom + 36, 96) }]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
+          <Header navigation={navigation} preview={session.isViewAsActive} />
           <EmptyBox title="Access restricted" subtitle="This section is available to Operation and Owner roles." />
         </ScrollView>
       </SafeAreaView>
@@ -440,8 +441,8 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={Platform.OS === 'ios' ? Math.max(insets.top - 8, 0) : 0}>
-        <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: Math.max(insets.bottom + 36, 96) }]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'} showsVerticalScrollIndicator={false}>
-          <Header navigation={navigation} />
+        <ScrollView contentContainerStyle={[ui.scroll, s.journeyScroll, { paddingBottom: Math.max(insets.bottom + 36, 96) }]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'} showsVerticalScrollIndicator={false}>
+          <Header navigation={navigation} preview={session.isViewAsActive} />
 
           <PremiumCard>
             <Text style={s.blockTitle}>Bulk Import</Text>
@@ -638,22 +639,22 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
   );
 }
 
-function Header({ navigation }: any) {
+function Header({ navigation, preview }: { navigation: any; preview?: boolean }) {
   return (
-    <View style={s.headerRow}>
-      <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.86} hitSlop={TAP_HIT_SLOP} accessibilityRole="button" accessibilityLabel="Go back">
-        <Ionicons name="arrow-back" size={24} color={colors.text} />
-      </TouchableOpacity>
-      <View style={{ flex: 1 }}>
-        <Text style={s.kicker}>DutySync</Text>
-        <Text style={s.title}>Respiratory Equipment</Text>
-        <Text style={s.subtitle}>Manage devices, lists, stores, and Excel imports</Text>
-      </View>
-    </View>
+    <ProfileJourneyHero
+      title="Respiratory Equipment"
+      subtitle="Manage devices, lookup lists, stores, scanning, and controlled Excel imports."
+      eyebrow="EQUIPMENT ADMINISTRATION"
+      kind="operation"
+      tone="teal"
+      onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+      preview={preview}
+    />
   );
 }
 
 const s = StyleSheet.create({
+  journeyScroll: { width: '100%', maxWidth: 1040, alignSelf: 'center', paddingTop: 10 },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 18 },
   backBtn: { width: 56, height: 56, borderRadius: 20, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.lightBorder, ...shadow.soft },
   kicker: { color: colors.coral, fontSize: 13, fontWeight: '900' },

@@ -26,6 +26,7 @@ import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBack
 import { isDemoUser } from './demoData';
 import { useAppSession } from './session/AppSessionContext';
 import { setDoc } from './viewAs/guardedFirestore';
+import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 
 type DirectoryContact = {
   id: string;
@@ -186,25 +187,33 @@ export default function ResourceTableScreen({ navigation, route }: any) {
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView
-        contentContainerStyle={ui.scroll}
+        contentContainerStyle={[ui.scroll, s.journeyScroll]}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={() => loadResource(true)} />}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={s.header}>
-          <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.85} delayPressIn={0} hitSlop={TAP_HIT_SLOP} accessibilityRole="button" accessibilityLabel="Go back">
-            <Ionicons name="arrow-back" size={22} color={colors.text} />
-          </TouchableOpacity>
-          <View style={{ flex: 1 }}>
-            <Text style={s.title}>{resource.title}</Text>
-            <Text style={s.sub}>{resource.subtitle}</Text>
-          </View>
-          {canEditResource && !isAbout && (
-            <TouchableOpacity style={s.editBtn} onPress={() => setEditing((prev) => !prev)} activeOpacity={0.85} delayPressIn={0} hitSlop={TAP_HIT_SLOP}>
-              <Ionicons name={editing ? 'close' : 'create-outline'} size={20} color={colors.coral} />
+        <ProfileJourneyHero
+          title={resource.title}
+          subtitle={resource.subtitle}
+          eyebrow={isAbout ? 'ABOUT DUTYSYNC' : isDirectory ? 'COMMUNICATION DIRECTORY' : 'WORKFORCE RESOURCE'}
+          kind={isAbout ? 'about' : isDirectory ? 'directory' : 'policies'}
+          tone={isAbout ? 'blue' : isDirectory ? 'blue' : 'lavender'}
+          onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+          preview={session.isViewAsActive}
+          rightAccessory={canEditResource && !isAbout ? (
+            <TouchableOpacity
+              style={s.journeyEditBtn}
+              onPress={() => setEditing((prev) => !prev)}
+              activeOpacity={0.85}
+              delayPressIn={0}
+              hitSlop={TAP_HIT_SLOP}
+              accessibilityRole="button"
+              accessibilityLabel={editing ? 'Close editing' : 'Edit resource'}
+            >
+              <Ionicons name={editing ? 'close' : 'create-outline'} size={20} color="#FFFFFF" />
             </TouchableOpacity>
-          )}
-        </View>
+          ) : undefined}
+        />
 
         {loading ? (
           <ActivityIndicator color={colors.coral} style={{ marginTop: 40 }} />
@@ -650,6 +659,8 @@ function leaveIcon(concern: string) {
 }
 
 const s = StyleSheet.create({
+  journeyScroll: { width: '100%', maxWidth: 980, alignSelf: 'center', paddingTop: 10 },
+  journeyEditBtn: { width: 46, height: 46, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },
   header: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 18 },
   backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
   editBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },

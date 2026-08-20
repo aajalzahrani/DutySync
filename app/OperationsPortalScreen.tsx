@@ -39,6 +39,7 @@ import SemanticTextInput from './components/SemanticTextInput';
 import { BOOKING_LEAVE_TYPES, normalizeLeaveTypeName } from './leaveTypes';
 import { buildClientNotificationDocument } from './notifications/notificationDocument';
 import { addDoc, updateDoc, writeBatch } from './viewAs/guardedFirestore';
+import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 
 type PortalQueueKey = 'requests' | 'bookings' | 'swaps' | 'access';
 
@@ -609,31 +610,59 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
   return (
     <SafeAreaView style={p.screen} edges={['top', 'bottom']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View style={p.topBar}>
-          <View>
-            <Text style={p.kicker}>DutySync</Text>
-            <Text style={p.title}>Operations Portal</Text>
-            <Text style={p.sub}>Desktop queue for requests, bookings, approvals, and account access.</Text>
+        {Platform.OS === 'web' ? (
+          <View style={p.topBar}>
+            <View>
+              <Text style={p.kicker}>DutySync</Text>
+              <Text style={p.title}>Operations Portal</Text>
+              <Text style={p.sub}>Desktop queue for requests, bookings, approvals, and account access.</Text>
+            </View>
+            <View style={p.topActions}>
+              <TouchableOpacity style={p.ghostBtn} onPress={() => setRosterModal(true)} activeOpacity={0.88}>
+                <Ionicons name="cloud-upload-outline" size={18} color={colors.text} />
+                <Text style={p.ghostBtnText}>Upload Schedule</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={p.ghostBtn} onPress={() => loadPortal(true)} activeOpacity={0.88}>
+                <Ionicons name="refresh" size={18} color={colors.text} />
+                <Text style={p.ghostBtnText}>{refreshing ? 'Refreshing' : 'Refresh'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={p.ghostBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.88} accessibilityRole="button" accessibilityLabel="Go back">
+                <Ionicons name="arrow-back" size={18} color={colors.text} />
+                <Text style={p.ghostBtnText}>Back</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={p.ghostBtn} onPress={() => void handleSignOut()} activeOpacity={0.88}>
+                <Ionicons name="log-out-outline" size={18} color={colors.text} />
+                <Text style={p.ghostBtnText}>Sign out</Text>
+              </TouchableOpacity>
+            </View>
           </View>
-          <View style={p.topActions}>
-            <TouchableOpacity style={p.ghostBtn} onPress={() => setRosterModal(true)} activeOpacity={0.88}>
-              <Ionicons name="cloud-upload-outline" size={18} color={colors.text} />
-              <Text style={p.ghostBtnText}>Upload Schedule</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={p.ghostBtn} onPress={() => loadPortal(true)} activeOpacity={0.88}>
-              <Ionicons name="refresh" size={18} color={colors.text} />
-              <Text style={p.ghostBtnText}>{refreshing ? 'Refreshing' : 'Refresh'}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={p.ghostBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.88} accessibilityRole="button" accessibilityLabel="Go back">
-              <Ionicons name="arrow-back" size={18} color={colors.text} />
-              <Text style={p.ghostBtnText}>Back</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={p.ghostBtn} onPress={() => void handleSignOut()} activeOpacity={0.88}>
-              <Ionicons name="log-out-outline" size={18} color={colors.text} />
-              <Text style={p.ghostBtnText}>Sign out</Text>
-            </TouchableOpacity>
+        ) : (
+          <View style={p.nativeJourneyWrap}>
+            <ProfileJourneyHero
+              title="Operations Portal"
+              subtitle="Requests, bookings, approvals, and protected operational access in one workspace."
+              eyebrow="OPERATIONS WORKSPACE"
+              kind="operation"
+              tone="coral"
+              onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+              preview={session.isViewAsActive}
+            />
+            <View style={p.nativeActions}>
+              <TouchableOpacity style={p.nativeActionBtn} onPress={() => setRosterModal(true)} activeOpacity={0.88} accessibilityRole="button">
+                <Ionicons name="cloud-upload-outline" size={18} color={colors.navy} />
+                <Text style={p.nativeActionText}>Upload Schedule</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={p.nativeActionBtn} onPress={() => loadPortal(true)} activeOpacity={0.88} accessibilityRole="button">
+                <Ionicons name="refresh" size={18} color={colors.navy} />
+                <Text style={p.nativeActionText}>{refreshing ? 'Refreshing' : 'Refresh'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={p.nativeActionBtn} onPress={() => void handleSignOut()} activeOpacity={0.88} accessibilityRole="button">
+                <Ionicons name="log-out-outline" size={18} color={colors.navy} />
+                <Text style={p.nativeActionText}>Sign out</Text>
+              </TouchableOpacity>
+            </View>
           </View>
-        </View>
+        )}
 
         {loading ? (
           <View style={p.loaderWrap}>
@@ -1325,6 +1354,10 @@ function getInitials(name?: string) {
 const p = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 16 },
   topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 14, marginBottom: 16 },
+  nativeJourneyWrap: { width: '100%', maxWidth: 1040, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10 },
+  nativeActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 12 },
+  nativeActionBtn: { flexGrow: 1, minWidth: 120, minHeight: 48, borderRadius: 17, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  nativeActionText: { color: colors.navy, fontSize: 13.5, fontWeight: '900' },
   kicker: { color: colors.coral, fontSize: 13, fontWeight: '800' },
   title: { color: colors.text, fontSize: 34, fontWeight: '800', letterSpacing: -0.4 },
   sub: { color: colors.mutedText, fontSize: 13, fontWeight: '600', lineHeight: 19, marginTop: 4, maxWidth: 620 },
