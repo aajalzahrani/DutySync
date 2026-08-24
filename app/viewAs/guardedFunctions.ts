@@ -23,6 +23,10 @@ const VIEW_AS_READ_ONLY_CALLABLES = new Set([
   'loadEducationalNotRegisteredEmployees',
   'loadEducationalSessionOperations',
   'loadEducationalActivityReport',
+  'loadMyTimeBalance',
+  'loadTimeBalanceHomeSummary',
+  'loadTimeBackOptions',
+  'loadTimeBalanceManagement',
 ]);
 
 const VIEW_AS_CONTEXT_CALLABLES = new Set([
@@ -36,6 +40,10 @@ const VIEW_AS_CONTEXT_CALLABLES = new Set([
   'loadEducationalNotRegisteredEmployees',
   'loadEducationalSessionOperations',
   'loadEducationalActivityReport',
+  'loadMyTimeBalance',
+  'loadTimeBalanceHomeSummary',
+  'loadTimeBackOptions',
+  'loadTimeBalanceManagement',
 ]);
 
 function assertCallableAllowed(name: unknown) {

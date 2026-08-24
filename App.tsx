@@ -47,6 +47,7 @@ import RequestsScreen           from './app/RequestsScreen';
 import AlertsScreen             from './app/AlertsScreen';
 import NewRequestScreenBase         from './app/NewRequestScreen';
 import ProfileScreen            from './app/ProfileScreen';
+import TimeBalanceScreen        from './app/TimeBalanceScreen';
 import ProfileGroupDetailScreen from './app/ProfileGroupDetailScreen';
 import ReportsScreenBase            from './app/ReportsScreen';
 import CalendarScreenBase           from './app/CalendarScreen';
@@ -788,6 +789,7 @@ function DutySyncApp() {
         <Stack.Screen name="ResourceTable" component={ResourceTableScreen} />
         <Stack.Screen name="HelpfulTools" component={HelpfulToolsScreen} />
         <Stack.Screen name="ProfileGroupDetail" component={ProfileGroupDetailWrapper} />
+        <Stack.Screen name="TimeBalance" component={TimeBalanceScreen} />
         <Stack.Screen name="Bookings" component={BookingsScreen} />
         <Stack.Screen name="Events" component={EventsScreen} />
         <Stack.Screen name="IosEventDetails" component={IosEventDetailsScreen} />

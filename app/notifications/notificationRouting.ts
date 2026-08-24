@@ -12,6 +12,7 @@ export const CANONICAL_NOTIFICATION_TYPES = [
   'educational_activity',
   'educational_session_reminder',
   'attendance',
+  'time_balance',
   'trainer_updated',
   'orientee_matching',
   'orientee_matching_review',
@@ -31,6 +32,7 @@ export const NOTIFICATION_ROUTE_ALLOWLIST = [
   'SwapApprovals',
   'Events',
   'EducationalActivityDetails',
+  'TimeBalance',
   'EmployeeManagement',
   'LoadStats',
   'MainTabs',
@@ -59,6 +61,9 @@ const TYPE_ALIASES: Record<string, CanonicalNotificationType> = {
   educational_session_reminder: 'educational_session_reminder',
   educational_attendance_request: 'attendance',
   attendance: 'attendance',
+  time_balance: 'time_balance',
+  coverage: 'time_balance',
+  time_back: 'time_balance',
   trainer_updated: 'trainer_updated',
   orientee_matching: 'orientee_matching',
   orientee_matching_review: 'orientee_matching_review',
@@ -330,6 +335,18 @@ export function resolveNotificationRoute(raw: Partial<PendingNotificationRespons
     };
   }
 
+  if (canonicalType === 'time_balance') {
+    const entityId = firstId(data.entityId, data.targetId, data.relatedId);
+    return {
+      route: 'TimeBalance',
+      params: entityId ? { entityId } : {},
+      entityId: entityId || undefined,
+      sensitive: true,
+      authorized: true,
+      canonicalType,
+    };
+  }
+
   if (canonicalType === 'load_stats_reminder') {
     const date = text(data.loadStatsDate);
     const shift = text(data.loadStatsShift).toUpperCase();
@@ -399,6 +416,7 @@ export function notificationEntityId(data: any) {
     target.params?.eventId,
     target.params?.activityId,
     target.params?.sessionId,
+    target.params?.entityId,
     target.params?.notificationId,
   );
 }
@@ -413,6 +431,8 @@ export function routeContextEntityId(params?: Record<string, any>) {
     params?.sessionId,
     params?.notificationId,
     params?.targetId,
+    params?.timeBackRequestId,
+    params?.claimId,
     params?.entityId,
     params?.params?.requestId,
     params?.params?.bookingId,

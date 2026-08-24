@@ -23,10 +23,14 @@ function check(condition, message) {
 
 check(contract.projectId === 'staff-request-app', 'production project is pinned to staff-request-app');
 check(contract.databaseId === '(default)', 'default Firestore database is pinned');
-check(contract.expectedFunctions.length === 108, 'function architecture contract contains 108 deployed Functions');
-check(new Set(contract.expectedFunctions.map((item) => item.name)).size === 108, 'function architecture contract has no duplicate names');
+check(contract.expectedFunctions.length === 132, 'function architecture contract contains 132 reviewed Functions');
+check(new Set(contract.expectedFunctions.map((item) => item.name)).size === 132, 'function architecture contract has no duplicate names');
 check(contract.expectedFunctions.some((item) => item.name === 'mutateShiftEventOperational' && item.version === 'v2'), 'operational event mutation remains v2');
 check(contract.expectedFunctions.some((item) => item.name === 'loadOperationsPulseReadModel' && item.version === 'v1'), 'Operations Pulse callable remains v1');
+check(contract.expectedFunctions.some((item) => item.name === 'loadMyTimeBalance' && item.version === 'v2' && item.trigger === 'callable'), 'Time Balance employee read callable is explicitly contracted');
+check(contract.expectedFunctions.some((item) => item.name === 'reconcileEducationSessionCredits' && item.version === 'v1' && item.trigger.endsWith('document.update')), 'Education Time Balance reconciliation update trigger is explicitly contracted');
+check(contract.expectedFunctions.some((item) => item.name === 'reconcileEducationAttendanceCorrection' && item.version === 'v1' && item.trigger.endsWith('document.create')), 'Education attendance correction trigger is explicitly contracted');
+check(gate.deployedTriggerClass('providers/cloud.firestore/eventTypes/document.update') === 'firestore:write', 'Firestore document.update is normalized to the write trigger class');
 
 const directTable = 'â”‚ mutateShiftEventOperational â”‚ v2 â”‚ callable â”‚ us-central1 â”‚ 256 â”‚ nodejs20 â”‚';
 const directParsed = gate.parseFunctionsList(directTable);
@@ -66,6 +70,7 @@ const tsxSmokeChecks = contract.requiredSmokeChecks.filter((item) => String(item
 check(tsxSmokeChecks.length === 7, 'all seven TypeScript smoke regressions use the local tsx CLI directly');
 check(tsxSmokeChecks.every((item) => item.command === 'node'), 'TypeScript smoke regressions bypass npx/npm shell resolution');
 check(!contract.requiredSmokeChecks.some((item) => item.command === 'npx'), 'release-gate regression contract contains no npx commands');
+check(contract.requiredSmokeChecks.some((item) => item.label === 'Time Balance + Coverage' && item.args?.[0] === 'scripts/time-balance-production-regression-smoke.js'), 'Time Balance + Coverage regression is part of every reviewed Firebase release');
 
 const canonical = gate.canonicalIndex({
   collectionGroup: 'shiftEvents',

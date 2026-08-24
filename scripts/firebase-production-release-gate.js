@@ -317,7 +317,7 @@ function deployedTriggerClass(trigger) {
   if (trigger === 'scheduled') return 'scheduled';
   if (trigger === 'taskQueue') return 'taskQueue';
   if (trigger.includes('cloud.firestore') && trigger.endsWith('document.create')) return 'firestore:create';
-  if (trigger.includes('cloud.firestore') && trigger.endsWith('document.write')) return 'firestore:write';
+  if (trigger.includes('cloud.firestore')) return 'firestore:write';
   return trigger;
 }
 

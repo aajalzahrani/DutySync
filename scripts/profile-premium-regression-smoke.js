@@ -41,6 +41,9 @@ check(profile.includes('canSeeEducationalManagementEntry(user?.role)'), 'Educati
 check(profile.includes("navigation.navigate('ProfileGroupDetail', { groupKey: group.key, user })"), 'Generic Profile groups still route to ProfileGroupDetail.');
 check(profile.includes("navigation.navigate('EducationalActivityManagement', { user, entrySource: 'profile' })"), 'Education preserves Profile entrySource routing.');
 check(profile.includes("navigation.navigate('ScheduleBuilder', { user })"), 'Schedule Builder route remains unchanged.');
+check(profile.includes("import TimeBalanceEntryCard from './timeBalance/TimeBalanceEntryCard';"), 'Current Time Balance Profile entry remains imported.');
+check(profile.includes('<TimeBalanceEntryCard'), 'Current Time Balance Profile card remains rendered.');
+check(profile.includes("navigation.navigate('TimeBalance', { user })"), 'Time Balance route remains unchanged by responsive polish.');
 check(profile.includes('setViewAsOpen(true)'), 'View As still opens the dedicated sheet.');
 check(profile.includes('session.resetExecutiveShowcaseData : demoMode.resetDemoData'), 'Demo/Showcase reset behavior is preserved.');
 check(profile.includes('signOutSafely({ force: true })'), 'Assigned Showcase can still force a clean sign-out.');
@@ -65,7 +68,13 @@ check(profile.includes('contentBottomPadding={getTabScreenContentBottomPadding')
 check(!profile.includes('AppHeader'), 'Duplicate generic AppHeader is removed from the Profile surface.');
 check(profile.includes('<ProfileIdentityOrbitGraphic'), 'Profile hero uses a dedicated work-identity graphic.');
 check(profile.includes('<ProfileInstrumentGraphic'), 'Profile tools use dedicated semantic mini-graphics.');
-check(profile.includes('<AdaptiveGrid minItemWidth={104} maxColumns={3}'), 'Personal/workspace instruments use adaptive 3/2/1 layout.');
+check(profile.includes('minItemWidth={148} maxColumns={phoneTileRhythm ? 2 : 3}'), 'Personal/workspace instruments protect readable phone widths while retaining three columns on wide canvases.');
+check(profile.includes('const phoneTileRhythm = width < 600 || fontScale > 1.12;'), 'Profile switches phone and high-Font-Scale instruments to a two-column maximum.');
+check(profile.includes('const singleColumnTileRhythm = profileTileColumns === 1;'), 'Profile derives a true one-column rhythm from the shared responsive contract.');
+check(profile.includes('const wide = singleColumnTileRhythm || (phoneTileRhythm'), 'Odd phone rows become wide feature instruments instead of narrow orphan cards.');
+check(profile.includes('numberOfLines={wide ? 2 : 3}'), 'Instrument subtitles gain readable wrapping without forcing narrow two-line truncation.');
+check(!profile.includes('<Text style={s.instrumentTitle} numberOfLines={2}>'), 'Decision-critical instrument titles are no longer hard-truncated to two lines.');
+check(profile.includes('getTabScreenContentBottomPadding({ bottomInset: insets.bottom, includesBottomSafeArea: true }) + 28'), 'Profile adds explicit clearance above the floating tab bar.');
 check(profile.includes('<AdaptiveGrid minItemWidth={144} maxColumns={2}'), 'Administrative tools use a readable adaptive 2/1 layout.');
 check(profile.includes('useWindowDimensions()'), 'Profile responds to viewport width and Font Scale.');
 check(profile.includes('maxWidth: 980'), 'Profile uses a bounded tablet canvas instead of uncontrolled full-width cards.');

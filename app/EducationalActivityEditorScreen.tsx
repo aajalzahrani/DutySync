@@ -77,6 +77,11 @@ import {
   educationalDraftStepErrors,
   educationalDraftValidationStep,
 } from './educationalActivities/educationalActivityWizard';
+import EducationTimeBalancePanel from './timeBalance/EducationTimeBalancePanel';
+import {
+  loadEducationTimeBalanceSettings,
+  saveEducationTimeBalanceSettings,
+} from './timeBalance/timeBalanceService';
 
 const WEEKDAYS = [
   { value: 0, label: 'Sun' },
@@ -176,11 +181,22 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
   const [customEnd, setCustomEnd] = useState('');
   const [capacityInput, setCapacityInput] = useState(String(EMPTY_EDUCATIONAL_ACTIVITY_DRAFT.capacity));
   const [notice, setNotice] = useState<{ title: string; message?: string; afterClose?: () => void } | null>(null);
+  const [timeBalanceCreditEnabled, setTimeBalanceCreditEnabled] = useState(false);
+  const [timeBalanceMaxCreditHours, setTimeBalanceMaxCreditHours] = useState('');
+  const [timeBalanceOwnerMarginMinutes, setTimeBalanceOwnerMarginMinutes] = useState(0);
+  const [timeBalanceSettingsLocked, setTimeBalanceSettingsLocked] = useState(false);
+  const [timeBalanceSettingsLoaded, setTimeBalanceSettingsLoaded] = useState(false);
+  const [timeBalanceSettingsUnavailable, setTimeBalanceSettingsUnavailable] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
   const initialDraftRef = useRef<EducationalActivityDraft>({ ...EMPTY_EDUCATIONAL_ACTIVITY_DRAFT });
-  const draftIsDirty = editorMode === 'edit_published'
+  const initialTimeBalanceSettingsRef = useRef({ enabled: false, maxCreditHours: '' });
+  const timeBalanceSettingsDirty = timeBalanceSettingsLoaded && !timeBalanceSettingsUnavailable && !timeBalanceSettingsLocked
+    && (timeBalanceCreditEnabled !== initialTimeBalanceSettingsRef.current.enabled
+      || timeBalanceMaxCreditHours !== initialTimeBalanceSettingsRef.current.maxCreditHours);
+  const draftIsDirty = (editorMode === 'edit_published'
     ? !!sourceActivity && publishedEditing && publishedEducationalActivityHasChanges(sourceActivity, draft)
-    : JSON.stringify(draft) !== JSON.stringify(initialDraftRef.current);
+    : JSON.stringify(draft) !== JSON.stringify(initialDraftRef.current))
+    || timeBalanceSettingsDirty;
   const generatedSessionCount = useMemo(
     () => generateEducationalSessions(draft).length,
     [draft],
@@ -208,6 +224,32 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
     setDraft((current) => ({ ...current, organizer }));
     initialDraftRef.current = { ...initialDraftRef.current, organizer };
   }, [activityId, user?.employeeId, user?.employeeIdNormalized, user?.fullName]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setTimeBalanceSettingsUnavailable(false);
+    setTimeBalanceSettingsLoaded(false);
+    loadEducationTimeBalanceSettings(activityId)
+      .then((snapshot) => {
+        if (cancelled) return;
+        const enabled = snapshot.settings?.enabled === true;
+        const maxHours = snapshot.settings?.maxCreditMinutes
+          ? String(Number((snapshot.settings.maxCreditMinutes / 60).toFixed(2)))
+          : '';
+        setTimeBalanceCreditEnabled(enabled);
+        setTimeBalanceMaxCreditHours(maxHours);
+        setTimeBalanceOwnerMarginMinutes(Number(snapshot.educationMarginMinutes || 0));
+        setTimeBalanceSettingsLocked(snapshot.locked === true);
+        initialTimeBalanceSettingsRef.current = { enabled, maxCreditHours: maxHours };
+        setTimeBalanceSettingsLoaded(true);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setTimeBalanceSettingsUnavailable(true);
+        setTimeBalanceSettingsLoaded(true);
+      });
+    return () => { cancelled = true; };
+  }, [activityId]);
 
   useEffect(() => {
     if (!activityId) return;
@@ -377,11 +419,46 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
     scrollBuilderToTop();
   }
 
+  function timeBalanceSettingsError() {
+    if (!timeBalanceSettingsLoaded || timeBalanceSettingsUnavailable || timeBalanceSettingsLocked || !timeBalanceCreditEnabled) return '';
+    const value = Number(timeBalanceMaxCreditHours);
+    if (!Number.isFinite(value) || value <= 0 || value > 24) {
+      return 'Maximum Time Balance credit must be greater than 0 and no more than 24 hours.';
+    }
+    return '';
+  }
+
+  async function persistTimeBalanceSettings(targetActivityId: string) {
+    if (!timeBalanceSettingsLoaded || timeBalanceSettingsUnavailable || timeBalanceSettingsLocked) return;
+    const result = await saveEducationTimeBalanceSettings(
+      targetActivityId,
+      timeBalanceCreditEnabled,
+      timeBalanceCreditEnabled ? Number(timeBalanceMaxCreditHours) : 0,
+    );
+    const enabled = result.settings?.enabled === true;
+    const maxHours = result.settings?.maxCreditMinutes
+      ? String(Number((result.settings.maxCreditMinutes / 60).toFixed(2)))
+      : '';
+    setTimeBalanceCreditEnabled(enabled);
+    setTimeBalanceMaxCreditHours(maxHours);
+    setTimeBalanceOwnerMarginMinutes(Number(result.educationMarginMinutes || 0));
+    setTimeBalanceSettingsLocked(result.locked === true);
+    initialTimeBalanceSettingsRef.current = { enabled, maxCreditHours: maxHours };
+  }
+
   async function save(publish: boolean) {
     const normalizedDraft = {
       ...draft,
       audienceKeys: normalizeAudienceKeys(draft.audienceKeys, draft.specificEmployees),
     };
+    const timeBalanceValidation = timeBalanceSettingsError();
+    if (timeBalanceValidation) {
+      setNotice({ title: 'Review Time Balance credit', message: timeBalanceValidation });
+      setReview(false);
+      setEditorStep(4);
+      scrollBuilderToTop();
+      return;
+    }
     const validation = validateEducationalActivityDraft(normalizedDraft);
     if (validation.length) {
       const firstStep = Math.min(
@@ -403,6 +480,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
     try {
       const result = await saveEducationalActivityDraft(normalizedDraft, activityId, user);
       savedActivityId = result.activityId;
+      await persistTimeBalanceSettings(result.activityId);
       initialDraftRef.current = normalizedDraft;
       if (publish) {
         try {
@@ -445,6 +523,11 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
       ...draft,
       audienceKeys: normalizeAudienceKeys(draft.audienceKeys, draft.specificEmployees),
     };
+    const timeBalanceValidation = timeBalanceSettingsError();
+    if (timeBalanceValidation) {
+      setNotice({ title: 'Could not save Time Balance settings', message: timeBalanceValidation });
+      return;
+    }
     const validation = validateEducationalActivityDraft(normalizedDraft);
     if (validation.length) {
       setNotice({ title: 'Could not save changes', message: validation[0] });
@@ -471,6 +554,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
     setBusyAction('updating');
     try {
       await updatePublishedEducationalActivity(activityId, changes, user);
+      await persistTimeBalanceSettings(activityId);
       initialDraftRef.current = draft;
       allowNextExit();
       setNotice({
@@ -487,6 +571,8 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
 
   function cancelPublishedEdit() {
     setDraft(initialDraftRef.current);
+    setTimeBalanceCreditEnabled(initialTimeBalanceSettingsRef.current.enabled);
+    setTimeBalanceMaxCreditHours(initialTimeBalanceSettingsRef.current.maxCreditHours);
     setPublishedEditing(false);
   }
 
@@ -535,6 +621,15 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
           publishedEditing ? (
             <>
               <EducationalActivityPolicySummary draft={draft} />
+              <EducationTimeBalancePanel
+                enabled={timeBalanceCreditEnabled}
+                maxCreditHours={timeBalanceMaxCreditHours}
+                ownerMarginMinutes={timeBalanceOwnerMarginMinutes}
+                locked={timeBalanceSettingsLocked}
+                unavailable={timeBalanceSettingsUnavailable}
+                onToggle={setTimeBalanceCreditEnabled}
+                onMaxCreditHoursChange={setTimeBalanceMaxCreditHours}
+              />
               <Text style={educationalStyles.muted}>
                 Activity design policies are locked after publication. Operational fields remain editable below.
               </Text>
@@ -875,6 +970,16 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
           ) : (
             <>
               <EducationalActivityPolicySummary draft={draft} />
+              <EducationTimeBalancePanel
+                enabled={timeBalanceCreditEnabled}
+                maxCreditHours={timeBalanceMaxCreditHours}
+                ownerMarginMinutes={timeBalanceOwnerMarginMinutes}
+                locked={timeBalanceSettingsLocked}
+                readOnly
+                unavailable={timeBalanceSettingsUnavailable}
+                onToggle={() => undefined}
+                onMaxCreditHoursChange={() => undefined}
+              />
               <View style={educationalStyles.panel}>
                 <FieldRow label="Status" value={sourceActivity.status.replace(/_/g, ' ')} />
                 <FieldRow label="Activity Title" value={draft.title} />
@@ -903,6 +1008,16 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
         ) : review ? (
           <>
             <EducationalActivityPolicySummary draft={draft} />
+            <EducationTimeBalancePanel
+              enabled={timeBalanceCreditEnabled}
+              maxCreditHours={timeBalanceMaxCreditHours}
+              ownerMarginMinutes={timeBalanceOwnerMarginMinutes}
+              locked={timeBalanceSettingsLocked}
+              readOnly
+              unavailable={timeBalanceSettingsUnavailable}
+              onToggle={() => undefined}
+              onMaxCreditHoursChange={() => undefined}
+            />
             <View style={educationalStyles.panel}>
               <FieldRow label="Activity Title" value={draft.title.trim()} />
               {!!draft.description && <FieldRow label="Description" value={draft.description.trim()} />}
@@ -1214,6 +1329,15 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
               detail="Confirm registration, attendance, capacity, audience and completion rules."
             />
             <EducationalActivityPolicyEditor draft={draft} onChange={patch} />
+            <EducationTimeBalancePanel
+              enabled={timeBalanceCreditEnabled}
+              maxCreditHours={timeBalanceMaxCreditHours}
+              ownerMarginMinutes={timeBalanceOwnerMarginMinutes}
+              locked={timeBalanceSettingsLocked}
+              unavailable={timeBalanceSettingsUnavailable}
+              onToggle={setTimeBalanceCreditEnabled}
+              onMaxCreditHoursChange={setTimeBalanceMaxCreditHours}
+            />
             <View style={educationalStyles.actionRow}>
               <EducationalButton title="Previous" icon="arrow-back" onPress={previousEditorStep} secondary style={{ flex: 1 }} />
               <EducationalButton title="Review Activity" icon="eye-outline" onPress={nextEditorStep} style={{ flex: 1 }} />

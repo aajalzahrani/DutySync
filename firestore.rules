@@ -51,13 +51,71 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Time Balance / Open Coverage are server-authoritative. All reads and writes
+    // go through authenticated Cloud Functions so role, On-Call, manager-scope,
+    // eligibility, reservations, and ledger invariants are revalidated centrally.
+    match /timeBalanceAccounts/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /timeBalanceLedger/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /timeBalancePolicy/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /timeBalancePolicyRevisions/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /coverageOpportunities/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /coverageClaims/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /timeBackRequests/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /educationTimeBalanceSettings/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /educationTimeBalanceSessionSnapshots/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /timeBalanceMigrations/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /timeBalanceCapacityLocks/{document=**} {
+      allow read, write: if false;
+    }
+
     match /{collectionId}/{document=**} {
       allow read, write: if signedIn()
         && collectionId != 'educationalActivities'
         && collectionId != 'educationalActivitySessions'
         && collectionId != 'educationalActivityBookings'
         && collectionId != 'educationalActivityAttendanceRequests'
-        && collectionId != 'educationalActivitySessionSecrets';
+        && collectionId != 'educationalActivitySessionSecrets'
+        && collectionId != 'timeBalanceAccounts'
+        && collectionId != 'timeBalanceLedger'
+        && collectionId != 'timeBalancePolicy'
+        && collectionId != 'timeBalancePolicyRevisions'
+        && collectionId != 'coverageOpportunities'
+        && collectionId != 'coverageClaims'
+        && collectionId != 'timeBackRequests'
+        && collectionId != 'educationTimeBalanceSettings'
+        && collectionId != 'educationTimeBalanceSessionSnapshots'
+        && collectionId != 'timeBalanceMigrations'
+        && collectionId != 'timeBalanceCapacityLocks';
     }
   }
 }

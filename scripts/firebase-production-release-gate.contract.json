@@ -564,6 +564,182 @@
       "runtime": "nodejs20"
     },
     {
+      "name": "loadMyTimeBalance",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "loadTimeBalanceHomeSummary",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "loadTimeBackOptions",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "requestCoverageClaim",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "requestTimeBack",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "saveTimeBalancePolicy",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "searchTimeBalanceEmployees",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "adjustTimeBalance",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "createCoverageOpportunity",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "updateCoverageOpportunity",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "decideCoverageClaim",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "confirmCoverageSchedulePlacement",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "completeCoverageClaim",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "decideTimeBackRequest",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "markTimeBackScheduled",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "cancelTimeBackRequest",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "completeTimeBackRequest",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "loadTimeBalanceManagement",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "loadEducationTimeBalanceSettings",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "saveEducationTimeBalanceSettings",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "previewLegacyTimeBalanceMigration",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "commitLegacyTimeBalanceMigration",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
       "name": "activatePlanBaselineDraft",
       "version": "v1",
       "trigger": "callable",
@@ -866,6 +1042,22 @@
       "location": "us-central1",
       "memory": "256",
       "runtime": "nodejs20"
+    },
+    {
+      "name": "reconcileEducationSessionCredits",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.update",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "reconcileEducationAttendanceCorrection",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.create",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
     }
   ],
   "expectedRuntime": {
@@ -873,7 +1065,7 @@
     "firebaseFunctions": "6.6.0"
   },
   "protectedFiles": {
-    "firestore.rules": "1658F06CE742B504B432F4CF8B27FD22AA9211A413F02484C20877D87BCA3E85"
+    "firestore.rules": "7A6B425A47E8DF3E654BFA65E0394456C21AB05D947514C873DD83811518D770"
   },
   "criticalQueryIndexes": [
     {
@@ -965,8 +1157,8 @@
     }
   ],
   "querySurface": {
-    "overallSha256": "EED170A2125DB1B7884106E25C9ECD4DC09025A0B6AE1D7B169C65D5A01AC65F",
-    "fileCount": 57,
+    "overallSha256": "5C9985C1D972A7C1A0EE42C8963585E194C951E0E23B848229790ED76980A5A2",
+    "fileCount": 58,
     "files": {
       "app/AccessRequestsScreen.tsx": "E81E41B90962E6FF5D8E6F8098600595019181B2CD48FFB207B9C0EEE826232A",
       "app/ActivateAccountScreen.tsx": "1C77097A5568F1B4C538F7FB35BBE7E6989F4302F1B334FCEDD72C003CA8A4CE",
@@ -1024,7 +1216,8 @@
       "functions/shiftEventMutation.js": "5A9905E05DD6EF1A1388959FA3827DA23A7D6B4C49BE4F62F760D90A7C0DE259",
       "functions/swapAutoApproval.js": "B182E5FDAFAD54F5C437118A7F047DDCE18DC3970B505CFCE7F751B05D0ECC2C",
       "functions/swapDecision.js": "23B7FF119F2BB118AE844916FF5D6676F654F61EE85FB37F53085DB9285D2FED",
-      "functions/swapDerivedScheduleSync.js": "FC36AD615816B2A4DD6BB0CD7401536A7318CE81760D6D088A0FDA2B47409F9A"
+      "functions/swapDerivedScheduleSync.js": "FC36AD615816B2A4DD6BB0CD7401536A7318CE81760D6D088A0FDA2B47409F9A",
+      "functions/timeBalance.js": "BB5B50D67EF9036C4DFFBB5C8407F32983A49B5DC77CBB94A40BD8DB39B62D2C"
     }
   },
   "requiredSmokeChecks": [
@@ -1125,6 +1318,13 @@
       "command": "node",
       "args": [
         "scripts/educational-activities-backend-smoke.js"
+      ]
+    },
+    {
+      "label": "Time Balance + Coverage",
+      "command": "node",
+      "args": [
+        "scripts/time-balance-production-regression-smoke.js"
       ]
     }
   ]

@@ -91,6 +91,7 @@ const { createLoadStatsReminderFunctions } = require('./loadStatsReminder');
 const { createNotificationHealthHandler } = require('./notificationHealth');
 const { createActingSupervisorAccessHandler } = require('./actingSupervisorAccess');
 const { createShiftEventMutationHandler } = require('./shiftEventMutation');
+const { createTimeBalanceFunctions } = require('./timeBalance');
 const {
   audienceLabel: getBroadcastAudienceLabel,
   normalizeAudience: normalizeBroadcastAudience,
@@ -187,6 +188,28 @@ const mutateShiftEventOperationalHandler = createShiftEventMutationHandler({
   resolveAuthenticatedEmployee,
   normalizeRole,
   canonicalEmployeeId,
+});
+
+const timeBalanceService = createTimeBalanceFunctions({
+  functions,
+  functionsV1,
+  admin,
+  db,
+  resolveAuthenticatedEmployee,
+  normalizeRole,
+  canonicalEmployeeId,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+});
+
+Object.entries(timeBalanceService.callables).forEach(([name, handler]) => {
+  exports[name] = functions.https.onCall(async (requestOrData, responseOrContext) => {
+    const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+    return handler(payload, context);
+  });
+});
+Object.entries(timeBalanceService.triggers).forEach(([name, handler]) => {
+  exports[name] = handler;
 });
 
 Object.entries(educationalActivityFunctions).forEach(([name, handler]) => {

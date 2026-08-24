@@ -24,7 +24,8 @@ import { canSeeEducationalManagementEntry } from './educationalActivities/educat
 import ViewAsSheet from './viewAs/ViewAsSheet';
 import OperationsPulseContent from './operationsPulse/OperationsPulseContent';
 import AdaptiveGrid from './components/AdaptiveGrid';
-import { getTabScreenContentBottomPadding } from './layout/responsiveLayout';
+import { getResponsiveColumnCount, getTabScreenContentBottomPadding } from './layout/responsiveLayout';
+import TimeBalanceEntryCard from './timeBalance/TimeBalanceEntryCard';
 import {
   ProfileIdentityOrbitGraphic,
   ProfileInstrumentGraphic,
@@ -216,6 +217,16 @@ export default function ProfileScreen({ navigation, route }: any) {
   const employeeId = user?.employeeId || user?.employeeNumber || 'Not available';
   const roleLabel = formatRoleLabel(user?.role);
   const compactHero = width < 370 || fontScale > 1.16;
+  const phoneTileRhythm = width < 600 || fontScale > 1.12;
+  const profileTileColumns = getResponsiveColumnCount({
+    containerWidth: Math.min(Math.max(width - 36, 0), 980),
+    gap: 10,
+    minItemWidth: 148,
+    maxColumns: phoneTileRhythm ? 2 : 3,
+    itemCount: 3,
+    fontScale,
+  });
+  const singleColumnTileRhythm = profileTileColumns === 1;
 
   useEffect(() => {
     if (!ownerOrOperation && profileView === 'pulse') setProfileView('profile');
@@ -337,26 +348,35 @@ export default function ProfileScreen({ navigation, route }: any) {
     group: GroupRow,
     tone: TileTone,
     kind: ProfileInstrumentKind,
+    wide = false,
   ) {
     const t = TILE_TONES[tone];
     return (
       <TouchableOpacity
         activeOpacity={0.86}
         onPress={() => openGroup(group)}
-        style={[s.instrumentCard, { backgroundColor: t.bg, borderColor: t.border }]}
+        style={[
+          s.instrumentCard,
+          wide && s.instrumentCardWide,
+          { backgroundColor: t.bg, borderColor: t.border },
+        ]}
         accessibilityRole="button"
         accessibilityLabel={`${group.title}. ${group.subtitle}`}
         accessibilityHint="Opens this Profile tool"
       >
-        <View style={s.instrumentTopRow}>
+        <View style={[s.instrumentTopRow, wide && s.instrumentTopRowWide]}>
           <View style={[s.instrumentIcon, { backgroundColor: t.iconBg }]}>
             <Ionicons name={group.icon} size={19} color={t.fg} />
           </View>
           <Ionicons name="arrow-forward" size={16} color={t.fg} />
         </View>
-        <Text style={s.instrumentTitle} numberOfLines={2}>{group.title}</Text>
-        <Text style={s.instrumentSubtitle} numberOfLines={2}>{group.subtitle}</Text>
-        <View style={s.instrumentGraphicWrap}>
+        <View style={wide ? s.instrumentWideCopy : undefined}>
+          <Text style={[s.instrumentTitle, wide && s.instrumentTitleWide]}>{group.title}</Text>
+          <Text style={[s.instrumentSubtitle, wide && s.instrumentSubtitleWide]} numberOfLines={wide ? 2 : 3}>
+            {group.subtitle}
+          </Text>
+        </View>
+        <View style={[s.instrumentGraphicWrap, wide && s.instrumentGraphicWrapWide]}>
           <ProfileInstrumentGraphic kind={kind} tone={tone} />
         </View>
       </TouchableOpacity>
@@ -517,21 +537,29 @@ export default function ProfileScreen({ navigation, route }: any) {
       <ScrollView
         contentContainerStyle={[
           s.scrollContent,
-          { paddingBottom: getTabScreenContentBottomPadding({ bottomInset: insets.bottom, includesBottomSafeArea: true }) },
+          { paddingBottom: getTabScreenContentBottomPadding({ bottomInset: insets.bottom, includesBottomSafeArea: true }) + 28 },
         ]}
         showsVerticalScrollIndicator={false}
       >
         <View style={s.contentShell}>
           {renderIdentityHero()}
 
+          {!showcase && normalizedRole !== 'orientee' && (
+            <TimeBalanceEntryCard
+              variant="profile"
+              onPress={() => navigation.navigate('TimeBalance', { user })}
+            />
+          )}
+
           {mySpaceGroups.length > 0 && (
             <View style={s.sectionWrap}>
               {renderSectionHeading('person-outline', 'My Space', 'Personal identity, access and alerts')}
-              <AdaptiveGrid minItemWidth={104} maxColumns={3} gap={10} testID="profile-myspace-grid">
-                {mySpaceGroups.map((group) => {
-                  if (group.key === 'security') return <View key={group.key}>{renderInstrumentTile(group, 'sage', 'security')}</View>;
-                  if (group.key === 'notifications') return <View key={group.key}>{renderInstrumentTile(group, 'coral', 'notifications')}</View>;
-                  return <View key={group.key}>{renderInstrumentTile(group, 'blue', 'details')}</View>;
+              <AdaptiveGrid minItemWidth={148} maxColumns={phoneTileRhythm ? 2 : 3} gap={10} testID="profile-myspace-grid">
+                {mySpaceGroups.map((group, index) => {
+                  const wide = singleColumnTileRhythm || (phoneTileRhythm && mySpaceGroups.length % 2 === 1 && index === mySpaceGroups.length - 1);
+                  if (group.key === 'security') return <View key={group.key}>{renderInstrumentTile(group, 'sage', 'security', wide)}</View>;
+                  if (group.key === 'notifications') return <View key={group.key}>{renderInstrumentTile(group, 'coral', 'notifications', wide)}</View>;
+                  return <View key={group.key}>{renderInstrumentTile(group, 'blue', 'details', wide)}</View>;
                 })}
               </AdaptiveGrid>
             </View>
@@ -540,11 +568,12 @@ export default function ProfileScreen({ navigation, route }: any) {
           {workspaceGroups.length > 0 && (
             <View style={s.sectionWrap}>
               {renderSectionHeading('apps-outline', 'Workspace', 'Everyday DutySync tools for your role')}
-              <AdaptiveGrid minItemWidth={104} maxColumns={3} gap={10} testID="profile-workspace-grid">
-                {workspaceGroups.map((group) => {
-                  if (group.key === 'education') return <View key={group.key}>{renderInstrumentTile(group, 'lavender', 'education')}</View>;
-                  if (group.key === 'myTools') return <View key={group.key}>{renderInstrumentTile(group, 'teal', 'tools')}</View>;
-                  return <View key={group.key}>{renderInstrumentTile(group, 'blue', 'directory')}</View>;
+              <AdaptiveGrid minItemWidth={148} maxColumns={phoneTileRhythm ? 2 : 3} gap={10} testID="profile-workspace-grid">
+                {workspaceGroups.map((group, index) => {
+                  const wide = singleColumnTileRhythm || (phoneTileRhythm && workspaceGroups.length % 2 === 1 && index === workspaceGroups.length - 1);
+                  if (group.key === 'education') return <View key={group.key}>{renderInstrumentTile(group, 'lavender', 'education', wide)}</View>;
+                  if (group.key === 'myTools') return <View key={group.key}>{renderInstrumentTile(group, 'teal', 'tools', wide)}</View>;
+                  return <View key={group.key}>{renderInstrumentTile(group, 'blue', 'directory', wide)}</View>;
                 })}
               </AdaptiveGrid>
             </View>
@@ -821,17 +850,52 @@ const s = StyleSheet.create({
   sectionHeadingSubtitle: { color: colors.mutedText, fontSize: 12.5, lineHeight: 16, fontWeight: '700', marginTop: 1 },
 
   instrumentCard: {
-    minHeight: 168,
+    minHeight: 158,
     borderRadius: 23,
     borderWidth: 1,
     padding: 13,
+    paddingBottom: 58,
     overflow: 'hidden',
   },
+  instrumentCardWide: {
+    minHeight: 126,
+    paddingRight: 108,
+    paddingBottom: 14,
+  },
   instrumentTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 7 },
+  instrumentTopRowWide: { paddingRight: 0 },
   instrumentIcon: { width: 37, height: 37, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-  instrumentTitle: { color: colors.text, fontSize: 15.5, lineHeight: 19, fontWeight: '900', marginTop: 10, minHeight: 38 },
-  instrumentSubtitle: { color: '#687487', fontSize: 12.5, lineHeight: 16, fontWeight: '700', marginTop: 2, minHeight: 32 },
-  instrumentGraphicWrap: { marginTop: 'auto', paddingTop: 6 },
+  instrumentWideCopy: { minWidth: 0 },
+  instrumentTitle: {
+    color: colors.text,
+    fontSize: 15.5,
+    lineHeight: 19,
+    fontWeight: '900',
+    marginTop: 10,
+    flexShrink: 1,
+  },
+  instrumentTitleWide: { fontSize: 16.5, lineHeight: 21, marginTop: 9 },
+  instrumentSubtitle: {
+    color: '#687487',
+    fontSize: 12.5,
+    lineHeight: 16,
+    fontWeight: '700',
+    marginTop: 4,
+    flexShrink: 1,
+  },
+  instrumentSubtitleWide: { fontSize: 13, lineHeight: 17 },
+  instrumentGraphicWrap: {
+    position: 'absolute',
+    right: 8,
+    bottom: 4,
+    width: 76,
+    opacity: 0.96,
+  },
+  instrumentGraphicWrapWide: {
+    right: 14,
+    bottom: 16,
+    width: 82,
+  },
 
   gatewayCard: {
     minHeight: 150,

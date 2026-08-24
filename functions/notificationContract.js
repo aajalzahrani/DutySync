@@ -14,6 +14,7 @@ const CANONICAL_NOTIFICATION_TYPES = Object.freeze([
   "educational_activity",
   "educational_session_reminder",
   "attendance",
+  "time_balance",
   "trainer_updated",
   "orientee_matching",
   "orientee_matching_review",
@@ -46,6 +47,9 @@ const TYPE_ALIASES = Object.freeze({
   educational_session_reminder: "educational_session_reminder",
   educational_attendance_request: "attendance",
   attendance: "attendance",
+  time_balance: "time_balance",
+  coverage: "time_balance",
+  time_back: "time_balance",
   trainer_updated: "trainer_updated",
   orientee_matching: "orientee_matching",
   orientee_matching_review: "orientee_matching_review",
@@ -73,6 +77,7 @@ const ALLOWED_ROUTES_BY_TYPE = Object.freeze({
   educational_activity: ["EducationalActivityDetails"],
   educational_session_reminder: ["EducationalActivityDetails"],
   attendance: ["EducationalActivityDetails"],
+  time_balance: ["TimeBalance"],
   trainer_updated: ["Alerts"],
   orientee_matching: ["Alerts"],
   orientee_matching_review: ["Alerts"],
@@ -113,6 +118,7 @@ function notificationEntityId(type, data = {}) {
   if (["educational_activity", "educational_session_reminder", "attendance"].includes(canonicalType)) {
     return text(data.activityId || data.entityId || data.relatedId || data.targetId);
   }
+  if (canonicalType === "time_balance") return text(data.entityId || data.targetId || data.relatedId || data.opportunityId || data.claimId || data.timeBackRequestId);
   return text(data.entityId || data.targetId || data.relatedId);
 }
 
@@ -153,6 +159,7 @@ function buildCanonicalNotificationFields({
     "educational_activity",
     "educational_session_reminder",
     "attendance",
+    "time_balance",
   ]);
   if (!text(recipientEmployeeId)) throw new Error("Notification recipient is required.");
   if (entityRequired.has(canonicalType) && !canonicalEntityId) {

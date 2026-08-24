@@ -65,6 +65,7 @@ import { getTabScreenContentBottomPadding } from './layout/responsiveLayout';
 import ActingSupervisorHomeCard from './actingSupervisor/ActingSupervisorHomeCard';
 import { useActingSupervisorAccess } from './actingSupervisor/useActingSupervisorAccess';
 import { HomeEducationLearningGraphic, HomeInstrumentGraphic, HomeShiftRhythmGraphic } from './home/HomePremiumVisuals';
+import TimeBalanceEntryCard from './timeBalance/TimeBalanceEntryCard';
 
 const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS = 15 * 1000;
 
@@ -585,6 +586,13 @@ export default function HomeScreen({ navigation, route }: any) {
               onAlerts={() => navigation.navigate('Alerts', { user })}
             />
 
+            {!showcase && !isOrientee && (
+              <TimeBalanceEntryCard
+                variant="home"
+                onPress={() => navigation.navigate('TimeBalance', { user })}
+              />
+            )}
+
             {(!showcase || showcaseFeatures?.education === true) && (
               <EducationalHomeCard
                 loading={loadingEducationalActivities}
@@ -712,7 +720,7 @@ export default function HomeScreen({ navigation, route }: any) {
               </>
             )}
 
-            
+
           </>
         )}
       </ScrollView>
