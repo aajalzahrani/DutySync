@@ -50,6 +50,8 @@ function normalizeEventImpact(id: string, raw: any): DashboardEventImpact {
     newShiftCode: String(raw?.newShiftCode || '').trim(),
     code: String(raw?.code || '').trim(),
     hours: Number(raw?.hours) || 0,
+    codeChangeSequence: Math.max(0, Number(raw?.codeChangeSequence) || 0),
+    createdAt: raw?.createdAt,
   };
 }
 
@@ -65,8 +67,9 @@ async function loadCoverageDocs(dates: string[]) {
   return result;
 }
 
-async function loadEventImpacts(dates: string[]) {
+async function loadEventImpacts(dates: string[], excludeEventId = '') {
   const result: Record<string, DashboardEventImpact[]> = {};
+  const excludedId = String(excludeEventId || '').trim();
   const bookingMap = await loadConfirmedBookingLeaveImpactMap(dates);
   await Promise.all(dates.map(async (date) => {
     const snap = await getDocs(query(
@@ -76,9 +79,9 @@ async function loadEventImpacts(dates: string[]) {
       limit(120),
     ));
     result[date] = [
-      ...snap.docs.map((entry) => normalizeEventImpact(entry.id, entry.data())),
+      ...snap.docs.filter((entry) => !excludedId || entry.id !== excludedId).map((entry) => normalizeEventImpact(entry.id, entry.data())),
       ...((bookingMap[date] || []) as DashboardEventImpact[]),
-    ];
+    ].filter((event) => !excludedId || event.id !== excludedId);
   }));
   return result;
 }
@@ -196,14 +199,14 @@ export async function loadEmployeeRosterScheduleContext(input: { employeeId: str
   return { days: [], assignments, effectiveAssignments: assignments };
 }
 
-export async function loadEventScheduleContext(input: { employeeId: string; dates: string[] }): Promise<EventScheduleContext> {
+export async function loadEventScheduleContext(input: { employeeId: string; dates: string[]; excludeEventId?: string }): Promise<EventScheduleContext> {
   const dates = Array.from(new Set(input.dates.filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date))));
   const employeeId = normalizeEmployeeId(input.employeeId);
   if (!dates.length || !employeeId) return { days: [], assignments: {}, effectiveAssignments: {} };
 
   const [coverageDocs, eventMap, rosterDocs] = await Promise.all([
     loadCoverageDocs(dates),
-    loadEventImpacts(dates),
+    loadEventImpacts(dates, input.excludeEventId),
     loadEmployeeRosterDocs(employeeId, dates),
   ]);
   const days = dates.map((date) => {

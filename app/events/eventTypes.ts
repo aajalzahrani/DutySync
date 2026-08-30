@@ -58,6 +58,7 @@ export type ShiftEvent = {
   newShiftCode?: string;
   code?: string;
   hours?: number;
+  codeChangeSequence?: number;
   affectedDates?: string[];
   reason?: string;
   notes?: string;
@@ -242,6 +243,7 @@ export function normalizeEvent(id: string, raw: any): ShiftEvent {
     newShiftCode: String(raw?.newShiftCode || '').trim(),
     code: String(raw?.code || '').trim(),
     hours: Number(raw?.hours) || 0,
+    codeChangeSequence: Math.max(0, Number(raw?.codeChangeSequence) || 0),
     affectedDates: Array.isArray(raw?.affectedDates) ? raw.affectedDates.map((item: any) => String(item || '').trim()).filter(Boolean) : [],
     reason: String(raw?.reason || '').trim(),
     notes: String(raw?.notes || '').trim(),

@@ -124,6 +124,8 @@ function sourceChecks() {
   ok(scheduleContext.includes('if (!missingDate) return directDocs;'), 'employee-roster fallback query runs only when direct period documents are incomplete');
   ok(scheduleContext.includes("collection(db, 'shiftEvents')"), 'full availability includes active Shift Events');
   ok(scheduleContext.includes('loadConfirmedBookingLeaveImpactMap'), 'full availability includes confirmed Booking Leave impacts');
+  ok(scheduleContext.includes('excludeEventId') && events.includes('excludeEventId: isAmendMode'), 'Amend schedule context excludes the Event being edited before recalculating availability');
+  ok(events.includes("return eventType === 'code_change' ? targets.filter"), 'Code Change no-op filtering also applies while amending or changing Event Type');
   ok(availability.includes("{ area: 'er', codes: [...codeRange(prefix, 40, 45), `${prefix}50`] }"), 'D50/N50 are native ER targets');
   ok(availability.includes('buildSupervisorAssignmentTargets'), 'availability target catalog is extended from the canonical Supervisor assignment contract');
   ok(availability.includes('options.includeSupervisor !== true') && availability.includes('includeSupervisor?: boolean'), 'Supervisor targets remain explicit opt-in for Code Change only');
@@ -229,6 +231,28 @@ async function main() {
   equal(ccttMember?.shiftCode, 'D50', 'Code Change to CCTT + Bronch applies D50');
   equal(ccttMember?.area, 'er', 'Code Change to D50 uses ER area');
   equal(ccttMember?.areaLabel, 'ER', 'Code Change to D50 uses the same ER staff-card area label');
+
+  const multiMoveBase = coverageDay({ day: [staff('150', 'D1', 'cc', 'day')] });
+  const multiMoved = selectCoverageDayWithEventImpacts(multiMoveBase, [
+    {
+      id: 'move-3', employeeId: '150', employeeIdNormalized: '150', employeeName: 'Employee 150',
+      eventType: 'code_change', eventTypeLabel: 'Code Change', status: 'approved_schedule_pending_update',
+      startDate: multiMoveBase.date, endDate: multiMoveBase.date, affectedDates: [multiMoveBase.date], shift: 'day', area: 'er', newShiftCode: 'D50', codeChangeSequence: 3, createdAt: '2026-08-08T10:00:00Z',
+    },
+    {
+      id: 'move-1', employeeId: '150', employeeIdNormalized: '150', employeeName: 'Employee 150',
+      eventType: 'code_change', eventTypeLabel: 'Code Change', status: 'approved_schedule_pending_update',
+      startDate: multiMoveBase.date, endDate: multiMoveBase.date, affectedDates: [multiMoveBase.date], shift: 'day', area: 'cc', newShiftCode: 'D2', codeChangeSequence: 1, createdAt: '2026-08-08T12:00:00Z',
+    },
+    {
+      id: 'move-2', employeeId: '150', employeeIdNormalized: '150', employeeName: 'Employee 150',
+      eventType: 'code_change', eventTypeLabel: 'Code Change', status: 'approved_schedule_pending_update',
+      startDate: multiMoveBase.date, endDate: multiMoveBase.date, affectedDates: [multiMoveBase.date], shift: 'day', area: 'gc', newShiftCode: 'D3', codeChangeSequence: 2, createdAt: '2026-08-08T11:00:00Z',
+    },
+  ]);
+  const finalMultiMove = multiMoved.onDutyStaffDay.find((item) => item.employeeId === '150');
+  equal(finalMultiMove?.shiftCode, 'D50', 'multiple same-day Code Changes are applied in movement sequence rather than input/document order');
+  equal(finalMultiMove?.area, 'er', 'the last sequential Code Change determines the final operational area');
 
   const ccttBase = coverageDay({ coverage: [staff('200', 'D50', 'cctt_bronch', 'day', 'cctt_bronch')] });
   const fromCctt = selectCoverageDayWithEventImpacts(ccttBase, [{

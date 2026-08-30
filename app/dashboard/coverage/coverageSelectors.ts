@@ -416,13 +416,47 @@ function sortStaffMembers(staff: OnDutyStaffMember[]) {
   return [...staff].sort((left, right) => left.employeeName.localeCompare(right.employeeName, 'en'));
 }
 
+function readEventImpactMillis(value: unknown) {
+  if (!value) return 0;
+  const candidate = value as any;
+  if (typeof candidate?.toMillis === 'function') return Number(candidate.toMillis()) || 0;
+  if (typeof candidate?.seconds === 'number') return Number(candidate.seconds) * 1000;
+  if (value instanceof Date) return value.getTime();
+  const parsed = Date.parse(String(value));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function eventImpactSequence(event: DashboardEventImpact) {
+  const sequence = Number(event.codeChangeSequence);
+  return Number.isInteger(sequence) && sequence > 0 ? sequence : 0;
+}
+
+function orderedCoverageEventImpacts(events: readonly DashboardEventImpact[]) {
+  return [...events].sort((left, right) => {
+    const leftUnavailable = UNAVAILABLE_EVENT_TYPES.has(left.eventType) ? 1 : 0;
+    const rightUnavailable = UNAVAILABLE_EVENT_TYPES.has(right.eventType) ? 1 : 0;
+    if (leftUnavailable !== rightUnavailable) return leftUnavailable - rightUnavailable;
+
+    if (left.eventType === 'code_change' && right.eventType === 'code_change') {
+      const leftSequence = eventImpactSequence(left);
+      const rightSequence = eventImpactSequence(right);
+      if (leftSequence && rightSequence && leftSequence !== rightSequence) return leftSequence - rightSequence;
+      if (leftSequence && !rightSequence) return 1;
+      if (!leftSequence && rightSequence) return -1;
+    }
+
+    return readEventImpactMillis(left.createdAt) - readEventImpactMillis(right.createdAt)
+      || String(left.id || '').localeCompare(String(right.id || ''), 'en');
+  });
+}
+
 export function selectCoverageDayWithEventImpacts(day: CoverageDay, events: readonly DashboardEventImpact[]) {
   if (!events.length) return { ...day };
   const dayStaff = [...day.onDutyStaffDay];
   const nightStaff = [...day.onDutyStaffNight];
   const coverageStaff = [...day.coverageStaff];
   const consumedUnavailableEvents = new Set<string>();
-  events.forEach((event) => {
+  orderedCoverageEventImpacts(events).forEach((event) => {
     if (!coverageEventAppliesOnDate(event, day.date)) return;
     const shift = normalizeCoverageShift(event.shift);
     if (!shift && (SUPPORT_EVENT_TYPES.has(event.eventType) || event.eventType === 'code_change')) return;

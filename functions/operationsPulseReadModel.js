@@ -122,14 +122,18 @@ function periodKeysForDateSpan(start, end) {
   });
   return [...values.values()];
 }
-function dateKeyFromTimestamp(value) {
-  if (!value) return "";
+function timestampMillis(value) {
+  if (!value) return 0;
   const millis = typeof value.toMillis === "function"
     ? value.toMillis()
     : typeof value.seconds === "number"
       ? value.seconds * 1000
       : new Date(value).getTime();
-  if (!Number.isFinite(millis)) return "";
+  return Number.isFinite(millis) ? millis : 0;
+}
+function dateKeyFromTimestamp(value) {
+  const millis = timestampMillis(value);
+  if (!millis) return "";
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Riyadh",
     year: "numeric",
@@ -456,7 +460,30 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
       newShiftCode: clean(raw?.newShiftCode),
       code: clean(raw?.code),
       hours: safeNumber(raw?.hours),
+      codeChangeSequence: Math.max(0, safeNumber(raw?.codeChangeSequence)),
+      createdAtMillis: timestampMillis(raw?.createdAt),
     };
+  }
+  function eventSequence(event) {
+    const sequence = Number(event?.codeChangeSequence);
+    return Number.isInteger(sequence) && sequence > 0 ? sequence : 0;
+  }
+  function compareOperationalEvents(left, right) {
+    const leftUnavailable = UNAVAILABLE_EVENT_TYPES.has(clean(left?.eventType)) ? 1 : 0;
+    const rightUnavailable = UNAVAILABLE_EVENT_TYPES.has(clean(right?.eventType)) ? 1 : 0;
+    if (leftUnavailable !== rightUnavailable) return leftUnavailable - rightUnavailable;
+    if (clean(left?.eventType) === "code_change" && clean(right?.eventType) === "code_change") {
+      const leftSequence = eventSequence(left);
+      const rightSequence = eventSequence(right);
+      if (leftSequence && rightSequence && leftSequence !== rightSequence) return leftSequence - rightSequence;
+      if (leftSequence && !rightSequence) return 1;
+      if (!leftSequence && rightSequence) return -1;
+    }
+    return safeNumber(left?.createdAtMillis) - safeNumber(right?.createdAtMillis)
+      || clean(left?.id).localeCompare(clean(right?.id), "en");
+  }
+  function orderedOperationalEvents(eventMap) {
+    return Object.values(eventMap || {}).sort(compareOperationalEvents);
   }
   function eventOverlapsDate(event, date) {
     if (!event) return false;
@@ -518,7 +545,7 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
     const nightStaff = [...(planDay.onDutyStaffNight || [])];
     const coverageStaff = [...(planDay.coverageStaff || [])];
     const consumedUnavailable = new Set();
-    Object.values(eventMap || {}).sort((a, b) => clean(a.id).localeCompare(clean(b.id))).forEach((event) => {
+    orderedOperationalEvents(eventMap).forEach((event) => {
       if (!eventApplies(event, planDay.date)) return;
       const shift = normalizeShift(event.shift);
       if (!shift && (SUPPORT_EVENT_TYPES.has(event.eventType) || event.eventType === "code_change")) return;
@@ -623,7 +650,7 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
       const drivers = new Map();
       const applied = {};
       let previous = coverageValue(planDay, group, shift);
-      Object.values(eventMap || {}).sort((a, b) => clean(a.id).localeCompare(clean(b.id))).forEach((event) => {
+      orderedOperationalEvents(eventMap).forEach((event) => {
         applied[event.id] = event;
         const next = applyEvents(planDay, applied);
         const nextValue = coverageValue(next, group, shift);
@@ -667,18 +694,19 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
     return [...buckets].sort();
   }
   function compactEventReport(planDay, eventMap) {
-    return Object.values(eventMap || {})
+    const applied = {};
+    return orderedOperationalEvents(eventMap)
       .filter((event) => eventOverlapsDate(event, planDay.date))
-      .sort((left, right) => clean(left.id).localeCompare(clean(right.id)))
       .map((event) => {
+        const beforeDay = applyEvents(planDay, applied);
+        applied[event.id] = event;
+        const afterDay = applyEvents(planDay, applied);
         const impactByBucket = {};
         GROUPS.forEach((group) => SHIFTS.forEach((shift) => {
           const key = `${group}_${shift}`;
-          const before = coverageValue(planDay, group, shift);
-          const after = coverageValue(applyEvents(planDay, { [event.id]: event }), group, shift);
-          impactByBucket[key] = after - before;
+          impactByBucket[key] = coverageValue(afterDay, group, shift) - coverageValue(beforeDay, group, shift);
         }));
-        const buckets = eventPlanBuckets(planDay, event);
+        const buckets = eventPlanBuckets(beforeDay, event);
         return {
           id: event.id,
           employeeId: event.employeeId,
@@ -695,6 +723,7 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
           newShiftCode: event.newShiftCode,
           code: event.code,
           hours: event.hours,
+          codeChangeSequence: event.codeChangeSequence,
           affectsActual: ACTIVE_EVENT_IMPACT_STATUSES.has(clean(event.status))
             && (UNAVAILABLE_EVENT_TYPES.has(event.eventType) || SUPPORT_EVENT_TYPES.has(event.eventType) || event.eventType === "code_change"),
           buckets,

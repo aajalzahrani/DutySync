@@ -30,6 +30,7 @@ export type OperationalEventImpactInput = Readonly<{
   code?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;
+  codeChangeSequence?: unknown;
 }>;
 
 export type OperationalAssignmentConflict = Readonly<{
@@ -185,6 +186,27 @@ function deterministicEventOrder<T extends { event: OperationalEventImpactInput;
     || right.index - left.index);
 }
 
+function codeChangeSequence(value: unknown) {
+  const sequence = Number(value);
+  return Number.isInteger(sequence) && sequence > 0 ? sequence : 0;
+}
+
+function chronologicalMoveOrder<T extends { event: OperationalEventImpactInput; id: string; index: number }>(
+  entries: T[],
+): T[] {
+  return [...entries].sort((left, right) => {
+    const leftSequence = codeChangeSequence(left.event.codeChangeSequence);
+    const rightSequence = codeChangeSequence(right.event.codeChangeSequence);
+    if (leftSequence && rightSequence && leftSequence !== rightSequence) return leftSequence - rightSequence;
+    if (leftSequence && !rightSequence) return 1;
+    if (!leftSequence && rightSequence) return -1;
+    return readMillis(left.event.createdAt) - readMillis(right.event.createdAt)
+      || eventSortTime(left.event) - eventSortTime(right.event)
+      || left.id.localeCompare(right.id, 'en')
+      || left.index - right.index;
+  });
+}
+
 function conflict(
   code: OperationalAssignmentConflict['code'],
   entries: Array<{ id: string }>,
@@ -204,12 +226,11 @@ export function resolveEffectiveOperationalAssignment(input: Readonly<{
     kind: operationalMutationKind(event.eventType),
   })).filter((entry) => entry.kind !== 'neutral');
 
-  const moves = deterministicEventOrder(relevant.filter((entry) => entry.kind === 'move'));
+  const moves = chronologicalMoveOrder(relevant.filter((entry) => entry.kind === 'move'));
   const adds = deterministicEventOrder(relevant.filter((entry) => entry.kind === 'add'));
   const removes = deterministicEventOrder(relevant.filter((entry) => entry.kind === 'remove'));
   const conflicts: OperationalAssignmentConflict[] = [];
 
-  if (moves.length > 1) conflicts.push(conflict('multiple_move_impacts', moves));
   if (adds.length > 1) conflicts.push(conflict('multiple_add_impacts', adds));
   if (removes.length > 1) conflicts.push(conflict('multiple_remove_impacts', removes));
 
@@ -220,43 +241,74 @@ export function resolveEffectiveOperationalAssignment(input: Readonly<{
   let underlyingReservedCode = '';
   let reservedCode = '';
 
-  const preferredAssignmentMutation = input.base.isWorking ? moves[0] : adds[0];
-  const ineligibleAssignmentMutations = input.base.isWorking ? adds : moves;
+  if (input.base.isWorking) {
+    if (adds.length) {
+      conflicts.push(conflict('add_requires_nonworking_base', adds));
+      suppressedEventIds.push(...adds.map((entry) => entry.id));
+    }
 
-  if (input.base.isWorking && adds.length) conflicts.push(conflict('add_requires_nonworking_base', adds));
-  if (!input.base.isWorking && moves.length) conflicts.push(conflict('move_requires_working_base', moves));
-  suppressedEventIds.push(...ineligibleAssignmentMutations.map((entry) => entry.id));
-
-  if (preferredAssignmentMutation) {
-    const target = eventTarget(preferredAssignmentMutation.event, preferredAssignmentMutation.kind);
-    if (!target.code) {
-      conflicts.push(conflict('target_code_missing', [preferredAssignmentMutation]));
-      suppressedEventIds.push(preferredAssignmentMutation.id);
-    } else if (input.operationalShift && target.identity.shift && target.identity.shift !== input.operationalShift) {
-      conflicts.push(conflict('target_shift_mismatch', [preferredAssignmentMutation]));
-      suppressedEventIds.push(preferredAssignmentMutation.id);
-    } else {
-      releasedCode = input.base.isWorking ? input.base.code : '';
+    for (const move of moves) {
+      const target = eventTarget(move.event, move.kind);
+      if (!target.code) {
+        conflicts.push(conflict('target_code_missing', [move]));
+        suppressedEventIds.push(move.id);
+        continue;
+      }
+      if (input.operationalShift && target.identity.shift && target.identity.shift !== input.operationalShift) {
+        conflicts.push(conflict('target_shift_mismatch', [move]));
+        suppressedEventIds.push(move.id);
+        continue;
+      }
+      if (!releasedCode) releasedCode = underlying.isWorking ? underlying.code : input.base.code;
       underlyingReservedCode = target.code;
       reservedCode = target.code;
       underlying = Object.freeze({
         code: target.code,
         group: target.group,
-        shift: target.shift || input.operationalShift || input.base.shift,
+        shift: target.shift || input.operationalShift || underlying.shift || input.base.shift,
         isWorking: true,
         isOff: false,
         isUnavailable: false,
-        source: preferredAssignmentMutation.kind === 'move' ? 'move_event' : 'add_event',
-        sourceEventId: preferredAssignmentMutation.id,
+        source: 'move_event',
+        sourceEventId: move.id,
         identity: target.identity,
       });
-      appliedEventIds.push(preferredAssignmentMutation.id);
+      appliedEventIds.push(move.id);
+    }
+  } else {
+    if (moves.length) {
+      conflicts.push(conflict('move_requires_working_base', moves));
+      suppressedEventIds.push(...moves.map((entry) => entry.id));
+    }
+
+    const add = adds[0];
+    if (add) {
+      const target = eventTarget(add.event, add.kind);
+      if (!target.code) {
+        conflicts.push(conflict('target_code_missing', [add]));
+        suppressedEventIds.push(add.id);
+      } else if (input.operationalShift && target.identity.shift && target.identity.shift !== input.operationalShift) {
+        conflicts.push(conflict('target_shift_mismatch', [add]));
+        suppressedEventIds.push(add.id);
+      } else {
+        underlyingReservedCode = target.code;
+        reservedCode = target.code;
+        underlying = Object.freeze({
+          code: target.code,
+          group: target.group,
+          shift: target.shift || input.operationalShift || input.base.shift,
+          isWorking: true,
+          isOff: false,
+          isUnavailable: false,
+          source: 'add_event',
+          sourceEventId: add.id,
+          identity: target.identity,
+        });
+        appliedEventIds.push(add.id);
+      }
+      suppressedEventIds.push(...adds.slice(1).map((entry) => entry.id));
     }
   }
-
-  const extraMoves = preferredAssignmentMutation?.kind === 'move' ? moves.slice(1) : moves;
-  const extraAdds = preferredAssignmentMutation?.kind === 'add' ? adds.slice(1) : adds;
-  suppressedEventIds.push(...extraMoves.map((entry) => entry.id), ...extraAdds.map((entry) => entry.id));
 
   let effective = underlying;
   if (removes.length) {

@@ -360,16 +360,68 @@ async function main() {
   equal(db.store.get('shiftEventOperationalLocks/code__cc__NS__2026-08-17__night')?.employeeIdNormalized, '456', 'Amend reserves CC Supervisor NS');
   ok(db.store.has(`shiftEvents/${moveB.eventId}/revisions/000002`), 'Amend writes revision 2 history');
 
-  let duplicate = null;
+  const secondMoveB = await handler({
+    action: 'create',
+    event: eventPayload('456', 'code_change', { originalShiftCode: 'NS', newShiftCode: 'N25' }),
+  }, {});
+  equal(secondMoveB.ok, true, 'a second Code Change is allowed for the same employee and operational shift');
+  equal(secondMoveB.event.originalShiftCode, 'NS', 'second Code Change is chained from the current effective assignment');
+  equal(secondMoveB.event.codeChangeSequence, 2, 'second Code Change receives the next authoritative movement sequence');
+  equal(db.store.has('shiftEventOperationalLocks/code__cc__NS__2026-08-17__night'), false, 'second Code Change releases the prior Supervisor code lock');
+  equal(db.store.get('shiftEventOperationalLocks/code__cc__N25__2026-08-17__night')?.employeeIdNormalized, '456', 'second Code Change reserves its final target');
+
+  let staleSource = null;
   try {
     await handler({
       action: 'create',
-      event: eventPayload('456', 'code_change', { originalShiftCode: 'N22', newShiftCode: 'N25' }),
+      event: eventPayload('456', 'code_change', { originalShiftCode: 'NS', newShiftCode: 'N24' }),
     }, {});
   } catch (error) {
-    duplicate = error;
+    staleSource = error;
   }
-  equal(duplicate?.details?.mutationCode, 'duplicate_event', 'second Code Change on the same employee operational slot is rejected');
+  equal(staleSource?.details?.mutationCode, 'code_change_source_changed', 'stale Code Change source is rejected instead of silently forking movement history');
+  equal(staleSource?.code, 'failed-precondition', 'stale Code Change source maps to failed-precondition');
+
+  const earlierReasonOnlyAmend = await handler({
+    action: 'amend',
+    eventId: moveB.eventId,
+    expectedRevision: amendedB.event.operationalRevision,
+    event: eventPayload('456', 'code_change', {
+      originalShiftCode: amendedB.event.originalShiftCode,
+      newShiftCode: amendedB.event.newShiftCode,
+      reason: 'Documentation correction only',
+    }),
+  }, {});
+  equal(earlierReasonOnlyAmend.event.originalShiftCode, 'N22', 'reason-only amendment of an earlier Code Change preserves its historical source');
+  equal(earlierReasonOnlyAmend.event.newShiftCode, 'NS', 'reason-only amendment of an earlier Code Change preserves its movement target');
+  equal(earlierReasonOnlyAmend.event.codeChangeSequence, 1, 'reason-only amendment preserves the earlier movement sequence');
+
+  let historicalMoveAmend = null;
+  try {
+    await handler({
+      action: 'amend',
+      eventId: moveB.eventId,
+      expectedRevision: earlierReasonOnlyAmend.event.operationalRevision,
+      event: eventPayload('456', 'code_change', { originalShiftCode: 'N22', newShiftCode: 'N19' }),
+    }, {});
+  } catch (error) {
+    historicalMoveAmend = error;
+  }
+  equal(historicalMoveAmend?.details?.mutationCode, 'code_change_history_locked', 'an earlier Code Change cannot be structurally amended after a later movement exists');
+
+  const latestMoveChangedToLeave = await handler({
+    action: 'amend',
+    eventId: secondMoveB.eventId,
+    expectedRevision: secondMoveB.event.operationalRevision,
+    event: eventPayload('456', 'sick_leave', { reason: 'Converted after review' }),
+  }, {});
+  equal(latestMoveChangedToLeave.event.eventType, 'sick_leave', 'Event Type can be changed during Amend');
+  equal(latestMoveChangedToLeave.event.eventTypeLabel, 'Sick Leave', 'server recalculates the canonical Event Type label');
+  equal(latestMoveChangedToLeave.event.status, 'pending_operation_review', 'changing from Code Change to a reviewable type restarts workflow');
+  equal(latestMoveChangedToLeave.event.codeChangeSequence, 0, 'changing away from Code Change clears movement sequence metadata');
+  equal(latestMoveChangedToLeave.event.newShiftCode, '', 'changing away from Code Change clears stale movement target metadata');
+  equal(db.store.get('shiftEventOperationalLocks/employee__456__2026-08-17__night')?.underlyingReservedCode, 'NS', 'converted Leave preserves the preceding Code Change as its underlying assignment');
+  equal(db.store.get('shiftEventOperationalLocks/employee__456__2026-08-17__night')?.reservedCode, '', 'converted Leave releases effective occupancy');
 
   const leaveC = await handler({ action: 'create', event: eventPayload('00789', 'annual_leave') }, {});
   ok(leaveC.ok, 'Annual Leave create succeeds');
@@ -384,7 +436,7 @@ async function main() {
   }
   equal(blockedMove?.details?.mutationCode, 'employee_unavailable', 'Code Change cannot be created over an active Leave');
 
-  // Legacy Event without employeeIdNormalized is still canonicalized during scan.
+  // Legacy Code Change without employeeIdNormalized or sequence still participates in the movement chain.
   db.store.set('shiftEvents/legacy-leading-zero', {
     ...eventPayload('000999', 'code_change', { originalShiftCode: 'N10', newShiftCode: 'N11' }),
     status: 'approved_schedule_pending_update',
@@ -392,16 +444,23 @@ async function main() {
     affectedDates: ['2026-08-17'],
     operationalRevision: 1,
   });
+  const legacyChainedMove = await handler({
+    action: 'create',
+    event: eventPayload('999', 'code_change', { originalShiftCode: 'N11', newShiftCode: 'N13' }),
+  }, {});
+  equal(legacyChainedMove.event.employeeIdNormalized, '999', 'legacy leading-zero Code Change is canonicalized before sequencing');
+  equal(legacyChainedMove.event.originalShiftCode, 'N11', 'new movement starts from the legacy movement target');
+  equal(legacyChainedMove.event.codeChangeSequence, 2, 'legacy movement without an explicit sequence is followed by sequence 2');
+
+  const legacyLeave = await handler({ action: 'create', event: eventPayload('000999', 'sick_leave') }, {});
+  ok(legacyLeave.ok, 'normal Event may overlay a Code Change history for the same employee');
   let legacyDuplicate = null;
   try {
-    await handler({
-      action: 'create',
-      event: eventPayload('999', 'code_change', { originalShiftCode: 'N10', newShiftCode: 'N12' }),
-    }, {});
+    await handler({ action: 'create', event: eventPayload('999', 'sick_leave') }, {});
   } catch (error) {
     legacyDuplicate = error;
   }
-  equal(legacyDuplicate?.details?.mutationCode, 'duplicate_event', 'legacy leading-zero Event participates in duplicate prevention');
+  equal(legacyDuplicate?.details?.mutationCode, 'duplicate_event', 'same normal Event type is still unique for canonical employee + operational date + shift');
 
   // Line Manager scope must mirror the app: raw stored references for queries, canonical comparison only at the boundary.
   db.store.set('employees/direct-lm', { employeeId: '00123', isActive: true, lineManagerId: 'LM01' });
@@ -473,6 +532,59 @@ async function main() {
   }
   equal(outsideDecision?.details?.mutationCode, 'scope_denied', 'Line Manager cannot decide an out-of-scope Event through the callable');
   equal(db.store.get('shiftEvents/lm-outside-decision')?.status, 'pending_line_manager_approval', 'failed out-of-scope decision leaves the Event unchanged');
+
+  const reviewable = await handler({
+    action: 'create',
+    event: { ...eventPayload('00570', 'sick_leave'), startDate: '2026-08-23', endDate: '2026-08-23', affectedDates: ['2026-08-23'] },
+  }, {});
+  const approvedReviewable = await handler({
+    action: 'decision',
+    eventId: reviewable.eventId,
+    expectedStatus: reviewable.event.status,
+    expectedRevision: reviewable.event.operationalRevision,
+    decision: 'approve',
+  }, {});
+  equal(approvedReviewable.event.status, 'approved_schedule_pending_update', 'Owner approval fixture reaches approved state before Event Type change');
+  ok(!!approvedReviewable.event.approvedBy, 'approved fixture records decision metadata');
+
+  const changedReviewable = await handler({
+    action: 'amend',
+    eventId: reviewable.eventId,
+    expectedRevision: approvedReviewable.event.operationalRevision,
+    event: { ...eventPayload('00570', 'emergency_leave'), startDate: '2026-08-23', endDate: '2026-08-23', affectedDates: ['2026-08-23'] },
+  }, {});
+  equal(changedReviewable.event.eventType, 'emergency_leave', 'approved Event can be corrected to another recognized Event Type');
+  equal(changedReviewable.event.status, 'pending_operation_review', 'Event Type correction never inherits the prior type approval');
+  equal(changedReviewable.event.approvedBy, '', 'Event Type correction clears prior approval actor metadata');
+  equal(changedReviewable.event.approvedAt, null, 'Event Type correction clears prior approval timestamp');
+  equal(changedReviewable.event.requiresHrEntry, true, 'Event Type correction recalculates HR follow-up metadata');
+  equal(changedReviewable.event.closurePath, 'line_manager_rms_mawared_followup', 'Event Type correction recalculates closure path');
+  const revisionAfterTypeChange = db.store.get(`shiftEvents/${reviewable.eventId}/revisions/000003`);
+  equal(revisionAfterTypeChange?.before?.eventType, 'sick_leave', 'revision history preserves the previous Event Type');
+  equal(revisionAfterTypeChange?.after?.eventType, 'emergency_leave', 'revision history records the corrected Event Type');
+
+  db.store.set('shiftEvents/type-change-duplicate-fixture', {
+    ...eventPayload('00570', 'annual_leave'),
+    startDate: '2026-08-23',
+    endDate: '2026-08-23',
+    affectedDates: ['2026-08-23'],
+    employeeIdNormalized: '570',
+    status: 'pending_operation_review',
+    scheduleImpactStatus: 'active',
+    operationalRevision: 1,
+  });
+  let duplicateTypeAmend = null;
+  try {
+    await handler({
+      action: 'amend',
+      eventId: reviewable.eventId,
+      expectedRevision: changedReviewable.event.operationalRevision,
+      event: { ...eventPayload('00570', 'annual_leave'), startDate: '2026-08-23', endDate: '2026-08-23', affectedDates: ['2026-08-23'] },
+    }, {});
+  } catch (error) {
+    duplicateTypeAmend = error;
+  }
+  equal(duplicateTypeAmend?.details?.mutationCode, 'duplicate_event', 'changing Event Type is rejected when that same active type already exists for the employee operational slot');
 
   let unknownType = null;
   try {

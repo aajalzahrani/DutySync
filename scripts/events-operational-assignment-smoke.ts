@@ -136,17 +136,20 @@ const invalidAddFromWorking = resolveEffectiveOperationalAssignment({
 equal(invalidAddFromWorking.effective.code, 'N12', 'ADD does not silently duplicate a base working assignment');
 ok(invalidAddFromWorking.conflicts.some((item) => item.code === 'add_requires_nonworking_base'), 'ADD on a working base is reported as a conflict');
 
-const duplicateMoves = resolveEffectiveOperationalAssignment({
+const sequencedMoves = resolveEffectiveOperationalAssignment({
   base: baseNight,
   operationalShift: 'night',
   events: [
-    event({ id: 'move-old', newShiftCode: 'N18', updatedAt: '2026-08-17T09:00:00.000Z' }),
-    event({ id: 'move-new', newShiftCode: 'N19', updatedAt: '2026-08-17T10:00:00.000Z' }),
+    event({ id: 'move-3', newShiftCode: 'N20', codeChangeSequence: 3, createdAt: '2026-08-17T10:00:00.000Z' }),
+    event({ id: 'move-1', newShiftCode: 'N18', codeChangeSequence: 1, createdAt: '2026-08-17T12:00:00.000Z' }),
+    event({ id: 'move-2', newShiftCode: 'N19', codeChangeSequence: 2, createdAt: '2026-08-17T11:00:00.000Z' }),
   ],
 });
-equal(duplicateMoves.effective.code, 'N19', 'Duplicate MOVE fallback is deterministic while conflict is surfaced');
-ok(duplicateMoves.conflicts.some((item) => item.code === 'multiple_move_impacts'), 'Multiple active Code Changes are explicitly flagged');
-ok(duplicateMoves.suppressedEventIds.includes('move-old'), 'Older duplicate Code Change is reported as suppressed');
+equal(sequencedMoves.effective.code, 'N20', 'Multiple Code Changes apply in explicit operational sequence and the last movement wins');
+equal(sequencedMoves.effective.sourceEventId, 'move-3', 'the final Code Change remains the effective assignment source');
+equal(sequencedMoves.hasConflict, false, 'multiple sequential Code Changes are a supported movement chain');
+ok(sequencedMoves.appliedEventIds.includes('move-1') && sequencedMoves.appliedEventIds.includes('move-2') && sequencedMoves.appliedEventIds.includes('move-3'), 'all sequential Code Changes are applied rather than suppressing earlier moves');
+equal(sequencedMoves.suppressedEventIds.length, 0, 'valid Code Change history is not reported as suppressed');
 
 const duplicateLeaves = resolveEffectiveOperationalAssignment({
   base: baseNight,

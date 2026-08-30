@@ -1836,6 +1836,8 @@ function normalizeDashboardEventImpact(id: string, raw: any): DashboardEventImpa
     newShiftCode: String(raw?.newShiftCode || '').trim(),
     code: String(raw?.code || '').trim(),
     hours: Number(raw?.hours) || 0,
+    codeChangeSequence: Math.max(0, Number(raw?.codeChangeSequence) || 0),
+    createdAt: raw?.createdAt,
   };
 }
 

@@ -1326,11 +1326,15 @@ function NewEventModal({
   const operationalAssignments = useMemo(() => demo
     ? demoAssignments
     : eventDates.map((date) => scheduleContext?.effectiveAssignments?.[date]).filter(Boolean) as EffectiveEmployeeAssignment[], [demo, demoAssignments, eventDates, scheduleContext]);
-  const currentAssignment = demo ? demoAssignments[0] || null : scheduleContext?.assignments?.[startIso] || null;
+  const currentAssignment = demo
+    ? demoAssignments[0] || null
+    : eventType === 'code_change'
+      ? scheduleContext?.effectiveAssignments?.[startIso] || scheduleContext?.assignments?.[startIso] || null
+      : scheduleContext?.assignments?.[startIso] || null;
   const availableShiftTargets = useMemo(() => {
     if (demo) {
       const targets = buildAssignableShiftCodeTargets(shift, { includeSupervisor: eventType === 'code_change' });
-      return eventType === 'code_change' && !isAmendMode ? targets.filter((target) => !isNoOpCodeChange(operationalAssignments, target)) : targets;
+      return eventType === 'code_change' ? targets.filter((target) => !isNoOpCodeChange(operationalAssignments, target)) : targets;
     }
     if (!scheduleContext || !requiresShiftAvailability) return [];
     const targets = selectAvailableShiftCodeTargets({
@@ -1339,7 +1343,7 @@ function NewEventModal({
       excludedEmployeeId: eventType === 'code_change' ? selectedEmployee?.employeeId : '',
       includeSupervisor: eventType === 'code_change',
     });
-    return eventType === 'code_change' && !isAmendMode ? targets.filter((target) => !isNoOpCodeChange(operationalAssignments, target)) : targets;
+    return eventType === 'code_change' ? targets.filter((target) => !isNoOpCodeChange(operationalAssignments, target)) : targets;
   }, [demo, scheduleContext, requiresShiftAvailability, shift, eventType, selectedEmployee?.employeeId, operationalAssignments, isAmendMode]);
   const codeChangeGuardError = useMemo(() => eventType === 'code_change'
     ? codeChangeAssignmentError(effectiveAssignments, eventDates, shift, demo ? false : scheduleContextLoading, demo ? '' : scheduleContextError)
@@ -1485,15 +1489,18 @@ function NewEventModal({
     }
 
     const sequence = ++scheduleContextSequenceRef.current;
-    const cacheKey = `${requiresShiftAvailability ? 'availability' : 'roster'}|${normalizeCanonicalEmployeeId(employeeId)}|${scheduleDates.join(',')}`;
+    const excludedEventId = isAmendMode ? String(amendEvent?.id || '').trim() : '';
+    const cacheKey = `${requiresShiftAvailability ? 'availability' : 'roster'}|${normalizeCanonicalEmployeeId(employeeId)}|${scheduleDates.join(',')}|exclude:${excludedEventId}`;
     const applyContext = (context: EventScheduleContext) => {
       if (sequence !== scheduleContextSequenceRef.current) return;
       setScheduleContext(context);
       setScheduleContextError('');
-      const first = context.assignments?.[startIso];
+      const first = eventType === 'code_change'
+        ? context.effectiveAssignments?.[startIso] || context.assignments?.[startIso]
+        : context.assignments?.[startIso];
       setOriginalShiftCode(String(first?.code || '').trim());
       if (eventType === 'code_change') {
-        const assignments = eventDates.map((date) => context.assignments?.[date]).filter(Boolean) as EffectiveEmployeeAssignment[];
+        const assignments = eventDates.map((date) => context.effectiveAssignments?.[date] || context.assignments?.[date]).filter(Boolean) as EffectiveEmployeeAssignment[];
         const workingShifts = Array.from(new Set(assignments.filter((item) => item.isWorking && item.shift).map((item) => item.shift)));
         if (assignments.length === eventDates.length && assignments.every((item) => item.isWorking) && workingShifts.length === 1) setShift(workingShifts[0] as ShiftKey);
       }
@@ -1506,8 +1513,10 @@ function NewEventModal({
     }
     setScheduleContextLoading(true);
     setScheduleContextError('');
-    const loadSchedule = requiresShiftAvailability ? loadEventScheduleContext : loadEmployeeRosterScheduleContext;
-    void coalesceRequest(`event-schedule:${createCacheIdentityRef.current}:${cacheKey}`, () => loadSchedule({ employeeId, dates: scheduleDates }))
+    const loadSchedule = () => requiresShiftAvailability
+      ? loadEventScheduleContext({ employeeId, dates: scheduleDates, excludeEventId: excludedEventId })
+      : loadEmployeeRosterScheduleContext({ employeeId, dates: scheduleDates });
+    void coalesceRequest(`event-schedule:${createCacheIdentityRef.current}:${cacheKey}`, loadSchedule)
       .then((value: any) => {
         const context = value as EventScheduleContext;
         if (sequence !== scheduleContextSequenceRef.current) return;
@@ -1524,7 +1533,7 @@ function NewEventModal({
       .finally(() => {
         if (sequence === scheduleContextSequenceRef.current) setScheduleContextLoading(false);
       });
-  }, [visible, demo, selectedEmployee?.employeeId, selectedEmployee?.shiftCode, startIso, scheduleDates.join('|'), eventType, requiresShiftAvailability]);
+  }, [visible, demo, selectedEmployee?.employeeId, selectedEmployee?.shiftCode, startIso, scheduleDates.join('|'), eventType, requiresShiftAvailability, isAmendMode, amendEvent?.id]);
 
   useEffect(() => {
     if (!demo && !scheduleContext) return;
@@ -1535,6 +1544,25 @@ function NewEventModal({
     if (eventType === 'code_change') setNewShiftCode('');
     if (isSupportEvent) setCode('');
   }, [demo, scheduleContext, availableShiftTargets, eventType, isSupportEvent, area, newShiftCode, code]);
+
+  function handleEventTypeSelection(nextType: string) {
+    const normalizedNext = String(nextType || '').trim().toLowerCase();
+    if (!PRODUCTION_EVENT_TYPES.some((item) => item.key === normalizedNext) || normalizedNext === eventType) return;
+    setEventType(normalizedNext);
+    setMutationConflict(null);
+    if (normalizedNext === 'code_change') {
+      setDurationDays('1');
+      setCode('');
+      setHours('');
+    } else {
+      setNewShiftCode('');
+      if (normalizedNext === 'death_leave') setDurationDays('5');
+      if (!SUPPORT_EVENT_TYPES.has(normalizedNext)) {
+        setCode('');
+        setHours('');
+      }
+    }
+  }
 
   async function loadSuggestions() {
     const sequence = ++suggestionSequenceRef.current;
@@ -1708,9 +1736,14 @@ function NewEventModal({
           purpose: 'event',
         });
       }
+      let originalShiftCodeAtSave = originalShiftCode.trim() || selectedEmployee.shiftCode || '';
       if (eventType === 'code_change' || isSupportEvent) {
         const freshDates = affectedDateKeys(validation.normalized.startDate, validation.normalized.durationDays);
-        const freshContext = await loadEventScheduleContext({ employeeId: validation.normalized.employeeId, dates: freshDates });
+        const freshContext = await loadEventScheduleContext({
+          employeeId: validation.normalized.employeeId,
+          dates: freshDates,
+          excludeEventId: isAmendMode ? String(amendEvent?.id || '').trim() : '',
+        });
         if (eventType === 'code_change') {
           const freshAssignments = selectCodeChangeEligibilityAssignments(freshContext, freshDates);
           const eligibilityError = codeChangeAssignmentError(freshAssignments, freshDates, validation.normalized.shift as ShiftKey, false, '');
@@ -1718,6 +1751,9 @@ function NewEventModal({
             Alert.alert('Code Change unavailable', eligibilityError);
             return;
           }
+          originalShiftCodeAtSave = String(freshContext.effectiveAssignments?.[validation.normalized.startDate]?.code
+            || freshContext.assignments?.[validation.normalized.startDate]?.code
+            || originalShiftCodeAtSave).trim();
         }
         const freshTargets = selectAvailableShiftCodeTargets({
           days: freshContext.days,
@@ -1729,7 +1765,7 @@ function NewEventModal({
         const selectedCode = eventType === 'code_change' ? validation.normalized.newShiftCode : validation.normalized.code;
         const selectedKey = `${eventAreaAtSave}|${String(selectedCode || '').trim().toUpperCase()}`;
         const selectedTarget = freshTargets.find((target) => target.key === selectedKey);
-        if (!isAmendMode && eventType === 'code_change' && selectedTarget && isNoOpCodeChange(freshOperationalAssignments, selectedTarget)) {
+        if (eventType === 'code_change' && selectedTarget && isNoOpCodeChange(freshOperationalAssignments, selectedTarget)) {
           Alert.alert('No change selected', 'Choose a different assignment before saving.');
           return;
         }
@@ -1756,7 +1792,7 @@ function NewEventModal({
         durationDays: validation.normalized.durationDays,
         shift: validation.normalized.shift,
         area: eventAreaAtSave,
-        originalShiftCode: originalShiftCode.trim() || selectedEmployee.shiftCode || '',
+        originalShiftCode: originalShiftCodeAtSave,
         newShiftCode: validation.normalized.newShiftCode,
         code: validation.normalized.code,
         hours: validation.normalized.hours,
@@ -1950,7 +1986,7 @@ function NewEventModal({
                 {(isAmendMode || actingSupervisorAccess) && (
                   <Text style={s.createSub}>
                     {isAmendMode
-                      ? 'Type and employee stay fixed.'
+                      ? 'Employee stays fixed. Changing Event Type restarts the applicable workflow.'
                       : `${actingSupervisorAreaLabel(actingSupervisorAccess!.area)} · ${actingSupervisorPhaseLabel(actingSupervisorAccess!.phase)} · Current + next shift · Until ${formatActingSupervisorExpiry(actingSupervisorAccess!)}`}
                   </Text>
                 )}
@@ -1978,30 +2014,29 @@ function NewEventModal({
           >
             {step === 0 && (
               <>
-                {isAmendMode ? (
+                {isAmendMode && (
                   <PremiumCard style={s.amendLockedCard}>
-                    <View style={s.amendLockedIcon}><Ionicons name="lock-closed" size={20} color={colors.purple} /></View>
+                    <View style={s.amendLockedIcon}><Ionicons name="refresh-outline" size={20} color={colors.purple} /></View>
                     <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={s.amendLockedKicker}>EVENT TYPE · LOCKED</Text>
+                      <Text style={s.amendLockedKicker}>EVENT TYPE · EDITABLE</Text>
                       <Text style={s.amendLockedTitle}>{selectedType.label}</Text>
-                      <Text style={s.amendLockedText}>Event type is fixed for amendments.</Text>
+                      <Text style={s.amendLockedText}>Changing the type revalidates operational conflicts and restarts the applicable approval workflow. Employee identity stays locked.</Text>
                     </View>
                   </PremiumCard>
-                ) : (
-                  <AdaptiveGrid minItemWidth={130} maxColumns={2} gap={10} style={s.optionGrid}>
-                    {PRODUCTION_EVENT_TYPES.map((item) => (
-                      <TouchableOpacity key={item.key} style={[s.typeTile, eventType === item.key && s.typeTileActive]} onPress={() => setEventType(item.key)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
-                        <View style={[s.typeIconWrap, eventType === item.key && s.typeIconWrapActive]}>
-                          <Ionicons name={item.icon as any} size={22} color={eventType === item.key ? colors.coral : colors.navy} />
-                        </View>
-                        {eventType === item.key && (
-                          <View style={s.typeSelectedMark}><Ionicons name="checkmark" size={12} color={colors.white} /></View>
-                        )}
-                        <Text style={[s.typeTileText, eventType === item.key && s.typeTileTextActive]}>{item.label}</Text>
-                      </TouchableOpacity>
-                    ))}
-                  </AdaptiveGrid>
                 )}
+                <AdaptiveGrid minItemWidth={130} maxColumns={2} gap={10} style={s.optionGrid}>
+                  {PRODUCTION_EVENT_TYPES.map((item) => (
+                    <TouchableOpacity key={item.key} style={[s.typeTile, eventType === item.key && s.typeTileActive]} onPress={() => handleEventTypeSelection(item.key)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+                      <View style={[s.typeIconWrap, eventType === item.key && s.typeIconWrapActive]}>
+                        <Ionicons name={item.icon as any} size={22} color={eventType === item.key ? colors.coral : colors.navy} />
+                      </View>
+                      {eventType === item.key && (
+                        <View style={s.typeSelectedMark}><Ionicons name="checkmark" size={12} color={colors.white} /></View>
+                      )}
+                      <Text style={[s.typeTileText, eventType === item.key && s.typeTileTextActive]}>{item.label}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </AdaptiveGrid>
                 <InlineFieldError message={fieldError('eventType')} />
               </>
             )}

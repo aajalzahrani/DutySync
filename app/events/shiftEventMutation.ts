@@ -43,6 +43,9 @@ function mutationMessage(code: string, fallback: string) {
   if (code === 'duplicate_event') return 'This employee already has the same active Event on this operational shift.';
   if (code === 'employee_unavailable') return 'This employee already has an active Leave or Absence on the selected operational shift.';
   if (code === 'employee_not_working') return 'Code Change is only available when the employee is working on the selected operational shift.';
+  if (code === 'code_change_source_changed') return 'The employee moved after this form was opened. Refresh the Event and continue from the current assignment.';
+  if (code === 'code_change_noop') return 'Choose a different assignment. The employee is already on that shift code.';
+  if (code === 'code_change_history_locked') return 'This Code Change has a later movement on the same operational shift. Amend the latest movement instead.';
   if (code === 'source_shift_mismatch') return 'The employee is scheduled on a different Day/Night period for this service date.';
   if (code === 'employee_assignment_conflict') return 'This employee already has an active assignment change on the selected operational shift.';
   if (code === 'employee_remove_conflict') return 'This employee already has an active Leave or Absence on the selected operational shift.';

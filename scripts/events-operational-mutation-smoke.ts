@@ -56,8 +56,15 @@ equal(state.removeEvent?.id, 'leave', 'Leave is the active REMOVE overlay');
 equal(mutation.mutationConflictForCandidate([codeChange], leave, '123', '2026-08-17', 'night'), null, 'Leave may overlay an existing Code Change');
 const moveOverLeave = mutation.mutationConflictForCandidate([leave], codeChange, '123', '2026-08-17', 'night');
 equal(moveOverLeave?.code, 'employee_unavailable', 'Code Change cannot enter a slot already covered by Leave/Absence');
-const duplicateMove = mutation.mutationConflictForCandidate([codeChange], event({ id: 'move-2', eventType: 'code_change', newShiftCode: 'N20' }), '123', '2026-08-17', 'night');
-equal(duplicateMove?.code, 'duplicate_event', 'duplicate Code Change for the same employee operational slot is rejected');
+const secondMove = event({ id: 'move-2', eventType: 'code_change', originalShiftCode: 'N18', newShiftCode: 'N20', codeChangeSequence: 2, createdAt: '2026-08-17T21:00:00Z' });
+equal(mutation.mutationConflictForCandidate([codeChange], secondMove, '123', '2026-08-17', 'night'), null, 'another Code Change is allowed for the same employee operational slot');
+state = mutation.buildEmployeeSlotState([
+  { ...codeChange, codeChangeSequence: 1, createdAt: '2026-08-17T20:00:00Z' },
+  secondMove,
+], '123', '2026-08-17', 'night');
+equal(state.effectiveReservedCode, 'N20', 'sequential Code Changes reserve the final target code');
+equal(state.hasConflict, false, 'multiple Code Changes no longer create an employee-slot conflict');
+equal(state.moveEvents.length, 2, 'the employee-slot state keeps the full movement chain');
 const otherRemove = mutation.mutationConflictForCandidate([leave], event({ id: 'annual', eventType: 'annual_leave' }), '123', '2026-08-17', 'night');
 equal(otherRemove?.code, 'employee_remove_conflict', 'a second active Leave/Absence on the same operational slot is rejected');
 
@@ -83,6 +90,9 @@ const workflow = fs.readFileSync(path.resolve('app/events/eventWorkflow.ts'), 'u
 const availability = fs.readFileSync(path.resolve('app/events/shiftCodeAvailability.ts'), 'utf8');
 const mutationClient = fs.readFileSync(path.resolve('app/events/shiftEventMutation.ts'), 'utf8');
 const mutationFunction = fs.readFileSync(path.resolve('functions/shiftEventMutation.js'), 'utf8');
+const pulseReadModel = fs.readFileSync(path.resolve('functions/operationsPulseReadModel.js'), 'utf8');
+const scheduleContext = fs.readFileSync(path.resolve('app/events/eventScheduleContext.ts'), 'utf8');
+const coverageSelectors = fs.readFileSync(path.resolve('app/dashboard/coverage/coverageSelectors.ts'), 'utf8');
 const functionsIndex = fs.readFileSync(path.resolve('functions/index.js'), 'utf8');
 const actingSupervisorServer = fs.readFileSync(path.resolve('app/actingSupervisor/actingSupervisorServer.ts'), 'utf8');
 
@@ -99,6 +109,13 @@ ok(/const lockPlans = \[\];[\s\S]*prepareEmployeeSlotLock[\s\S]*lockPlans\.forEa
 ok(/collection\("revisions"\)\.doc\(revisionDocId\(revision\)\)/.test(mutationFunction), 'every mutation writes immutable revision history');
 ok(/persistedSnap = await db\.collection\("shiftEvents"\)\.doc\(result\.eventId\)\.get\(\)/.test(mutationFunction), 'callable returns the persisted post-commit Event rather than serverTimestamp placeholders');
 ok(/const amendableFields = \[/.test(mutationFunction) && !/\.\.\.current,\s*\.\.\.event,/.test(mutationFunction), 'server Amend is field-whitelisted instead of trusting arbitrary client fields');
+ok(!/event_type_locked/.test(mutationFunction) && /requestedType/.test(mutationFunction), 'server Amend accepts a recognized Event Type change instead of locking the type');
+ok(/canonicalizeCodeChangeMutation/.test(mutationFunction) && /codeChangeSequence/.test(mutationFunction), 'server assigns authoritative Code Change movement sequence and source metadata');
+ok(/code_change_history_locked/.test(mutationFunction), 'server protects historical Code Changes when a later movement already exists');
+ok(/EVENT TYPE · EDITABLE/.test(eventsScreen) && /handleEventTypeSelection/.test(eventsScreen), 'Amend UI exposes Event Type editing while keeping the employee identity locked');
+ok(/excludeEventId/.test(scheduleContext) && /effectiveAssignments/.test(eventsScreen), 'amend availability excludes the Event being edited and uses the current effective assignment');
+ok(/orderedCoverageEventImpacts/.test(coverageSelectors) && /codeChangeSequence/.test(coverageSelectors), 'dashboard coverage applies multiple Code Changes in deterministic movement order');
+ok(/orderedOperationalEvents/.test(pulseReadModel) && /codeChangeSequence/.test(pulseReadModel), 'Operations Pulse uses deterministic Code Change chronology instead of document ID order');
 ok(/scheduleImpactStatus: "active"/.test(mutationFunction), 'Create forces active schedule impact server-side');
 ok(/canonicalEmployeeId\(employeeId\)/.test(mutationFunction) && /loadActiveEventsForDates\(transaction, db, affectedDates, canonicalEmployeeId\)/.test(mutationFunction), 'legacy/current Event IDs are canonicalized before conflict evaluation');
 ok(/array-contains-any/.test(mutationFunction) && /offset \+= 30/.test(mutationFunction), 'current affectedDates conflict scan batches operational dates in Firestore-supported chunks');

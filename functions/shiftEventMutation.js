@@ -27,6 +27,22 @@ const RECOGNIZED_CREATE_EVENT_TYPES = new Set([
   "sick_leave", "emergency_leave", "annual_leave", "death_leave", "accompany_leave", "absence",
   "code_change", "early_leave", "late_coming", "overtime", "time_owing",
 ]);
+const EVENT_TYPE_LABELS = Object.freeze({
+  sick_leave: "Sick Leave",
+  emergency_leave: "Emergency Leave",
+  annual_leave: "Annual Leave",
+  death_leave: "Death Leave",
+  accompany_leave: "Accompany Leave",
+  absence: "Absence",
+  code_change: "Code Change",
+  early_leave: "Early Leave",
+  late_coming: "Late Coming",
+  overtime: "Overtime",
+  time_owing: "Time Owing",
+});
+const HR_FOLLOWUP_EVENT_TYPES = new Set([
+  "sick_leave", "emergency_leave", "annual_leave", "death_leave", "accompany_leave", "absence",
+]);
 const NON_AMENDABLE_STATUSES = new Set([
   "cancelled", "canceled", "rejected_schedule_pending_update", "line_manager_rejected", "rejected_by_operation",
 ]);
@@ -144,6 +160,32 @@ function eventKind(eventType) {
   return "neutral";
 }
 
+function eventTypeLabel(eventType) {
+  const type = normalizeEventType(eventType);
+  return EVENT_TYPE_LABELS[type] || cleanText(eventType).replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase()) || "Shift Event";
+}
+
+function eventClosureMetadata(eventType) {
+  const type = normalizeEventType(eventType);
+  if (HR_FOLLOWUP_EVENT_TYPES.has(type)) {
+    return { requiresHrEntry: true, closurePath: "line_manager_rms_mawared_followup" };
+  }
+  if (type === "code_change") return { requiresHrEntry: false, closurePath: "operation_closure" };
+  if (type === "early_leave" || type === "late_coming") return { requiresHrEntry: false, closurePath: "line_manager_closure" };
+  if (type === "overtime" || type === "time_owing") {
+    return { requiresHrEntry: false, closurePath: "operation_closed_or_completed_after_schedule_update" };
+  }
+  return { requiresHrEntry: false, closurePath: "operation_closure" };
+}
+
+function initialWorkflowMetadata(eventType) {
+  const type = normalizeEventType(eventType);
+  if (type === "code_change") {
+    return { status: "approved_schedule_pending_update", requiresOperationApproval: false };
+  }
+  return { status: "pending_operation_review", requiresOperationApproval: true };
+}
+
 function isActiveEvent(event) {
   return ACTIVE_EVENT_STATUSES.has(normalizeStatus(event?.status)) && cleanText(event?.scheduleImpactStatus || "active").toLowerCase() !== "superseded";
 }
@@ -159,6 +201,25 @@ function readMillis(value) {
 
 function eventSortTime(event) {
   return Math.max(readMillis(event?.updatedAt), readMillis(event?.createdAt));
+}
+
+function eventCreatedTime(event) {
+  return readMillis(event?.createdAt) || readMillis(event?.updatedAt);
+}
+
+function codeChangeSequenceValue(event) {
+  const value = Number(event?.codeChangeSequence);
+  return Number.isInteger(value) && value > 0 ? value : 0;
+}
+
+function compareCodeChangeOrder(left, right) {
+  const leftSequence = codeChangeSequenceValue(left);
+  const rightSequence = codeChangeSequenceValue(right);
+  if (leftSequence && rightSequence && leftSequence !== rightSequence) return leftSequence - rightSequence;
+  if (leftSequence && !rightSequence) return 1;
+  if (!leftSequence && rightSequence) return -1;
+  return eventCreatedTime(left) - eventCreatedTime(right)
+    || cleanText(left?.id).localeCompare(cleanText(right?.id), "en");
 }
 
 function normalizeBookingKey(value) {
@@ -311,10 +372,12 @@ function eventAppliesToSlot(event, employeeIdNormalized, date, shift) {
 
 function buildEmployeeSlotState(events, employeeIdNormalized, date, shift, baseAssignment = null) {
   const relevant = events.filter((event) => eventAppliesToSlot(event, employeeIdNormalized, date, shift));
-  const assignmentEvents = relevant.filter((event) => ["move", "add"].includes(eventKind(event.eventType))).sort(compareEvents);
+  const moveEvents = relevant.filter((event) => eventKind(event.eventType) === "move").sort(compareCodeChangeOrder);
+  const addEvents = relevant.filter((event) => eventKind(event.eventType) === "add").sort(compareEvents);
+  const assignmentEvents = [...moveEvents, ...addEvents];
   const removeEvents = relevant.filter((event) => eventKind(event.eventType) === "remove").sort(compareEvents);
   const neutralEvents = relevant.filter((event) => eventKind(event.eventType) === "neutral").sort(compareEvents);
-  const assignmentEvent = assignmentEvents[0] || null;
+  const assignmentEvent = moveEvents.length ? moveEvents[moveEvents.length - 1] : addEvents[0] || null;
   const removeEvent = removeEvents[0] || null;
   const baseTarget = baseAssignment?.code && baseAssignment?.group && baseAssignment?.shift === shift
     ? codeIdentity(baseAssignment.code, baseAssignment.group)
@@ -324,6 +387,8 @@ function buildEmployeeSlotState(events, employeeIdNormalized, date, shift, baseA
   const effectiveReservedGroup = removeEvent ? "" : target.group;
   return {
     relevant,
+    moveEvents,
+    addEvents,
     assignmentEvents,
     removeEvents,
     neutralEvents,
@@ -334,14 +399,17 @@ function buildEmployeeSlotState(events, employeeIdNormalized, date, shift, baseA
     underlyingReservedGroup: target.group,
     effectiveReservedCode,
     effectiveReservedGroup,
-    hasConflict: assignmentEvents.length > 1 || removeEvents.length > 1,
+    hasConflict: addEvents.length > 1 || (addEvents.length > 0 && moveEvents.length > 0) || removeEvents.length > 1,
   };
 }
 
 function mutationConflictForCandidate(existingEvents, candidate, employeeIdNormalized, date, shift) {
   const sameSlot = existingEvents.filter((event) => eventAppliesToSlot(event, employeeIdNormalized, date, shift));
-  const candidateKind = eventKind(candidate.eventType);
-  const exactDuplicate = sameSlot.find((event) => normalizeEventType(event.eventType) === normalizeEventType(candidate.eventType));
+  const candidateType = normalizeEventType(candidate.eventType);
+  const candidateKind = eventKind(candidateType);
+  const exactDuplicate = candidateType === "code_change"
+    ? null
+    : sameSlot.find((event) => normalizeEventType(event.eventType) === candidateType);
   if (exactDuplicate) {
     return {
       code: "duplicate_event",
@@ -352,9 +420,10 @@ function mutationConflictForCandidate(existingEvents, candidate, employeeIdNorma
       shift,
     };
   }
-  const assignment = sameSlot.filter((event) => ["move", "add"].includes(eventKind(event.eventType)));
+  const moves = sameSlot.filter((event) => eventKind(event.eventType) === "move");
+  const adds = sameSlot.filter((event) => eventKind(event.eventType) === "add");
   const removes = sameSlot.filter((event) => eventKind(event.eventType) === "remove");
-  if (["move", "add"].includes(candidateKind)) {
+  if (candidateKind === "move") {
     if (removes.length) {
       return {
         code: "employee_unavailable",
@@ -365,6 +434,29 @@ function mutationConflictForCandidate(existingEvents, candidate, employeeIdNorma
         shift,
       };
     }
+    if (adds.length) {
+      return {
+        code: "employee_assignment_conflict",
+        message: "The employee already has an active added assignment on this operational shift.",
+        eventId: adds[0].id,
+        eventType: adds[0].eventType,
+        date,
+        shift,
+      };
+    }
+  }
+  if (candidateKind === "add") {
+    if (removes.length) {
+      return {
+        code: "employee_unavailable",
+        message: "The employee is unavailable on this operational shift. Resolve the active Leave/Absence first.",
+        eventId: removes[0].id,
+        eventType: removes[0].eventType,
+        date,
+        shift,
+      };
+    }
+    const assignment = [...moves, ...adds];
     if (assignment.length) {
       return {
         code: "employee_assignment_conflict",
@@ -409,8 +501,11 @@ function fieldChanged(before, after, field) {
 
 function changedEventFields(before, after) {
   const fields = [
-    "startDate", "endDate", "affectedDates", "durationDays", "shift", "area", "originalShiftCode", "newShiftCode",
-    "code", "hours", "reason", "notes", "scheduleAssignment",
+    "eventType", "eventTypeLabel", "status", "requiresOperationApproval", "affectsCoverage",
+    "requiresHrEntry", "hrEntryStatus", "closurePath", "followUpStatus", "scheduleImpactStatus",
+    "startDate", "endDate", "affectedDates", "durationDays", "shift", "area", "originalArea",
+    "originalShiftCode", "newShiftCode", "code", "hours", "reason", "notes", "scheduleAssignment",
+    "codeChangeSequence",
   ];
   return fields.filter((field) => fieldChanged(before, after, field));
 }
@@ -457,23 +552,34 @@ function sanitizeCreateEvent(raw, actor, serverTimestamp, canonicalEmployeeId) {
     event.hours = hours;
   }
   const now = serverTimestamp;
-  const initialStatus = eventType === "code_change" ? "approved_schedule_pending_update" : "pending_operation_review";
+  const workflow = initialWorkflowMetadata(eventType);
+  const closure = eventClosureMetadata(eventType);
+  const kind = eventKind(eventType);
   return {
     ...event,
     employeeId,
     employeeIdNormalized,
     eventType,
-    status: initialStatus,
-    requiresOperationApproval: eventType !== "code_change",
+    eventTypeLabel: eventTypeLabel(eventType),
+    status: workflow.status,
+    requiresOperationApproval: workflow.requiresOperationApproval,
+    requiresHrEntry: closure.requiresHrEntry,
+    hrEntryStatus: closure.requiresHrEntry ? "pending" : "not_required",
+    closurePath: closure.closurePath,
+    affectsCoverage: eventType !== "early_leave" && eventType !== "late_coming",
+    followUpStatus: "not_started",
+    codeChangeSequence: 0,
     startDate: draftDates.startDate,
     endDate: draftDates.endDate,
     affectedDates,
     durationDays: draftDates.durationDays,
     shift,
     area: cleanText(event.area).toLowerCase(),
+    originalArea: cleanText(event.originalArea).toLowerCase(),
     originalShiftCode: normalizeScheduleCode(event.originalShiftCode),
-    newShiftCode: normalizeScheduleCode(event.newShiftCode),
-    code: normalizeScheduleCode(event.code),
+    newShiftCode: kind === "move" ? normalizeScheduleCode(event.newShiftCode) : "",
+    code: kind === "add" ? normalizeScheduleCode(event.code) : "",
+    hours: kind === "add" ? Number(event.hours) : 0,
     scheduleImpactStatus: "active",
     operationalRevision: 1,
     amendmentCount: 0,
@@ -488,9 +594,13 @@ function sanitizeCreateEvent(raw, actor, serverTimestamp, canonicalEmployeeId) {
 
 function sanitizeAmendEvent(current, raw, actor, serverTimestamp, canonicalEmployeeId) {
   const event = { ...(raw && typeof raw === "object" ? raw : {}) };
-  if (normalizeEventType(event.eventType || current.eventType) !== normalizeEventType(current.eventType)) {
-    throw new ShiftEventMutationError("event_type_locked", "Event type cannot be changed during an amendment. Cancel and create a new Event instead.");
+  const currentType = normalizeEventType(current.eventType);
+  const requestedType = normalizeEventType(event.eventType || currentType);
+  const typeChanged = requestedType !== currentType;
+  if (!requestedType || (typeChanged && !RECOGNIZED_CREATE_EVENT_TYPES.has(requestedType))) {
+    throw new ShiftEventMutationError("invalid_event_type", "Select a recognized Shift Event type.");
   }
+
   const incomingEmployee = cleanText(event.employeeId || current.employeeId);
   const incomingNormalized = cleanText(canonicalEmployeeId ? canonicalEmployeeId(incomingEmployee) : (event.employeeIdNormalized || current.employeeIdNormalized || incomingEmployee));
   const currentEmployee = cleanText(current.employeeId);
@@ -498,8 +608,9 @@ function sanitizeAmendEvent(current, raw, actor, serverTimestamp, canonicalEmplo
   if (incomingNormalized !== currentNormalized) {
     throw new ShiftEventMutationError("employee_locked", "Employee cannot be changed during an amendment.");
   }
+
   const amendableFields = [
-    "startDate", "endDate", "affectedDates", "durationDays", "shift", "area",
+    "startDate", "endDate", "affectedDates", "durationDays", "shift", "area", "originalArea",
     "originalShiftCode", "newShiftCode", "code", "hours", "reason", "notes",
     "scheduleAssignment",
   ];
@@ -507,27 +618,27 @@ function sanitizeAmendEvent(current, raw, actor, serverTimestamp, canonicalEmplo
   amendableFields.forEach((field) => {
     if (Object.prototype.hasOwnProperty.call(event, field)) amendPatch[field] = event[field];
   });
+
   const next = {
     ...current,
     ...amendPatch,
     id: undefined,
     employeeId: cleanText(current.employeeId),
     employeeIdNormalized: currentNormalized,
-    eventType: normalizeEventType(current.eventType),
-    status: current.status,
-    scheduleImpactStatus: current.scheduleImpactStatus || "active",
+    eventType: requestedType,
     createdAt: current.createdAt,
     createdBy: current.createdBy,
     createdByName: current.createdByName,
   };
   const shift = normalizeShift(next.shift);
-  const draftDates = canonicalDraftDates(next, next.eventType);
+  const draftDates = canonicalDraftDates(next, requestedType);
   const affectedDates = draftDates.affectedDates;
   if (!shift) throw new ShiftEventMutationError("invalid_shift", "Day or Night shift is required.");
   if (!affectedDates.length) throw new ShiftEventMutationError("invalid_dates", "A valid operational date is required.");
+
+  const kind = eventKind(requestedType);
   const target = eventTargetIdentity(next);
-  if (["move", "add"].includes(eventKind(next.eventType))) {
-    const kind = eventKind(next.eventType);
+  if (["move", "add"].includes(kind)) {
     if (!target.code) throw new ShiftEventMutationError("target_code_missing", "Select an operational shift code.");
     if (target.shift && target.shift !== shift) {
       throw new ShiftEventMutationError("target_shift_mismatch", `The selected ${target.code} code belongs to the ${target.shift} shift.`);
@@ -536,25 +647,63 @@ function sanitizeAmendEvent(current, raw, actor, serverTimestamp, canonicalEmplo
       throw new ShiftEventMutationError("target_code_invalid", "Select an available operational shift code from the approved catalog.");
     }
   }
-  if (eventKind(next.eventType) === "add") {
-    const hours = Number(next.hours);
-    if (!Number.isFinite(hours) || hours <= 0) {
+
+  let normalizedHours = 0;
+  if (kind === "add") {
+    normalizedHours = Number(next.hours);
+    if (!Number.isFinite(normalizedHours) || normalizedHours <= 0) {
       throw new ShiftEventMutationError("invalid_hours", "Hours must be greater than zero.");
     }
-    next.hours = hours;
   }
+
+  const workflow = initialWorkflowMetadata(requestedType);
+  const closure = eventClosureMetadata(requestedType);
   const nextRevision = Math.max(1, Number(current.operationalRevision) || 1) + 1;
+  const resetDecisionMetadata = typeChanged ? {
+    approvedAt: null,
+    approvedBy: "",
+    approvedByName: "",
+    rejectedAt: null,
+    rejectedBy: "",
+    rejectedByName: "",
+    lineManagerApprovedAt: null,
+    lineManagerApprovedBy: "",
+    lineManagerApprovedByName: "",
+    lineManagerRejectedAt: null,
+    lineManagerRejectedBy: "",
+    lineManagerRejectedByName: "",
+    cancelledAt: null,
+    cancelledBy: "",
+    cancelledByName: "",
+  } : {};
+
   return {
     ...next,
+    ...resetDecisionMetadata,
+    eventType: requestedType,
+    eventTypeLabel: eventTypeLabel(requestedType),
+    status: typeChanged ? workflow.status : current.status,
+    requiresOperationApproval: typeChanged ? workflow.requiresOperationApproval : current.requiresOperationApproval !== false,
+    requiresHrEntry: closure.requiresHrEntry,
+    hrEntryStatus: typeChanged ? (closure.requiresHrEntry ? "pending" : "not_required") : (current.hrEntryStatus || (closure.requiresHrEntry ? "pending" : "not_required")),
+    closurePath: closure.closurePath,
+    affectsCoverage: requestedType !== "early_leave" && requestedType !== "late_coming",
+    followUpStatus: typeChanged ? "not_started" : (current.followUpStatus || "not_started"),
+    scheduleImpactStatus: current.scheduleImpactStatus || "active",
     startDate: draftDates.startDate,
     endDate: draftDates.endDate,
     affectedDates,
     durationDays: draftDates.durationDays,
     shift,
     area: cleanText(next.area).toLowerCase(),
+    originalArea: cleanText(next.originalArea).toLowerCase(),
     originalShiftCode: normalizeScheduleCode(next.originalShiftCode),
-    newShiftCode: normalizeScheduleCode(next.newShiftCode),
-    code: normalizeScheduleCode(next.code),
+    newShiftCode: kind === "move" ? normalizeScheduleCode(next.newShiftCode) : "",
+    code: kind === "add" ? normalizeScheduleCode(next.code) : "",
+    hours: kind === "add" ? normalizedHours : 0,
+    codeChangeSequence: requestedType === "code_change" && currentType === "code_change"
+      ? codeChangeSequenceValue(current)
+      : 0,
     operationalRevision: nextRevision,
     amendmentCount: Math.max(0, Number(current.amendmentCount) || 0) + 1,
     lastAmendedAt: serverTimestamp,
@@ -912,6 +1061,123 @@ async function loadActiveEventsForDates(transaction, db, dates, canonicalEmploye
   return Array.from(byId.values());
 }
 
+function activeCodeChangesForSlot(events, employeeIdNormalized, date, shift) {
+  return events
+    .filter((event) =>
+      normalizeEventType(event?.eventType) === "code_change"
+      && eventAppliesToSlot(event, employeeIdNormalized, date, shift))
+    .sort(compareCodeChangeOrder);
+}
+
+function nextCodeChangeSequence(events, employeeIdNormalized, date, shift) {
+  const moves = activeCodeChangesForSlot(events, employeeIdNormalized, date, shift);
+  const explicitMax = moves.reduce((max, event) => Math.max(max, codeChangeSequenceValue(event)), 0);
+  return Math.max(explicitMax, moves.length) + 1;
+}
+
+function codeChangeStructuralAmendment(current, nextEvent) {
+  if (normalizeEventType(current?.eventType) !== "code_change") return false;
+  if (normalizeEventType(nextEvent?.eventType) !== "code_change") return true;
+  return cleanText(current?.startDate) !== cleanText(nextEvent?.startDate)
+    || normalizeShift(current?.shift) !== normalizeShift(nextEvent?.shift)
+    || normalizeGroup(current?.area) !== normalizeGroup(nextEvent?.area)
+    || normalizeScheduleCode(current?.newShiftCode || current?.code) !== normalizeScheduleCode(nextEvent?.newShiftCode || nextEvent?.code);
+}
+
+function assertCodeChangeAmendmentIsLatest(current, nextEvent, activeEvents, employeeIdNormalized) {
+  if (!current || !codeChangeStructuralAmendment(current, nextEvent)) return;
+  const currentDate = eventAffectedDates(current)[0] || cleanText(current.startDate);
+  const currentShift = normalizeShift(current.shift);
+  if (!currentDate || !currentShift) return;
+  const moves = activeCodeChangesForSlot(activeEvents, employeeIdNormalized, currentDate, currentShift);
+  const latest = moves[moves.length - 1] || null;
+  if (latest && cleanText(latest.id) !== cleanText(current.id)) {
+    throw new ShiftEventMutationError(
+      "code_change_history_locked",
+      "This Code Change has a later movement on the same operational shift. Amend the latest movement instead.",
+      {
+        eventId: cleanText(current.id),
+        latestEventId: cleanText(latest.id),
+        date: currentDate,
+        shift: currentShift,
+      },
+    );
+  }
+}
+
+function eventsBeforeCodeChange(events, current, employeeIdNormalized, date, shift) {
+  if (!current || normalizeEventType(current.eventType) !== "code_change") return events;
+  return events.filter((event) => {
+    if (eventKind(event.eventType) !== "move" || !eventAppliesToSlot(event, employeeIdNormalized, date, shift)) return true;
+    return compareCodeChangeOrder(event, current) < 0;
+  });
+}
+
+function canonicalizeCodeChangeMutation({
+  nextEvent,
+  current,
+  withoutCurrent,
+  rosterDocs,
+  employeeIdNormalized,
+}) {
+  if (normalizeEventType(nextEvent?.eventType) !== "code_change") return nextEvent;
+  const date = eventAffectedDates(nextEvent)[0] || cleanText(nextEvent.startDate);
+  const shift = normalizeShift(nextEvent.shift);
+  const currentType = normalizeEventType(current?.eventType);
+  const sameExistingCodeChangeSlot = currentType === "code_change"
+    && cleanText(current?.startDate) === cleanText(nextEvent.startDate)
+    && normalizeShift(current?.shift) === shift;
+  const sourceEvents = sameExistingCodeChangeSlot
+    ? eventsBeforeCodeChange(withoutCurrent, current, employeeIdNormalized, date, shift)
+    : withoutCurrent;
+  const baseAssignment = baseAssignmentForOperationalSlot(rosterDocs, date, shift);
+  const priorState = buildEmployeeSlotState(sourceEvents, employeeIdNormalized, date, shift, baseAssignment);
+  const sourceCode = normalizeScheduleCode(priorState.effectiveReservedCode || baseAssignment.code);
+  const sourceGroup = normalizeGroup(priorState.effectiveReservedGroup || baseAssignment.group);
+  if (!sourceCode || !sourceGroup) {
+    throw new ShiftEventMutationError("employee_not_working", "The employee has no active working assignment to move from on this operational shift.", {
+      date,
+      shift,
+      employeeId: employeeIdNormalized,
+    });
+  }
+
+  const submittedSource = normalizeScheduleCode(nextEvent.originalShiftCode);
+  if (!sameExistingCodeChangeSlot && submittedSource && submittedSource !== sourceCode) {
+    throw new ShiftEventMutationError(
+      "code_change_source_changed",
+      `The employee assignment changed from ${submittedSource} to ${sourceCode}. Refresh and create the Code Change from the current assignment.`,
+      {
+        date,
+        shift,
+        employeeId: employeeIdNormalized,
+        submittedSource,
+        currentSource: sourceCode,
+      },
+    );
+  }
+
+  const target = eventTargetIdentity(nextEvent);
+  if (target.code === sourceCode && target.group === sourceGroup) {
+    throw new ShiftEventMutationError("code_change_noop", "Choose a different assignment. The employee is already on this code.", {
+      date,
+      shift,
+      employeeId: employeeIdNormalized,
+      code: sourceCode,
+      group: sourceGroup,
+    });
+  }
+
+  const preservedSequence = sameExistingCodeChangeSlot ? codeChangeSequenceValue(current) : 0;
+  const sequence = preservedSequence || nextCodeChangeSequence(withoutCurrent, employeeIdNormalized, date, shift);
+  return {
+    ...nextEvent,
+    originalArea: sourceGroup,
+    originalShiftCode: sourceCode,
+    codeChangeSequence: sequence,
+  };
+}
+
 function activeStateForOtherEmployees(events, targetEmployeeId, date, shift) {
   const ids = new Set();
   events.forEach((event) => {
@@ -1080,9 +1346,17 @@ function applyEmployeeSlotLockPlan({ transaction, db, plan, actor, serverTimesta
 
 function mapMutationError(functions, error) {
   if (error instanceof ShiftEventMutationError) {
+    const failedPreconditionCodes = new Set([
+      "stale_revision",
+      "employee_unavailable",
+      "duplicate_event",
+      "code_change_source_changed",
+      "code_change_noop",
+      "code_change_history_locked",
+    ]);
     const code = error.code === "not_allowed" || error.code === "scope_denied" ? "permission-denied"
       : error.code === "not_found" ? "not-found"
-        : error.code === "stale_revision" || error.code.includes("conflict") || error.code === "employee_unavailable" || error.code === "duplicate_event" ? "failed-precondition"
+        : failedPreconditionCodes.has(error.code) || error.code.includes("conflict") ? "failed-precondition"
           : "invalid-argument";
     return new functions.https.HttpsError(code, error.message, mutationDetails(error));
   }
@@ -1199,18 +1473,16 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
         const bookingLeaveEvents = await loadConfirmedBookingLeaveEvents(transaction, db, affectedDates, canonicalEmployeeId);
         const activeEvents = [...shiftEvents, ...bookingLeaveEvents];
         const withoutCurrent = activeEvents.filter((event) => event.id !== eventRef.id);
-        const proposedEvents = isImpactActiveAfterPatch(nextEvent)
-          ? [...withoutCurrent, { id: eventRef.id, ...nextEvent }]
-          : withoutCurrent;
 
-        const currentKind = current ? eventKind(current.eventType) : "neutral";
-        const nextKind = eventKind(nextEvent.eventType);
+        let currentKind = current ? eventKind(current.eventType) : "neutral";
+        let nextKind = eventKind(nextEvent.eventType);
         const needsBaseAssignment = currentKind !== "neutral" || nextKind !== "neutral";
         const rosterDocs = needsBaseAssignment
           ? await loadEmployeeRosterDocsForMutation(transaction, db, cleanText(nextEvent.employeeId || current?.employeeId), employeeIdNormalized)
           : [];
-        if ((action === "create" || action === "amend") && nextKind === "move") {
-          assertCodeChangeBaseEligibility(nextEvent, rosterDocs);
+
+        if (action === "amend" && currentKind === "move") {
+          assertCodeChangeAmendmentIsLatest(current, nextEvent, activeEvents, employeeIdNormalized);
         }
 
         if (action === "create" || action === "amend") {
@@ -1218,7 +1490,22 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
             const conflict = mutationConflictForCandidate(withoutCurrent, { id: eventRef.id, ...nextEvent }, employeeIdNormalized, date, normalizeShift(nextEvent.shift));
             if (conflict) throw new ShiftEventMutationError(conflict.code, conflict.message, conflict);
           }
+          if (nextKind === "move") {
+            assertCodeChangeBaseEligibility(nextEvent, rosterDocs);
+            nextEvent = canonicalizeCodeChangeMutation({
+              nextEvent,
+              current,
+              withoutCurrent,
+              rosterDocs,
+              employeeIdNormalized,
+            });
+            nextKind = eventKind(nextEvent.eventType);
+          }
         }
+
+        const proposedEvents = isImpactActiveAfterPatch(nextEvent)
+          ? [...withoutCurrent, { id: eventRef.id, ...nextEvent }]
+          : withoutCurrent;
 
         const targetCoverageDates = affectedDates.filter((date) => shifts.some((shift) => {
           const baseAssignment = baseAssignmentForOperationalSlot(rosterDocs, date, shift);
@@ -1284,11 +1571,14 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
           eventId: eventRef.id,
           changedFields: current ? changedEventFields(current, nextEvent) : Object.keys(nextEvent),
           before: current ? {
+            eventType: normalizeEventType(current.eventType),
+            eventTypeLabel: cleanText(current.eventTypeLabel),
             startDate: current.startDate || "",
             endDate: current.endDate || "",
             affectedDates: eventAffectedDates(current),
             shift: normalizeShift(current.shift),
             area: cleanText(current.area),
+            originalArea: cleanText(current.originalArea),
             originalShiftCode: normalizeScheduleCode(current.originalShiftCode),
             newShiftCode: normalizeScheduleCode(current.newShiftCode),
             code: normalizeScheduleCode(current.code),
@@ -1296,13 +1586,17 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
             reason: cleanText(current.reason),
             notes: cleanText(current.notes),
             status: cleanText(current.status),
+            codeChangeSequence: codeChangeSequenceValue(current),
           } : null,
           after: {
+            eventType: normalizeEventType(nextEvent.eventType),
+            eventTypeLabel: cleanText(nextEvent.eventTypeLabel),
             startDate: nextEvent.startDate || "",
             endDate: nextEvent.endDate || "",
             affectedDates: eventAffectedDates(nextEvent),
             shift: normalizeShift(nextEvent.shift),
             area: cleanText(nextEvent.area),
+            originalArea: cleanText(nextEvent.originalArea),
             originalShiftCode: normalizeScheduleCode(nextEvent.originalShiftCode),
             newShiftCode: normalizeScheduleCode(nextEvent.newShiftCode),
             code: normalizeScheduleCode(nextEvent.code),
@@ -1310,6 +1604,7 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
             reason: cleanText(nextEvent.reason),
             notes: cleanText(nextEvent.notes),
             status: cleanText(nextEvent.status),
+            codeChangeSequence: codeChangeSequenceValue(nextEvent),
           },
           actorEmployeeId: actor.employeeId,
           actorName: actor.name,

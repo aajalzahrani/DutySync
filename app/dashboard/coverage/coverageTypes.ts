@@ -134,6 +134,8 @@ export type DashboardEventImpact = {
   newShiftCode?: string;
   code?: string;
   hours?: number;
+  codeChangeSequence?: number;
+  createdAt?: unknown;
 };
 
 export type StaffAdjustmentDoc = {
