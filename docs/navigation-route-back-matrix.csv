@@ -23,6 +23,7 @@ Calendar,CalendarScreen,Root Stack,Home calendar action,Stack detail,Accessible 
 ResourceTable,ResourceTableScreen,Root Stack,Profile directory/help/legal actions,Stack detail,Accessible custom back,"Enabled edge-only; horizontal content unaffected",Pop one route,No,MainTabs/HomeTab,Corrected
 HelpfulTools,HelpfulToolsScreen,Root Stack,Profile helpful tools action,Stack detail,Accessible AppHeader back,Enabled,Pop one route,No,MainTabs/HomeTab,Corrected
 ProfileGroupDetail,ProfileGroupDetailWrapper / ProfileGroupDetailScreen,Root Stack,Profile group cards,Stack detail,Existing custom back wrapped by safe history contract,Enabled,Pop one route,No,MainTabs/HomeTab,Corrected without changing protected account-deletion screen
+TimeBalance,TimeBalanceScreen,Root Stack,"Home; Profile; Alerts; notification",Deep-link/notification entry,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Corrected safe fallback
 Bookings,BookingsScreen,Root Stack,"notification/Alerts booking target",Deep-link/notification entry,"AppHeader back only on stack route",Enabled,Pop one route,No,MainTabs/HomeTab,Corrected dual registration
 Events,EventsScreen,Root Stack,"notification/Alerts event target",Deep-link/notification entry,"AppHeader back only on stack route",Enabled,Pop one route,No,MainTabs/HomeTab,Corrected dual registration
 IosEventDetails,IosEventDetailsScreen,Root Stack,iOS Events list or Event notification,Stack detail,Accessible fixed-header back,Enabled,Pop one route,No,MainTabs/EventsTab,Approved iOS full-screen Event details

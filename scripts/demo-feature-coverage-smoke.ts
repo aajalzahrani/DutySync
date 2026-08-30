@@ -118,7 +118,7 @@ async function run() {
   check(helpfulToolsSource.indexOf('if (demo) {') < helpfulToolsSource.indexOf('await fetch('), 'Helpful Tools simulates currency conversion before external fetch.');
   check(notificationProviderSource.includes('activityId: string;') && notificationProviderSource.includes('sessionId: string;'), 'Notification provider preserves Educational target fields.');
   check(
-    alertsSource.includes('resolveNotificationRoute(item')
+    /resolveNotificationRoute\s*\(\s*item\b/.test(alertsSource)
       && alertsSource.includes('navigation.navigate(target.route, params)')
       && notificationRoutingSource.includes("route: 'EducationalActivityDetails'"),
     'Alerts opens the real Educational Activity details route through the canonical resolver.',

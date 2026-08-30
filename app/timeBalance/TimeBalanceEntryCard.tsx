@@ -50,9 +50,9 @@ export default function TimeBalanceEntryCard({
   disabled?: boolean;
 }) {
   const session = useAppSession();
-  const managerEntry = !session.isViewAsActive
+  const directManagerEntry = !session.isViewAsActive
     && (session.canonicalRole === 'owner' || session.canonicalRole === 'operation');
-  const needsSmartSummary = variant === 'home' && !managerEntry;
+  const needsSmartSummary = variant === 'home' && !directManagerEntry;
   const [summary, setSummary] = useState<TimeBalanceHomeSummary | null>(null);
   const [loading, setLoading] = useState(needsSmartSummary);
   const [error, setError] = useState('');
@@ -89,6 +89,9 @@ export default function TimeBalanceEntryCard({
     })();
     return () => { alive = false; };
   }, [needsSmartSummary]);
+
+  const previewCanManage = summary?.management?.canManage === true || summary?.management?.allowed === true;
+  const managerEntry = directManagerEntry || (session.isViewAsActive && previewCanManage);
 
   const hidden = useMemo(() => {
     if (variant === 'profile' || managerEntry || loading || error) return false;

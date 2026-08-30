@@ -59,7 +59,7 @@ export type ParsedOrienteeCode = {
   canonical: boolean;
   derivedTargetTrainerCode: string;
   targetResolutionType: 'numeric_trainer' | 'special_schedule_code' | 'unassigned' | 'unsupported';
-  specialTargetCode: 'AD' | 'DS' | 'PD' | 'BR1' | null;
+  specialTargetCode: 'AD' | 'DS' | 'PD' | 'BR1' | 'P1' | 'P7' | 'P11' | 'P15' | 'RH1' | 'C1' | null;
   orienteeMetadataNumber: string;
   targetCategory: string | null;
   targetDurationHours: number | null;
@@ -75,7 +75,7 @@ export type ResolvedOrienteeTargetContext = {
   trainerNumber: string;
   derivedTargetTrainerCode: string;
   targetResolutionType: 'numeric_trainer' | 'special_schedule_code' | 'unassigned' | 'unsupported';
-  specialTargetCode: 'AD' | 'DS' | 'PD' | 'BR1' | null;
+  specialTargetCode: 'AD' | 'DS' | 'PD' | 'BR1' | 'P1' | 'P7' | 'P11' | 'P15' | 'RH1' | 'C1' | null;
   orienteeMetadataNumber: string;
   targetCategory: string | null;
   targetDurationHours: number | null;

@@ -987,9 +987,6 @@ export default function EventsScreen({ navigation, route }: any) {
                 showBack={route?.name === 'Events'}
                 canCreate={canCreateEvent}
                 onNewEvent={openNewEventModal}
-                rangeValue={filteredRangeValue}
-                pendingValue={pendingValue}
-                todayValue={activeTodayValue}
                 operationalContext={operationalContext}
               />
             )}
@@ -1390,8 +1387,11 @@ function NewEventModal({
     const prefillEmployeeId = String(prefill.employeeId || '').trim();
     const prefillEmployeeName = String(prefill.employeeName || prefillEmployeeId || 'Employee').trim();
     const prefillCode = String(prefill.code || '').trim();
+    const prefillEventType = String(prefill.eventType || '').trim().toLowerCase();
+    const prefillHours = String(prefill.hours || '').trim();
 
     setStep(0);
+    if (PRODUCTION_EVENT_TYPES.some((item) => item.key === prefillEventType)) setEventType(prefillEventType);
     setStartDate(prefillDate);
     setDurationDays('1');
     setShift(prefillShift);
@@ -1409,6 +1409,9 @@ function NewEventModal({
     setEmployeeLookup('');
     setShowEmployeeSearch(false);
     setOriginalShiftCode(prefillCode);
+    if (prefillHours) setHours(prefillHours);
+    setReason(String(prefill.reason || '').trim());
+    setNotes(String(prefill.notes || '').trim());
     setLookupWarning('');
   }, [visible, prefill, sessionKey, isAmendMode]);
 
@@ -1764,7 +1767,12 @@ function NewEventModal({
         requiresHrEntry: closure.requiresHrEntry,
         hrEntryStatus: closure.requiresHrEntry ? 'pending' : 'not_required',
         closurePath: closure.closurePath,
-        source: actingSupervisorAccess ? 'acting_supervisor_dashboard' : 'app',
+        source: String(prefill?.source || '').trim() || (actingSupervisorAccess ? 'acting_supervisor_dashboard' : 'app'),
+        ...(String(prefill?.coverageClaimId || '').trim() ? { coverageClaimId: String(prefill.coverageClaimId).trim() } : {}),
+        ...(String(prefill?.coverageOpportunityId || '').trim() ? { coverageOpportunityId: String(prefill.coverageOpportunityId).trim() } : {}),
+        ...(String(prefill?.timeBalanceCoverageType || '').trim() ? { timeBalanceCoverageType: String(prefill.timeBalanceCoverageType).trim() } : {}),
+        ...(String(prefill?.coverageStartAt || '').trim() ? { coverageStartAt: String(prefill.coverageStartAt).trim() } : {}),
+        ...(String(prefill?.coverageEndAt || '').trim() ? { coverageEndAt: String(prefill.coverageEndAt).trim() } : {}),
         ...(actingSupervisorAccess ? {
           actingSupervisor: true,
           actingSupervisorCode: actingSupervisorAccess.code,
@@ -1923,7 +1931,7 @@ function NewEventModal({
       <KeyboardAvoidingView style={s.modalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={[s.sheet, { paddingTop: Math.max(18, insets.top + 8), paddingBottom: Math.max(18, insets.bottom + 12) }]}>
           <LinearGradient
-            colors={[colors.navy3, colors.navy, '#173E74']}
+            colors={[colors.navy3, colors.navy2]}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={s.createHero}
@@ -1933,19 +1941,19 @@ function NewEventModal({
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={s.createKicker}>
                   {isAmendMode
-                    ? `SAFE AMENDMENT · REVISION ${amendmentRevision}`
+                    ? `AMEND · REVISION ${amendmentRevision}`
                     : actingSupervisorAccess
                       ? `ACTING SUPERVISOR · ${actingSupervisorAccess.code}`
-                      : 'GUIDED ENTRY'}
+                      : 'SHIFT EVENT'}
                 </Text>
                 <Text style={s.createTitle}>{isAmendMode ? 'Amend Shift Event' : 'New Shift Event'}</Text>
-                <Text style={s.createSub}>
-                  {isAmendMode
-                    ? 'Atomic conflict check · Original entry preserved in revision history.'
-                    : actingSupervisorAccess
-                      ? `${actingSupervisorAreaLabel(actingSupervisorAccess.area)} · ${actingSupervisorPhaseLabel(actingSupervisorAccess.phase)} · Current + next shift · Until ${formatActingSupervisorExpiry(actingSupervisorAccess)}`
-                      : 'Clear inputs. Simple review. No hidden steps.'}
-                </Text>
+                {(isAmendMode || actingSupervisorAccess) && (
+                  <Text style={s.createSub}>
+                    {isAmendMode
+                      ? 'Type and employee stay fixed.'
+                      : `${actingSupervisorAreaLabel(actingSupervisorAccess!.area)} · ${actingSupervisorPhaseLabel(actingSupervisorAccess!.phase)} · Current + next shift · Until ${formatActingSupervisorExpiry(actingSupervisorAccess!)}`}
+                  </Text>
+                )}
               </View>
               <TouchableOpacity style={s.createCloseButton} onPress={handleClose} activeOpacity={0.86} hitSlop={HIT_SLOP_10} accessibilityRole="button" accessibilityLabel="Close event form">
                 <Ionicons name="close" size={23} color={colors.white} />
@@ -1976,7 +1984,7 @@ function NewEventModal({
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={s.amendLockedKicker}>EVENT TYPE · LOCKED</Text>
                       <Text style={s.amendLockedTitle}>{selectedType.label}</Text>
-                      <Text style={s.amendLockedText}>Change the operational details below. To change the Event type, cancel this Event and create a new one.</Text>
+                      <Text style={s.amendLockedText}>Event type is fixed for amendments.</Text>
                     </View>
                   </PremiumCard>
                 ) : (
@@ -2172,7 +2180,7 @@ function NewEventModal({
                       <Ionicons name={selectedType.icon as any} size={22} color={colors.purple} />
                     </View>
                     <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={s.reviewSummaryKicker}>{isAmendMode ? `AMENDMENT · REVISION ${amendmentRevision}` : 'REVIEW BEFORE SUBMIT'}</Text>
+                      <Text style={s.reviewSummaryKicker}>{isAmendMode ? `AMEND · REVISION ${amendmentRevision}` : 'REVIEW'}</Text>
                       <Text style={s.reviewSummaryTitle}>{selectedType.label}</Text>
                       <Text style={s.reviewSummarySub} numberOfLines={2}>
                         {selectedEmployee?.employeeName || 'Employee not selected'} · {formatHumanDate(startIso)} · {formatArea(area === 'all' ? selectedEmployee?.area : area)}
@@ -2284,18 +2292,12 @@ function EventWorkspaceHero({
   showBack,
   canCreate,
   onNewEvent,
-  rangeValue,
-  pendingValue,
-  todayValue,
   operationalContext,
 }: {
   navigation: any;
   showBack: boolean;
   canCreate: boolean;
   onNewEvent: () => void;
-  rangeValue: number | string;
-  pendingValue: number | string;
-  todayValue: number | string;
   operationalContext: EventsOperationalContext;
 }) {
   const isNight = operationalContext.shift === 'night';
@@ -2306,9 +2308,11 @@ function EventWorkspaceHero({
       end={{ x: 1, y: 1 }}
       style={s.eventsHero}
     >
-      <View style={[s.heroOrbLarge, isNight ? s.heroOrbLargeNight : s.heroOrbLargeDay]} />
-      <View style={[s.heroOrbSmall, isNight ? s.heroOrbSmallNight : s.heroOrbSmallDay]} />
-      <View style={s.heroNav}>
+      <View pointerEvents="none" style={[s.heroOrbLarge, isNight ? s.heroOrbLargeNight : s.heroOrbLargeDay]} />
+      <View pointerEvents="none" style={s.heroOrbSmall} />
+      <View pointerEvents="none" style={s.heroHalo} />
+
+      <View style={s.heroTopRow}>
         {showBack ? (
           <TouchableOpacity
             style={s.heroNavButton}
@@ -2318,52 +2322,81 @@ function EventWorkspaceHero({
             accessibilityRole="button"
             accessibilityLabel="Go back"
           >
-            <Ionicons name="arrow-back" size={21} color={colors.white} />
+            <Ionicons name="arrow-back" size={19} color={colors.white} />
           </TouchableOpacity>
-        ) : <View style={s.heroNavPlaceholder} />}
-        <View style={s.heroBrandPill}>
-          <View style={s.heroBrandMark}><Text style={s.heroBrandMarkText}>DS</Text></View>
-          <Text style={s.heroBrandText}>DutySync</Text>
-        </View>
-        <View style={s.heroNavPlaceholder} />
-      </View>
-
-      <Text style={s.heroKicker}>OPERATIONS CONTROL</Text>
-      <Text style={s.heroTitle}>Shift Events</Text>
-      <Text style={s.heroSubtitle}>Operational changes, approvals & staff coverage</Text>
-      <View style={s.heroDutyRow}>
-        <ShiftIdentityChip shift={operationalContext.shift} current />
-        <Text style={s.heroDutyDate}>Service date · {formatOperationalTimelineDate(operationalContext.serviceDate)}</Text>
-      </View>
-
-      <View style={s.heroMetrics}>
-        <HeroMetric icon="layers-outline" label="In Range" value={rangeValue} tone="sage" />
-        <HeroMetric icon="flash-outline" label="My Actions" value={pendingValue} tone="coral" />
-        <HeroMetric icon="today-outline" label="Active Today" value={todayValue} tone="blue" />
-      </View>
-
-      {canCreate && (
-        <TouchableOpacity style={s.heroCreateButton} onPress={onNewEvent} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
-          <View style={s.heroCreateIcon}><Ionicons name="add" size={20} color={colors.white} /></View>
-          <View style={{ flex: 1 }}>
-            <Text style={s.heroCreateTitle}>New Event</Text>
-            <Text style={s.heroCreateSubtitle}>Create with guided operational context</Text>
+        ) : (
+          <View style={s.heroBrandPill}>
+            <View style={s.heroMark}>
+              <Text style={s.heroBrandMarkText}>DS</Text>
+            </View>
+            <Text style={s.heroBrandText}>DutySync</Text>
           </View>
-          <Ionicons name="arrow-forward" size={18} color={colors.white} />
-        </TouchableOpacity>
-      )}
+        )}
+
+        {canCreate ? (
+          <TouchableOpacity style={s.heroCreateButton} onPress={onNewEvent} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+            <Ionicons name="add" size={18} color={colors.white} />
+            <Text style={s.heroCreateTitle}>New Event</Text>
+          </TouchableOpacity>
+        ) : <View />}
+      </View>
+
+      <View style={s.heroContentRow}>
+        <View style={s.heroCopy}>
+          <Text style={s.heroKicker}>SHIFT OPERATIONS</Text>
+          <Text style={s.heroTitle}>Shift Events</Text>
+          <Text style={s.heroSubtitle}>Changes, approvals & schedule impact</Text>
+        </View>
+
+        <EventWorkspaceHeroGraphic night={isNight} />
+      </View>
+
+      <View style={s.heroContextRail}>
+        <View style={s.heroDutyRow}>
+          <Ionicons name="calendar-outline" size={14} color="rgba(255,255,255,0.72)" />
+          <Text style={s.heroDutyDate}>{formatOperationalTimelineDate(operationalContext.serviceDate)}</Text>
+        </View>
+        <ShiftIdentityChip shift={operationalContext.shift} current compact />
+      </View>
+
+      <View pointerEvents="none" style={s.heroPulseTrack}>
+        <View style={s.heroPulseLine} />
+        <View style={[s.heroPulseDot, s.heroPulseDotFirst]} />
+        <View style={[s.heroPulseDot, s.heroPulseDotActive]} />
+        <View style={[s.heroPulseDot, s.heroPulseDotLast]} />
+      </View>
     </LinearGradient>
   );
 }
 
-function HeroMetric({ icon, label, value, tone }: { icon: any; label: string; value: number | string; tone: 'sage' | 'coral' | 'blue' }) {
-  const toneStyle = tone === 'sage' ? s.heroMetricSage : tone === 'coral' ? s.heroMetricCoral : s.heroMetricBlue;
-  const toneColor = tone === 'sage' ? '#B9F0D1' : tone === 'coral' ? '#FF9C8F' : '#A9D8FF';
+function EventWorkspaceHeroGraphic({ night }: { night: boolean }) {
   return (
-    <View style={s.heroMetric}>
-      <View style={[s.heroMetricIcon, toneStyle]}><Ionicons name={icon} size={16} color={toneColor} /></View>
-      <Text style={s.heroMetricLabel}>{label}</Text>
-      <Text style={[s.heroMetricValue, { color: toneColor }]}>{value}</Text>
+    <View pointerEvents="none" accessibilityElementsHidden style={s.heroVisual}>
+      <View style={s.heroVisualOrbitOuter} />
+      <View style={s.heroVisualOrbitInner} />
+
+      <View style={[s.heroShiftCard, s.heroShiftCardBack]}>
+        <View style={[s.heroShiftAccent, night ? s.heroShiftAccentLavender : s.heroShiftAccentAmber]} />
+        <Ionicons name={night ? 'moon-outline' : 'sunny-outline'} size={14} color={night ? '#AFA3F1' : '#E5B352'} />
+        <View style={s.heroShiftLineShort} />
+      </View>
+
+      <View style={[s.heroShiftCard, s.heroShiftCardFront]}>
+        <View style={s.heroShiftCardTop}>
+          <View style={s.heroShiftMiniDot} />
+          <View style={s.heroShiftMiniDotSoft} />
+        </View>
+        <View style={s.heroShiftLine} />
+        <View style={s.heroShiftLineShort} />
+      </View>
+
+      <View style={s.heroVisualConnector} />
+      <View style={s.heroVisualNode}>
+        <Ionicons name="pulse-outline" size={18} color={colors.white} />
+      </View>
+
+      <View style={s.heroVisualSparkOne} />
+      <View style={s.heroVisualSparkTwo} />
     </View>
   );
 }
@@ -2437,15 +2470,16 @@ function OperationalSlotHeader({
   const night = slot.shift === 'night';
   const shiftColors = night ? eventShiftIdentityColors.night : eventShiftIdentityColors.day;
   return (
-    <View style={[s.timelineSlotHeader, night ? s.timelineSlotHeaderNight : s.timelineSlotHeaderDay]}>
-      <View style={[s.timelineSlotIcon, night ? s.timelineSlotIconNight : s.timelineSlotIconDay]}>
-        <Ionicons name={night ? 'moon-outline' : 'sunny-outline'} size={17} color={shiftColors.icon} />
+    <View style={s.timelineSlotHeader}>
+      <View style={s.timelineRail}>
+        <View style={[s.timelineSlotDot, { backgroundColor: shiftColors.icon }]} />
+        <View style={s.timelineRailLine} />
       </View>
       <View style={s.timelineSlotText}>
         <Text style={[s.timelineSlotKicker, night ? s.timelineSlotKickerNight : s.timelineSlotKickerDay]}>
-          {night ? 'NIGHT SHIFT' : 'DAY SHIFT'}
+          {formatOperationalTimelineDate(slot.serviceDate)} · {night ? 'NIGHT' : 'DAY'}
         </Text>
-        <Text style={s.timelineSlotDate}>{formatOperationalTimelineDate(slot.serviceDate)}</Text>
+        <Text style={s.timelineSlotDate}>{relation === 'current' ? 'Current operational shift' : relation === 'earlier' && section !== 'history' ? 'Earlier unresolved shift' : section === 'history' ? 'Event history' : 'Upcoming shift'}</Text>
       </View>
       {relation === 'current' && <View style={s.timelineCurrentChip}><Text style={s.timelineCurrentChipText}>CURRENT</Text></View>}
       {section !== 'history' && relation === 'earlier' && <View style={s.timelineEarlierChip}><Text style={s.timelineEarlierChipText}>UNRESOLVED</Text></View>}
@@ -2686,6 +2720,9 @@ function makeEventPrefillKey(prefill: any) {
     prefill.shift || '',
     prefill.code || '',
     prefill.area || '',
+    prefill.eventType || '',
+    prefill.hours || '',
+    prefill.coverageClaimId || '',
   ].join('|');
 }
 
@@ -2867,40 +2904,56 @@ function parseIsoDate(value: string) {
 }
 
 const s = StyleSheet.create({
-  eventsHero: { borderRadius: 30, padding: 16, marginBottom: 14, overflow: 'hidden', ...shadow.soft },
-  heroOrbLarge: { position: 'absolute', width: 220, height: 220, borderRadius: 110, right: -96, top: -112 },
-  heroOrbLargeDay: { backgroundColor: 'rgba(245,166,35,0.22)' },
-  heroOrbLargeNight: { backgroundColor: 'rgba(102,81,199,0.28)' },
-  heroOrbSmall: { position: 'absolute', width: 150, height: 150, borderRadius: 75, left: -82, bottom: -82 },
-  heroOrbSmallDay: { backgroundColor: 'rgba(255,111,97,0.17)' },
-  heroOrbSmallNight: { backgroundColor: 'rgba(80,130,220,0.18)' },
-  heroNav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  heroNavButton: { width: 42, height: 42, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.1)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' },
-  heroNavPlaceholder: { width: 42, height: 42 },
-  heroBrandPill: { flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 6, backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
-  heroBrandMark: { width: 24, height: 24, borderRadius: 9, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center' },
-  heroBrandMarkText: { color: colors.white, fontSize: 10.5, fontWeight: '900' },
-  heroBrandText: { color: colors.white, fontSize: 12, fontWeight: '900' },
-  heroKicker: { color: '#FFB1A7', fontSize: 10.5, fontWeight: '900', letterSpacing: 1.05, marginTop: 18 },
-  heroTitle: { color: colors.white, fontSize: 34, lineHeight: 39, fontWeight: '900', letterSpacing: -1.1, marginTop: 3 },
-  heroSubtitle: { color: 'rgba(255,255,255,0.84)', fontSize: 13, lineHeight: 18, fontWeight: '700', marginTop: 4 },
-  heroDutyRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 12 },
-  heroDutyDate: { color: 'rgba(255,255,255,0.76)', fontSize: 11.5, lineHeight: 16, fontWeight: '800' },
-  heroMetrics: { flexDirection: 'row', gap: 8, marginTop: 18 },
-  heroMetric: { flex: 1, minHeight: 94, borderRadius: 20, padding: 10, backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
-  heroMetricIcon: { width: 29, height: 29, borderRadius: 11, alignItems: 'center', justifyContent: 'center', marginBottom: 7 },
-  heroMetricSage: { backgroundColor: 'rgba(60,155,115,0.2)' },
-  heroMetricCoral: { backgroundColor: 'rgba(255,111,97,0.2)' },
-  heroMetricBlue: { backgroundColor: 'rgba(37,99,235,0.2)' },
-  heroMetricLabel: { color: 'rgba(255,255,255,0.76)', fontSize: 10.5, lineHeight: 13, fontWeight: '800' },
-  heroMetricValue: { fontSize: 22, lineHeight: 25, fontWeight: '900', marginTop: 2 },
-  heroCreateButton: { minHeight: 58, borderRadius: 20, backgroundColor: 'rgba(255,111,97,0.94)', paddingHorizontal: 12, marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  heroCreateIcon: { width: 34, height: 34, borderRadius: 13, backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' },
-  heroCreateTitle: { color: colors.white, fontSize: 14.5, fontWeight: '900' },
-  heroCreateSubtitle: { color: 'rgba(255,255,255,0.82)', fontSize: 11.5, lineHeight: 15, fontWeight: '700', marginTop: 2 },
-  workspaceCard: { backgroundColor: colors.white, borderRadius: 26, borderWidth: 1, borderColor: colors.lightBorder, padding: 13, marginBottom: 18, ...shadow.soft },
-  segmentedTabs: { flexDirection: 'row', gap: 5, borderRadius: 19, backgroundColor: colors.cream2, padding: 4, marginBottom: 16 },
-  segmentedTab: { flex: 1, minHeight: 44, borderRadius: 15, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  eventsHero: { borderRadius: 28, padding: 15, marginBottom: 12, minHeight: 206, overflow: 'hidden', ...shadow.soft },
+  heroOrbLarge: { position: 'absolute', width: 214, height: 214, borderRadius: 107, right: -90, top: -104 },
+  heroOrbLargeDay: { backgroundColor: 'rgba(245,166,35,0.14)' },
+  heroOrbLargeNight: { backgroundColor: 'rgba(102,81,199,0.20)' },
+  heroOrbSmall: { position: 'absolute', width: 132, height: 132, borderRadius: 66, left: -70, bottom: -72, backgroundColor: 'rgba(102,81,199,0.14)' },
+  heroHalo: { position: 'absolute', width: 112, height: 112, borderRadius: 56, right: 18, top: 57, borderWidth: 1, borderColor: 'rgba(169,216,255,0.17)' },
+  heroTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 36 },
+  heroNavButton: { width: 36, height: 36, borderRadius: 13, backgroundColor: 'rgba(255,255,255,0.09)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' },
+  heroBrandPill: { minHeight: 34, borderRadius: 13, backgroundColor: 'rgba(255,255,255,0.07)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.11)', paddingRight: 10, flexDirection: 'row', alignItems: 'center', gap: 7 },
+  heroMark: { width: 32, height: 32, borderRadius: 11, backgroundColor: 'rgba(255,255,255,0.10)', alignItems: 'center', justifyContent: 'center' },
+  heroBrandMarkText: { color: colors.white, fontSize: 10.5, fontWeight: '900', letterSpacing: -0.2 },
+  heroBrandText: { color: 'rgba(255,255,255,0.86)', fontSize: 11.5, fontWeight: '900' },
+  heroCreateButton: { minHeight: 36, borderRadius: 13, backgroundColor: 'rgba(255,111,97,0.90)', paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: 'rgba(255,181,171,0.24)' },
+  heroCreateTitle: { color: colors.white, fontSize: 12.5, fontWeight: '900' },
+  heroContentRow: { minHeight: 104, flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 },
+  heroCopy: { flex: 1, minWidth: 0, paddingRight: 3 },
+  heroKicker: { color: '#FFB0A6', fontSize: 9.5, lineHeight: 13, fontWeight: '900', letterSpacing: 0.9 },
+  heroTitle: { color: colors.white, fontSize: 31, lineHeight: 35, fontWeight: '900', letterSpacing: -0.9, marginTop: 2 },
+  heroSubtitle: { color: 'rgba(255,255,255,0.68)', fontSize: 11.5, lineHeight: 16, fontWeight: '700', marginTop: 3, maxWidth: 190 },
+  heroVisual: { width: 124, height: 96, flexShrink: 0, position: 'relative', alignItems: 'center', justifyContent: 'center' },
+  heroVisualOrbitOuter: { position: 'absolute', width: 108, height: 82, borderRadius: 42, borderWidth: 1, borderColor: 'rgba(169,216,255,0.18)' },
+  heroVisualOrbitInner: { position: 'absolute', width: 78, height: 58, borderRadius: 30, borderWidth: 1, borderColor: 'rgba(255,255,255,0.10)' },
+  heroShiftCard: { position: 'absolute', width: 56, height: 42, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.11)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.13)', padding: 7 },
+  heroShiftCardBack: { left: 9, top: 14, transform: [{ rotate: '-8deg' }] },
+  heroShiftCardFront: { right: 8, bottom: 13, transform: [{ rotate: '6deg' }] },
+  heroShiftAccent: { position: 'absolute', left: 0, top: 8, bottom: 8, width: 3, borderTopRightRadius: 3, borderBottomRightRadius: 3 },
+  heroShiftAccentAmber: { backgroundColor: '#E5B352' },
+  heroShiftAccentLavender: { backgroundColor: '#9F90EA' },
+  heroShiftCardTop: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  heroShiftMiniDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,111,97,0.86)' },
+  heroShiftMiniDotSoft: { width: 5, height: 5, borderRadius: 3, backgroundColor: 'rgba(169,216,255,0.58)' },
+  heroShiftLine: { height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.42)', marginTop: 7 },
+  heroShiftLineShort: { width: 25, height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.28)', marginTop: 6 },
+  heroVisualConnector: { position: 'absolute', width: 42, height: 1, backgroundColor: 'rgba(255,255,255,0.22)', transform: [{ rotate: '-34deg' }] },
+  heroVisualNode: { position: 'absolute', width: 38, height: 38, borderRadius: 19, backgroundColor: 'rgba(255,111,97,0.92)', borderWidth: 4, borderColor: 'rgba(11,35,71,0.86)', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
+  heroVisualSparkOne: { position: 'absolute', width: 7, height: 7, borderRadius: 4, right: 9, top: 11, backgroundColor: 'rgba(112,213,155,0.74)' },
+  heroVisualSparkTwo: { position: 'absolute', width: 5, height: 5, borderRadius: 3, left: 13, bottom: 9, backgroundColor: 'rgba(169,216,255,0.78)' },
+  heroContextRail: { minHeight: 38, borderRadius: 15, paddingHorizontal: 9, paddingVertical: 5, backgroundColor: 'rgba(255,255,255,0.07)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.10)', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  heroDutyRow: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  heroDutyDate: { color: 'rgba(255,255,255,0.78)', fontSize: 11, lineHeight: 15, fontWeight: '800', flexShrink: 1 },
+  heroDutyDivider: { width: 3, height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.42)' },
+  heroPulseTrack: { height: 10, marginTop: 5, justifyContent: 'center', position: 'relative' },
+  heroPulseLine: { height: 1, backgroundColor: 'rgba(255,255,255,0.12)', marginHorizontal: 3 },
+  heroPulseDot: { position: 'absolute', width: 4, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.35)' },
+  heroPulseDotFirst: { left: 4 },
+  heroPulseDotActive: { left: '48%', width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,111,97,0.92)' },
+  heroPulseDotLast: { right: 4 },
+  workspaceCard: { backgroundColor: colors.white, borderRadius: 22, borderWidth: 1, borderColor: colors.lightBorder, padding: 11, marginBottom: 14, ...shadow.soft },
+  segmentedTabs: { flexDirection: 'row', gap: 4, borderRadius: 17, backgroundColor: colors.cream2, padding: 3, marginBottom: 13 },
+  segmentedTab: { flex: 1, minHeight: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
   segmentedTabActive: { backgroundColor: colors.navy, ...shadow.soft },
   segmentedTabText: { color: eventExperienceColors.mutedText, fontSize: 13.5, fontWeight: '900', textAlign: 'center' },
   segmentedTabTextActive: { color: colors.white },
@@ -2915,38 +2968,36 @@ const s = StyleSheet.create({
   shiftIdentityTextNight: { color: eventShiftIdentityColors.night.text },
   currentMiniChip: { borderRadius: 999, backgroundColor: colors.navy, paddingHorizontal: 6, paddingVertical: 2, marginLeft: 1 },
   currentMiniChipText: { color: colors.white, fontSize: 8.5, lineHeight: 11, fontWeight: '900', letterSpacing: 0.45 },
-  timelineSlotHeader: { minHeight: 58, borderRadius: 19, borderWidth: 1, paddingHorizontal: 11, paddingVertical: 9, marginTop: 7, marginBottom: 9, flexDirection: 'row', alignItems: 'center', gap: 9 },
-  timelineSlotHeaderDay: { backgroundColor: eventShiftIdentityColors.day.surfaceBackground, borderColor: eventShiftIdentityColors.day.surfaceBorder },
-  timelineSlotHeaderNight: { backgroundColor: eventShiftIdentityColors.night.surfaceBackground, borderColor: eventShiftIdentityColors.night.surfaceBorder },
-  timelineSlotIcon: { width: 36, height: 36, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
-  timelineSlotIconDay: { backgroundColor: eventShiftIdentityColors.day.activeBackground },
-  timelineSlotIconNight: { backgroundColor: eventShiftIdentityColors.night.activeBackground },
+  timelineSlotHeader: { minHeight: 46, paddingHorizontal: 2, paddingVertical: 7, marginTop: 5, marginBottom: 6, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  timelineRail: { width: 18, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
+  timelineSlotDot: { width: 8, height: 8, borderRadius: 4, zIndex: 2 },
+  timelineRailLine: { position: 'absolute', top: 0, bottom: -15, width: 1, backgroundColor: colors.lightBorder },
   timelineSlotText: { flex: 1, minWidth: 0 },
-  timelineSlotKicker: { fontSize: 9.5, lineHeight: 12, fontWeight: '900', letterSpacing: 0.75 },
+  timelineSlotKicker: { fontSize: 10, lineHeight: 13, fontWeight: '900', letterSpacing: 0.55 },
   timelineSlotKickerDay: { color: eventShiftIdentityColors.day.text },
   timelineSlotKickerNight: { color: eventShiftIdentityColors.night.text },
-  timelineSlotDate: { color: colors.text, fontSize: 13.5, lineHeight: 18, fontWeight: '900', marginTop: 2 },
-  timelineCurrentChip: { borderRadius: 999, backgroundColor: colors.navy, paddingHorizontal: 9, paddingVertical: 5 },
-  timelineCurrentChipText: { color: colors.white, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.5 },
-  timelineEarlierChip: { borderRadius: 999, backgroundColor: colors.coralSoft, paddingHorizontal: 8, paddingVertical: 5 },
-  timelineEarlierChipText: { color: eventExperienceColors.coralText, fontSize: 9, fontWeight: '900', letterSpacing: 0.35 },
+  timelineSlotDate: { color: eventExperienceColors.mutedText, fontSize: 11.5, lineHeight: 16, fontWeight: '700', marginTop: 1 },
+  timelineCurrentChip: { borderRadius: 999, backgroundColor: colors.navy, paddingHorizontal: 8, paddingVertical: 4 },
+  timelineCurrentChipText: { color: colors.white, fontSize: 8.5, fontWeight: '900', letterSpacing: 0.45 },
+  timelineEarlierChip: { borderRadius: 999, backgroundColor: colors.coralSoft, paddingHorizontal: 7, paddingVertical: 4 },
+  timelineEarlierChipText: { color: eventExperienceColors.coralText, fontSize: 8.5, fontWeight: '900', letterSpacing: 0.3 },
   actionableScope: { minHeight: 58, borderRadius: 16, backgroundColor: '#FFF8F5', borderWidth: 1, borderColor: 'rgba(255,111,97,0.1)', padding: 10, flexDirection: 'row', alignItems: 'center', gap: 9 },
   actionableScopeTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   actionableScopeIcon: { width: 32, height: 32, borderRadius: 11, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
   actionableScopeTitle: { color: colors.text, fontSize: 13, fontWeight: '900' },
   actionableScopeSub: { color: eventExperienceColors.mutedText, fontSize: 11.5, lineHeight: 16, fontWeight: '700', marginTop: 2 },
   searchShell: { minHeight: 46, borderRadius: 16, backgroundColor: colors.cream, borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 12 },
-  createHero: { borderRadius: 26, padding: 16, overflow: 'hidden' },
-  createHeroOrb: { position: 'absolute', width: 150, height: 150, borderRadius: 75, right: -60, top: -70, backgroundColor: 'rgba(255,111,97,0.17)' },
-  createKicker: { color: '#FF9C8F', fontSize: 10, fontWeight: '900', letterSpacing: 1.1 },
-  createTitle: { color: colors.white, fontSize: 27, lineHeight: 31, fontWeight: '900', letterSpacing: -0.6, marginTop: 3 },
-  createSub: { color: 'rgba(255,255,255,0.84)', fontSize: 13, lineHeight: 18, fontWeight: '700', marginTop: 3 },
+  createHero: { borderRadius: 22, padding: 14, overflow: 'hidden' },
+  createHeroOrb: { position: 'absolute', width: 120, height: 120, borderRadius: 60, right: -46, top: -62, backgroundColor: 'rgba(255,111,97,0.10)' },
+  createKicker: { color: '#FFB0A6', fontSize: 9.5, fontWeight: '900', letterSpacing: 0.9 },
+  createTitle: { color: colors.white, fontSize: 23, lineHeight: 27, fontWeight: '900', letterSpacing: -0.5, marginTop: 2 },
+  createSub: { color: 'rgba(255,255,255,0.78)', fontSize: 11.5, lineHeight: 16, fontWeight: '700', marginTop: 4 },
   createCloseButton: { width: 42, height: 42, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.1)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', alignItems: 'center', justifyContent: 'center' },
   typeIconWrap: { width: 42, height: 42, borderRadius: 16, backgroundColor: colors.cream2, alignItems: 'center', justifyContent: 'center' },
   typeIconWrapActive: { backgroundColor: colors.purpleSoft },
   typeSelectedMark: { position: 'absolute', top: 10, right: 10, width: 22, height: 22, borderRadius: 11, backgroundColor: colors.purple, alignItems: 'center', justifyContent: 'center' },
   typeTileTextActive: { color: colors.purple },
-  reviewSummaryCard: { backgroundColor: colors.white, borderRadius: 22, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, marginBottom: 12, ...shadow.soft },
+  reviewSummaryCard: { backgroundColor: colors.white, borderRadius: 20, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, marginBottom: 10, ...shadow.soft },
   reviewSummaryHead: { flexDirection: 'row', alignItems: 'center', gap: 11, marginBottom: 10 },
   reviewSummaryIcon: { width: 44, height: 44, borderRadius: 16, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center' },
   reviewSummaryKicker: { color: colors.purple, fontSize: 9, fontWeight: '900', letterSpacing: 0.9 },
@@ -3011,22 +3062,22 @@ const s = StyleSheet.create({
   sheetTitle: { color: colors.text, fontSize: 27, lineHeight: 31, fontWeight: '900', letterSpacing: -0.55 },
   sheetSub: { color: eventExperienceColors.mutedText, fontSize: 13, lineHeight: 18, fontWeight: '700', marginTop: 3 },
   closeButton: { width: 52, height: 52, borderRadius: 18, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.lightBorder, ...shadow.soft },
-  stepRow: { flexDirection: 'row', gap: 6, marginBottom: 12, marginTop: 12 },
-  stepDot: { flex: 1, minHeight: 38, borderRadius: 15, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  stepRow: { flexDirection: 'row', gap: 5, marginBottom: 10, marginTop: 10 },
+  stepDot: { flex: 1, minHeight: 40, borderRadius: 14, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3 },
   stepDotActive: { backgroundColor: colors.navy, borderColor: colors.navy },
   stepText: { color: colors.mutedText, fontSize: 10, fontWeight: '900' },
   stepTextActive: { color: '#fff' },
   optionGrid: {},
-  typeTile: { width: '100%', minHeight: 112, borderRadius: 22, padding: 13, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.lightBorder, justifyContent: 'space-between', position: 'relative', ...shadow.soft },
+  typeTile: { width: '100%', minHeight: 96, borderRadius: 19, padding: 12, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.lightBorder, justifyContent: 'space-between', position: 'relative', ...shadow.soft },
   typeTileActive: { borderColor: 'rgba(102,81,199,0.65)', backgroundColor: '#FBFAFF' },
   typeTileText: { color: colors.text, fontSize: 14, lineHeight: 17, fontWeight: '900', marginTop: 10 },
-  dateWideButton: { minHeight: 68, borderRadius: 20, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 },
+  dateWideButton: { minHeight: 60, borderRadius: 18, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
   fieldMiniLabel: { color: eventExperienceColors.mutedText, fontSize: 11.5, fontWeight: '900', letterSpacing: 0.35 },
   dateWideText: { color: colors.text, fontSize: 14.5, lineHeight: 18, fontWeight: '900', marginTop: 2 },
   inputLabel: { color: eventExperienceColors.mutedText, fontSize: 11.5, fontWeight: '900', letterSpacing: 0.45, textTransform: 'uppercase', marginBottom: 7, marginTop: 8 },
   optionalLabel: { color: eventExperienceColors.mutedText, fontSize: 12.5, fontWeight: '800' },
   input: { minHeight: 50, borderRadius: 17, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: colors.cream, paddingHorizontal: 12, color: colors.text, fontSize: 14, fontWeight: '700' },
-  durationStepper: { minHeight: 70, borderRadius: 22, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, ...shadow.soft },
+  durationStepper: { minHeight: 64, borderRadius: 19, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, ...shadow.soft },
   durationStepButton: { width: 50, height: 50, borderRadius: 17, backgroundColor: colors.cream2, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.lightBorder },
   durationStepButtonDisabled: { opacity: 0.4 },
   durationValueWrap: { minWidth: 92, alignItems: 'center', justifyContent: 'center' },

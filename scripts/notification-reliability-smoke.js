@@ -257,7 +257,7 @@ test("notification tap and response navigation use one allowlisted production re
   assert(routing.includes("operationReview ? 'SwapApprovals' : 'SwapInbox'"));
   assert(routing.includes("route: 'Events'"));
   assert(routing.includes("route: 'MainTabs'"));
-  assert(alerts.includes("resolveNotificationRoute(item"));
+  assert(/resolveNotificationRoute\s*\(\s*item\b/.test(alerts));
   assert(coordinator.includes("resolveNotificationRoute(pending"));
   assert(!alerts.includes("navigation.navigate('AccessRequests'"));
   assert(!alerts.includes("navigation.navigate('Bookings'"));
@@ -327,8 +327,13 @@ test("notification response dedupe and recipient validation are persisted", () =
 
 test("orientee users can open personal Alerts", () => {
   const home = source("app/HomeScreen.tsx");
-  assert(home.includes("onBell={() => navigation.navigate('Alerts', { user })}"));
-  assert(!home.includes("onBell={isOrientee ? undefined"));
+  const cardStart = home.indexOf("<TodayShiftCard");
+  const cardEnd = cardStart >= 0 ? home.indexOf("/>", cardStart) : -1;
+  assert(cardStart >= 0 && cardEnd > cardStart, "TodayShiftCard invocation is missing");
+  const cardInvocation = home.slice(cardStart, cardEnd + 2);
+  assert(cardInvocation.includes("onAlerts={() => navigation.navigate('Alerts', { user })}"));
+  assert(!cardInvocation.includes("isOrientee"));
+  assert(home.includes("onPress={onAlerts}"));
 });
 
 test("badge lifecycle follows the shared unread count", () => {

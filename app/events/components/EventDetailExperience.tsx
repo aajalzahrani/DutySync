@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 
 import Ionicons from '../../icons/DutySyncIonicons';
@@ -184,7 +184,7 @@ export function EventDetailHero({ item, actionRequired = false }: { item: ShiftE
   const isNight = String(item.shift || '').toLowerCase() === 'night';
   return (
     <LinearGradient
-      colors={[colors.navy3, colors.navy, '#173E74']}
+      colors={[colors.navy3, colors.navy2]}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 1 }}
       style={styles.hero}
@@ -193,7 +193,7 @@ export function EventDetailHero({ item, actionRequired = false }: { item: ShiftE
       <View style={[styles.heroOrbSmall, isNight ? styles.heroOrbSmallNight : styles.heroOrbSmallDay]} />
       <View style={styles.heroTopRow}>
         <View style={styles.heroIcon}>
-          <Ionicons name={iconForEventType(item.eventType) as any} size={25} color={colors.white} />
+          <Ionicons name={iconForEventType(item.eventType) as any} size={21} color={colors.white} />
         </View>
         <View style={styles.heroStatus}>
           <Text numberOfLines={2} style={styles.heroStatusText}>{eventWorkflowStatusLabelForEvent(item, actionRequired)}</Text>
@@ -232,31 +232,60 @@ function HeroMeta({ icon, text, tone }: { icon: any; text: string; tone?: 'day' 
 
 export function EventWorkflowJourney({ item }: { item: ShiftEvent }) {
   const steps = workflowSteps(item);
+  const { width } = useWindowDimensions();
+  const vertical = width < 520;
+
   return (
     <View style={styles.journeyCard}>
       <Text style={styles.sectionKicker}>WORKFLOW</Text>
-      <View style={styles.journeyRow}>
-        {steps.map((step, index) => (
-          <React.Fragment key={`${step.label}-${index}`}>
-            <View style={styles.journeyStep}>
-              <View style={[
-                styles.journeyDot,
-                step.done && styles.journeyDotDone,
-                step.current && styles.journeyDotCurrent,
-                step.negative && styles.journeyDotNegative,
-              ]}>
-                <Ionicons
-                  name={step.done ? 'checkmark' : step.negative ? 'close' : step.current ? 'ellipse' : 'ellipse-outline'}
-                  size={step.current ? 11 : 15}
-                  color={step.done || step.current || step.negative ? colors.white : colors.mutedText}
-                />
+      {vertical ? (
+        <View style={styles.journeyVertical}>
+          {steps.map((step, index) => (
+            <View key={`${step.label}-${index}`} style={styles.journeyVerticalRow}>
+              <View style={styles.journeyVerticalRail}>
+                <View style={[
+                  styles.journeyDot,
+                  styles.journeyDotCompact,
+                  step.done && styles.journeyDotDone,
+                  step.current && styles.journeyDotCurrent,
+                  step.negative && styles.journeyDotNegative,
+                ]}>
+                  <Ionicons
+                    name={step.done ? 'checkmark' : step.negative ? 'close' : step.current ? 'ellipse' : 'ellipse-outline'}
+                    size={step.current ? 9 : 13}
+                    color={step.done || step.current || step.negative ? colors.white : colors.mutedText}
+                  />
+                </View>
+                {index < steps.length - 1 && <View style={[styles.journeyVerticalLine, step.done && styles.journeyLineDone]} />}
               </View>
-              <Text numberOfLines={2} style={[styles.journeyLabel, (step.done || step.current) && styles.journeyLabelActive]}>{step.label}</Text>
+              <Text style={[styles.journeyVerticalLabel, (step.done || step.current) && styles.journeyLabelActive]}>{step.label}</Text>
             </View>
-            {index < steps.length - 1 && <View style={[styles.journeyLine, step.done && styles.journeyLineDone]} />}
-          </React.Fragment>
-        ))}
-      </View>
+          ))}
+        </View>
+      ) : (
+        <View style={styles.journeyRow}>
+          {steps.map((step, index) => (
+            <React.Fragment key={`${step.label}-${index}`}>
+              <View style={styles.journeyStep}>
+                <View style={[
+                  styles.journeyDot,
+                  step.done && styles.journeyDotDone,
+                  step.current && styles.journeyDotCurrent,
+                  step.negative && styles.journeyDotNegative,
+                ]}>
+                  <Ionicons
+                    name={step.done ? 'checkmark' : step.negative ? 'close' : step.current ? 'ellipse' : 'ellipse-outline'}
+                    size={step.current ? 11 : 15}
+                    color={step.done || step.current || step.negative ? colors.white : colors.mutedText}
+                  />
+                </View>
+                <Text numberOfLines={2} style={[styles.journeyLabel, (step.done || step.current) && styles.journeyLabelActive]}>{step.label}</Text>
+              </View>
+              {index < steps.length - 1 && <View style={[styles.journeyLine, step.done && styles.journeyLineDone]} />}
+            </React.Fragment>
+          ))}
+        </View>
+      )}
     </View>
   );
 }
@@ -292,7 +321,7 @@ export function EventDetailSections({ item }: { item: ShiftEvent }) {
 
 
       <View style={styles.detailCard}>
-        <Text style={styles.sectionTitle}>Timeline</Text>
+        <Text style={styles.sectionTitle}>Activity</Text>
         <TimelineRow label="Created" value={`${formatDateTime(item.createdAt)}${item.createdByName ? ` by ${item.createdByName}` : ''}`} />
         {!!item.updatedAt && <TimelineRow label="Last updated" value={`${formatDateTime(item.updatedAt)}${item.updatedByName ? ` by ${item.updatedByName}` : ''}`} />}
         {!!item.approvedAt && <TimelineRow label="Approved" value={`${formatDateTime(item.approvedAt)}${item.approvedByName ? ` by ${item.approvedByName}` : ''}`} />}
@@ -317,29 +346,35 @@ function TimelineRow({ label, value }: { label: string; value: string }) {
 }
 
 const styles = StyleSheet.create({
-  hero: { borderRadius: 30, padding: 16, overflow: 'hidden', marginBottom: 14, ...shadow.soft },
-  heroOrbLarge: { position: 'absolute', width: 180, height: 180, borderRadius: 90, right: -70, top: -85 },
-  heroOrbLargeDay: { backgroundColor: 'rgba(245,166,35,0.22)' },
-  heroOrbLargeNight: { backgroundColor: 'rgba(102,81,199,0.28)' },
-  heroOrbSmall: { position: 'absolute', width: 92, height: 92, borderRadius: 46, right: 35, bottom: -55 },
-  heroOrbSmallDay: { backgroundColor: 'rgba(255,111,97,0.17)' },
-  heroOrbSmallNight: { backgroundColor: 'rgba(80,130,220,0.18)' },
+  hero: { borderRadius: 24, padding: 14, overflow: 'hidden', marginBottom: 12, ...shadow.soft },
+  heroOrbLarge: { position: 'absolute', width: 140, height: 140, borderRadius: 70, right: -52, top: -70 },
+  heroOrbLargeDay: { backgroundColor: 'rgba(245,166,35,0.12)' },
+  heroOrbLargeNight: { backgroundColor: 'rgba(102,81,199,0.16)' },
+  heroOrbSmall: { position: 'absolute', width: 72, height: 72, borderRadius: 36, right: 28, bottom: -46 },
+  heroOrbSmallDay: { backgroundColor: 'rgba(255,111,97,0.10)' },
+  heroOrbSmallNight: { backgroundColor: 'rgba(80,130,220,0.11)' },
   heroTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
-  heroIcon: { width: 52, height: 52, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.14)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' },
-  heroStatus: { maxWidth: '58%', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)', backgroundColor: 'rgba(255,255,255,0.1)' },
+  heroIcon: { width: 42, height: 42, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.11)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.13)', alignItems: 'center', justifyContent: 'center' },
+  heroStatus: { maxWidth: '66%', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, borderWidth: 1, borderColor: 'rgba(255,255,255,0.20)', backgroundColor: 'rgba(255,255,255,0.08)' },
   heroStatusText: { color: colors.white, fontSize: 11.5, lineHeight: 15, fontWeight: '900', textAlign: 'center' },
-  heroTitle: { color: colors.white, fontSize: 28, lineHeight: 33, fontWeight: '900', letterSpacing: -0.75, marginTop: 16 },
-  heroName: { color: 'rgba(255,255,255,0.84)', fontSize: 14.5, lineHeight: 19, fontWeight: '800', marginTop: 3 },
-  heroMetaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 15 },
+  heroTitle: { color: colors.white, fontSize: 23, lineHeight: 27, fontWeight: '900', letterSpacing: -0.55, marginTop: 12 },
+  heroName: { color: 'rgba(255,255,255,0.82)', fontSize: 13.5, lineHeight: 18, fontWeight: '800', marginTop: 2 },
+  heroMetaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 11 },
   heroMeta: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   heroMetaDay: { borderRadius: 999, borderWidth: 1, borderColor: 'rgba(255,227,163,0.34)', backgroundColor: 'rgba(245,166,35,0.12)', paddingHorizontal: 8, paddingVertical: 5 },
   heroMetaNight: { borderRadius: 999, borderWidth: 1, borderColor: 'rgba(217,210,255,0.3)', backgroundColor: 'rgba(102,81,199,0.16)', paddingHorizontal: 8, paddingVertical: 5 },
   heroMetaRevision: { borderRadius: 999, borderWidth: 1, borderColor: 'rgba(232,226,255,0.34)', backgroundColor: 'rgba(102,81,199,0.22)', paddingHorizontal: 8, paddingVertical: 5 },
   heroMetaText: { color: 'rgba(255,255,255,0.82)', fontSize: 11.5, fontWeight: '800' },
   heroMetaTextStrong: { color: colors.white, fontWeight: '900' },
-  journeyCard: { backgroundColor: colors.white, borderRadius: 22, borderWidth: 1, borderColor: colors.lightBorder, padding: 13, marginBottom: 12, ...shadow.soft },
-  sectionKicker: { color: eventExperienceColors.coralText, fontSize: 11.5, fontWeight: '900', letterSpacing: 0.95, marginBottom: 12 },
+  journeyCard: { backgroundColor: colors.white, borderRadius: 20, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, marginBottom: 10, ...shadow.soft },
+  sectionKicker: { color: eventExperienceColors.coralText, fontSize: 10.5, fontWeight: '900', letterSpacing: 0.8, marginBottom: 10 },
   journeyRow: { flexDirection: 'row', alignItems: 'flex-start' },
+  journeyVertical: { gap: 0 },
+  journeyVerticalRow: { minHeight: 34, flexDirection: 'row', alignItems: 'flex-start' },
+  journeyVerticalRail: { width: 28, alignSelf: 'stretch', alignItems: 'center' },
+  journeyDotCompact: { width: 24, height: 24, borderRadius: 12 },
+  journeyVerticalLine: { position: 'absolute', top: 24, bottom: 0, width: 2, backgroundColor: colors.lightBorder },
+  journeyVerticalLabel: { flex: 1, color: eventExperienceColors.mutedText, fontSize: 12, lineHeight: 17, fontWeight: '800', paddingTop: 3, paddingBottom: 8 },
   journeyStep: { flex: 1, minWidth: 0, alignItems: 'center' },
   journeyDot: { width: 32, height: 32, borderRadius: 16, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: colors.cream2, alignItems: 'center', justifyContent: 'center' },
   journeyDotDone: { backgroundColor: colors.sage, borderColor: colors.sage },
@@ -349,11 +384,11 @@ const styles = StyleSheet.create({
   journeyLineDone: { backgroundColor: 'rgba(60,155,115,0.42)' },
   journeyLabel: { color: eventExperienceColors.mutedText, fontSize: 10.5, lineHeight: 13, fontWeight: '800', textAlign: 'center', marginTop: 6 },
   journeyLabelActive: { color: colors.text, fontWeight: '900' },
-  detailCard: { backgroundColor: colors.white, borderRadius: 22, borderWidth: 1, borderColor: colors.lightBorder, padding: 13, marginBottom: 12, ...shadow.soft },
+  detailCard: { backgroundColor: colors.white, borderRadius: 20, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, marginBottom: 10, ...shadow.soft },
   sectionTitle: { color: colors.text, fontSize: 15.5, lineHeight: 19, fontWeight: '900', letterSpacing: -0.2, marginBottom: 8 },
   detailRow: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 9, borderBottomWidth: 1, borderBottomColor: colors.lightBorder },
   detailRowLast: { borderBottomWidth: 0 },
-  detailIcon: { width: 32, height: 32, borderRadius: 11, backgroundColor: colors.sageSoft, alignItems: 'center', justifyContent: 'center' },
+  detailIcon: { width: 30, height: 30, borderRadius: 10, backgroundColor: '#F0F6F3', alignItems: 'center', justifyContent: 'center' },
   detailLabel: { flex: 0.8, color: eventExperienceColors.mutedText, fontSize: 11.5, fontWeight: '900' },
   detailValue: { flex: 1.2, color: colors.text, fontSize: 12.5, lineHeight: 18, fontWeight: '800', textAlign: 'right' },
   timelineRow: { flexDirection: 'row', gap: 10, paddingVertical: 9 },

@@ -16,6 +16,7 @@ import type {
 
 export const LOAD_STATS_SCHEMA_VERSION = 2;
 export const LOAD_STATS_SUBMISSION_STATUS_COMPLETE = 'complete';
+export const LOAD_STATS_SUBMISSION_STATUS_IN_PROGRESS = 'in_progress';
 
 const OPERATIONAL_STATUSES = new Set<LoadStatsOperationalStatus>(['active', 'no_patients', 'closed']);
 
@@ -182,9 +183,27 @@ export function buildLoadStatsSavePayload(input: {
   updatedAt: unknown;
 }) {
   const selection = createLoadStatsSelection(input.selection);
-  const rows = input.areas.map((area) => {
+  const allAreasComplete = selection.group === 'clinics'
+    ? true
+    : findIncompleteLoadStatsAreas({
+        areas: input.areas,
+        values: input.values,
+        operationalStates: input.operationalStates || {},
+      }).length === 0;
+
+  type SaveRow = {
+    area: string;
+    actual: number;
+    ideal: number;
+    required: number;
+    operationalStatus: LoadStatsOperationalStatus | '';
+  };
+  const rows: SaveRow[] = [];
+
+  input.areas.forEach((area) => {
     const rawValue = input.values[area];
-    const parsed = Number(rawValue === '' || rawValue == null ? 0 : rawValue);
+    const hasRawValue = rawValue !== '' && rawValue !== null && rawValue !== undefined;
+    const parsed = Number(hasRawValue ? rawValue : 0);
     const ideal = Number(input.ideals[area] || 0);
 
     if (!Number.isFinite(parsed) || parsed < 0) {
@@ -192,34 +211,42 @@ export function buildLoadStatsSavePayload(input: {
     }
 
     if (selection.group === 'clinics') {
-      return { area, actual: parsed, ideal, required: 0, operationalStatus: '' as const };
+      rows.push({ area, actual: parsed, ideal, required: 0, operationalStatus: '' });
+      return;
     }
 
     const explicitStatus = normalizeLoadStatsOperationalStatus(input.operationalStates?.[area]);
-    const operationalStatus = explicitStatus || (parsed > 0 ? 'active' : '');
-    if (!operationalStatus) throw new Error(`INCOMPLETE_LOAD_STATS_AREA_STATE:${area}`);
+    const operationalStatus: LoadStatsOperationalStatus | '' = explicitStatus || (parsed > 0 ? 'active' : '');
+
+    // Partial-save contract: unresolved areas are intentionally omitted from the
+    // merge payload. Existing saved rows stay intact and can be completed later.
+    if (!operationalStatus) return;
 
     if (operationalStatus === 'active' && parsed <= 0) {
       throw new Error(`ACTIVE_LOAD_STATS_REQUIRES_POSITIVE_HOURS:${area}`);
     }
 
     const actual = operationalStatus === 'active' ? parsed : 0;
-    return {
+    rows.push({
       area,
       actual,
       ideal,
       operationalStatus,
       required: ideal > 0 ? actual / ideal : 0,
-    };
+    });
   });
+
+  const submissionStatus = selection.group === 'clinics' || allAreasComplete
+    ? LOAD_STATS_SUBMISSION_STATUS_COMPLETE
+    : LOAD_STATS_SUBMISSION_STATUS_IN_PROGRESS;
 
   return {
     date: selection.dateKey,
     shift: selection.shift,
     group: selection.group,
     schemaVersion: LOAD_STATS_SCHEMA_VERSION,
-    submissionStatus: LOAD_STATS_SUBMISSION_STATUS_COMPLETE,
-    submittedAt: input.updatedAt,
+    submissionStatus,
+    ...(submissionStatus === LOAD_STATS_SUBMISSION_STATUS_COMPLETE ? { submittedAt: input.updatedAt } : {}),
     areas: Object.fromEntries(rows.map((row) => [
       row.area,
       selection.group === 'clinics'

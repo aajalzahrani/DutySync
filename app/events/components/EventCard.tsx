@@ -8,7 +8,6 @@ import { eventWorkflowStatusLabelForEvent, presentationStatusFor } from '../even
 import { iconForEventType, type ShiftEvent } from '../eventTypes';
 import { eventExperienceColors, eventShiftIdentityColors, EVENT_TOUCH_HIT_SLOP } from '../eventExperienceTokens';
 
-
 function capitalize(value: unknown) {
   const text = String(value || '').trim();
   return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
@@ -38,27 +37,23 @@ function formatArea(value: unknown) {
 }
 
 function toneFor(item: ShiftEvent, actionRequired: boolean) {
-  if (actionRequired) return { bg: colors.amberSoft, fg: eventExperienceColors.amberText, iconBg: colors.amberSoft };
+  if (actionRequired) return { bg: colors.amberSoft, fg: eventExperienceColors.amberText, iconBg: '#FFF8E8' };
   const presentation = presentationStatusFor(item.status);
-  if (presentation === 'rejected' || presentation === 'cancelled') return { bg: colors.redSoft, fg: eventExperienceColors.redText, iconBg: colors.redSoft };
-  if (presentation === 'closed') return { bg: colors.sageSoft, fg: eventExperienceColors.sageText, iconBg: colors.sageSoft };
-  if (String(item.eventType || '').toLowerCase() === 'code_change') return { bg: colors.purpleSoft, fg: colors.purple, iconBg: colors.purpleSoft };
+  if (presentation === 'rejected' || presentation === 'cancelled') return { bg: colors.redSoft, fg: eventExperienceColors.redText, iconBg: '#FFF1F0' };
+  if (presentation === 'closed') return { bg: colors.sageSoft, fg: eventExperienceColors.sageText, iconBg: '#F0F8F3' };
+  if (String(item.eventType || '').toLowerCase() === 'code_change') return { bg: colors.purpleSoft, fg: colors.purple, iconBg: '#F5F2FF' };
   if (String(item.eventType || '').toLowerCase() === 'overtime' || String(item.eventType || '').toLowerCase() === 'time_owing') {
-    return { bg: colors.blueSoft, fg: colors.blue, iconBg: colors.blueSoft };
+    return { bg: colors.blueSoft, fg: colors.blue, iconBg: '#F0F8FD' };
   }
-  return { bg: colors.sageSoft, fg: eventExperienceColors.sageText, iconBg: colors.sageSoft };
+  return { bg: colors.sageSoft, fg: eventExperienceColors.sageText, iconBg: '#F0F8F3' };
 }
 
-function footerMessage(item: ShiftEvent, actionRequired: boolean) {
-  if (actionRequired) return { icon: 'alert-circle-outline', text: 'Action required from your role' } as const;
+function supportingMessage(item: ShiftEvent, actionRequired: boolean) {
+  if (actionRequired) return { icon: 'flash-outline', text: 'Needs your review', kind: 'action' as const };
   if (item.eventType === 'code_change' && item.newShiftCode) {
-    return { icon: 'swap-horizontal-outline', text: `${item.originalShiftCode || 'Current'} → ${item.newShiftCode}` } as const;
+    return { icon: 'swap-horizontal-outline', text: `${item.originalShiftCode || 'Current'} → ${item.newShiftCode}`, kind: 'code' as const };
   }
-  const presentation = presentationStatusFor(item.status);
-  if (presentation === 'closed') return { icon: 'checkmark-circle-outline', text: 'Workflow closed' } as const;
-  if (presentation === 'cancelled') return { icon: 'close-circle-outline', text: 'Event cancelled' } as const;
-  if (presentation === 'rejected') return { icon: 'close-circle-outline', text: 'Event rejected' } as const;
-  return { icon: 'pulse-outline', text: 'Active operational event' } as const;
+  return null;
 }
 
 export function EventCard({
@@ -74,7 +69,7 @@ export function EventCard({
   const duration = resolveEventDurationDays(item);
   const statusLabel = eventWorkflowStatusLabelForEvent(item, actionRequired);
   const tone = toneFor(item, actionRequired);
-  const footer = footerMessage(item, actionRequired);
+  const supporting = supportingMessage(item, actionRequired);
   const dateLabel = item.startDate === endDate
     ? formatShortDate(item.startDate)
     : `${formatShortDate(item.startDate)}–${formatShortDate(endDate)}`;
@@ -89,34 +84,41 @@ export function EventCard({
       style={styles.touchable}
     >
       <View style={styles.card}>
-        <View style={styles.head}>
-          <View style={[styles.icon, { backgroundColor: tone.iconBg }]}>
-            <Ionicons name={iconForEventType(item.eventType) as any} size={23} color={tone.fg} />
+        <View style={[styles.accentRail, { backgroundColor: tone.fg }]} />
+        <View style={styles.content}>
+          <View style={styles.head}>
+            <View style={[styles.icon, { backgroundColor: tone.iconBg }]}>
+              <Ionicons name={iconForEventType(item.eventType) as any} size={20} color={tone.fg} />
+            </View>
+            <View style={styles.textColumn}>
+              <Text style={styles.title}>{item.eventTypeLabel || 'Shift Event'}</Text>
+              <Text style={styles.subtitle}>{item.employeeName}</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={eventExperienceColors.mutedText} />
           </View>
-          <View style={styles.textColumn}>
-            <Text style={styles.title} numberOfLines={1}>{item.eventTypeLabel || 'Shift Event'}</Text>
-            <Text style={styles.subtitle} numberOfLines={1}>{item.employeeName}</Text>
-          </View>
+
           <View style={[styles.statusPill, { backgroundColor: tone.bg }]}>
-            <Text numberOfLines={2} style={[styles.statusText, { color: tone.fg }]}>{statusLabel}</Text>
+            <View style={[styles.statusDot, { backgroundColor: tone.fg }]} />
+            <Text style={[styles.statusText, { color: tone.fg }]}>{statusLabel}</Text>
           </View>
-        </View>
 
-        <View style={styles.metaRow}>
-          <Meta icon="calendar-outline" text={dateLabel} />
-          {String(item.eventType || '').toLowerCase() !== 'code_change' && <Meta icon="time-outline" text={`${duration} ${duration === 1 ? 'Day' : 'Days'}`} />}
-          <Meta
-            icon={String(item.shift || '').toLowerCase() === 'night' ? 'moon-outline' : 'sunny-outline'}
-            text={item.shift ? capitalize(item.shift) : 'No Shift'}
-            tone={String(item.shift || '').toLowerCase() === 'night' ? 'night' : 'day'}
-          />
-          <Meta icon="business-outline" text={formatArea(item.area)} />
-        </View>
+          <View style={styles.metaRow}>
+            <Meta icon="calendar-outline" text={dateLabel} />
+            {String(item.eventType || '').toLowerCase() !== 'code_change' && <Meta icon="time-outline" text={`${duration} ${duration === 1 ? 'day' : 'days'}`} />}
+            <Meta
+              icon={String(item.shift || '').toLowerCase() === 'night' ? 'moon-outline' : 'sunny-outline'}
+              text={item.shift ? capitalize(item.shift) : 'No shift'}
+              tone={String(item.shift || '').toLowerCase() === 'night' ? 'night' : 'day'}
+            />
+            <Meta icon="business-outline" text={formatArea(item.area)} />
+          </View>
 
-        <View style={[styles.footer, { backgroundColor: tone.bg }]}>
-          <View style={styles.footerIcon}><Ionicons name={footer.icon as any} size={16} color={tone.fg} /></View>
-          <Text numberOfLines={2} style={[styles.footerText, { color: tone.fg }]}>{footer.text}</Text>
-          <Ionicons name="chevron-forward" size={16} color={tone.fg} />
+          {supporting && (
+            <View style={[styles.supporting, supporting.kind === 'action' ? styles.supportingAction : styles.supportingCode]}>
+              <Ionicons name={supporting.icon as any} size={15} color={tone.fg} />
+              <Text style={[styles.supportingText, { color: tone.fg }]}>{supporting.text}</Text>
+            </View>
+          )}
         </View>
       </View>
     </TouchableOpacity>
@@ -129,30 +131,34 @@ function Meta({ icon, text, tone }: { icon: any; text: string; tone?: 'day' | 'n
   const iconColor = night ? eventShiftIdentityColors.night.icon : day ? eventShiftIdentityColors.day.icon : eventExperienceColors.mutedText;
   return (
     <View style={[styles.metaItem, day && styles.metaItemDay, night && styles.metaItemNight]}>
-      <Ionicons name={icon} size={15} color={iconColor} />
+      <Ionicons name={icon} size={14} color={iconColor} />
       <Text style={[styles.metaText, day && styles.metaTextDay, night && styles.metaTextNight]}>{text}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  touchable: { marginBottom: 10 },
-  card: { backgroundColor: colors.white, borderRadius: 20, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, ...shadow.soft },
-  head: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  icon: { width: 44, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  touchable: { marginBottom: 9 },
+  card: { backgroundColor: colors.white, borderRadius: 18, borderWidth: 1, borderColor: colors.lightBorder, overflow: 'hidden', flexDirection: 'row', ...shadow.soft },
+  accentRail: { width: 4, alignSelf: 'stretch', opacity: 0.72 },
+  content: { flex: 1, minWidth: 0, paddingHorizontal: 12, paddingVertical: 11 },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  icon: { width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   textColumn: { flex: 1, minWidth: 0 },
-  title: { color: colors.text, fontSize: 15.5, lineHeight: 19, fontWeight: '900', letterSpacing: -0.2 },
-  subtitle: { color: eventExperienceColors.mutedText, fontSize: 13, lineHeight: 18, fontWeight: '700', marginTop: 2 },
-  statusPill: { maxWidth: 132, minHeight: 31, borderRadius: 12, paddingHorizontal: 9, paddingVertical: 6, alignSelf: 'flex-start', justifyContent: 'center' },
-  statusText: { fontSize: 11.5, lineHeight: 14, fontWeight: '900', textAlign: 'center' },
-  metaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 11 },
-  metaItem: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: colors.cream, borderRadius: 999, borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 8, paddingVertical: 5 },
-  metaItemDay: { backgroundColor: eventShiftIdentityColors.day.background, borderColor: eventShiftIdentityColors.day.border },
-  metaItemNight: { backgroundColor: eventShiftIdentityColors.night.background, borderColor: eventShiftIdentityColors.night.border },
-  metaText: { color: eventExperienceColors.mutedText, fontSize: 11.5, fontWeight: '800' },
+  title: { color: colors.text, fontSize: 15.5, lineHeight: 19, fontWeight: '900', letterSpacing: -0.2, flexShrink: 1 },
+  subtitle: { color: eventExperienceColors.mutedText, fontSize: 13, lineHeight: 18, fontWeight: '700', marginTop: 1, flexShrink: 1 },
+  statusPill: { alignSelf: 'flex-start', minHeight: 27, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5, marginTop: 9, flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '100%' },
+  statusDot: { width: 6, height: 6, borderRadius: 3, flexShrink: 0 },
+  statusText: { fontSize: 11.5, lineHeight: 15, fontWeight: '900', flexShrink: 1 },
+  metaRow: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 7, marginTop: 10 },
+  metaItem: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 23 },
+  metaItemDay: { borderRadius: 999, backgroundColor: eventShiftIdentityColors.day.background, paddingHorizontal: 7 },
+  metaItemNight: { borderRadius: 999, backgroundColor: eventShiftIdentityColors.night.background, paddingHorizontal: 7 },
+  metaText: { color: eventExperienceColors.mutedText, fontSize: 11.5, lineHeight: 15, fontWeight: '800' },
   metaTextDay: { color: eventShiftIdentityColors.day.text, fontWeight: '900' },
   metaTextNight: { color: eventShiftIdentityColors.night.text, fontWeight: '900' },
-  footer: { minHeight: 40, borderRadius: 15, marginTop: 10, paddingHorizontal: 9, flexDirection: 'row', alignItems: 'center', gap: 7 },
-  footerIcon: { width: 24, height: 24, borderRadius: 9, backgroundColor: 'rgba(255,255,255,0.55)', alignItems: 'center', justifyContent: 'center' },
-  footerText: { flex: 1, fontSize: 12.5, lineHeight: 17, fontWeight: '800' },
+  supporting: { minHeight: 32, borderRadius: 12, marginTop: 9, paddingHorizontal: 9, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  supportingAction: { backgroundColor: '#FFF8E8' },
+  supportingCode: { backgroundColor: '#F7F5FF' },
+  supportingText: { flex: 1, fontSize: 12, lineHeight: 16, fontWeight: '900' },
 });

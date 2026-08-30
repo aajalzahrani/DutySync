@@ -20,13 +20,15 @@ const requestTokens = read('app/requests/requestExperienceTokens.ts');
 const filters = read('app/events/components/EventsFilterModal.tsx');
 
 assert.match(events, /<EventWorkspaceHero/);
-assert.match(events, /OPERATIONS CONTROL/);
-assert.match(events, /Operational changes, approvals & staff coverage/);
+assert.match(events, /<Text style=\{s\.heroTitle\}>Shift Events<\/Text>/);
+assert.doesNotMatch(events, /OPERATIONS CONTROL|Operational changes, approvals & staff coverage/);
+assert.doesNotMatch(events, /heroMetrics|HeroMetric/);
 assert.match(events, /label: 'Ongoing'/);
 assert.match(events, /My Actions/);
 assert.doesNotMatch(events, /Impact Preview|eventImpactPreviewForType|ImpactPreviewRow|impactPreviewCard/);
-assert.match(events, /GUIDED ENTRY/);
-assert.match(events, /Review Before Submit|REVIEW BEFORE SUBMIT/);
+assert.match(events, /: 'SHIFT EVENT'/);
+assert.match(events, /: 'REVIEW'/);
+assert.doesNotMatch(events, /GUIDED ENTRY|SAFE AMENDMENT|Atomic conflict check|Clear inputs\. Simple review\. No hidden steps\./);
 assert.doesNotMatch(events, /Direct Apply|directApplyBanner|directApplyTitle|directApplyText/);
 assert.match(events, /accessibilityLabel="Decrease duration"/);
 assert.match(events, /accessibilityLabel="Increase duration"/);
@@ -53,7 +55,8 @@ assert.match(dashboard, /placeholder="Add context if helpful"/);
 assert.doesNotMatch(dashboard, /Reason required|Enter a reason for this code change/);
 
 assert.match(card, /eventWorkflowStatusLabelForEvent/);
-assert.match(card, /Action required from your role/);
+assert.match(card, /Needs your review/);
+assert.doesNotMatch(card, /Active operational event/);
 assert.match(card, /originalShiftCode \|\| 'Current'/);
 
 for (const source of [android, ios]) {
@@ -69,6 +72,9 @@ assert.match(impact, /Official Schedule Export annotates the shift as Early Leav
 assert.doesNotMatch(shared, /Tracked in Shift Event history/);
 assert.match(shared, /Applied · Schedule Pending|eventWorkflowStatusLabelForEvent/);
 assert.doesNotMatch(shared, /firebase|firestore|addDoc|setDoc|updateDoc|runTransaction/);
+assert.match(shared, /useWindowDimensions/);
+assert.doesNotMatch(android, /Atomic update/);
+assert.doesNotMatch(ios, /Atomic update/);
 
 assert.match(ios, /keyboardDismissMode="on-drag"/);
 assert.match(ios, /keyboardShouldPersistTaps="handled"/);
@@ -83,7 +89,7 @@ for (const value of ['#5F6B7C', '#B9443A', '#2B7655', '#8F5A00']) {
   assert.match(requestTokens, new RegExp(value));
 }
 assert.match(events, /segmentedTabText: \{[^}]*fontSize: 13\.5/);
-assert.match(card, /card: \{[^}]*borderRadius: 20/);
+assert.match(card, /card: \{[^}]*borderRadius: 18/);
 assert.match(card, /title: \{[^}]*fontSize: 15\.5/);
 assert.match(card, /subtitle: \{[^}]*fontSize: 13/);
 assert.match(card, /metaText: \{[^}]*fontSize: 11\.5/);

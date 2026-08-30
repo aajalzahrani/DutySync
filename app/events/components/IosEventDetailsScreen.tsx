@@ -116,8 +116,8 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
             <Ionicons name="arrow-back" size={22} color={colors.text} />
           </Pressable>
           <View style={styles.heading}>
-            <Text style={styles.kicker}>SHIFT EVENT DETAILS</Text>
-            <Text numberOfLines={1} style={styles.title}>Operational workflow</Text>
+            <Text style={styles.kicker}>SHIFT EVENT</Text>
+            <Text numberOfLines={1} style={styles.title}>Event Details</Text>
             {snapshot.openedFromNotification && <Text style={styles.deepLinkBadge}>Opened from notification</Text>}
           </View>
         </View>
@@ -246,7 +246,7 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
                   <View style={styles.amendIcon}><Ionicons name="create-outline" size={17} color={colors.purple} /></View>
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={styles.amendTitle}>Amend Event</Text>
-                    <Text style={styles.amendSub}>Atomic update · Revision {Math.max(1, Number(item.operationalRevision) || 1)}</Text>
+                    <Text style={styles.amendSub}>Revision {Math.max(1, Number(item.operationalRevision) || 1)}</Text>
                   </View>
                   <Ionicons name="chevron-forward" size={18} color={colors.purple} />
                 </Pressable>
@@ -275,12 +275,12 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream },
-  container: { flex: 1, paddingHorizontal: 16, paddingTop: 8 },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingBottom: 12 },
-  backButton: { width: 46, height: 46, borderRadius: 17, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', ...shadow.soft },
+  container: { flex: 1, paddingHorizontal: 14, paddingTop: 7 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingBottom: 9 },
+  backButton: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', ...shadow.soft },
   heading: { flex: 1, minWidth: 0 },
-  kicker: { color: colors.coral, fontSize: 10, fontWeight: '900', letterSpacing: 1.1 },
-  title: { color: colors.text, fontSize: 22, fontWeight: '900', letterSpacing: -0.4, marginTop: 2 },
+  kicker: { color: colors.coral, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.85 },
+  title: { color: colors.text, fontSize: 19, fontWeight: '900', letterSpacing: -0.35, marginTop: 1 },
   deepLinkBadge: { alignSelf: 'flex-start', marginTop: 5, borderRadius: 999, backgroundColor: colors.coralSoft, color: colors.coral, paddingHorizontal: 9, paddingVertical: 4, fontSize: 10, fontWeight: '900' },
   scroll: { flex: 1, minHeight: 0 },
   scrollContent: { paddingBottom: 12 },
@@ -292,7 +292,7 @@ const styles = StyleSheet.create({
   secondaryText: { color: colors.text, fontSize: 15, fontWeight: '900' },
   rejectButton: { borderColor: 'rgba(228,82,74,0.4)' },
   rejectText: { color: colors.red, fontSize: 15, fontWeight: '900' },
-  amendButton: { minHeight: 58, borderRadius: 20, backgroundColor: '#F8F6FF', borderWidth: 1, borderColor: 'rgba(102,81,199,0.24)', paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8 },
+  amendButton: { minHeight: 54, borderRadius: 18, backgroundColor: '#F8F6FF', borderWidth: 1, borderColor: 'rgba(102,81,199,0.20)', paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 7 },
   amendIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center' },
   amendTitle: { color: colors.text, fontSize: 13.5, fontWeight: '900' },
   amendSub: { color: colors.mutedText, fontSize: 10.5, fontWeight: '800', marginTop: 2 },

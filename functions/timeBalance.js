@@ -43,11 +43,14 @@ const SCHEMA_VERSION = 1;
 const FIXED_RULES = Object.freeze({
   maximumCalendarDayWorkMinutes: 12 * 60,
   minimumCoverageBlockMinutes: 6 * 60,
+  minimumCustomCoverageMinutes: 60,
   minimumTimeBackBlockMinutes: 6 * 60,
   allowedCoverageBlockMinutes: Object.freeze([6 * 60, 12 * 60]),
+  allowedCoverageDurationModes: Object.freeze(["6h", "12h", "other"]),
+  allowedCoverageTypes: Object.freeze(["shift", "cctt", "admin"]),
   allowedTimeBackBlockMinutes: Object.freeze([6 * 60, 12 * 60]),
   intervalStepMinutes: 60,
-  maximumTimeBackShiftScan: 60,
+  maximumTimeBackLookaheadDays: 60,
   orienteeEligible: false,
 });
 const DEFAULT_POLICY = Object.freeze({
@@ -153,7 +156,64 @@ function intervalFromDateTimes(dateIso, startTime, endTime) {
   if (endTime <= startTime) endDate = addDaysIso(dateIso, 1);
   const endMs = dateTimeMs(endDate, endTime);
   if (!endMs || endMs <= startMs) return null;
-  return { startMs, endMs, date: dateIso, startTime, endTime };
+  return { startMs, endMs, date: dateIso, endDate, startTime, endTime };
+}
+
+function intervalFromDateRange(dateIso, startTime, endDateIso, endTime) {
+  const startMs = dateTimeMs(dateIso, startTime);
+  const endMs = dateTimeMs(endDateIso, endTime);
+  if (!startMs || !endMs || endMs <= startMs) return null;
+  return { startMs, endMs, date: dateIso, endDate: endDateIso, startTime, endTime };
+}
+
+function coverageDurationMode(raw = {}, interval = null) {
+  const requested = clean(raw.durationMode, 20).toLowerCase();
+  if (FIXED_RULES.allowedCoverageDurationModes.includes(requested)) return requested;
+  const minutes = interval ? minutesBetween(interval.startMs, interval.endMs) : Math.round(Number(raw.durationMinutes || 0));
+  if (minutes === 6 * 60) return "6h";
+  if (minutes === 12 * 60) return "12h";
+  return "other";
+}
+
+function coverageTypeKey(raw = {}) {
+  const requested = clean(raw.coverageType, 20).toLowerCase();
+  return FIXED_RULES.allowedCoverageTypes.includes(requested) ? requested : "shift";
+}
+
+function coverageTypeLabel(value) {
+  const key = clean(value, 20).toLowerCase();
+  if (key === "cctt") return "CCTT";
+  if (key === "admin") return "Admin";
+  return "Shift";
+}
+
+function standardCoverageInterval(dateIso, startTime, durationMode) {
+  const minutes = durationMode === "12h" ? 12 * 60 : durationMode === "6h" ? 6 * 60 : 0;
+  if (!minutes || !isIsoDate(dateIso) || !isHourTime(startTime)) return null;
+  const startMs = dateTimeMs(dateIso, startTime);
+  if (!startMs) return null;
+  const endMs = startMs + minutes * 60000;
+  const startMinutes = Number(startTime.slice(0, 2)) * 60;
+  const total = startMinutes + minutes;
+  const endDate = addDaysIso(dateIso, Math.floor(total / (24 * 60)));
+  const endMinuteOfDay = total % (24 * 60);
+  const endTime = `${String(Math.floor(endMinuteOfDay / 60)).padStart(2, "0")}:00`;
+  return { startMs, endMs, date: dateIso, endDate, startTime, endTime };
+}
+
+function coverageIntervalFromFields(raw = {}) {
+  const date = clean(raw.date, 10);
+  const startTime = clean(raw.startTime, 5);
+  const mode = coverageDurationMode(raw);
+  if (mode === "6h" || mode === "12h") return standardCoverageInterval(date, startTime, mode);
+  const endDate = clean(raw.endDate, 10);
+  const endTime = clean(raw.endTime, 5);
+  if (!isIsoDate(date) || !isHourTime(startTime) || !isIsoDate(endDate) || !isHourTime(endTime)) return null;
+  return intervalFromDateRange(date, startTime, endDate, endTime);
+}
+
+function coverageIntervalFitsCalendarDayCap(interval) {
+  return !!interval && splitIntervalByCalendarDay(interval).every((part) => part.minutes <= FIXED_RULES.maximumCalendarDayWorkMinutes);
 }
 
 function isoFromMs(ms) {
@@ -386,9 +446,9 @@ function normalizeNameTokens(value) {
   return clean(value, 300).normalize("NFKC").toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, " ").trim().split(/\s+/).filter(Boolean);
 }
 
-function onCallMatchesIdentity(onCallName, identity) {
-  const a = normalizeNameTokens(onCallName);
-  const b = normalizeNameTokens(identity.employeeName);
+function nameTokensMatch(left, right) {
+  const a = normalizeNameTokens(left);
+  const b = normalizeNameTokens(right);
   if (!a.length || !b.length) return false;
   const joinedA = a.join(" ");
   const joinedB = b.join(" ");
@@ -396,6 +456,16 @@ function onCallMatchesIdentity(onCallName, identity) {
   if (a.every((token) => b.includes(token)) || b.every((token) => a.includes(token))) return true;
   const overlap = a.filter((token) => b.includes(token)).length;
   return overlap >= Math.min(2, a.length, b.length);
+}
+
+function onCallMatchesIdentity(onCallName, identity) {
+  const candidates = Array.from(new Set([
+    identity?.employeeName,
+    identity?.data?.fullName,
+    identity?.data?.employeeName,
+    identity?.data?.fullNameKey,
+  ].map((value) => clean(value, 300)).filter(Boolean)));
+  return candidates.some((candidate) => nameTokensMatch(onCallName, candidate));
 }
 
 async function isOnCallForDate(db, identity, date) {
@@ -727,6 +797,8 @@ function effectiveWorkIntervalsForRange(schedule, startDate, endDate, options = 
 }
 
 function opportunityInterval(raw = {}) {
+  const explicitEndDate = clean(raw.endDate, 10);
+  if (explicitEndDate) return coverageIntervalFromFields(raw);
   const date = clean(raw.date, 10);
   const startTime = clean(raw.startTime, 5);
   const endTime = clean(raw.endTime, 5);
@@ -735,11 +807,15 @@ function opportunityInterval(raw = {}) {
 
 function opportunityResponse(id, raw = {}, eligibleWindows = []) {
   const interval = opportunityInterval(raw);
+  const durationMode = coverageDurationMode(raw, interval);
   return {
     id,
     date: clean(raw.date, 10),
+    endDate: clean(raw.endDate, 10) || (interval ? interval.endDate || calendarDateForMs(interval.endMs) : clean(raw.date, 10)),
     startTime: clean(raw.startTime, 5),
     endTime: clean(raw.endTime, 5),
+    durationMode,
+    coverageType: coverageTypeKey(raw),
     durationMinutes: interval ? minutesBetween(interval.startMs, interval.endMs) : Math.round(Number(raw.durationMinutes || 0)),
     employeesNeeded: Math.max(Math.round(Number(raw.employeesNeeded || 0)), 0),
     allowOvertime: raw.allowOvertime === true,
@@ -751,6 +827,7 @@ function opportunityResponse(id, raw = {}, eligibleWindows = []) {
     updatedAt: timestampIso(raw.updatedAt),
     createdByName: clean(raw.createdByName, 160),
     eligibleWindows,
+    eligibilityGuidance: raw.eligibilityGuidance && typeof raw.eligibilityGuidance === "object" ? raw.eligibilityGuidance : null,
   };
 }
 
@@ -766,6 +843,7 @@ function claimResponse(id, raw = {}) {
     endAt: timestampIso(raw.endAt),
     minutes: Math.round(Number(raw.minutes || 0)),
     settlement: clean(raw.settlement, 40),
+    coverageType: coverageTypeKey(raw),
     expectedBalanceMinutes: Math.round(Number(raw.expectedBalanceMinutes || 0)),
     actualWorkedMinutes: numberOrNull(raw.actualWorkedMinutes),
     seatIndex: Number.isInteger(raw.seatIndex) ? Number(raw.seatIndex) : null,
@@ -776,6 +854,12 @@ function claimResponse(id, raw = {}) {
     scheduledAt: timestampIso(raw.scheduledAt),
     completedAt: timestampIso(raw.completedAt),
     decisionReason: clean(raw.decisionReason, 300),
+    requestDailyWorkBeforeMinutes: numberOrNull(raw.requestDailyWorkBeforeMinutes),
+    requestDailyWorkAfterMinutes: numberOrNull(raw.requestDailyWorkAfterMinutes),
+    requestNextShiftStartAt: timestampIso(raw.requestNextShiftStartAt),
+    approvalDailyWorkBeforeMinutes: numberOrNull(raw.approvalDailyWorkBeforeMinutes),
+    approvalDailyWorkAfterMinutes: numberOrNull(raw.approvalDailyWorkAfterMinutes),
+    approvalNextShiftStartAt: timestampIso(raw.approvalNextShiftStartAt),
   };
 }
 
@@ -844,6 +928,12 @@ function candidateWindowsForSeat(opportunity, claims, seatIndex, employeeWorkInt
   if (!root) return [];
   const existingGaps = uncoveredSeatGaps(opportunity, claims, seatIndex);
   const windows = [];
+  if (coverageDurationMode(opportunity, root) === "other") {
+    const fullyOpen = existingGaps.some((gap) => gap.startMs === root.startMs && gap.endMs === root.endMs);
+    if (!fullyOpen) return [];
+    if (employeeWorkIntervals.some((busy) => intervalsOverlap(root.startMs, root.endMs, busy.startMs, busy.endMs))) return [];
+    return [{ startMs: root.startMs, endMs: root.endMs, seatIndex, minutes: minutesBetween(root.startMs, root.endMs) }];
+  }
   existingGaps.forEach((gap) => {
     if (!gapIsClaimable(gap)) return;
     const firstStart = gap.startMs;
@@ -875,18 +965,38 @@ function endsBeforeNextScheduledShift(existingWork, candidate) {
   return !next || Number(candidate.endMs) <= Number(next.startMs);
 }
 
-async function coverageEligibilityForEmployee({ db, opportunity, claims, identity, schedule }) {
-  if (identity.role === "orientee") return [];
+function coverageRequestContextSnapshot(schedule, startMs, endMs) {
+  const candidate = { startMs, endMs };
+  const dates = splitIntervalByCalendarDay(candidate).map((part) => part.date);
+  if (!dates.length) return { beforeMinutes: 0, afterMinutes: 0, nextShiftStartAt: null };
+  const existingWork = effectiveWorkIntervalsForRange(schedule, addDaysIso(dates[0], -1), addDaysIso(dates[dates.length - 1], 1), { includePendingCoverage: true });
+  const beforeByDate = totalWorkMinutesByCalendarDay(existingWork);
+  const afterByDate = totalWorkMinutesByCalendarDay([...existingWork, candidate]);
+  const relevantDates = Array.from(new Set(dates));
+  const beforeMinutes = relevantDates.reduce((max, date) => Math.max(max, Number(beforeByDate.get(date) || 0)), 0);
+  const afterMinutes = relevantDates.reduce((max, date) => Math.max(max, Number(afterByDate.get(date) || 0)), 0);
+  const nextShift = existingWork.filter((work) => Number(work.startMs) >= startMs).sort((a, b) => a.startMs - b.startMs)[0];
+  return { beforeMinutes, afterMinutes, nextShiftStartAt: nextShift ? isoFromMs(nextShift.startMs) : null };
+}
+
+function coverageEligibilityAnalysis({ opportunity, claims, identity, schedule }) {
+  if (identity.role === "orientee") return { windows: [], guidance: { reason: "Orientees are not eligible for Open Coverage." } };
   const root = opportunityInterval(opportunity);
-  if (!root || !COVERAGE_OPEN_STATUSES.has(clean(opportunity.status, 40).toLowerCase())) return [];
+  if (!root || !COVERAGE_OPEN_STATUSES.has(clean(opportunity.status, 40).toLowerCase())) return { windows: [], guidance: { reason: "Coverage is not open." } };
   const dates = Array.from(new Set(splitIntervalByCalendarDay(root).map((part) => part.date)));
-  if (dates.some((date) => bookingLeaveOnDate(schedule.bookings, date))) return [];
+  if (dates.some((date) => bookingLeaveOnDate(schedule.bookings, date))) return { windows: [], guidance: { reason: "Approved leave overlaps this coverage." } };
   const firstDate = dates[0];
   const lastDate = dates[dates.length - 1];
   const existingWork = effectiveWorkIntervalsForRange(schedule, addDaysIso(firstDate, -1), addDaysIso(lastDate, 1), { includePendingCoverage: true });
   const byKey = new Map();
+  const mode = coverageDurationMode(opportunity, root);
+  const trackedDurations = mode === "other"
+    ? [minutesBetween(root.startMs, root.endMs)]
+    : FIXED_RULES.allowedCoverageBlockMinutes;
+  const rawByDuration = new Map(trackedDurations.map((minutes) => [minutes, []]));
   for (let seatIndex = 0; seatIndex < Math.max(Number(opportunity.employeesNeeded || 0), 0); seatIndex += 1) {
     candidateWindowsForSeat(opportunity, claims, seatIndex, existingWork).forEach((window) => {
+      rawByDuration.get(window.minutes)?.push(window);
       const candidate = { startMs: window.startMs, endMs: window.endMs };
       if (!dailyWorkCapAllows(existingWork, candidate)) return;
       if (!endsBeforeNextScheduledShift(existingWork, candidate)) return;
@@ -895,7 +1005,7 @@ async function coverageEligibilityForEmployee({ db, opportunity, claims, identit
       else byKey.get(key).seatIndexes.push(seatIndex);
     });
   }
-  return Array.from(byKey.values())
+  const windows = Array.from(byKey.values())
     .sort((a, b) => a.startMs - b.startMs || b.minutes - a.minutes)
     .slice(0, 30)
     .map((window) => ({
@@ -904,6 +1014,47 @@ async function coverageEligibilityForEmployee({ db, opportunity, claims, identit
       minutes: window.minutes,
       seatIndexes: window.seatIndexes,
     }));
+  const availableDurations = Array.from(new Set(windows.map((window) => window.minutes))).sort((a, b) => a - b);
+  const unavailableByMinutes = {};
+  if (mode === "other" && !windows.length) {
+    const minutes = trackedDurations[0];
+    const seatOpen = Array.from({ length: Math.max(Number(opportunity.employeesNeeded || 0), 0) }, (_, seatIndex) => seatIndex)
+      .some((seatIndex) => uncoveredSeatGaps(opportunity, claims, seatIndex).some((gap) => gap.startMs === root.startMs && gap.endMs === root.endMs));
+    const candidate = { startMs: root.startMs, endMs: root.endMs };
+    if (!seatOpen) unavailableByMinutes[String(minutes)] = "This coverage period is already filled.";
+    else if (existingWork.some((busy) => intervalsOverlap(root.startMs, root.endMs, busy.startMs, busy.endMs))) unavailableByMinutes[String(minutes)] = "Conflicts with your schedule.";
+    else if (!dailyWorkCapAllows(existingWork, candidate)) unavailableByMinutes[String(minutes)] = "Would exceed your daily work limit.";
+    else if (!endsBeforeNextScheduledShift(existingWork, candidate)) unavailableByMinutes[String(minutes)] = "Ends after your next shift starts.";
+    else unavailableByMinutes[String(minutes)] = "Not available with your schedule.";
+    return { windows, guidance: { availableDurations, unavailableByMinutes } };
+  }
+  for (const minutes of trackedDurations) {
+    if (availableDurations.includes(minutes)) continue;
+    const raw = rawByDuration.get(minutes) || [];
+    if (!raw.length) {
+      unavailableByMinutes[String(minutes)] = `No ${minutes / 60}h slot remaining.`;
+      continue;
+    }
+    const dailySafe = raw.filter((window) => dailyWorkCapAllows(existingWork, { startMs: window.startMs, endMs: window.endMs }));
+    if (!dailySafe.length) {
+      unavailableByMinutes[String(minutes)] = `Would exceed your daily work limit.`;
+      continue;
+    }
+    const nextShiftSafe = dailySafe.filter((window) => endsBeforeNextScheduledShift(existingWork, { startMs: window.startMs, endMs: window.endMs }));
+    if (!nextShiftSafe.length) {
+      const nextShift = existingWork.filter((work) => work.startMs >= root.startMs).sort((a, b) => a.startMs - b.startMs)[0];
+      unavailableByMinutes[String(minutes)] = nextShift
+        ? `Ends after your next shift starts.`
+        : `Conflicts with your next shift.`;
+      continue;
+    }
+    unavailableByMinutes[String(minutes)] = `Conflicts with your schedule.`;
+  }
+  return { windows, guidance: { availableDurations, unavailableByMinutes } };
+}
+
+async function coverageEligibilityForEmployee({ db, opportunity, claims, identity, schedule }) {
+  return coverageEligibilityAnalysis({ opportunity, claims, identity, schedule }).windows;
 }
 
 function normalizeNotificationRecipient(identity) {
@@ -1139,6 +1290,7 @@ async function loadEmployeeCoverageOpportunities(db, identity, policy, scheduleI
       ? Promise.resolve(scheduleInput)
       : loadEmployeeScheduleData(db, identity);
   const opportunities = await loadOpenOpportunityDocs(db);
+  if (!opportunities.length) return [];
   const [schedule, claimsByOpportunity] = await Promise.all([
     schedulePromise,
     loadCoverageClaimsGrouped(db),
@@ -1153,9 +1305,9 @@ async function loadEmployeeCoverageOpportunities(db, identity, policy, scheduleI
     const claims = claimsByOpportunity.get(opportunity.id) || [];
     const status = opportunityStatusFromClaims(opportunity, claims);
     if (status === "filled") continue;
-    const windows = await coverageEligibilityForEmployee({ db, opportunity: { ...opportunity, status }, claims, identity, schedule });
-    if (!windows.length) continue;
-    result.push(opportunityResponse(opportunity.id, { ...opportunity, status }, windows.map((window) => ({
+    const analysis = coverageEligibilityAnalysis({ opportunity: { ...opportunity, status }, claims, identity, schedule });
+    if (!analysis.windows.length) continue;
+    result.push(opportunityResponse(opportunity.id, { ...opportunity, status, eligibilityGuidance: analysis.guidance }, analysis.windows.map((window) => ({
       ...window,
       expectedBalanceMinutes: Math.round(window.minutes * policy.coverageMultiplier),
     }))));
@@ -1298,8 +1450,10 @@ function staffCountForInterval({ baseSet, date, shift, interval, global }) {
 
 function rosterShiftCandidates(schedule, today) {
   const dateSet = new Set();
+  const horizonDate = addDaysIso(today, FIXED_RULES.maximumTimeBackLookaheadDays - 1);
+  const now = Date.now();
   schedule.rosters.forEach((roster) => Object.keys(roster.shifts || {}).forEach((date) => {
-    if (isIsoDate(date) && date >= today) dateSet.add(date);
+    if (isIsoDate(date) && date >= today && date <= horizonDate) dateSet.add(date);
   }));
   return Array.from(dateSet).sort().flatMap((date) => {
     const selected = chooseRosterShiftForDate(schedule.rosters, date);
@@ -1307,7 +1461,7 @@ function rosterShiftCandidates(schedule, today) {
     const times = shiftTimes(selected.shift, selected.rosterType);
     if (!times) return [];
     const interval = intervalFromDateTimes(date, times.startTime, times.endTime);
-    if (!interval) return [];
+    if (!interval || interval.startMs <= now) return [];
     const effective = effectiveWorkIntervalsForDate(schedule, date).filter((work) => overlapMinutes(work.startMs, work.endMs, interval.startMs, interval.endMs) > 0);
     if (!effective.length) return [];
     return [{
@@ -1317,9 +1471,9 @@ function rosterShiftCandidates(schedule, today) {
       endMs: interval.endMs,
       startTime: times.startTime,
       endTime: times.endTime,
-      durationMinutes,
+      durationMinutes: minutesBetween(interval.startMs, interval.endMs),
     }];
-  }).slice(0, FIXED_RULES.maximumTimeBackShiftScan);
+  });
 }
 
 function candidateTimeBackWindowsForShift(shiftCandidate, safeSegments, availableMinutes) {
@@ -1348,9 +1502,9 @@ function candidateTimeBackWindowsForShift(shiftCandidate, safeSegments, availabl
   return result.sort((a, b) => b.minutes - a.minutes || a.startMs - b.startMs).slice(0, 6);
 }
 
-async function loadTimeBackOptionsForIdentity({ db, identity, policy, availableOverrideMinutes = null, excludeTimeBackRequestId = "" }) {
-  const account = await loadAccount(db, identity);
-  const availableMinutes = availableOverrideMinutes == null ? account.availableMinutes : Number(availableOverrideMinutes);
+async function loadTimeBackOptionsForIdentity({ db, identity, policy, availableOverrideMinutes = null, excludeTimeBackRequestId = "", accountInput = null }) {
+  const account = accountInput || (availableOverrideMinutes == null ? await loadAccount(db, identity) : null);
+  const availableMinutes = availableOverrideMinutes == null ? Number(account?.availableMinutes || 0) : Number(availableOverrideMinutes);
   if (!policy.enabled || identity.role === "orientee" || availableMinutes < policy.timeBackRequestThresholdMinutes || availableMinutes < FIXED_RULES.minimumTimeBackBlockMinutes) return [];
   if (policy.minimumOnDutyStaff == null) return [];
   const schedule = await loadEmployeeScheduleData(db, identity);
@@ -1774,7 +1928,8 @@ function createTimeBalanceFunctions({
 
   async function loadMyTimeBalance(payload, context) {
     const { identity, isPreview } = await actorFor(context, payload, { allowViewAs: true });
-    const policy = await loadPolicy(db);
+    const policyPromise = loadPolicy(db);
+    const policy = identity.role === "orientee" ? await policyPromise : null;
     if (identity.role === "orientee") {
       return {
         eligible: false,
@@ -1790,18 +1945,22 @@ function createTimeBalanceFunctions({
       };
     }
     const schedulePromise = loadEmployeeScheduleData(db, identity);
-    const [account, ledger, schedule, opportunities] = await Promise.all([
+    const opportunityPromise = policyPromise.then((resolvedPolicy) =>
+      loadEmployeeCoverageOpportunities(db, identity, resolvedPolicy, schedulePromise)
+    );
+    const today = todayIsoRiyadh();
+    const [resolvedPolicy, account, ledger, schedule, opportunities, management] = await Promise.all([
+      policyPromise,
       loadAccount(db, identity),
       loadRecentLedger(db, identity, 40),
       schedulePromise,
-      loadEmployeeCoverageOpportunities(db, identity, policy, schedulePromise),
+      opportunityPromise,
+      managementCapabilityForDate(db, identity, today, normalizeRole),
     ]);
-    const today = todayIsoRiyadh();
-    const management = await managementCapabilityForDate(db, identity, today, normalizeRole);
     return {
       eligible: true,
       account,
-      policy,
+      policy: resolvedPolicy,
       ledger,
       opportunities,
       myCoverageClaims: schedule.coverageClaims.map((row) => claimResponse(row.id, row)).sort((a, b) => (Date.parse(b.createdAt || "") || 0) - (Date.parse(a.createdAt || "") || 0)),
@@ -1813,7 +1972,8 @@ function createTimeBalanceFunctions({
 
   async function loadTimeBalanceHomeSummary(payload, context) {
     const { identity, isPreview } = await actorFor(context, payload, { allowViewAs: true });
-    const policy = await loadPolicy(db);
+    const policyPromise = loadPolicy(db);
+    const policy = identity.role === "orientee" ? await policyPromise : null;
     if (identity.role === "orientee") {
       return {
         eligible: false,
@@ -1828,10 +1988,18 @@ function createTimeBalanceFunctions({
       };
     }
     const schedulePromise = loadEmployeeScheduleData(db, identity);
-    const [account, schedule, opportunities] = await Promise.all([
+    const opportunityPromise = policyPromise.then((resolvedPolicy) =>
+      loadEmployeeCoverageOpportunities(db, identity, resolvedPolicy, schedulePromise)
+    );
+    const previewManagementPromise = isPreview
+      ? managementCapabilityForDate(db, identity, todayIsoRiyadh(), normalizeRole)
+      : Promise.resolve(null);
+    const [resolvedPolicy, account, schedule, opportunities, previewManagement] = await Promise.all([
+      policyPromise,
       loadAccount(db, identity),
       schedulePromise,
-      loadEmployeeCoverageOpportunities(db, identity, policy, schedulePromise),
+      opportunityPromise,
+      previewManagementPromise,
     ]);
     const requests = schedule.timeBackRequests;
     return {
@@ -1841,12 +2009,13 @@ function createTimeBalanceFunctions({
       nextOpportunity: opportunities[0] || null,
       pendingTimeBackCount: requests.filter((row) => clean(row.status, 40) === "pending").length,
       approvedTimeBackCount: requests.filter((row) => TIME_BACK_CAPACITY_STATUSES.has(clean(row.status, 40))).length,
-      canRequestTimeBack: account.availableMinutes >= policy.timeBackRequestThresholdMinutes
+      canRequestTimeBack: account.availableMinutes >= resolvedPolicy.timeBackRequestThresholdMinutes
         && account.availableMinutes >= FIXED_RULES.minimumTimeBackBlockMinutes,
       policy: {
-        timeBackRequestThresholdMinutes: policy.timeBackRequestThresholdMinutes,
-        coverageMultiplier: policy.coverageMultiplier,
+        timeBackRequestThresholdMinutes: resolvedPolicy.timeBackRequestThresholdMinutes,
+        coverageMultiplier: resolvedPolicy.coverageMultiplier,
       },
+      ...(previewManagement ? { management: previewManagement } : {}),
       isPreview,
     };
   }
@@ -1854,10 +2023,14 @@ function createTimeBalanceFunctions({
   async function loadTimeBackOptions(payload, context) {
     const { identity } = await actorFor(context, payload, { allowViewAs: true });
     if (identity.role === "orientee") return { options: [], excludedReason: "orientee" };
-    const policy = await loadPolicy(db);
-    const account = await loadAccount(db, identity);
-    const options = await loadTimeBackOptionsForIdentity({ db, identity, policy });
-    return { account, policy, options };
+    const [policy, account] = await Promise.all([loadPolicy(db), loadAccount(db, identity)]);
+    const options = await loadTimeBackOptionsForIdentity({ db, identity, policy, accountInput: account });
+    let unavailableReason = "";
+    if (!policy.enabled) unavailableReason = "Time Balance is currently disabled by policy.";
+    else if (account.availableMinutes < policy.timeBackRequestThresholdMinutes) unavailableReason = `Available after your usable balance reaches ${balanceMinutesLabel(policy.timeBackRequestThresholdMinutes)}.`;
+    else if (policy.minimumOnDutyStaff == null) unavailableReason = "Time Back is not available right now.";
+    else if (!options.length) unavailableReason = `No safe 6h or 12h Time Back block is available in the next ${FIXED_RULES.maximumTimeBackLookaheadDays} days.`;
+    return { account, policy, options, guidance: { lookaheadDays: FIXED_RULES.maximumTimeBackLookaheadDays, unavailableReason } };
   }
 
   async function requestCoverageClaim(payload, context) {
@@ -1901,6 +2074,7 @@ function createTimeBalanceFunctions({
       if (claims.some((claim) => clean(claim.employeeDocumentId, 200) === identity.employeeDocumentId && !["declined", "cancelled", "canceled"].includes(clean(claim.status, 40).toLowerCase()))) {
         throw new HttpsError("already-exists", "You already have a request for this coverage opportunity.");
       }
+      const requestContext = coverageRequestContextSnapshot(schedule, startMs, endMs);
       const now = admin.firestore.FieldValue.serverTimestamp();
       transaction.create(claimRef, {
         schemaVersion: SCHEMA_VERSION,
@@ -1914,9 +2088,13 @@ function createTimeBalanceFunctions({
         endAt: admin.firestore.Timestamp.fromMillis(endMs),
         minutes: valid.minutes,
         settlement,
+        coverageType: coverageTypeKey(opportunity),
         expectedBalanceMinutes: settlement === "time_balance" ? Math.round(valid.minutes * policy.coverageMultiplier) : 0,
         coverageMultiplierSnapshot: policy.coverageMultiplier,
         policyRevisionSnapshot: policy.policyRevision,
+        requestDailyWorkBeforeMinutes: requestContext.beforeMinutes,
+        requestDailyWorkAfterMinutes: requestContext.afterMinutes,
+        requestNextShiftStartAt: requestContext.nextShiftStartAt ? admin.firestore.Timestamp.fromDate(new Date(requestContext.nextShiftStartAt)) : null,
         status: "pending",
         createdAt: now,
         updatedAt: now,
@@ -1926,7 +2104,6 @@ function createTimeBalanceFunctions({
       appliedPolicy = policy;
     });
 
-    await createNotification({ db, admin, identity, title: "Coverage request submitted", body: "Your coverage request is waiting for approval.", entityId: claimRef.id, subtype: "coverage_submitted", data: { opportunityId, claimId: claimRef.id } });
     return { claim: claimResponse(claimRef.id, {
       opportunityId,
       employeeDocumentId: identity.employeeDocumentId,
@@ -2113,23 +2290,43 @@ function createTimeBalanceFunctions({
     const { identity: actor } = await actorFor(context, payload);
     const date = clean(payload.date, 10);
     const startTime = clean(payload.startTime, 5);
-    const endTime = clean(payload.endTime, 5);
-    const employeesNeeded = Number(payload.employeesNeeded);
-    const interval = intervalFromDateTimes(date, startTime, endTime);
-    if (!isIsoDate(date) || !isHourTime(startTime) || !isHourTime(endTime) || !interval) throw new HttpsError("invalid-argument", "Select a valid date and whole-hour coverage period.");
-    await assertManagementForInterval(functions, db, actor, interval.startMs, interval.endMs, normalizeRole);
+    const durationMode = clean(payload.durationMode, 20).toLowerCase();
+    const coverageType = clean(payload.coverageType, 20).toLowerCase();
+    const requested = {
+      date,
+      startTime,
+      endDate: clean(payload.endDate, 10),
+      endTime: clean(payload.endTime, 5),
+      durationMode,
+      coverageType,
+    };
+    if (!FIXED_RULES.allowedCoverageDurationModes.includes(durationMode)) throw new HttpsError("invalid-argument", "Select 6 hours, 12 hours, or Others.");
+    if (!FIXED_RULES.allowedCoverageTypes.includes(coverageType)) throw new HttpsError("invalid-argument", "Select Shift, CCTT, or Admin coverage.");
+    const interval = coverageIntervalFromFields(requested);
+    if (!interval) throw new HttpsError("invalid-argument", "Select a valid whole-hour coverage period.");
     const durationMinutes = minutesBetween(interval.startMs, interval.endMs);
-    if (!isAllowedCoverageDurationMinutes(durationMinutes)) throw new HttpsError("invalid-argument", "Coverage duration must be exactly 6 or 12 hours.");
+    if (durationMode === "other" && durationMinutes < FIXED_RULES.minimumCustomCoverageMinutes) throw new HttpsError("invalid-argument", "Others coverage must be at least 1 hour.");
+    if (!coverageIntervalFitsCalendarDayCap(interval)) throw new HttpsError("invalid-argument", "Coverage cannot exceed 12 working hours in any calendar day.");
+    await assertManagementForInterval(functions, db, actor, interval.startMs, interval.endMs, normalizeRole);
+    const employeesNeeded = Number(payload.employeesNeeded);
     if (!Number.isInteger(employeesNeeded) || employeesNeeded < 1 || employeesNeeded > 100) throw new HttpsError("invalid-argument", "Employees needed must be a positive whole number.");
     const allowOvertime = payload.allowOvertime === true;
     const allowTimeBalance = payload.allowTimeBalance === true;
     if (!allowOvertime && !allowTimeBalance) throw new HttpsError("invalid-argument", "Enable at least one settlement option.");
     const ref = db.collection(COLLECTIONS.opportunities).doc();
     const now = admin.firestore.FieldValue.serverTimestamp();
+    const coverageFields = {
+      date: interval.date,
+      endDate: interval.endDate,
+      startTime: interval.startTime,
+      endTime: interval.endTime,
+      durationMode,
+      coverageType,
+      durationMinutes,
+    };
     await ref.create({
       schemaVersion: SCHEMA_VERSION,
-      date, startTime, endTime,
-      durationMinutes: minutesBetween(interval.startMs, interval.endMs),
+      ...coverageFields,
       employeesNeeded,
       allowOvertime,
       allowTimeBalance,
@@ -2142,7 +2339,7 @@ function createTimeBalanceFunctions({
       createdByName: actor.employeeName,
     });
     if (payload.publish === true) await notifyEligibleCoverageEmployees(ref.id);
-    return { opportunity: opportunityResponse(ref.id, { date, startTime, endTime, employeesNeeded, allowOvertime, allowTimeBalance, status: payload.publish === true ? "open" : "draft", createdByName: actor.employeeName }) };
+    return { opportunity: opportunityResponse(ref.id, { ...coverageFields, employeesNeeded, allowOvertime, allowTimeBalance, status: payload.publish === true ? "open" : "draft", createdByName: actor.employeeName }) };
   }
 
   async function updateCoverageOpportunity(payload, context) {
@@ -2152,7 +2349,7 @@ function createTimeBalanceFunctions({
     const snap = await ref.get();
     if (!snap.exists) throw new HttpsError("not-found", "Coverage opportunity was not found.");
     const current = snap.data() || {};
-    const currentInterval = intervalFromDateTimes(clean(current.date, 10), clean(current.startTime, 5), clean(current.endTime, 5));
+    const currentInterval = opportunityInterval(current);
     if (!currentInterval) throw new HttpsError("failed-precondition", "Coverage period is invalid.");
     await assertManagementForInterval(functions, db, actor, currentInterval.startMs, currentInterval.endMs, normalizeRole);
     const action = clean(payload.action, 30).toLowerCase();
@@ -2168,12 +2365,22 @@ function createTimeBalanceFunctions({
       if (currentStatus !== "draft" && activeClaims.length) throw new HttpsError("failed-precondition", "Coverage with employee requests cannot be edited. Cancel it and create a replacement if the period must change.");
       const date = clean(payload.date, 10);
       const startTime = clean(payload.startTime, 5);
-      const endTime = clean(payload.endTime, 5);
-      const employeesNeeded = Number(payload.employeesNeeded);
-      const interval = intervalFromDateTimes(date, startTime, endTime);
-      if (!isIsoDate(date) || !isHourTime(startTime) || !isHourTime(endTime) || !interval) throw new HttpsError("invalid-argument", "Select a valid date and whole-hour coverage period.");
+      const durationMode = clean(payload.durationMode, 20).toLowerCase();
+      const coverageType = clean(payload.coverageType, 20).toLowerCase();
+      if (!FIXED_RULES.allowedCoverageDurationModes.includes(durationMode)) throw new HttpsError("invalid-argument", "Select 6 hours, 12 hours, or Others.");
+      if (!FIXED_RULES.allowedCoverageTypes.includes(coverageType)) throw new HttpsError("invalid-argument", "Select Shift, CCTT, or Admin coverage.");
+      const interval = coverageIntervalFromFields({
+        date,
+        startTime,
+        endDate: clean(payload.endDate, 10),
+        endTime: clean(payload.endTime, 5),
+        durationMode,
+      });
+      if (!interval) throw new HttpsError("invalid-argument", "Select a valid whole-hour coverage period.");
       const durationMinutes = minutesBetween(interval.startMs, interval.endMs);
-      if (!isAllowedCoverageDurationMinutes(durationMinutes)) throw new HttpsError("invalid-argument", "Coverage duration must be exactly 6 or 12 hours.");
+      if (durationMode === "other" && durationMinutes < FIXED_RULES.minimumCustomCoverageMinutes) throw new HttpsError("invalid-argument", "Others coverage must be at least 1 hour.");
+      if (!coverageIntervalFitsCalendarDayCap(interval)) throw new HttpsError("invalid-argument", "Coverage cannot exceed 12 working hours in any calendar day.");
+      const employeesNeeded = Number(payload.employeesNeeded);
       if (!Number.isInteger(employeesNeeded) || employeesNeeded < 1 || employeesNeeded > 100) throw new HttpsError("invalid-argument", "Employees needed must be a positive whole number.");
       const allowOvertime = payload.allowOvertime === true;
       const allowTimeBalance = payload.allowTimeBalance === true;
@@ -2181,25 +2388,29 @@ function createTimeBalanceFunctions({
       await assertManagementForInterval(functions, db, actor, interval.startMs, interval.endMs, normalizeRole);
       const nextRevision = Math.max(Number(current.revision || 1), 1) + 1;
       await ref.set({
-        date, startTime, endTime,
+        date: interval.date,
+        endDate: interval.endDate,
+        startTime: interval.startTime,
+        endTime: interval.endTime,
+        durationMode,
+        coverageType,
         durationMinutes,
-        employeesNeeded, allowOvertime, allowTimeBalance,
+        employeesNeeded,
+        allowOvertime,
+        allowTimeBalance,
         revision: nextRevision,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         updatedByEmployeeId: actor.employeeId,
         updatedByName: actor.employeeName,
       }, { merge: true });
-      if (currentStatus !== "draft") await notifyEligibleCoverageEmployees(id, `coverage_updated_r${nextRevision}`);
+      // Coverage notification policy: availability is announced only on initial publish.
     } else if (action === "cancel") {
       if (["completed", "cancelled"].includes(clean(current.status, 40))) throw new HttpsError("failed-precondition", "Coverage is already closed.");
       await ref.set({ status: "cancelled", cancelledAt: admin.firestore.FieldValue.serverTimestamp(), cancelledByEmployeeId: actor.employeeId, cancelledByName: actor.employeeName, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
       const claims = await loadClaimsForOpportunity(db, id);
-      await Promise.all(claims.filter((claim) => ["pending", "approved", "confirmed"].includes(clean(claim.status, 40))).map(async (claim) => {
-        const target = await employeeByDocumentId(db, claim.employeeDocumentId, canonicalEmployeeId, normalizeRole);
-        if (!target) return;
-        await db.collection(COLLECTIONS.claims).doc(claim.id).set({ status: "cancelled", cancelledAt: admin.firestore.FieldValue.serverTimestamp(), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
-        await createNotification({ db, admin, identity: target, title: "Coverage opportunity cancelled", body: "A coverage period you requested has been cancelled.", entityId: claim.id, subtype: "coverage_cancelled", data: { opportunityId: id, claimId: claim.id } });
-      }));
+      await Promise.all(claims.filter((claim) => ["pending", "approved", "confirmed"].includes(clean(claim.status, 40))).map((claim) =>
+        db.collection(COLLECTIONS.claims).doc(claim.id).set({ status: "cancelled", cancelledAt: admin.firestore.FieldValue.serverTimestamp(), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
+      ));
     } else {
       throw new HttpsError("invalid-argument", "Select a valid coverage action.");
     }
@@ -2268,6 +2479,7 @@ function createTimeBalanceFunctions({
       const windows = await coverageEligibilityForEmployee({ db, opportunity, claims: currentClaims, identity: target, schedule });
       const claimStart = readMillis(claim.startAt);
       const claimEnd = readMillis(claim.endAt);
+      const approvalContext = coverageRequestContextSnapshot(schedule, claimStart, claimEnd);
       const valid = windows.find((window) => Date.parse(window.startAt) === claimStart && Date.parse(window.endAt) === claimEnd);
       if (!valid) throw new HttpsError("failed-precondition", "Employee availability has changed and this request can no longer be approved.");
 
@@ -2283,7 +2495,10 @@ function createTimeBalanceFunctions({
       transaction.update(claimRef, {
         status: "approved",
         seatIndex: assignedSeat,
-        scheduleStatus: "pending_manual_update",
+        scheduleStatus: "pending_event",
+        approvalDailyWorkBeforeMinutes: approvalContext.beforeMinutes,
+        approvalDailyWorkAfterMinutes: approvalContext.afterMinutes,
+        approvalNextShiftStartAt: approvalContext.nextShiftStartAt ? admin.firestore.Timestamp.fromDate(new Date(approvalContext.nextShiftStartAt)) : null,
         decidedAt: now,
         decidedByEmployeeId: actor.employeeId,
         decidedByName: actor.employeeName,
@@ -2294,13 +2509,11 @@ function createTimeBalanceFunctions({
       transaction.set(opportunityRef, { status: nextStatus, updatedAt: now }, { merge: true });
       employeeLockRefs.forEach((item, index) => bumpLock(transaction, item.ref, employeeLockSnaps[index], admin, actor, "coverage_approved"));
       appliedPolicy = policy;
-      finalClaim = { ...claim, status: "approved", seatIndex: assignedSeat, scheduleStatus: "pending_manual_update" };
+      finalClaim = { ...claim, status: "approved", seatIndex: assignedSeat, scheduleStatus: "pending_event", approvalDailyWorkBeforeMinutes: approvalContext.beforeMinutes, approvalDailyWorkAfterMinutes: approvalContext.afterMinutes, approvalNextShiftStartAt: approvalContext.nextShiftStartAt };
     });
 
-    if (decision === "decline") {
-      await createNotification({ db, admin, identity: target, title: "Coverage request declined", body: clean(payload.reason, 180) || "Your coverage request was not approved.", entityId: claimId, subtype: "coverage_declined", data: { opportunityId: initialOpportunity.id, claimId } });
-    } else {
-      await createNotification({ db, admin, identity: target, title: "Coverage request approved", body: "Your coverage request is approved. Operation will place it in the schedule before it is confirmed.", entityId: claimId, subtype: "coverage_approved", data: { opportunityId: initialOpportunity.id, claimId } });
+    if (decision === "approve") {
+      await createNotification({ db, admin, identity: target, title: "Coverage request approved", body: "Your coverage request has been approved.", entityId: claimId, subtype: "coverage_approved", data: { opportunityId: initialOpportunity.id, claimId } });
     }
     return { claim: claimResponse(claimId, { ...finalClaim, decidedAt: new Date() }), policy: appliedPolicy };
   }
@@ -2335,7 +2548,7 @@ function createTimeBalanceFunctions({
       });
       employeeLockRefs.forEach((item, index) => bumpLock(transaction, item.ref, lockSnaps[index], admin, actor, "coverage_scheduled"));
     });
-    await createNotification({ db, admin, identity: target, title: "Coverage scheduled", body: "Your approved coverage has been placed in the schedule.", entityId: claimId, subtype: "coverage_scheduled", data: { opportunityId: initial.opportunityId, claimId } });
+    // No scheduled push: Coverage notifications are limited to available + approved.
     const fresh = await claimRef.get();
     return { claim: claimResponse(claimId, fresh.data() || {}) };
   }
@@ -2423,7 +2636,7 @@ function createTimeBalanceFunctions({
       });
     });
 
-    if (movementPosted) await createNotification({ db, admin, identity: target, title: "Time Balance updated", body: `+${balanceMinutesLabel(credited)} from completed Open Coverage.`, entityId: movementId, subtype: "coverage_credit", data: { opportunityId: claim.opportunityId, claimId } });
+    // No completion push: Coverage notifications are limited to available + approved.
     return { claim: claimResponse(claimId, { ...claim, status: "completed", actualWorkedMinutes, completedAt: new Date() }), account: await loadAccount(db, target) };
   }
 
@@ -2632,28 +2845,79 @@ function createTimeBalanceFunctions({
   async function loadTimeBalanceManagement(payload, context) {
     const { identity: actor } = await actorFor(context, payload, { allowViewAs: true });
     const role = actor.role;
-    const today = todayIsoRiyadh();
-    const todayCapability = await managementCapabilityForDate(db, actor, today, normalizeRole);
-    if (!["owner", "operation", "line_manager"].includes(role) && !todayCapability.allowed) {
-      return { canManage: false, source: "", opportunities: [], coverageClaims: [], timeBackRequests: [], policy: await loadPolicy(db) };
-    }
-    const policy = await loadPolicy(db);
-    const [opportunitySnap, claimSnap, timeBackSnap] = await Promise.all([
+    const directManager = role === "owner" || role === "operation";
+    const loadManagementRows = () => Promise.all([
       db.collection(COLLECTIONS.opportunities).limit(100).get(),
       db.collection(COLLECTIONS.claims).limit(300).get(),
       db.collection(COLLECTIONS.timeBack).limit(300).get(),
     ]);
+
+    if (directManager) {
+      const [policy, rows] = await Promise.all([loadPolicy(db), loadManagementRows()]);
+      const [opportunitySnap, claimSnap, timeBackSnap] = rows;
+      const opportunities = opportunitySnap.docs.map((doc) => opportunityResponse(doc.id, doc.data() || {}));
+      const opportunityIds = new Set(opportunities.map((row) => row.id));
+      const coverageClaims = claimSnap.docs
+        .map((doc) => ({ id: doc.id, ...(doc.data() || {}) }))
+        .filter((claim) => opportunityIds.has(clean(claim.opportunityId, 200)))
+        .map((claim) => claimResponse(claim.id, claim));
+      const timeBackRequests = timeBackSnap.docs.map((doc) => timeBackResponse(doc.id, doc.data() || {}));
+      return {
+        canManage: true,
+        source: role,
+        canManageCoverage: true,
+        canApproveTimeBack: true,
+        canEditPolicy: role === "owner",
+        canManualAdjust: true,
+        policy,
+        opportunities: opportunities.sort((a, b) => `${a.date}${a.startTime}`.localeCompare(`${b.date}${b.startTime}`)),
+        coverageClaims: coverageClaims.sort((a, b) => (Date.parse(b.createdAt || "") || 0) - (Date.parse(a.createdAt || "") || 0)),
+        timeBackRequests: timeBackRequests.sort((a, b) => (Date.parse(b.requestedAt || "") || 0) - (Date.parse(a.requestedAt || "") || 0)),
+      };
+    }
+
+    const today = todayIsoRiyadh();
+    const [todayCapability, policy] = await Promise.all([
+      managementCapabilityForDate(db, actor, today, normalizeRole),
+      loadPolicy(db),
+    ]);
+    if (role === "line_manager" && !todayCapability.allowed) {
+      return {
+        canManage: true,
+        source: role,
+        canManageCoverage: false,
+        canApproveTimeBack: false,
+        canEditPolicy: false,
+        canManualAdjust: policy.lineManagerManualAdjustmentsEnabled,
+        policy,
+        opportunities: [],
+        coverageClaims: [],
+        timeBackRequests: [],
+      };
+    }
+    if (!todayCapability.allowed) {
+      return { canManage: false, source: "", opportunities: [], coverageClaims: [], timeBackRequests: [], policy };
+    }
+    const [opportunitySnap, claimSnap, timeBackSnap] = await loadManagementRows();
     const opportunities = opportunitySnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) }));
     const timeBackRows = timeBackSnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) }));
+    const opportunityDates = opportunities.flatMap((row) => {
+      const interval = opportunityInterval(row);
+      return interval ? intervalCalendarDates(interval.startMs, interval.endMs) : [clean(row.date, 10)];
+    });
     const capabilityByDate = await managementCapabilitiesForDates(
       db,
       actor,
-      [...opportunities.map((row) => row.date), ...timeBackRows.map((row) => row.date)].filter((date) => date !== today),
+      [...opportunityDates, ...timeBackRows.map((row) => row.date)].filter((date) => date !== today),
       normalizeRole,
     );
     capabilityByDate.set(today, todayCapability);
     const visibleOpportunities = opportunities
-      .filter((opportunity) => capabilityByDate.get(clean(opportunity.date, 10))?.allowed === true)
+      .filter((opportunity) => {
+        const interval = opportunityInterval(opportunity);
+        const dates = interval ? intervalCalendarDates(interval.startMs, interval.endMs) : [clean(opportunity.date, 10)];
+        return dates.length > 0 && dates.every((date) => capabilityByDate.get(date)?.allowed === true);
+      })
       .map((opportunity) => opportunityResponse(opportunity.id, opportunity));
     const visibleOpportunityIds = new Set(visibleOpportunities.map((row) => row.id));
     const coverageClaims = claimSnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) })).filter((claim) => visibleOpportunityIds.has(clean(claim.opportunityId, 200))).map((claim) => claimResponse(claim.id, claim));
@@ -2661,12 +2925,12 @@ function createTimeBalanceFunctions({
       .filter((request) => capabilityByDate.get(clean(request.date, 10))?.allowed === true)
       .map((request) => timeBackResponse(request.id, request));
     return {
-      canManage: ["owner", "operation", "line_manager"].includes(role) || todayCapability.allowed,
-      source: ["owner", "operation", "line_manager"].includes(role) ? role : todayCapability.source,
-      canManageCoverage: role === "owner" || role === "operation" || todayCapability.source === "on_call",
-      canApproveTimeBack: role === "owner" || role === "operation" || todayCapability.source === "on_call",
-      canEditPolicy: role === "owner",
-      canManualAdjust: role === "owner" || role === "operation" || (role === "line_manager" && policy.lineManagerManualAdjustmentsEnabled),
+      canManage: true,
+      source: todayCapability.source,
+      canManageCoverage: todayCapability.source === "on_call",
+      canApproveTimeBack: todayCapability.source === "on_call",
+      canEditPolicy: false,
+      canManualAdjust: role === "line_manager" ? policy.lineManagerManualAdjustmentsEnabled : false,
       policy,
       opportunities: visibleOpportunities.sort((a, b) => `${a.date}${a.startTime}`.localeCompare(`${b.date}${b.startTime}`)),
       coverageClaims: coverageClaims.sort((a, b) => (Date.parse(b.createdAt || "") || 0) - (Date.parse(a.createdAt || "") || 0)),
@@ -2923,7 +3187,7 @@ function createTimeBalanceFunctions({
       await Promise.all(eligible.slice(offset, offset + 25).map((identity) => createNotification({
         db, admin, identity,
         title: "New coverage opportunity",
-        body: `${opportunity.date} · ${opportunity.startTime}–${opportunity.endTime} · ${balanceMinutesLabel(opportunity.durationMinutes)}`,
+        body: `${coverageTypeLabel(opportunity.coverageType)} · ${opportunity.date}${clean(opportunity.endDate, 10) && opportunity.endDate !== opportunity.date ? ` → ${opportunity.endDate}` : ""} · ${opportunity.startTime}–${opportunity.endTime} · ${balanceMinutesLabel(opportunity.durationMinutes)}`,
         entityId: opportunityId,
         subtype,
         data: { opportunityId },
@@ -3008,6 +3272,9 @@ function createTimeBalanceFunctions({
     },
     helpers: {
       coverageEligibilityForEmployee,
+      coverageEligibilityAnalysis,
+      coverageRequestContextSnapshot,
+      rosterShiftCandidates,
       loadTimeBackOptionsForIdentity,
       reconcileEducationBookingCredit,
       effectiveWorkIntervalsForRange,
@@ -3024,11 +3291,14 @@ module.exports = {
   accountResponse,
   candidateTimeBackWindowsForShift,
   candidateWindowsForSeat,
+  coverageIntervalFitsCalendarDayCap,
+  coverageIntervalFromFields,
   createTimeBalanceFunctions,
   endsBeforeNextScheduledShift,
   mergeIntervals,
   opportunityStatusFromClaims,
   outsideDutyMinutes,
+  rosterShiftCandidates,
   serializePolicy,
   splitIntervalByCalendarDay,
   stableId,

@@ -659,8 +659,8 @@ export default function HomeScreen({ navigation, route }: any) {
                 <HomeInstrumentTile
                   icon="barcode-outline"
                   title="Equipment"
-                  value="Scan & locate"
-                  subtitle="Device location"
+                  value="Find & scan"
+                  subtitle="Status & location"
                   tone="teal"
                   graphic="equipment"
                   onPress={() => navigation.navigate('RespiratoryEquipment', { user })}

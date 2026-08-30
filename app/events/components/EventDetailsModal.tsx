@@ -185,8 +185,8 @@ export function EventDetailsModal({
               }}
               testID="event-diagnostics-activation"
             >
-              <Text style={styles.kicker}>SHIFT EVENT DETAILS</Text>
-              <Text style={styles.headerTitle}>Operational workflow</Text>
+              <Text style={styles.kicker}>SHIFT EVENT</Text>
+              <Text style={styles.headerTitle}>Event Details</Text>
               {openedFromNotification && <Text style={styles.deepLinkBadge}>Opened from notification</Text>}
             </Pressable>
             <TouchableOpacity style={styles.closeButton} onPress={onClose} activeOpacity={0.86} hitSlop={HIT_SLOP} accessibilityRole="button" accessibilityLabel="Close Event details">
@@ -345,7 +345,7 @@ export function EventDetailsModal({
                     <View style={styles.amendIcon}><Ionicons name="create-outline" size={17} color={colors.purple} /></View>
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={styles.amendTitle}>Amend Event</Text>
-                      <Text style={styles.amendSub}>Atomic update · Revision {Math.max(1, Number(item.operationalRevision) || 1)}</Text>
+                      <Text style={styles.amendSub}>Revision {Math.max(1, Number(item.operationalRevision) || 1)}</Text>
                     </View>
                     <Ionicons name="chevron-forward" size={18} color={colors.purple} />
                   </TouchableOpacity>
@@ -379,14 +379,14 @@ export function EventDetailsModal({
 const styles = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: 'rgba(7,20,38,0.5)', justifyContent: 'flex-end' },
   overlayWeb: { justifyContent: 'center', padding: 24 },
-  sheet: { height: '94%', backgroundColor: colors.cream, borderTopLeftRadius: 32, borderTopRightRadius: 32, paddingHorizontal: 16, borderWidth: 1, borderColor: colors.lightBorder },
+  sheet: { height: '94%', backgroundColor: colors.cream, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 14, borderWidth: 1, borderColor: colors.lightBorder },
   sheetWeb: { width: '100%', maxWidth: 920, height: '90%', alignSelf: 'center', borderRadius: 24 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 12 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 9 },
   scroll: { flex: 1, minHeight: 0 },
   scrollContent: { paddingBottom: 12 },
-  kicker: { color: eventExperienceColors.coralText, fontSize: 11.5, fontWeight: '900', letterSpacing: 0.95 },
-  headerTitle: { color: colors.text, fontSize: 20, lineHeight: 24, fontWeight: '900', letterSpacing: -0.35, marginTop: 2 },
-  closeButton: { width: 48, height: 48, borderRadius: 18, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.lightBorder, ...shadow.soft },
+  kicker: { color: eventExperienceColors.coralText, fontSize: 10, fontWeight: '900', letterSpacing: 0.8 },
+  headerTitle: { color: colors.text, fontSize: 18, lineHeight: 22, fontWeight: '900', letterSpacing: -0.3, marginTop: 1 },
+  closeButton: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.lightBorder, ...shadow.soft },
   deepLinkBadge: { alignSelf: 'flex-start', marginTop: 6, borderRadius: 999, backgroundColor: colors.coralSoft, color: colors.coral, paddingHorizontal: 10, paddingVertical: 5, fontSize: 10, fontWeight: '900' },
   confirmation: { flexShrink: 0, borderTopWidth: 1, borderTopColor: colors.lightBorder, paddingTop: 12 },
   confirmationTitle: { color: colors.text, fontSize: 16, fontWeight: '900' },
@@ -401,7 +401,7 @@ const styles = StyleSheet.create({
   secondaryText: { color: colors.text, fontSize: 15, fontWeight: '900' },
   rejectButton: { backgroundColor: colors.white, borderColor: 'rgba(228,82,74,0.38)' },
   rejectText: { color: colors.red, fontSize: 15, fontWeight: '900' },
-  amendButton: { minHeight: 58, borderRadius: 20, backgroundColor: '#F8F6FF', borderWidth: 1, borderColor: 'rgba(102,81,199,0.24)', paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8 },
+  amendButton: { minHeight: 54, borderRadius: 18, backgroundColor: '#F8F6FF', borderWidth: 1, borderColor: 'rgba(102,81,199,0.20)', paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 7 },
   amendIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center' },
   amendTitle: { color: colors.text, fontSize: 13.5, fontWeight: '900' },
   amendSub: { color: eventExperienceColors.mutedText, fontSize: 10.5, fontWeight: '800', marginTop: 2 },

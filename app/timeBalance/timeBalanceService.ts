@@ -2,7 +2,10 @@ import { httpsCallable } from '../viewAs/guardedFunctions';
 import { cloudFunctions } from '../firebaseConfig';
 import type {
   CoverageClaim,
+  CoverageDurationMode,
   CoverageOpportunity,
+  CoverageType,
+  TimeBackGuidance,
   TimeBackOption,
   TimeBackRequest,
   EducationTimeBalanceSettingsSnapshot,
@@ -45,7 +48,7 @@ export const loadTimeBalanceHomeSummary = () => call<TimeBalanceHomeSummary>(
   'Time Balance summary is temporarily unavailable.',
 );
 
-export const loadTimeBackOptions = () => call<{ account: TimeBalanceSnapshot['account']; policy: TimeBalancePolicy; options: TimeBackOption[] }>(
+export const loadTimeBackOptions = () => call<{ account: TimeBalanceSnapshot['account']; policy: TimeBalancePolicy; options: TimeBackOption[]; guidance?: TimeBackGuidance }>(
   'loadTimeBackOptions',
   {},
   'DutySync could not check Time Back options right now.',
@@ -72,8 +75,11 @@ export const loadTimeBalanceManagement = () => call<TimeBalanceManagementSnapsho
 
 export const createCoverageOpportunity = (payload: {
   date: string;
+  endDate: string;
   startTime: string;
   endTime: string;
+  durationMode: CoverageDurationMode;
+  coverageType: CoverageType;
   employeesNeeded: number;
   allowOvertime: boolean;
   allowTimeBalance: boolean;
@@ -85,8 +91,11 @@ export const updateCoverageOpportunity = (
   action: 'publish' | 'cancel' | 'edit',
   changes: Partial<{
     date: string;
+    endDate: string;
     startTime: string;
     endTime: string;
+    durationMode: CoverageDurationMode;
+    coverageType: CoverageType;
     employeesNeeded: number;
     allowOvertime: boolean;
     allowTimeBalance: boolean;

@@ -109,8 +109,9 @@ ok(/loadEmployeeRosterDocsForMutation/.test(mutationFunction) && /assertCodeChan
 ok(/const managerScope = role === "line_manager"[\s\S]*resolveManagerScope/.test(mutationFunction) && /This Event is outside your managed employee scope/.test(mutationFunction), 'Line Manager create and decision mutations are re-authorized against server-resolved managed scope');
 ok(/baseAssignmentForOperationalSlot/.test(mutationFunction) && /targetCodeLockId/.test(mutationFunction), 'base assignment is restored through conflict validation without creating a fake event code lock');
 ok(/canAmendEvent/.test(workflow) && /owner/.test(workflow) && /operation/.test(workflow), 'production workflow defines Amend permission for Owner/Operation');
-ok(/Amend Event/.test(detailsModal) && /Atomic update/.test(detailsModal), 'non-iOS details exposes premium Amend control');
-ok(/Amend Event/.test(iosDetails) && /Atomic update/.test(iosDetails), 'iOS details exposes premium Amend control');
+ok(/accessibilityLabel="Amend Event"/.test(detailsModal) && /testID="event-action-amend"/.test(detailsModal) && /onPress=\{\(\) => onAmend\(item\)\}/.test(detailsModal), 'non-iOS details exposes the operational Amend control and preserves its handler');
+ok(/accessibilityLabel="Amend Event"/.test(iosDetails) && /testID="ios-event-action-amend"/.test(iosDetails) && /runEventDetailsRouteAmend\(eventId\)/.test(iosDetails), 'iOS details exposes the operational Amend control and preserves its route handler');
+ok(!/Atomic update/.test(detailsModal) && !/Atomic update/.test(iosDetails), 'Amend UI omits implementation-language copy while preserving the operational action');
 ok(/Amended · Revision/.test(detailExperience) && /heroMetaRevision/.test(detailExperience), 'amended Events surface a premium revision identity in the details hero without an extra read');
 ok(/buildSupervisorAssignmentTargets/.test(availability) && /kind: 'supervisor'/.test(availability), 'shared availability catalog includes Supervisor targets');
 ok(/SUP/.test(eventsScreen) && /supervisorCodeBadge/.test(eventsScreen), 'New Event picker visually distinguishes Supervisor codes');

@@ -89,7 +89,7 @@ const expectedRoutes = [
   'Login', 'ActivateAccount', 'PolicyScreen', 'Onboarding', 'ResetPassword', 'RequestAccess',
   'OwnerPasswordReset', 'ForceChangePassword', 'MainTabs', 'Alerts', 'NewRequest', 'RequestDetails',
   'EmployeeManagement', 'RequestSettings', 'IdealSettings', 'LoadStats', 'AccessRequests',
-  'AppControl', 'OperationsPortal', 'Reports', 'Calendar', 'ResourceTable', 'HelpfulTools', 'ProfileGroupDetail',
+  'AppControl', 'OperationsPortal', 'Reports', 'Calendar', 'ResourceTable', 'HelpfulTools', 'ProfileGroupDetail', 'TimeBalance',
   'Bookings', 'Events', 'IosEventDetails', 'Dashboard', 'PersonnelFile', 'StaffScheduleLookup',
   'StaffPersonnelFileLookupScreen', 'StaffDirectory', 'OrienteeDirectory', 'RespiratoryEquipment',
   'RespiratoryEquipmentAdmin', 'EducationalActivities', 'EducationalActivityDetails',
@@ -130,6 +130,7 @@ const runtimeBackFiles = [
   'app/StaffDirectoryScreen.tsx',
   'app/StaffPersonnelFileLookupScreen.tsx',
   'app/StaffScheduleLookupScreen.tsx',
+  'app/TimeBalanceScreen.tsx',
   'app/SwapApprovalsScreen.tsx',
   'app/SwapInboxScreen.tsx',
   'app/SwapRequestScreen.tsx',
@@ -196,10 +197,10 @@ test('GestureHandlerRootView owns the navigation tree and entry import is first'
 });
 
 test('every registered route appears exactly once in the route matrix', () => {
-  assert.equal(registeredRoutes.length, 58);
-  assert.equal(sharedRegisteredRoutes.length, 57);
-  assert.equal(matrixRows.length, 58);
-  assert.equal(sharedMatrixRows.length, 57);
+  assert.equal(registeredRoutes.length, 59);
+  assert.equal(sharedRegisteredRoutes.length, 58);
+  assert.equal(matrixRows.length, 59);
+  assert.equal(sharedMatrixRows.length, 58);
   assert.deepEqual([...new Set(sharedMatrixRows.map((row) => row.route))].sort(), [...sharedRegisteredRoutes].sort());
 });
 
@@ -292,6 +293,16 @@ test('every runtime custom back path checks history through the production helpe
   });
   assert.match(coreSource, /navigation\.canGoBack\?\.\(\) === true/);
   assert.match(appSource, /function ProfileGroupDetailWrapper[\s\S]*?goBack: \(\) => goBackOrFallback\(navigation, APP_HOME_FALLBACK\)/);
+});
+
+test('Time Balance custom back is safe for Home, Profile, Alerts, and notification entry', () => {
+  const source = read('app/TimeBalanceScreen.tsx');
+  assert.equal((source.match(/goBackOrFallback\(navigation, APP_HOME_FALLBACK\)/g) || []).length, 2);
+  assert.doesNotMatch(source, /navigation(?:\?|\.)*\.?goBack\s*(?:\?\.|\.)?\s*\(/);
+  const row = matrixRows.find((item) => item.route === 'TimeBalance');
+  assert.equal(row?.classification, 'Deep-link/notification entry');
+  assert.equal(row?.deepLinkFallback, 'MainTabs/HomeTab');
+  assert.match(row?.status || '', /safe fallback/i);
 });
 
 test('custom back never uses navigate as a generic previous-route replacement', () => {

@@ -100,7 +100,20 @@ const notificationReliabilitySource = fs.readFileSync(path.join(root, 'functions
 check(alertsSource.includes('formatAlertDateTime(item)'), 'Alerts renders the normalized notification display time.');
 check(!alertsSource.includes('formatDateTime(item.createdAt)'), 'Alerts no longer stringifies malformed createdAt objects.');
 check(loadStatsSource.includes('demoMode.isDemoMode') && loadStatsSource.includes('readDemoLoadStats'), 'Load Stats reads local Demo state in Demo/Showcase mode.');
-check(loadStatsSource.includes("type: 'save_load_stats'") && loadStatsSource.includes('Demo shift load stats saved locally.'), 'Load Stats writes remain local in Demo mode.');
+const demoDispatchIndex = loadStatsSource.indexOf("demoMode.dispatch({ type: 'save_load_stats'");
+const demoSaveStart = demoDispatchIndex >= 0
+  ? loadStatsSource.lastIndexOf('if (demoMode.isDemoMode) {', demoDispatchIndex)
+  : -1;
+const productionSaveStart = loadStatsSource.indexOf('await saveLoadStats(saveInput);', Math.max(0, demoDispatchIndex));
+const demoReturnIndex = loadStatsSource.indexOf('return;', Math.max(0, demoDispatchIndex));
+check(
+  demoDispatchIndex >= 0
+    && demoSaveStart >= 0
+    && demoSaveStart < demoDispatchIndex
+    && demoReturnIndex > demoDispatchIndex
+    && productionSaveStart > demoReturnIndex,
+  'Load Stats writes remain local in Demo mode.',
+);
 check(notificationReliabilitySource.indexOf('const document = sanitizeFirestoreValue({') < notificationReliabilitySource.indexOf('createdAt: admin.firestore.FieldValue.serverTimestamp()'), 'Notification server timestamp is attached after payload sanitization.');
 
 console.log(`Alerts + Demo Load Stats regression smoke passed: ${assertions} assertions.`);

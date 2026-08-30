@@ -20,11 +20,14 @@ export type TimeBalancePolicy = {
   fixedRules?: {
     maximumCalendarDayWorkMinutes: number;
     minimumCoverageBlockMinutes: number;
+    minimumCustomCoverageMinutes?: number;
     minimumTimeBackBlockMinutes: number;
     allowedCoverageBlockMinutes?: number[];
+    allowedCoverageDurationModes?: CoverageDurationMode[];
+    allowedCoverageTypes?: CoverageType[];
     allowedTimeBackBlockMinutes?: number[];
     intervalStepMinutes: number;
-    maximumTimeBackShiftScan: number;
+    maximumTimeBackLookaheadDays: number;
     orienteeEligible: boolean;
   };
 };
@@ -44,6 +47,9 @@ export type TimeBalanceLedgerRow = {
   metadata?: Record<string, any>;
 };
 
+export type CoverageDurationMode = '6h' | '12h' | 'other';
+export type CoverageType = 'shift' | 'cctt' | 'admin';
+
 export type CoverageWindow = {
   startAt: string;
   endAt: string;
@@ -55,8 +61,11 @@ export type CoverageWindow = {
 export type CoverageOpportunity = {
   id: string;
   date: string;
+  endDate: string;
   startTime: string;
   endTime: string;
+  durationMode: CoverageDurationMode;
+  coverageType: CoverageType;
   durationMinutes: number;
   employeesNeeded: number;
   allowOvertime: boolean;
@@ -68,6 +77,11 @@ export type CoverageOpportunity = {
   updatedAt?: string | null;
   createdByName?: string;
   eligibleWindows?: CoverageWindow[];
+  eligibilityGuidance?: {
+    availableDurations?: number[];
+    unavailableByMinutes?: Record<string, string>;
+    reason?: string;
+  } | null;
 };
 
 export type CoverageClaim = {
@@ -81,6 +95,7 @@ export type CoverageClaim = {
   endAt: string;
   minutes: number;
   settlement: 'overtime' | 'time_balance' | string;
+  coverageType?: CoverageType;
   expectedBalanceMinutes: number;
   actualWorkedMinutes?: number | null;
   seatIndex?: number | null;
@@ -91,6 +106,12 @@ export type CoverageClaim = {
   scheduledAt?: string | null;
   completedAt?: string | null;
   decisionReason?: string;
+  requestDailyWorkBeforeMinutes?: number | null;
+  requestDailyWorkAfterMinutes?: number | null;
+  requestNextShiftStartAt?: string | null;
+  approvalDailyWorkBeforeMinutes?: number | null;
+  approvalDailyWorkAfterMinutes?: number | null;
+  approvalNextShiftStartAt?: string | null;
 };
 
 export type TimeBackRequest = {
@@ -124,6 +145,11 @@ export type TimeBackOption = {
   minimumOnDutyStaff: number;
 };
 
+export type TimeBackGuidance = {
+  lookaheadDays: number;
+  unavailableReason?: string;
+};
+
 export type TimeBalanceSnapshot = {
   eligible: boolean;
   excludedReason?: string;
@@ -147,6 +173,7 @@ export type TimeBalanceHomeSummary = {
   approvedTimeBackCount: number;
   canRequestTimeBack: boolean;
   policy?: Pick<TimeBalancePolicy, 'timeBackRequestThresholdMinutes' | 'coverageMultiplier'>;
+  management?: { canManage?: boolean; allowed?: boolean; source: string };
   isPreview?: boolean;
 };
 

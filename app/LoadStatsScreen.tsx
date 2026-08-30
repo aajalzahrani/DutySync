@@ -349,13 +349,12 @@ export default function LoadStatsScreen({ route, navigation }: any) {
         values: hours,
         operationalStates,
       });
-      if (incompleteAreas.length) {
-        const preview = incompleteAreas.slice(0, 3).join(', ');
-        const extra = incompleteAreas.length > 3 ? ` +${incompleteAreas.length - 3} more` : '';
-        setValidationMessage(`Complete ${preview}${extra} before saving.`);
+      const completedAreaCount = Math.max(0, areas.length - incompleteAreas.length);
+      if (completedAreaCount === 0) {
+        setValidationMessage('Enter at least one area before saving progress.');
         Alert.alert(
-          'Complete area status',
-          'Every area needs working hours, No patients, or Closed before this shift can be marked complete.',
+          'Nothing to save yet',
+          'Enter working hours or choose No patients / Closed for at least one area, then save your progress.',
         );
         return;
       }
@@ -406,20 +405,30 @@ export default function LoadStatsScreen({ route, navigation }: any) {
           setReadStatus('submitted');
           setLastUpdatedLabel(formatUpdatedLine(demoRecord.data.updatedAt, demoRecord.data.updatedByName || demoRecord.data.updatedBy));
         }
-        Alert.alert('Saved', groupAtSave === 'clinics' ? 'Demo clinic staffing needs saved locally.' : 'Demo shift load stats saved locally.');
+        const remaining = groupAtSave === 'clinics' ? 0 : findIncompleteLoadStatsAreas({ areas: areasAtSave, values: valuesAtSave, operationalStates: operationalStatesAtSave }).length;
+        Alert.alert('Saved', groupAtSave === 'clinics'
+          ? 'Demo clinic staffing needs saved locally.'
+          : remaining > 0
+            ? `Progress saved locally · ${areasAtSave.length - remaining}/${areasAtSave.length} areas complete.`
+            : 'Demo shift load stats completed locally.');
         return;
       }
 
       await saveLoadStats(saveInput);
       notifyDashboardLoadStatsSaved(selectionAtSave);
       if (activeSelectionRef.current && isSameLoadStatsSelection(activeSelectionRef.current, selectionAtSave)) {
-        Alert.alert('Saved', groupAtSave === 'clinics' ? 'Clinic staffing needs saved.' : 'Shift load stats saved.');
+        const remaining = groupAtSave === 'clinics' ? 0 : findIncompleteLoadStatsAreas({ areas: areasAtSave, values: valuesAtSave, operationalStates: operationalStatesAtSave }).length;
+        Alert.alert('Saved', groupAtSave === 'clinics'
+          ? 'Clinic staffing needs saved.'
+          : remaining > 0
+            ? `Progress saved · ${areasAtSave.length - remaining}/${areasAtSave.length} areas complete. Reminders stay active until all areas are complete.`
+            : 'Shift load stats completed.');
         await loadForSelection(selectionAtSave, areasAtSave);
       } else {
         const savedContext = `${selectionAtSave.dateKey} ${selectionAtSave.shift} ${selectionAtSave.group.toUpperCase()}`;
         Alert.alert('Saved', groupAtSave === 'clinics'
           ? `Clinic staffing needs saved for ${savedContext}.`
-          : `Shift load stats saved for ${savedContext}.`);
+          : `Load Stats progress saved for ${savedContext}.`);
       }
     } catch (error) {
       console.log('Load stats save error:', error);
@@ -578,7 +587,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
               <Text style={s.entryGuideText}>
                 {group === 'clinics'
                   ? 'Enter the staffing need for each clinic service.'
-                  : 'Enter hours for active areas, or explicitly mark No patients / Closed. A zero is complete only when its reason is selected.'}
+                  : 'Enter any areas you know now and save progress. Active areas need hours; No patients / Closed count as complete with 0. Reminders continue until every area is complete.'}
               </Text>
             </View>
             {group !== 'clinics' && (
@@ -660,7 +669,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
           {saving ? <ActivityIndicator color="#fff" /> : (
             <>
               <Ionicons name="checkmark-circle-outline" size={19} color="#fff" />
-              <Text style={s.saveText}>{group === 'clinics' ? 'Save Clinic Needs' : 'Complete Shift Load Stats'}</Text>
+              <Text style={s.saveText}>{group === 'clinics' ? 'Save Clinic Needs' : incompletePresentationAreas.length > 0 ? 'Save Progress' : 'Complete Shift Load Stats'}</Text>
             </>
           )}
         </TouchableOpacity>

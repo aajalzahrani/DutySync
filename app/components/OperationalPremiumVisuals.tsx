@@ -26,34 +26,29 @@ export function EquipmentHero({ navigation, mode, setMode }: { navigation: any; 
           <Ionicons name="arrow-back" size={21} color="#fff" />
         </TouchableOpacity>
         <View style={s.heroHeading}>
-          <Text style={s.heroKicker}>DEVICE FLOW</Text>
+          <Text style={s.heroKicker}>EQUIPMENT</Text>
           <Text style={s.heroTitle}>{menu ? 'Respiratory Equipment' : equipmentModeTitle(mode)}</Text>
-          <Text style={s.heroSubtitle}>{menu ? 'Scan, locate and keep devices ready.' : equipmentModeSubtitle(mode)}</Text>
+          <Text style={s.heroSubtitle}>{menu ? 'Find, scan and act.' : equipmentModeSubtitle(mode)}</Text>
         </View>
         <View style={s.heroStatus}>
           <Ionicons name="scan-outline" size={18} color="#fff" />
-          <Text style={s.heroStatusText}>Scan ready</Text>
+          <Text style={s.heroStatusText}>Ready</Text>
         </View>
       </View>
 
       {menu ? (
         <View style={s.equipmentVisual} pointerEvents="none">
-          <View style={s.equipmentRadarOuter}>
-            <View style={s.equipmentRadarMid}>
-              <View style={s.equipmentRadarCore}>
-                <Ionicons name="medical-outline" size={24} color="#fff" />
-              </View>
-            </View>
+          <View style={s.equipmentDeviceGlyph}>
+            <Ionicons name="medical-outline" size={20} color="#fff" />
           </View>
-          <View style={s.equipmentPulseLine}>
-            <View style={[s.equipmentPulseNode, { left: '10%' }]} />
-            <View style={[s.equipmentPulseNode, s.equipmentPulseNodeCoral, { left: '47%' }]} />
-            <View style={[s.equipmentPulseNode, s.equipmentPulseNodeSage, { left: '84%' }]} />
+          <View style={s.equipmentScanRail}>
+            <View style={s.equipmentScanLine} />
+            <View style={s.equipmentScanNode} />
           </View>
-          <View style={s.equipmentVisualCopy}>
-            <Text style={s.equipmentVisualKicker}>SCAN / VERIFY / LOCATE</Text>
-            <Text style={s.equipmentVisualTitle}>One device, one clear status.</Text>
-            <Text style={s.equipmentVisualSub}>Fast lookup, readable readiness, and safe location updates.</Text>
+          <View style={s.equipmentBarcode}>
+            {[8, 14, 6, 18, 10, 16, 7, 13].map((height, index) => (
+              <View key={index} style={[s.equipmentBarcodeBar, { height }]} />
+            ))}
           </View>
         </View>
       ) : null}
@@ -222,26 +217,21 @@ const s = StyleSheet.create({
   heroStatus: { minHeight: 38, maxWidth: 122, borderRadius: 14, paddingHorizontal: 10, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(60,155,115,0.22)', borderWidth: 1, borderColor: 'rgba(120,220,169,0.16)' },
   heroStatusAlert: { backgroundColor: 'rgba(244,116,99,0.20)', borderColor: 'rgba(255,180,166,0.16)' },
   heroStatusText: { flexShrink: 1, color: '#fff', fontSize: 10.5, fontWeight: '900', textAlign: 'center' },
-  equipmentVisual: { minHeight: 122, marginTop: 14, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.055)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', overflow: 'hidden', padding: 14, justifyContent: 'center' },
-  equipmentRadarOuter: { position: 'absolute', right: 18, top: 14, width: 92, height: 92, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(191,226,255,0.24)', alignItems: 'center', justifyContent: 'center' },
-  equipmentRadarMid: { width: 66, height: 66, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(191,226,255,0.30)', alignItems: 'center', justifyContent: 'center' },
-  equipmentRadarCore: { width: 42, height: 42, borderRadius: 15, backgroundColor: 'rgba(244,116,99,0.88)', alignItems: 'center', justifyContent: 'center' },
-  equipmentPulseLine: { position: 'absolute', left: 18, right: 20, bottom: 18, height: 2, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.12)' },
-  equipmentPulseNode: { position: 'absolute', top: -4, width: 10, height: 10, borderRadius: 999, backgroundColor: '#BFDFFF', borderWidth: 2, borderColor: colors.navy },
-  equipmentPulseNodeCoral: { backgroundColor: '#FF8A78' },
-  equipmentPulseNodeSage: { backgroundColor: '#79C9A5' },
-  equipmentVisualCopy: { maxWidth: '66%', paddingBottom: 22 },
-  equipmentVisualKicker: { color: '#BFDFFF', fontSize: 9.5, fontWeight: '900', letterSpacing: 0.7 },
-  equipmentVisualTitle: { color: '#fff', fontSize: 17, lineHeight: 21, fontWeight: '900', marginTop: 5 },
-  equipmentVisualSub: { color: 'rgba(255,255,255,0.62)', fontSize: 11.5, lineHeight: 16, fontWeight: '800', marginTop: 4 },
-  menuCard: { minHeight: 164, borderRadius: 22, borderWidth: 1, padding: 14, overflow: 'hidden' },
+  equipmentVisual: { minHeight: 66, marginTop: 12, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.055)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', overflow: 'hidden', paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  equipmentDeviceGlyph: { width: 40, height: 40, borderRadius: 14, backgroundColor: 'rgba(244,116,99,0.88)', alignItems: 'center', justifyContent: 'center' },
+  equipmentScanRail: { flex: 1, height: 28, justifyContent: 'center' },
+  equipmentScanLine: { height: 2, borderRadius: 999, backgroundColor: 'rgba(191,226,255,0.36)' },
+  equipmentScanNode: { position: 'absolute', left: '58%', width: 11, height: 11, marginLeft: -5, borderRadius: 999, backgroundColor: '#79C9A5', borderWidth: 2, borderColor: colors.navy },
+  equipmentBarcode: { width: 52, height: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.06)' },
+  equipmentBarcodeBar: { width: 2, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.72)' },
+  menuCard: { minHeight: 138, borderRadius: 22, borderWidth: 1, padding: 14, overflow: 'hidden' },
   menuCardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   menuIcon: { width: 42, height: 42, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
-  menuMiniGraphic: { height: 30, marginTop: 12, justifyContent: 'center', gap: 5 },
+  menuMiniGraphic: { height: 22, marginTop: 9, justifyContent: 'center', gap: 4 },
   menuMiniBar: { height: 5, borderRadius: 999 },
   menuMiniDot: { position: 'absolute', right: 4, top: 8, width: 10, height: 10, borderRadius: 999 },
-  menuTitle: { color: colors.text, fontSize: 16, lineHeight: 20, fontWeight: '900', marginTop: 4 },
-  menuSubtitle: { color: colors.mutedText, fontSize: 11.5, lineHeight: 16, fontWeight: '800', marginTop: 5 },
+  menuTitle: { color: colors.text, fontSize: 15.5, lineHeight: 19, fontWeight: '900', marginTop: 3 },
+  menuSubtitle: { color: colors.mutedText, fontSize: 11.5, lineHeight: 15, fontWeight: '800', marginTop: 4 },
   menuLoading: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
   menuLoadingDot: { width: 7, height: 7, borderRadius: 999 },
   menuLoadingText: { fontSize: 10.5, fontWeight: '900' },

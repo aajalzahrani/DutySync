@@ -2522,6 +2522,7 @@ function CoverageStaffModal({
   onClose: () => void;
   settings: any;
 }) {
+  const modalInsets = useSafeAreaInsets();
   const { width: screenWidth, fontScale } = useWindowDimensions();
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<'staff' | 'load'>('staff');
@@ -3523,7 +3524,17 @@ function CoverageStaffModal({
       onRequestClose={handleCoverageRequestClose}
       onDismiss={handleCoverageModalDismiss}
     >
-      <SafeAreaView style={s.staffGridScreen} edges={['top', 'bottom']} accessibilityViewIsModal>
+      <SafeAreaView
+        style={[
+          s.staffGridScreen,
+          Platform.OS === 'ios' && {
+            paddingTop: Math.max(modalInsets.top, 20),
+            paddingBottom: Math.max(modalInsets.bottom, 0),
+          },
+        ]}
+        edges={Platform.OS === 'ios' ? [] : ['top', 'bottom']}
+        accessibilityViewIsModal
+      >
         <KeyboardAvoidingView style={s.staffGridKeyboard} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <View style={s.staffGridHeader}>
           <View style={s.staffGridTitleColumn}>

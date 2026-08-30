@@ -24,6 +24,15 @@ const CLINIC_CODES = {
   BR1: { category: "bronchoscopy", label: "Bronchoscopy Clinic" },
   C1: { category: "racd", label: "RACD Coordinator" },
 };
+const AMBULATORY_ORIENTEE_EXACT_TARGETS = Object.freeze({
+  OBR1: "BR1",
+  OP1: "P1",
+  OP7: "P7",
+  OP11: "P11",
+  OP15: "P15",
+  ORH1: "RH1",
+  OAC1: "C1",
+});
 const LEAVE_LABELS = {
   R: "Request Off", EL: "Emergency Leave", V: "Vacation", EF: "Eid AlFitr",
   EA: "Eid AlAdha", HL: "Hajj Leave", ND: "National Day", FD: "Foundation Day",
@@ -115,7 +124,12 @@ function resolveOrienteeTrainerTarget(context = {}) {
   }
 
   const specialSupervisorMatch = code.match(/^O(\d+)(AD|DS|PD)$/);
-  const specialTargetCode = specialSupervisorMatch?.[2] || (code === "OBR" ? "BR1" : null);
+  const ambulatoryExactTargetCode = sourceRosterType === "ambulatory"
+    ? AMBULATORY_ORIENTEE_EXACT_TARGETS[code] || null
+    : null;
+  const specialTargetCode = specialSupervisorMatch?.[2]
+    || (code === "OBR" ? "BR1" : null)
+    || ambulatoryExactTargetCode;
   if (specialTargetCode) {
     const target = classifyScheduleCode(specialTargetCode, { rosterType: sourceRosterType });
     return {
