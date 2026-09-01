@@ -47,9 +47,9 @@ const sharedRegistered = registered.filter((route) => !internalOnlyRoutes.has(ro
 
 check(registered.includes('ExecutiveShowcaseControl'), 'Executive Showcase control route is registered.');
 check(internalOnlyRoutes.size === 1, 'Exactly one internal-only Showcase route is excluded from the shared production inventory.');
-check(sharedRegistered.length === 57, 'All 57 shared production routes are inventoried.');
-check(matrixRows.length === 58, 'Gesture matrix covers shared and internal registered routes.');
-check(sharedMatrixRows.length === 57, 'Gesture matrix has one shared row per shared production route.');
+check(sharedRegistered.length === sharedMatrixRows.length, `Shared production route count matches matrix (${sharedRegistered.length}).`);
+check(matrixRows.length === registered.length, `Gesture matrix covers every registered route (${registered.length}).`);
+check(sharedMatrixRows.length === registered.length - internalOnlyRoutes.size, 'Gesture matrix has one shared row per non-internal registered route.');
 check(new Set(registered).size === registered.length, 'No registered route name is duplicated.');
 check(new Set(matrixRows.map((row) => row.route)).size === matrixRows.length, 'No matrix route is duplicated.');
 check([...sharedRegistered].sort().join('|') === sharedMatrixRows.map((row) => row.route).sort().join('|'), 'Shared production routes and matrix match.');
@@ -75,6 +75,10 @@ matrixRows
 [
   'EducationalActivityQrScanner',
   'EducationalActivityQrDisplay',
+  'EducatorHub',
+  'EducatorTraineeProfile',
+  'EducatorSpotCheck',
+  'EducatorSpotCheckDetails',
   'EducationalActivityEditor',
   'StaffDirectory',
   'RequestDetails',
@@ -84,7 +88,7 @@ matrixRows
   'ScheduleBuilder',
 ].forEach((route) => check(matrixRows.some((row) => row.route === route), `${route} has a shared route contract.`));
 
-['NewRequest', 'RequestSettings', 'IdealSettings', 'SwapRequest', 'EducationalActivityEditor'].forEach((route) => {
+['NewRequest', 'RequestSettings', 'IdealSettings', 'SwapRequest', 'EducationalActivityEditor', 'EducatorSpotCheck'].forEach((route) => {
   check(matrixRows.find((row) => row.route === route)?.unsaved === 'Yes', `${route} protects unsaved changes.`);
 });
 

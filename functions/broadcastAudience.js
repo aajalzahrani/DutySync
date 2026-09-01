@@ -3,6 +3,7 @@
 const { canonicalEmployeeId, evaluateEmployeeAccess, todayIsoRiyadh } = require("./employeeIdentity");
 const { normalizeRole } = require("./roles");
 const { notificationEligibility, isValidExpoPushToken } = require("./notificationReliability");
+const { classifyScheduleCode } = require("./shared/domain/scheduleCodes");
 const {
   ACTIVE_EVENT_STATUSES,
   buildEmployeeSlotState,
@@ -15,6 +16,7 @@ const MAX_EMPLOYEE_DOCS = 1500;
 const MAX_DEVICE_DOCS = 1500;
 const MAX_SEARCH_RESULTS = 30;
 const MAX_PREVIEW_RECIPIENTS = 24;
+const MAX_SPECIFIC_EMPLOYEES = 100;
 const COVERAGE_TYPES = Object.freeze(["admin", "cc", "gc", "ambulatory"]);
 const OPERATIONAL_GROUPS = new Set(["cc", "gc", "er"]);
 const ROLE_GROUPS = new Set(["supervisor", "line_manager", "operation"]);
@@ -107,6 +109,31 @@ function operationalSlotForAudience(audience, now = new Date()) {
   return currentOperationalSlot(now);
 }
 
+function normalizeSpecificEmployeeTargets(raw = {}) {
+  const supplied = Array.isArray(raw.employees) ? raw.employees : [];
+  const legacy = {
+    employeeDocumentId: text(raw.employeeDocumentId || raw.documentId),
+    employeeId: normalizeEmployeeId(raw.employeeId || raw.employeeIdNormalized),
+  };
+  const candidates = [...supplied];
+  if (legacy.employeeDocumentId || legacy.employeeId) candidates.unshift(legacy);
+  if (candidates.length > MAX_SPECIFIC_EMPLOYEES) return null;
+
+  const targets = [];
+  const seenDocumentIds = new Set();
+  const seenEmployeeIds = new Set();
+  for (const candidate of candidates) {
+    const employeeDocumentId = text(candidate?.employeeDocumentId || candidate?.documentId);
+    const employeeId = normalizeEmployeeId(candidate?.employeeId || candidate?.employeeIdNormalized);
+    if (!employeeDocumentId && !employeeId) continue;
+    if ((employeeDocumentId && seenDocumentIds.has(employeeDocumentId)) || (employeeId && seenEmployeeIds.has(employeeId))) continue;
+    if (employeeDocumentId) seenDocumentIds.add(employeeDocumentId);
+    if (employeeId) seenEmployeeIds.add(employeeId);
+    targets.push({ employeeDocumentId, employeeId });
+  }
+  return targets;
+}
+
 function normalizeAudience(raw, legacyTargetScope = "all") {
   if (!raw || typeof raw !== "object") {
     const legacy = text(legacyTargetScope || "all").toLowerCase().replace(/[\s-]+/g, "_");
@@ -116,14 +143,16 @@ function normalizeAudience(raw, legacyTargetScope = "all") {
   const kind = text(raw.kind || raw.type || "all").toLowerCase().replace(/[\s-]+/g, "_");
   if (kind === "all" || kind === "all_eligible" || kind === "employees") return { kind: "all" };
   if (kind === "specific_employee" || kind === "employee") {
-    return {
-      kind: "specific_employee",
-      employeeDocumentId: text(raw.employeeDocumentId || raw.documentId),
-      employeeId: normalizeEmployeeId(raw.employeeId || raw.employeeIdNormalized),
-    };
+    const employees = normalizeSpecificEmployeeTargets(raw);
+    if (!employees || !employees.length) return null;
+    return { kind: "specific_employee", employees };
   }
-  if (kind === "on_duty_now" || kind === "current_shift") return { kind: "on_duty_now" };
-  if (kind === "next_shift") return { kind: "next_shift" };
+  if (kind === "on_duty_now" || kind === "current_shift") {
+    return { kind: "on_duty_now", includeOrientees: raw.includeOrientees !== false };
+  }
+  if (kind === "next_shift") {
+    return { kind: "next_shift", includeOrientees: raw.includeOrientees !== false };
+  }
   if (kind === "role_group" || kind === "role") {
     const role = text(raw.role).toLowerCase().replace(/[\s-]+/g, "_");
     return ROLE_GROUPS.has(role) ? { kind: "role_group", role } : null;
@@ -139,7 +168,10 @@ function normalizeAudience(raw, legacyTargetScope = "all") {
 function audienceLabel(audience, context = null) {
   if (!audience) return "Selected audience";
   if (audience.kind === "all") return "All Eligible Staff";
-  if (audience.kind === "specific_employee") return "Specific Employee";
+  if (audience.kind === "specific_employee") {
+    const count = Array.isArray(audience.employees) ? audience.employees.length : 0;
+    return count > 1 ? `${count} Specific Employees` : "Specific Employee";
+  }
   if (audience.kind === "on_duty_now") return "On Duty Now";
   if (audience.kind === "next_shift") return "Next Shift";
   if (audience.kind === "role_group") {
@@ -318,19 +350,19 @@ async function loadShiftEvents(db, serviceDate) {
     if (eventIsActive(event) && eventAffectedDates(event).includes(serviceDate)) byId.set(docSnap.id, event);
   });
 
-  add(await db.collection("shiftEvents").where("affectedDates", "array-contains", serviceDate).get());
-
-  // Legacy overlap support mirrors the Event mutation/read model without changing its schema.
-  const legacyOverlap = await db.collection("shiftEvents")
-    .where("startDate", "<=", serviceDate)
-    .where("endDate", ">=", serviceDate)
-    .get();
+  const [affectedDatesSnap, legacyOverlap, legacyStart] = await Promise.all([
+    db.collection("shiftEvents").where("affectedDates", "array-contains", serviceDate).get(),
+    db.collection("shiftEvents")
+      .where("startDate", "<=", serviceDate)
+      .where("endDate", ">=", serviceDate)
+      .get(),
+    db.collection("shiftEvents")
+      .where("startDate", ">=", serviceDate)
+      .where("startDate", "<=", serviceDate)
+      .get(),
+  ]);
+  add(affectedDatesSnap);
   add(legacyOverlap);
-
-  const legacyStart = await db.collection("shiftEvents")
-    .where("startDate", ">=", serviceDate)
-    .where("startDate", "<=", serviceDate)
-    .get();
   add(legacyStart);
 
   return Array.from(byId.values());
@@ -374,7 +406,12 @@ function coverageMemberGroup(member = {}) {
 }
 
 function coverageMemberShift(member = {}) {
-  return normalizeShift(member.shift || member.targetShift || member.trainerShift || member.sourceShift);
+  const explicit = normalizeShift(member.shift || member.targetShift || member.trainerShift || member.sourceShift);
+  if (explicit) return explicit;
+  const classified = classifyScheduleCode(member.shiftCode || member.code, {
+    rosterType: member.rosterType || member.sourceRosterType || member.area || member.category,
+  });
+  return normalizeShift(classified?.shift);
 }
 
 function baseOperationalMembers(coverageDocuments, slot) {
@@ -498,30 +535,82 @@ async function loadOperationalMembers(db, audience, now = new Date()) {
   return { slot, members };
 }
 
-async function loadEmployeeAndDeviceRecords(db) {
-  const [employeesSnap, activeDevicesSnap] = await Promise.all([
-    db.collection("employees").limit(MAX_EMPLOYEE_DOCS).get(),
-    db.collection("notificationDevices").where("enabled", "==", true).limit(MAX_DEVICE_DOCS).get(),
-  ]);
-  const employees = employeesSnap.docs.map((docSnap) => ({ id: docSnap.id, data: docSnap.data() || {} }));
-  const activeDeviceEmployees = new Set();
-  activeDevicesSnap.docs.forEach((docSnap) => {
+function chunkValues(values, size = 30) {
+  const unique = Array.from(new Set((values || []).map(normalizeEmployeeId).filter(Boolean)));
+  const chunks = [];
+  for (let index = 0; index < unique.length; index += size) chunks.push(unique.slice(index, index + size));
+  return chunks;
+}
+
+async function loadEmployeeRecordsByIds(db, employeeIds) {
+  const chunks = chunkValues(employeeIds);
+  if (!chunks.length) return [];
+  const snaps = await Promise.all(chunks.map((ids) => db.collection("employees").where("employeeIdNormalized", "in", ids).get()));
+  const byDoc = new Map();
+  snaps.forEach((snap) => snap.docs.forEach((docSnap) => byDoc.set(docSnap.id, { id: docSnap.id, data: docSnap.data() || {} })));
+  const foundIds = new Set(Array.from(byDoc.values()).map((record) => normalizeEmployeeId(record.data.employeeIdNormalized || record.data.employeeId || record.id)).filter(Boolean));
+  const missing = Array.from(new Set(employeeIds.map(normalizeEmployeeId).filter((id) => id && !foundIds.has(id))));
+  if (missing.length) {
+    const legacySnaps = await Promise.all(chunkValues(missing).map((ids) => db.collection("employees").where("employeeId", "in", ids).get()));
+    legacySnaps.forEach((snap) => snap.docs.forEach((docSnap) => byDoc.set(docSnap.id, { id: docSnap.id, data: docSnap.data() || {} })));
+  }
+  return Array.from(byDoc.values());
+}
+
+async function loadSpecificEmployeeRecords(db, audience) {
+  const targets = specificEmployeeTargetsForAudience(audience);
+  const byDoc = new Map();
+  const directIds = Array.from(new Set(targets.map((target) => text(target.employeeDocumentId)).filter(Boolean)));
+  if (directIds.length) {
+    const snaps = await Promise.all(directIds.map((id) => db.collection("employees").doc(id).get()));
+    snaps.forEach((docSnap) => { if (docSnap.exists) byDoc.set(docSnap.id, { id: docSnap.id, data: docSnap.data() || {} }); });
+  }
+  const employeeIds = targets.map((target) => normalizeEmployeeId(target.employeeId)).filter(Boolean);
+  const unresolvedIds = employeeIds.filter((employeeId) => !Array.from(byDoc.values()).some((record) => normalizeEmployeeId(record.data.employeeIdNormalized || record.data.employeeId || record.id) === employeeId));
+  const fallback = await loadEmployeeRecordsByIds(db, unresolvedIds);
+  fallback.forEach((record) => byDoc.set(record.id, record));
+  return Array.from(byDoc.values());
+}
+
+async function loadActiveDeviceEmployeesByIds(db, employeeIds) {
+  const active = new Set();
+  const chunks = chunkValues(employeeIds);
+  if (!chunks.length) return active;
+  const snaps = await Promise.all(chunks.map((ids) => db.collection("notificationDevices").where("employeeId", "in", ids).get()));
+  snaps.forEach((snap) => snap.docs.forEach((docSnap) => {
     const row = docSnap.data() || {};
-    if (text(row.registrationStatus).toLowerCase() !== "active"
+    if (row.enabled !== true
+      || text(row.registrationStatus).toLowerCase() !== "active"
       || text(row.permissionStatus).toLowerCase() !== "granted"
       || !isValidExpoPushToken(row.expoPushToken)) return;
     const employeeId = normalizeEmployeeId(row.employeeId);
-    if (employeeId) activeDeviceEmployees.add(employeeId);
-  });
-  return { employees, activeDeviceEmployees };
+    if (employeeId) active.add(employeeId);
+  }));
+  return active;
+}
+
+async function loadAllEmployeeRecords(db) {
+  const snap = await db.collection("employees").limit(MAX_EMPLOYEE_DOCS).get();
+  return snap.docs.map((docSnap) => ({ id: docSnap.id, data: docSnap.data() || {} }));
+}
+
+function specificEmployeeTargetMatchesRecord(target, record) {
+  if (!target || !record) return false;
+  if (target.employeeDocumentId && record.id === target.employeeDocumentId) return true;
+  const employee = record.data || {};
+  const employeeId = normalizeEmployeeId(employee.employeeIdNormalized || employee.employeeId || record.id);
+  return !!target.employeeId && employeeId === target.employeeId;
+}
+
+function specificEmployeeTargetsForAudience(audience) {
+  if (!audience || audience.kind !== "specific_employee") return [];
+  if (Array.isArray(audience.employees)) return audience.employees;
+  return normalizeSpecificEmployeeTargets(audience) || [];
 }
 
 function matchSpecificEmployee(record, audience) {
-  if (!audience || audience.kind !== "specific_employee") return false;
-  if (audience.employeeDocumentId && record.id === audience.employeeDocumentId) return true;
-  const employee = record.data || {};
-  const employeeId = normalizeEmployeeId(employee.employeeIdNormalized || employee.employeeId || record.id);
-  return !!audience.employeeId && employeeId === audience.employeeId;
+  const targets = specificEmployeeTargetsForAudience(audience);
+  return targets.some((target) => specificEmployeeTargetMatchesRecord(target, record));
 }
 
 function candidateRecordMap(records) {
@@ -562,13 +651,20 @@ function resolveRecipientsFromLoaded({ audience, employees, activeDeviceEmployee
   } else if (audience.kind === "role_group") {
     candidateRecords = employees.filter((record) => normalizeRole(record.data?.role) === audience.role);
   } else if (audience.kind === "specific_employee") {
+    const targets = specificEmployeeTargetsForAudience(audience);
     candidateRecords = employees.filter((record) => matchSpecificEmployee(record, audience));
-    if (!candidateRecords.length) exclude("employee_not_found");
+    targets.forEach((target) => {
+      if (!employees.some((record) => specificEmployeeTargetMatchesRecord(target, record))) exclude("employee_not_found");
+    });
   } else {
     scheduleMembers = operational?.members || new Map();
-    const selectedMembers = Array.from(scheduleMembers.values()).filter((member) => (
-      audience.kind !== "operational_group" || member.group === audience.group
-    ));
+    const selectedMembers = Array.from(scheduleMembers.values()).filter((member) => {
+      if (audience.kind === "operational_group" && member.group !== audience.group) return false;
+      if ((audience.kind === "on_duty_now" || audience.kind === "next_shift")
+        && audience.includeOrientees === false
+        && member.isOrientee === true) return false;
+      return true;
+    });
     candidateRecords = selectedMembers
       .map((member) => recordByEmployeeId.get(member.employeeId) || null)
       .filter(Boolean);
@@ -613,12 +709,33 @@ function resolveRecipientsFromLoaded({ audience, employees, activeDeviceEmployee
 async function resolveBroadcastAudience({ db, audience, now = new Date() }) {
   const loadedAudience = normalizeAudience(audience);
   if (!loadedAudience) throw new Error("invalid_audience");
-  const [{ employees, activeDeviceEmployees }, operational] = await Promise.all([
-    loadEmployeeAndDeviceRecords(db),
-    ["on_duty_now", "next_shift", "operational_group"].includes(loadedAudience.kind)
-      ? loadOperationalMembers(db, loadedAudience, now)
-      : Promise.resolve(null),
-  ]);
+
+  const operational = ["on_duty_now", "next_shift", "operational_group"].includes(loadedAudience.kind)
+    ? await loadOperationalMembers(db, loadedAudience, now)
+    : null;
+
+  let employees = [];
+  if (loadedAudience.kind === "specific_employee") {
+    employees = await loadSpecificEmployeeRecords(db, loadedAudience);
+  } else if (operational) {
+    employees = await loadEmployeeRecordsByIds(db, Array.from(operational.members.keys()));
+  } else {
+    employees = await loadAllEmployeeRecords(db);
+  }
+
+  let candidateEmployeeIds = [];
+  if (loadedAudience.kind === "specific_employee") {
+    candidateEmployeeIds = employees.map((record) => normalizeEmployeeId(record.data?.employeeIdNormalized || record.data?.employeeId || record.id));
+  } else if (operational) {
+    candidateEmployeeIds = Array.from(operational.members.keys());
+  } else if (loadedAudience.kind === "role_group") {
+    candidateEmployeeIds = employees
+      .filter((record) => normalizeRole(record.data?.role) === loadedAudience.role)
+      .map((record) => normalizeEmployeeId(record.data?.employeeIdNormalized || record.data?.employeeId || record.id));
+  } else {
+    candidateEmployeeIds = employees.map((record) => normalizeEmployeeId(record.data?.employeeIdNormalized || record.data?.employeeId || record.id));
+  }
+  const activeDeviceEmployees = await loadActiveDeviceEmployeesByIds(db, candidateEmployeeIds);
   const resolved = resolveRecipientsFromLoaded({ audience: loadedAudience, employees, activeDeviceEmployees, operational, now });
   return {
     ...resolved,
@@ -626,6 +743,28 @@ async function resolveBroadcastAudience({ db, audience, now = new Date() }) {
     targetLabel: audienceLabel(loadedAudience, operational?.slot),
     context: operational?.slot || null,
   };
+}
+
+async function loadBroadcastEmployeeDirectory({ db, now = new Date() }) {
+  const records = await loadAllEmployeeRecords(db);
+  return records
+    .map((record) => {
+      const row = recipientSummary(record);
+      const access = evaluateEmployeeAccess(record.data || {}, todayIsoRiyadh(now));
+      return {
+        employeeDocumentId: record.id,
+        employeeId: row.employeeId,
+        employeeName: row.employeeName,
+        email: employeeDisplayEmail(record.data || {}),
+        role: row.role,
+        department: row.department,
+        sourceLabel: row.sourceLabel,
+        accessAllowed: access.allowed === true,
+        accessReason: text(access.reason),
+      };
+    })
+    .filter((row) => row.employeeId || row.employeeName)
+    .sort((left, right) => left.employeeName.localeCompare(right.employeeName, "en"));
 }
 
 async function searchBroadcastEmployees({ db, query, now = new Date() }) {
@@ -638,12 +777,14 @@ async function searchBroadcastEmployees({ db, query, now = new Date() }) {
 
 module.exports = {
   MAX_PREVIEW_RECIPIENTS,
+  MAX_SPECIFIC_EMPLOYEES,
   audienceLabel,
   currentOperationalSlot,
   effectiveOperationalMembers,
   nextOperationalSlot,
   normalizeAudience,
   operationalSlotForAudience,
+  loadBroadcastEmployeeDirectory,
   resolveBroadcastAudience,
   resolveRecipientsFromLoaded,
   searchBroadcastEmployees,

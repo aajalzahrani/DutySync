@@ -118,7 +118,7 @@ const homeContractStart = home.indexOf("const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS
 const homeRenderStart = home.indexOf("  return (\n    <SafeAreaView", homeContractStart);
 check(homeContractStart >= 0 && homeRenderStart > homeContractStart, "audited Home lifecycle/data boundary remains present");
 const homeLifecycleHash = crypto.createHash("sha256").update(home.slice(homeContractStart, homeRenderStart), "utf8").digest("hex").toUpperCase();
-assert.equal(homeLifecycleHash, "574B47270A47B604CE280CFEE6A1A9A0AE2AA9AC8FF82DC3E5888D9746059063");
+assert.equal(homeLifecycleHash, "6750F09CAB591DEDC304D85EBE5D8D08BFA1A58B8635FDC3A346CA5B4BDE05C4");
 console.log("PASS: Home roster/data/lifecycle contract remains byte-for-byte equal to the audited baseline");
 
 check(app.includes('name="TimeBalance" component={TimeBalanceScreen}'), "Time Balance has a root navigation route without adding a bottom tab");

@@ -3,6 +3,7 @@ const functionsV1 = require('firebase-functions/v1');
 const { onRequest } = require('firebase-functions/v2/https');
 const crypto = require('crypto');
 const admin = require('firebase-admin');
+const { getFunctions } = require('firebase-admin/functions');
 const { normalizeCallableInvocation } = require('./callableInvocation');
 const {
   importScheduleFromBase64,
@@ -84,6 +85,7 @@ const {
   pushContentForNotification,
 } = require('./eventNotificationContract');
 const { createEducationalActivitiesFunctions } = require('./educationalActivities');
+const { createEducatorHubCallable, createEducatorHubHandler } = require('./educatorHub');
 const { createAppControlHandlers } = require('./appControl');
 const { createOperationsPulseReadModel } = require('./operationsPulseReadModel');
 const { createPlanBaselineService } = require('./planBaselineService');
@@ -95,6 +97,7 @@ const { createTimeBalanceFunctions } = require('./timeBalance');
 const {
   audienceLabel: getBroadcastAudienceLabel,
   normalizeAudience: normalizeBroadcastAudience,
+  loadBroadcastEmployeeDirectory,
   resolveBroadcastAudience,
   searchBroadcastEmployees,
 } = require('./broadcastAudience');
@@ -117,6 +120,21 @@ const educationalActivityFunctions = createEducationalActivitiesFunctions({
   db,
   evaluateEmployeeAccess,
   todayIsoRiyadh,
+});
+
+const educatorHubHandler = createEducatorHubHandler({
+  admin,
+  db,
+  HttpsError: functions.https.HttpsError,
+  canonicalEmployeeId,
+  normalizeRole,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+  isEducation9DCode,
+});
+const educatorHubCallable = createEducatorHubCallable({
+  handler: educatorHubHandler,
+  normalizeCallableInvocation,
 });
 
 const appControlHandlers = createAppControlHandlers({
@@ -215,6 +233,8 @@ Object.entries(timeBalanceService.triggers).forEach(([name, handler]) => {
 Object.entries(educationalActivityFunctions).forEach(([name, handler]) => {
   exports[name] = handler;
 });
+
+exports.educatorHubApi = functions.https.onCall(educatorHubCallable);
 
 Object.entries(planBaselineService.exports).forEach(([name, handler]) => {
   exports[name] = handler;
@@ -474,143 +494,6 @@ function getOneDriveDirectoryDataSkip(settings, rosterType, fileHash, contentHas
     };
   }
   return null;
-}
-
-const DASHBOARD_SUMMARY_REF = db.collection('summaries').doc('dashboard_current');
-
-function emptyDashboardRequestsSnapshot() {
-  return {
-    vacationRequests: 0,
-    shiftSwapRequests: 0,
-    pending: 0,
-    approved: 0,
-    rejected: 0,
-  };
-}
-
-function normalizeDashboardStatus(value) {
-  return String(value || '').trim().toLowerCase();
-}
-
-function isDashboardApprovedStatus(value) {
-  const status = normalizeDashboardStatus(value);
-  return status.includes('approved') || status.includes('accept') || status.includes('confirmed');
-}
-
-function isDashboardRejectedStatus(value) {
-  const status = normalizeDashboardStatus(value);
-  return status.includes('reject') || status.includes('cancel') || status.includes('decline');
-}
-
-function summarizeRequestDoc(raw = {}) {
-  const summary = emptyDashboardRequestsSnapshot();
-  const type = normalizeDashboardStatus(raw.requestType || raw.type);
-  const status = normalizeDashboardStatus(raw.status || raw.operationDecision);
-
-  if (type.includes('vacation') || type.includes('annual') || type.includes('leave')) summary.vacationRequests = 1;
-  if (type.includes('swap')) summary.shiftSwapRequests = 1;
-
-  if (isDashboardApprovedStatus(status)) summary.approved = 1;
-  else if (isDashboardRejectedStatus(status)) summary.rejected = 1;
-  else summary.pending = 1;
-
-  return summary;
-}
-
-function summarizeSwapDoc(raw = {}) {
-  const summary = emptyDashboardRequestsSnapshot();
-  const status = normalizeDashboardStatus(raw.status || raw.operationDecision || raw.employeeBResponse);
-  const operationDecision = normalizeDashboardStatus(raw.operationDecision);
-
-  summary.shiftSwapRequests = 1;
-
-  if (isDashboardApprovedStatus(status) || operationDecision.includes('approved')) summary.approved = 1;
-  else if (isDashboardRejectedStatus(status) || operationDecision.includes('rejected')) summary.rejected = 1;
-  else summary.pending = 1;
-
-  return summary;
-}
-
-function subtractDashboardSnapshots(nextValue, prevValue) {
-  const nextSnapshot = nextValue || emptyDashboardRequestsSnapshot();
-  const prevSnapshot = prevValue || emptyDashboardRequestsSnapshot();
-
-  return {
-    vacationRequests: Number(nextSnapshot.vacationRequests || 0) - Number(prevSnapshot.vacationRequests || 0),
-    shiftSwapRequests: Number(nextSnapshot.shiftSwapRequests || 0) - Number(prevSnapshot.shiftSwapRequests || 0),
-    pending: Number(nextSnapshot.pending || 0) - Number(prevSnapshot.pending || 0),
-    approved: Number(nextSnapshot.approved || 0) - Number(prevSnapshot.approved || 0),
-    rejected: Number(nextSnapshot.rejected || 0) - Number(prevSnapshot.rejected || 0),
-  };
-}
-
-function hasDashboardSnapshotDelta(delta) {
-  return Object.values(delta || {}).some((value) => Number(value || 0) !== 0);
-}
-
-async function rebuildDashboardRequestsSnapshot() {
-  const [requestsSnap, swapsSnap] = await Promise.all([
-    db.collection('requests').get(),
-    db.collection('swaps').get().catch(() => ({ docs: [] })),
-  ]);
-
-  const totals = emptyDashboardRequestsSnapshot();
-
-  requestsSnap.docs.forEach((docSnap) => {
-    const item = summarizeRequestDoc(docSnap.data() || {});
-    totals.vacationRequests += item.vacationRequests;
-    totals.shiftSwapRequests += item.shiftSwapRequests;
-    totals.pending += item.pending;
-    totals.approved += item.approved;
-    totals.rejected += item.rejected;
-  });
-
-  (swapsSnap.docs || []).forEach((docSnap) => {
-    const item = summarizeSwapDoc(typeof docSnap.data === 'function' ? (docSnap.data() || {}) : {});
-    totals.vacationRequests += item.vacationRequests;
-    totals.shiftSwapRequests += item.shiftSwapRequests;
-    totals.pending += item.pending;
-    totals.approved += item.approved;
-    totals.rejected += item.rejected;
-  });
-
-  await DASHBOARD_SUMMARY_REF.set({
-    requestsSnapshot: totals,
-    requestsSnapshotInitializedAt: admin.firestore.FieldValue.serverTimestamp(),
-    requestsSnapshotUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-  }, { merge: true });
-
-  return totals;
-}
-
-async function ensureDashboardRequestsSnapshotInitialized() {
-  const snap = await DASHBOARD_SUMMARY_REF.get();
-  const data = snap.data() || {};
-  const current = data.requestsSnapshot || null;
-  const hasCurrentCounts = current && ['vacationRequests', 'shiftSwapRequests', 'pending', 'approved', 'rejected']
-    .some((key) => Number(current[key] || 0) > 0);
-
-  if (data.requestsSnapshotInitializedAt || hasCurrentCounts) {
-    return current || emptyDashboardRequestsSnapshot();
-  }
-
-  return rebuildDashboardRequestsSnapshot();
-}
-
-async function applyDashboardRequestsSnapshotDelta(delta) {
-  if (!hasDashboardSnapshotDelta(delta)) return;
-
-  await DASHBOARD_SUMMARY_REF.set({
-    'requestsSnapshot.vacationRequests': admin.firestore.FieldValue.increment(Number(delta.vacationRequests || 0)),
-    'requestsSnapshot.shiftSwapRequests': admin.firestore.FieldValue.increment(Number(delta.shiftSwapRequests || 0)),
-    'requestsSnapshot.pending': admin.firestore.FieldValue.increment(Number(delta.pending || 0)),
-    'requestsSnapshot.approved': admin.firestore.FieldValue.increment(Number(delta.approved || 0)),
-    'requestsSnapshot.rejected': admin.firestore.FieldValue.increment(Number(delta.rejected || 0)),
-    requestsSnapshotInitializedAt: admin.firestore.FieldValue.serverTimestamp(),
-    requestsSnapshotUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-  }, { merge: true });
 }
 
 async function getEmployeeByEmployeeId(employeeId) {
@@ -1648,6 +1531,11 @@ exports.previewBroadcastRecipients = functions.https.onCall(async (requestOrData
   const owner = await assertOwner(context, payload);
   const action = String(payload.action || '').trim().toLowerCase();
 
+  if (action === 'directory_v1') {
+    const candidates = await loadBroadcastEmployeeDirectory({ db, now: new Date() });
+    return { version: 1, candidates };
+  }
+
   if (action === 'search_employee') {
     const query = String(payload.query || '').trim();
     if (!query) return { candidates: [] };
@@ -1735,6 +1623,186 @@ exports.previewBroadcastRecipients = functions.https.onCall(async (requestOrData
     verifiedAtMs,
     expiresAtMs,
   };
+});
+
+
+const BROADCAST_SCHEDULE_MAX_MS = 30 * 24 * 60 * 60 * 1000;
+const BROADCAST_SCHEDULE_MIN_LEAD_MS = 60 * 1000;
+
+function scheduledBroadcastSummary(id, row = {}) {
+  return {
+    id,
+    title: String(row.title || '').trim(),
+    body: String(row.body || '').trim(),
+    audience: row.audience && typeof row.audience === 'object' ? row.audience : null,
+    targetLabel: String(row.targetLabel || getBroadcastAudienceLabel(row.audience || {})).trim() || 'Selected audience',
+    status: String(row.status || 'scheduled'),
+    scheduledAtMs: Number(row.scheduledAtMs || 0),
+    revision: Number(row.revision || 1),
+    recipientCount: Math.max(0, Number(row.recipientCount || 0)),
+    excludedCount: Math.max(0, Number(row.excludedCount || 0)),
+    failureReason: String(row.failureReason || ''),
+  };
+}
+
+async function resolveCurrentOwnerByUid(uid) {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid) return null;
+  const snap = await db.collection('employees').where('authUid', '==', cleanUid).limit(1).get();
+  if (snap.empty) return null;
+  const docSnap = snap.docs[0];
+  const data = docSnap.data() || {};
+  if (normalizeRole(data.role) !== 'owner') return null;
+  return { id: docSnap.id, data, callerUid: cleanUid };
+}
+
+async function enqueueScheduledBroadcastTask(scheduleId, revision, scheduledAtMs) {
+  const queue = getFunctions().taskQueue('processScheduledBroadcastTask');
+  await queue.enqueue(
+    { scheduleId, revision },
+    { scheduleTime: new Date(scheduledAtMs), dispatchDeadlineSeconds: 300 },
+  );
+}
+
+exports.listScheduledBroadcasts = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  const owner = await assertOwner(context, payload);
+  const snap = await db.collection('scheduledBroadcasts').where('ownerUid', '==', owner.callerUid).limit(100).get();
+  const rows = snap.docs
+    .map((docSnap) => scheduledBroadcastSummary(docSnap.id, docSnap.data() || {}))
+    .sort((left, right) => Number(left.scheduledAtMs || 0) - Number(right.scheduledAtMs || 0));
+  return { items: rows };
+});
+
+exports.scheduleBroadcastNotification = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  const owner = await assertOwner(context, payload);
+  const title = String(payload.title || '').trim();
+  const body = String(payload.body || '').trim();
+  if (!title || !body) throw new functions.https.HttpsError('invalid-argument', 'Title and body are required.');
+  if (title.length > 120 || body.length > 1000) throw new functions.https.HttpsError('invalid-argument', 'Title or body is too long.');
+  const audience = normalizeBroadcastAudience(payload.audience, payload.targetScope || 'all');
+  if (!audience) throw new functions.https.HttpsError('invalid-argument', 'Invalid broadcast audience.');
+  const scheduledAtMs = Number(payload.scheduledAtMs || 0);
+  const nowMs = Date.now();
+  if (!Number.isFinite(scheduledAtMs) || scheduledAtMs < nowMs + BROADCAST_SCHEDULE_MIN_LEAD_MS) {
+    throw new functions.https.HttpsError('invalid-argument', 'Choose a send time at least one minute from now.');
+  }
+  if (scheduledAtMs > nowMs + BROADCAST_SCHEDULE_MAX_MS) {
+    throw new functions.https.HttpsError('invalid-argument', 'Scheduled broadcasts can be created up to 30 days ahead.');
+  }
+  const requestedId = String(payload.scheduleId || '').trim();
+  const ref = requestedId ? db.collection('scheduledBroadcasts').doc(assertBroadcastId(requestedId)) : db.collection('scheduledBroadcasts').doc();
+  let revision = 1;
+  if (requestedId) {
+    const existing = await ref.get();
+    if (!existing.exists) throw new functions.https.HttpsError('not-found', 'Scheduled broadcast was not found.');
+    const row = existing.data() || {};
+    if (String(row.ownerUid || '') !== owner.callerUid) throw new functions.https.HttpsError('permission-denied', 'This scheduled broadcast belongs to another owner.');
+    if (!['scheduled', 'failed'].includes(String(row.status || ''))) throw new functions.https.HttpsError('failed-precondition', 'Only scheduled or failed broadcasts can be edited.');
+    revision = Number(row.revision || 0) + 1;
+  }
+  const targetLabel = getBroadcastAudienceLabel(audience);
+  await ref.set({
+    title, body, audience, targetLabel,
+    scheduledAtMs,
+    scheduledAt: admin.firestore.Timestamp.fromMillis(scheduledAtMs),
+    ownerUid: owner.callerUid,
+    ownerEmployeeId: String(owner.data.employeeId || owner.id || '').trim(),
+    ownerName: String(owner.data.fullName || owner.data.employeeName || owner.data.name || owner.id || '').trim(),
+    revision,
+    status: 'scheduled',
+    failureReason: '',
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    ...(requestedId ? {} : { createdAt: admin.firestore.FieldValue.serverTimestamp() }),
+  }, { merge: true });
+  try {
+    await enqueueScheduledBroadcastTask(ref.id, revision, scheduledAtMs);
+    await ref.set({ taskEnqueuedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+  } catch (error) {
+    await ref.set({ status: 'failed', failureReason: 'task_enqueue_failed', updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    console.log('Broadcast task enqueue failed:', error?.message || error);
+    throw new functions.https.HttpsError('internal', 'The scheduled broadcast could not be queued. Try again.');
+  }
+  return { ok: true, item: scheduledBroadcastSummary(ref.id, { title, body, audience, targetLabel, scheduledAtMs, revision, status: 'scheduled' }) };
+});
+
+exports.cancelScheduledBroadcast = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  const owner = await assertOwner(context, payload);
+  const scheduleId = assertBroadcastId(payload.scheduleId);
+  const ref = db.collection('scheduledBroadcasts').doc(scheduleId);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new functions.https.HttpsError('not-found', 'Scheduled broadcast was not found.');
+    const row = snap.data() || {};
+    if (String(row.ownerUid || '') !== owner.callerUid) throw new functions.https.HttpsError('permission-denied', 'This scheduled broadcast belongs to another owner.');
+    if (String(row.status || '') === 'sent') throw new functions.https.HttpsError('failed-precondition', 'Sent broadcasts cannot be cancelled.');
+    tx.set(ref, { status: 'cancelled', revision: Number(row.revision || 0) + 1, cancelledAt: admin.firestore.FieldValue.serverTimestamp(), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+  });
+  return { ok: true };
+});
+
+exports.processScheduledBroadcastTask = functionsV1.tasks.taskQueue({
+  retryConfig: { maxAttempts: 5, minBackoffSeconds: 30 },
+  rateLimits: { maxConcurrentDispatches: 5 },
+}).onDispatch(async (payload) => {
+  const scheduleId = String(payload?.scheduleId || '').trim();
+  const revision = Number(payload?.revision || 0);
+  if (!scheduleId || !revision) return { skipped: 'invalid_task' };
+  const scheduleRef = db.collection('scheduledBroadcasts').doc(scheduleId);
+  const scheduleSnap = await scheduleRef.get();
+  if (!scheduleSnap.exists) return { skipped: 'missing_schedule' };
+  const row = scheduleSnap.data() || {};
+  if (Number(row.revision || 0) !== revision) return { skipped: 'stale_revision' };
+  if (String(row.status || '') === 'cancelled') return { skipped: 'cancelled' };
+  if (String(row.status || '') === 'sent') return { skipped: 'already_sent' };
+  if (!['scheduled', 'processing'].includes(String(row.status || ''))) return { skipped: 'inactive_status' };
+
+  const owner = await resolveCurrentOwnerByUid(row.ownerUid);
+  if (!owner) {
+    await scheduleRef.set({ status: 'failed', failureReason: 'owner_not_authorized', updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    return { failed: 'owner_not_authorized' };
+  }
+  const audience = normalizeBroadcastAudience(row.audience);
+  if (!audience) {
+    await scheduleRef.set({ status: 'failed', failureReason: 'invalid_audience', updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    return { failed: 'invalid_audience' };
+  }
+  await scheduleRef.set({ status: 'processing', processingAt: admin.firestore.FieldValue.serverTimestamp(), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+  const resolved = await resolveBroadcastAudience({ db, audience, now: new Date() });
+  if (!resolved.recipients.length) {
+    await scheduleRef.set({ status: 'failed', failureReason: 'no_eligible_recipients', recipientCount: 0, excludedCount: resolved.excludedCount, excludedReasons: resolved.excludedReasons, context: resolved.context || null, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    return { failed: 'no_eligible_recipients' };
+  }
+  const title = String(row.title || '').trim();
+  const body = String(row.body || '').trim();
+  const targetLabel = resolved.targetLabel || String(row.targetLabel || 'Selected audience');
+  const broadcastRef = db.collection('broadcasts').doc(scheduleId);
+  const employeeIds = resolved.recipients.map((recipient) => normalizeEmployeeIdForSecurity(recipient.employeeId)).filter(Boolean);
+  await broadcastRef.set({
+    title, body, preview: body.length > 240 ? `${body.slice(0, 237)}...` : body,
+    targetScope: null, targetLabel, audience: resolved.audience,
+    recipientSnapshotVersion: 3, recipientEmployeeIds: employeeIds,
+    verifiedPreviewUsed: false, scheduledBroadcast: true, scheduledAtMs: Number(row.scheduledAtMs || 0),
+    sentByUid: owner.callerUid,
+    sentByName: String(owner.data.fullName || owner.data.employeeName || owner.data.name || owner.id || '').trim(),
+    recipientCount: resolved.recipients.length, excludedCount: resolved.excludedCount, excludedReasons: resolved.excludedReasons,
+    context: resolved.context || null, status: 'sending', createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
+  const results = await Promise.all(resolved.recipients.map((employee) => createNotificationOnce({
+    db, admin,
+    eventKey: `broadcast:${scheduleId}:${employee.employeeId}`,
+    recipientEmployeeId: employee.employeeId,
+    type: 'broadcast', title, body, pushTitle: title, pushBody: body,
+    entityType: 'broadcast', entityId: scheduleId, targetRoute: 'Alerts',
+    data: { status: 'sent', targetScope: '', targetLabel, broadcastAudience: resolved.audience, broadcastId: scheduleId, relatedId: scheduleId, broadcastByUid: owner.callerUid, broadcastByName: String(owner.data.fullName || owner.data.employeeName || owner.data.name || owner.id || '').trim(), delivery: { inApp: true, push: true }, shouldPush: true },
+  })));
+  await Promise.all([
+    broadcastRef.set({ status: 'sent', createdNotificationCount: results.filter((result) => result.created).length, completedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true }),
+    scheduleRef.set({ status: 'sent', targetLabel, audience: resolved.audience, context: resolved.context || null, recipientCount: resolved.recipients.length, excludedCount: resolved.excludedCount, excludedReasons: resolved.excludedReasons, sentAt: admin.firestore.FieldValue.serverTimestamp(), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true }),
+  ]);
+  return { ok: true, recipientCount: resolved.recipients.length };
 });
 
 async function refreshNotificationSummaryCount(summaryId) {
@@ -3992,28 +4060,6 @@ function fallbackWebhookFileName(fileName, rosterType) {
   const type = String(rosterType || "unknown").toUpperCase();
   return `${type}-schedule.xlsx`;
 }
-
-exports.syncDashboardRequestsSummaryOnRequestWrite = functionsV1.firestore
-  .document('requests/{requestId}')
-  .onWrite(async (change) => {
-    await ensureDashboardRequestsSnapshotInitialized();
-    const beforeSummary = change.before.exists ? summarizeRequestDoc(change.before.data() || {}) : emptyDashboardRequestsSnapshot();
-    const afterSummary = change.after.exists ? summarizeRequestDoc(change.after.data() || {}) : emptyDashboardRequestsSnapshot();
-    const delta = subtractDashboardSnapshots(afterSummary, beforeSummary);
-    await applyDashboardRequestsSnapshotDelta(delta);
-    return null;
-  });
-
-exports.syncDashboardRequestsSummaryOnSwapWrite = functionsV1.firestore
-  .document('swaps/{swapId}')
-  .onWrite(async (change) => {
-    await ensureDashboardRequestsSnapshotInitialized();
-    const beforeSummary = change.before.exists ? summarizeSwapDoc(change.before.data() || {}) : emptyDashboardRequestsSnapshot();
-    const afterSummary = change.after.exists ? summarizeSwapDoc(change.after.data() || {}) : emptyDashboardRequestsSnapshot();
-    const delta = subtractDashboardSnapshots(afterSummary, beforeSummary);
-    await applyDashboardRequestsSnapshotDelta(delta);
-    return null;
-  });
 
 exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512MiB" }, async (req, res) => {
   if (req.method !== "POST") {

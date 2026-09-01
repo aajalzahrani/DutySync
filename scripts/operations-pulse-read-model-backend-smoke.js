@@ -52,6 +52,8 @@ excludes(backend, 'loadOperationalRosterSourcesForPeriod', 'Missing Plan Baselin
 includes(backend, 'planImpact: actualValue - planValue', 'Plan impact is Actual minus Plan');
 includes(backend, 'gap: actualValue - need', 'Gap is Actual minus Need');
 includes(backend, 'eventPlanBuckets', 'Event Report can infer area/shift membership from Plan');
+includes(backend, '...(sequence > 0 ? { codeChangeSequence: sequence } : {})', 'Event Report omits absent optional codeChangeSequence instead of writing undefined');
+assert((backend.match(/stableClone\(computeDayDocument\(/g) || []).length === 5, 'Every Operations Pulse day-document write sanitizes computed payloads at the Firestore boundary');
 
 const pulse = require(path.join(root, 'functions', 'operationsPulseReadModel.js'));
 const p1 = pulse.__debug.periodForDate('2026-01-11');
@@ -85,6 +87,39 @@ const earlyPoint = early.computed.coveragePoints.find((p) => p.group === 'cc' &&
 const earlyReport = early.computed.eventReport.find((e) => e.id === 'early');
 assert(earlyPoint.plan === 1 && earlyPoint.actual === 1 && earlyPoint.planImpact === 0, 'Early Leave does not change Actual');
 assert(earlyReport && earlyReport.impactByBucket.cc_day === 0 && earlyReport.buckets.includes('cc_day'), 'Early Leave remains in filtered Event Report with zero impact');
+
+const legacyEventWithoutSequence = {
+  id: 'legacy-no-sequence',
+  employeeId: '001',
+  employeeIdNormalized: '1',
+  employeeName: 'A Staff',
+  eventType: 'early_leave',
+  eventTypeLabel: 'Early Leave',
+  status: 'operation_closed',
+  startDate: '2026-08-09',
+  endDate: '2026-08-09',
+  affectedDates: ['2026-08-09'],
+  shift: 'day',
+  area: 'cc',
+  originalShiftCode: 'D',
+  newShiftCode: '',
+  code: '',
+  hours: 0,
+  createdAtMillis: 1,
+};
+const legacyComputed = model.__debug.computeDayDocument({
+  date: '2026-08-09',
+  engine: { roster, loadStats: {}, events: { legacy: legacyEventWithoutSequence } },
+}, settings, capacity);
+const legacyReport = legacyComputed.computed.eventReport.find((item) => item.id === 'legacy-no-sequence');
+assert(legacyReport && !Object.prototype.hasOwnProperty.call(legacyReport, 'codeChangeSequence'), 'Legacy event without codeChangeSequence produces a Firestore-safe Event Report item with the optional field omitted');
+function containsUndefined(value) {
+  if (value === undefined) return true;
+  if (Array.isArray(value)) return value.some(containsUndefined);
+  if (value && typeof value === 'object') return Object.values(value).some(containsUndefined);
+  return false;
+}
+assert(!containsUndefined(legacyComputed), 'Operations Pulse computed day document contains no nested undefined values for the legacy failure case');
 
 const late = model.__debug.computeDayDocument({ date: '2026-08-09', engine: { roster, loadStats: {}, events: { late: model.__debug.normalizeEvent('late', { employeeId: '001', employeeName: 'A Staff', eventType: 'late_coming', eventTypeLabel: 'Late Coming', status: 'operation_closed', startDate: '2026-08-09', endDate: '2026-08-09', affectedDates: ['2026-08-09'], shift: 'day' }) } } }, settings, capacity);
 const latePoint = late.computed.coveragePoints.find((p) => p.group === 'cc' && p.shift === 'day');

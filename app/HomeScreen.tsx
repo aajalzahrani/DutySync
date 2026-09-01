@@ -66,6 +66,8 @@ import ActingSupervisorHomeCard from './actingSupervisor/ActingSupervisorHomeCar
 import { useActingSupervisorAccess } from './actingSupervisor/useActingSupervisorAccess';
 import { HomeEducationLearningGraphic, HomeInstrumentGraphic, HomeShiftRhythmGraphic } from './home/HomePremiumVisuals';
 import TimeBalanceEntryCard from './timeBalance/TimeBalanceEntryCard';
+import { EducatorHubHomeCard, canUseEducatorHubFromHomeContext } from './educatorHub/EducatorHubHomeCard';
+import { isViewAsEmployeePreview } from './viewAs/viewAsRuntime';
 
 const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS = 15 * 1000;
 
@@ -118,6 +120,16 @@ export default function HomeScreen({ navigation, route }: any) {
   const homeRosterOrienteeMode = isOrientee || !!homeTodayShift?.isOrientee;
   const isOwner = currentRole === 'owner' && !isDemoUser(user);
   const { unreadCount } = useNotificationCenter();
+  const educatorHubHomeAccess = useMemo(
+    () => canUseEducatorHubFromHomeContext({
+      user,
+      employeeId,
+      role: currentRole,
+      rosterItems,
+      now: homeClockNow,
+    }),
+    [currentRole, employeeId, homeClockNow, rosterItems],
+  );
 
   const [recentRequests, setRecentRequests] = useState<RecentRequest[]>([]);
   const [requestStats, setRequestStats] = useState({ total: 0, approved: 0, pending: 0, rejected: 0 });
@@ -591,6 +603,10 @@ export default function HomeScreen({ navigation, route }: any) {
                 variant="home"
                 onPress={() => navigation.navigate('TimeBalance', { user })}
               />
+            )}
+
+            {!showcase && (!session.isViewAsActive || isViewAsEmployeePreview()) && !isDemoUser(user) && educatorHubHomeAccess.allowed && (
+              <EducatorHubHomeCard onPress={() => navigation.navigate('EducatorHub', { user })} />
             )}
 
             {(!showcase || showcaseFeatures?.education === true) && (

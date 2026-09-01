@@ -148,6 +148,14 @@
       "runtime": "nodejs20"
     },
     {
+      "name": "educatorHubApi",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
       "name": "finalizeSwapDecision",
       "version": "v2",
       "trigger": "callable",
@@ -924,22 +932,6 @@
       "runtime": "nodejs20"
     },
     {
-      "name": "syncDashboardRequestsSummaryOnRequestWrite",
-      "version": "v1",
-      "trigger": "providers/cloud.firestore/eventTypes/document.write",
-      "location": "us-central1",
-      "memory": "256",
-      "runtime": "nodejs20"
-    },
-    {
-      "name": "syncDashboardRequestsSummaryOnSwapWrite",
-      "version": "v1",
-      "trigger": "providers/cloud.firestore/eventTypes/document.write",
-      "location": "us-central1",
-      "memory": "256",
-      "runtime": "nodejs20"
-    },
-    {
       "name": "syncEmployeeAccessPrincipalOnWrite",
       "version": "v1",
       "trigger": "providers/cloud.firestore/eventTypes/document.write",
@@ -1058,6 +1050,38 @@
       "location": "us-central1",
       "memory": "256",
       "runtime": "nodejs20"
+    },
+    {
+      "name": "listScheduledBroadcasts",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "scheduleBroadcastNotification",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "cancelScheduledBroadcast",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
+    },
+    {
+      "name": "processScheduledBroadcastTask",
+      "version": "v1",
+      "trigger": "taskQueue",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs20"
     }
   ],
   "expectedRuntime": {
@@ -1157,8 +1181,8 @@
     }
   ],
   "querySurface": {
-    "overallSha256": "8D48716AE27D7F812396124C5766729EFB5AF6358B8673A48EB06492AEC77A5D",
-    "fileCount": 58,
+    "overallSha256": "1CFBCD8487CDE5D76CAA8700F7402A9DCA1ADE41EFDD045E0B32C69362BE81E6",
+    "fileCount": 59,
     "files": {
       "app/AccessRequestsScreen.tsx": "E81E41B90962E6FF5D8E6F8098600595019181B2CD48FFB207B9C0EEE826232A",
       "app/ActivateAccountScreen.tsx": "1C77097A5568F1B4C538F7FB35BBE7E6989F4302F1B334FCEDD72C003CA8A4CE",
@@ -1167,7 +1191,7 @@
       "app/EventsScreen.tsx": "E7922AC83EA2754D1109F19665353243FEA9C5006FC6347F8CAB7D79C071F775",
       "app/HomeScreen.tsx": "4D34B1E2045670DC48C3862E1F2640F875D7C324CE10144FC26C23109094D22F",
       "app/OfficialScheduleExportModal.tsx": "D2DC720796AD3B0C3C3D518CB073270A8D44B860222943F364FA83AB5CE2B907",
-      "app/OperationsDashboardScreen.tsx": "852AD0BD9AC931FAFC0150F6BE223C9B5495587AAE578265E9B8808C40F8F87D",
+      "app/OperationsDashboardScreen.tsx": "04912375EA99F025464A06D6FFA58F2DAA54C4701BFA4FAE5B862527754CFE21",
       "app/OperationsPortalScreen.tsx": "9683D7183132532CB6FFDE6E252EC47B9EC95A99F914CC319C4846BAFB6C8B4B",
       "app/RequestsScreen.tsx": "28FC4AFFAD90CDD77A22B42CD56BDBA749AAAE73F8461468D02C56E0318A5021",
       "app/SwapApprovalsScreen.tsx": "261F867C82F1C1ED0636F64C9819A674CEA55762BDE0724728F494FF755221A3",
@@ -1203,9 +1227,10 @@
       "functions/accessPrincipal.js": "954730F7FE4F861940EE8B95A4F2AF6D16BA9AE0D85E23D23424C81012BAC7AF",
       "functions/actingSupervisorAccess.js": "0D5637B84468F5F46DFA750348BAD89E23449482680E084AFB135BB77834EA43",
       "functions/appControl.js": "F9F946B5FC0475189AE815C8880DEE93A33F00D45514C6051DED35BAAD3AB236",
-      "functions/broadcastAudience.js": "2D40C558B5934BBA078D1F05406102CAD5AEF2AC9F8C3CC705332A9C06A93D11",
+      "functions/broadcastAudience.js": "8DBD08757B3023E60E68E0BD20073C32681D5D9A486BA579DE4F26D09F176476",
       "functions/educationalActivities.js": "CEDA64F71054D19B9E896340431BB3B97567370810BDCD753904D7A212EE3408",
-      "functions/index.js": "F237285EF9E5CE263C76695B4A20ECC8000A8CC1CA174C9E05A79808F0A5FD1F",
+      "functions/educatorHub.js": "B3C63E387D455C45FB866C325890528884FCFC164CF392D76CDAE04E86470771",
+      "functions/index.js": "282F036E4ACDC4DEAF39E201F0B48F7E202F2CC14EE57348F26C86F6DEAFF099",
       "functions/loadStatsReminder.js": "9210E2A7471CEF94294C756CFA77D48F4B4BFFB7760DCCF3D6A83E0ABC8168AC",
       "functions/notificationHealth.js": "64A15A6CAB52FF8CB6280205D7F3DC9D371FACD3FBFD9D39EAF15931C3CF6909",
       "functions/notificationReliability.js": "2FB46806FB5C0BCD5EBA9FD04A9E18321655AFA8F24219E7CEE1B1CF82F07E86",
@@ -1325,6 +1350,13 @@
       "command": "node",
       "args": [
         "scripts/time-balance-production-regression-smoke.js"
+      ]
+    },
+    {
+      "label": "Broadcast v1.6.1",
+      "command": "node",
+      "args": [
+        "scripts/broadcast-v161-smoke.js"
       ]
     }
   ]

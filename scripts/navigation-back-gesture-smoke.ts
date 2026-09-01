@@ -94,7 +94,8 @@ const expectedRoutes = [
   'StaffPersonnelFileLookupScreen', 'StaffDirectory', 'OrienteeDirectory', 'RespiratoryEquipment',
   'RespiratoryEquipmentAdmin', 'EducationalActivities', 'EducationalActivityDetails',
   'EducationalActivityManagement', 'EducationalActivityEditor', 'EducationalActivityManagementDetails',
-  'EducationalActivityQrScanner', 'EducationalActivityQrDisplay', 'ScheduleBuilder', 'SchedulingMasterData',
+  'EducationalActivityQrScanner', 'EducationalActivityQrDisplay', 'EducatorHub', 'EducatorTraineeProfile',
+  'EducatorSpotCheck', 'EducatorSpotCheckDetails', 'ScheduleBuilder', 'SchedulingMasterData',
   'SchedulingEmployeeProfilesReadiness', 'SchedulingEmployeeProfileEditor', 'SchedulingOwnerWorkflow',
   'SwapRequest', 'SwapInbox', 'SwapApprovals', 'PortalNotFound',
   'HomeTab', 'RequestsTab', 'BookingsTab', 'EventsTab', 'DashboardTab', 'Profile',
@@ -114,6 +115,10 @@ const runtimeBackFiles = [
   'app/EducationalActivityManagementDetailsScreen.tsx',
   'app/EducationalActivityQrScannerScreen.tsx',
   'app/EducationalActivityQrDisplayScreen.tsx',
+  'app/EducatorHubScreen.tsx',
+  'app/EducatorTraineeProfileScreen.tsx',
+  'app/EducatorSpotCheckScreen.tsx',
+  'app/EducatorSpotCheckDetailsScreen.tsx',
   'app/events/components/IosEventDetailsScreen.tsx',
   'app/NewRequestScreen.tsx',
   'app/OperationsPortalScreen.tsx',
@@ -197,10 +202,10 @@ test('GestureHandlerRootView owns the navigation tree and entry import is first'
 });
 
 test('every registered route appears exactly once in the route matrix', () => {
-  assert.equal(registeredRoutes.length, 59);
-  assert.equal(sharedRegisteredRoutes.length, 58);
-  assert.equal(matrixRows.length, 59);
-  assert.equal(sharedMatrixRows.length, 58);
+  assert.equal(registeredRoutes.length, expectedRoutes.length + internalOnlyRoutes.length);
+  assert.equal(sharedRegisteredRoutes.length, expectedRoutes.length);
+  assert.equal(matrixRows.length, expectedRoutes.length + internalOnlyRoutes.length);
+  assert.equal(sharedMatrixRows.length, expectedRoutes.length);
   assert.deepEqual([...new Set(sharedMatrixRows.map((row) => row.route))].sort(), [...sharedRegisteredRoutes].sort());
 });
 
@@ -675,7 +680,7 @@ test('tab switching preserves one continuously mounted navigator', () => {
 });
 
 test('replace and reset remain limited to approved auth redirect and completion flows', () => {
-  const sources = ['App.tsx', 'app/ActivateAccountScreen.tsx', 'app/EducationalActivityEditorScreen.tsx', 'app/EducationalActivityManagementDetailsScreen.tsx', 'app/ForceChangePasswordScreen.tsx', 'app/LoginScreen.tsx', 'app/MobileSchedulingUnavailableScreen.tsx', 'app/OperationsPortalScreen.tsx', 'app/ProfileGroupDetailScreen.tsx', 'app/ProfileScreen.tsx', 'app/SwapRequestScreen.tsx'];
+  const sources = ['App.tsx', 'app/ActivateAccountScreen.tsx', 'app/EducationalActivityEditorScreen.tsx', 'app/EducationalActivityManagementDetailsScreen.tsx', 'app/EducatorSpotCheckScreen.tsx', 'app/ForceChangePasswordScreen.tsx', 'app/LoginScreen.tsx', 'app/MobileSchedulingUnavailableScreen.tsx', 'app/OperationsPortalScreen.tsx', 'app/ProfileGroupDetailScreen.tsx', 'app/ProfileScreen.tsx', 'app/SwapRequestScreen.tsx'];
   const allOtherRuntime = runtimeBackFiles.filter((file) => !sources.includes(file)).map(read).join('\n');
   assert.doesNotMatch(allOtherRuntime, /navigation\.(replace|reset)\(/);
 });

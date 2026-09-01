@@ -23,13 +23,21 @@ function check(condition, message) {
 
 check(contract.projectId === 'staff-request-app', 'production project is pinned to staff-request-app');
 check(contract.databaseId === '(default)', 'default Firestore database is pinned');
-check(contract.expectedFunctions.length === 132, 'function architecture contract contains 132 reviewed Functions');
-check(new Set(contract.expectedFunctions.map((item) => item.name)).size === 132, 'function architecture contract has no duplicate names');
+check(contract.expectedFunctions.length === 135, 'function architecture contract contains 135 reviewed Functions including Broadcast scheduling and Educator Hub');
+check(new Set(contract.expectedFunctions.map((item) => item.name)).size === contract.expectedFunctions.length, 'function architecture contract has no duplicate names');
+check(contract.expectedFunctions.some((item) => item.name === 'educatorHubApi' && item.version === 'v2' && item.trigger === 'callable'), 'Educator Hub callable is explicitly contracted');
+check(!contract.expectedFunctions.some((item) => item.name === 'syncDashboardRequestsSummaryOnRequestWrite'), 'retired Dashboard Request summary trigger is absent from the production topology contract');
+check(!contract.expectedFunctions.some((item) => item.name === 'syncDashboardRequestsSummaryOnSwapWrite'), 'retired Dashboard Swap summary trigger is absent from the production topology contract');
 check(contract.expectedFunctions.some((item) => item.name === 'mutateShiftEventOperational' && item.version === 'v2'), 'operational event mutation remains v2');
 check(contract.expectedFunctions.some((item) => item.name === 'loadOperationsPulseReadModel' && item.version === 'v1'), 'Operations Pulse callable remains v1');
 check(contract.expectedFunctions.some((item) => item.name === 'loadMyTimeBalance' && item.version === 'v2' && item.trigger === 'callable'), 'Time Balance employee read callable is explicitly contracted');
 check(contract.expectedFunctions.some((item) => item.name === 'reconcileEducationSessionCredits' && item.version === 'v1' && item.trigger.endsWith('document.update')), 'Education Time Balance reconciliation update trigger is explicitly contracted');
 check(contract.expectedFunctions.some((item) => item.name === 'reconcileEducationAttendanceCorrection' && item.version === 'v1' && item.trigger.endsWith('document.create')), 'Education attendance correction trigger is explicitly contracted');
+check(contract.expectedFunctions.some((item) => item.name === 'listScheduledBroadcasts' && item.version === 'v2' && item.trigger === 'callable'), 'Broadcast scheduled-list callable is explicitly contracted');
+check(contract.expectedFunctions.some((item) => item.name === 'scheduleBroadcastNotification' && item.version === 'v2' && item.trigger === 'callable'), 'Broadcast schedule callable is explicitly contracted');
+check(contract.expectedFunctions.some((item) => item.name === 'cancelScheduledBroadcast' && item.version === 'v2' && item.trigger === 'callable'), 'Broadcast cancel callable is explicitly contracted');
+check(contract.expectedFunctions.some((item) => item.name === 'processScheduledBroadcastTask' && item.version === 'v1' && item.trigger === 'taskQueue'), 'Broadcast Cloud Task worker is explicitly contracted');
+check(contract.requiredSmokeChecks.some((item) => item.label === 'Broadcast v1.6.1' && item.command === 'node' && item.args?.[0] === 'scripts/broadcast-v161-smoke.js'), 'Broadcast v1.6.1 regression is part of every reviewed Firebase release');
 check(gate.deployedTriggerClass('providers/cloud.firestore/eventTypes/document.update') === 'firestore:write', 'Firestore document.update is normalized to the write trigger class');
 
 const directTable = 'â”‚ mutateShiftEventOperational â”‚ v2 â”‚ callable â”‚ us-central1 â”‚ 256 â”‚ nodejs20 â”‚';

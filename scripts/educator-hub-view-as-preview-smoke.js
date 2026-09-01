@@ -1,0 +1,26 @@
+﻿'use strict';
+const assert=require('node:assert/strict'),fs=require('fs'),path=require('path');
+const root=path.resolve(__dirname,'..'); const read=r=>fs.readFileSync(path.join(root,r),'utf8'); let n=0; const ok=(x,m)=>{assert.ok(x,m);n++;console.log('PASS '+m)};
+const runtime=read('app/viewAs/viewAsRuntime.ts'), guard=read('app/viewAs/guardedFunctions.ts'), home=read('app/HomeScreen.tsx'), spot=read('app/EducatorSpotCheckScreen.tsx'), service=read('app/educatorHub/educatorHubService.ts'), backend=read('functions/educatorHub.js');
+ok(runtime.includes('isViewAsEmployeePreview'),'employee View As runtime helper exists');
+ok(guard.includes('EDUCATOR_HUB_VIEW_AS_READ_ACTIONS')&&guard.includes("name === 'educatorHubApi'"),'Educator Hub View As is action-scoped');
+ok(!/VIEW_AS_READ_ONLY_CALLABLES[\s\S]{0,300}educatorHubApi/.test(guard),'Educator Hub is not generically allowlisted');
+ok(home.includes('!session.isViewAsActive || isViewAsEmployeePreview()'),'Home permits only employee View As preview');
+for(const f of ['app/EducatorHubScreen.tsx','app/EducatorTraineeProfileScreen.tsx','app/EducatorSpotCheckScreen.tsx','app/EducatorSpotCheckDetailsScreen.tsx']){const s=read(f);ok(s.includes('session.isViewAsActive && isViewAsEmployeePreview()'),f+' preview gate');ok(s.includes('isShowcaseActive === true'),f+' showcase remains blocked')}
+ok(spot.includes('View As is read-only. Exit preview mode to submit this Spot Check.'),'client submit is explicitly blocked');
+ok(spot.includes("viewAsPreview ? 'Preview only' : 'Submit Spot Check'"),'preview submit CTA is non-writing');
+ok(service.includes('60 * 1000')&&service.includes('educatorHomeInFlight')&&service.includes('viewAsCacheSuffix'),'Home cache is 60s, single-flight and View-As-scoped');
+ok(/submitEducatorSpotCheck[\s\S]*invalidateEducatorHubHomeCache/.test(service),'successful submit invalidates Home cache');
+ok(backend.includes("require('./orienteeMatching')")&&backend.includes("require('./shared/viewAsConfig.json')"),'backend reuses canonical matching and owner config');
+ok(backend.includes("db.collection('employees').doc(employeeDocumentId).get()"),'preview target is server-resolved by employee document ID');
+ok(backend.includes('realActor.role !== \'owner\'')&&backend.includes('tokenEmail !== VIEW_AS_OWNER_EMAIL'),'preview requires real configured Owner');
+ok(backend.includes("VIEW_AS_READ_ACTIONS = new Set(['access','home','recent','search_orientee','duty_context','trainee','history','details'])"),'server read action set excludes submit');
+ok(backend.includes("if (actor?.viewAsPreview) throw new HttpsError('failed-precondition'"),'server submit rejects View As');
+ok(backend.includes('canonicalPreceptorIds.length === 1'),'canonical preceptor autoselect requires exactly one match');
+ok(!/onSnapshot|setInterval\(|watchQuery|subscribe\(/.test([home,spot,service,backend].join('\n')),'no listener or polling introduced');
+const hub=require(path.join(root,'functions','educatorHub.js'));
+const one=hub.buildDutyRosterSnapshot([{id:'2026-08-31_ambulatory',orienteeStaff:[{employeeId:'OR-C1',employeeName:'Trainee',orienteeCode:'OAC1',sourceRosterType:'ambulatory',sourceShift:'day',targetArea:'racd'}],onDutyStaffDay:[{employeeId:'TR-C1',employeeName:'Trainer',shiftCode:'C1',rosterType:'ambulatory',area:'racd'}]}]);
+assert.equal(hub.buildOnDutyTraineeOptions(one,'2026-08-31')[0].dutyContext.preceptorEmployeeId,'TR-C1'); n++; console.log('PASS canonical OAC1-to-C1 preceptor autoselect');
+const amb=hub.buildDutyRosterSnapshot([{id:'2026-08-31_ambulatory',orienteeStaff:[{employeeId:'OR-C1',employeeName:'Trainee',orienteeCode:'OAC1',sourceRosterType:'ambulatory',sourceShift:'day',targetArea:'racd'}],onDutyStaffDay:[{employeeId:'TR-C1',employeeName:'Trainer A',shiftCode:'C1',rosterType:'ambulatory',area:'racd'},{employeeId:'TR-C2',employeeName:'Trainer B',shiftCode:'C1',rosterType:'ambulatory',area:'racd'}]}]);
+assert.equal(hub.buildOnDutyTraineeOptions(amb,'2026-08-31')[0].dutyContext.preceptorEmployeeId,''); n++; console.log('PASS ambiguous canonical preceptor does not autoselect');
+console.log(`EDUCATOR HUB VIEW AS PREVIEW SMOKE: ${n} checks passed`);

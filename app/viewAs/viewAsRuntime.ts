@@ -55,6 +55,12 @@ export function isViewAsActive() {
   return runtimeState.active;
 }
 
+export function isViewAsEmployeePreview() {
+  return runtimeState.active
+    && runtimeState.mode === 'employee'
+    && !!String(runtimeState.employeeDocumentId || '').trim();
+}
+
 export function assertViewAsMutationAllowed(action?: string) {
   if (runtimeState.active) throw new ViewAsReadOnlyError(action);
 }

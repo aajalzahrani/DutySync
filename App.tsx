@@ -83,6 +83,10 @@ import EducationalActivityEditorScreenBase from './app/EducationalActivityEditor
 import EducationalActivityManagementDetailsScreenBase from './app/EducationalActivityManagementDetailsScreen';
 import EducationalActivityQrScannerScreenBase from './app/EducationalActivityQrScannerScreen';
 import EducationalActivityQrDisplayScreenBase from './app/EducationalActivityQrDisplayScreen';
+import EducatorHubScreen from './app/EducatorHubScreen';
+import EducatorTraineeProfileScreen from './app/EducatorTraineeProfileScreen';
+import EducatorSpotCheckScreen from './app/EducatorSpotCheckScreen';
+import EducatorSpotCheckDetailsScreen from './app/EducatorSpotCheckDetailsScreen';
 import { APP_HOME_FALLBACK, buildRootStackGestureOptions, goBackOrFallback } from './app/navigation/navigationBackPolicy';
 import { DemoModeProvider } from './app/demo/DemoModeContext';
 import PortalNotFoundScreen from './app/portal/PortalNotFoundScreen';
@@ -808,6 +812,10 @@ function DutySyncApp() {
         <Stack.Screen name="EducationalActivityManagementDetails" component={EducationalActivityManagementDetailsScreen} />
         <Stack.Screen name="EducationalActivityQrScanner" component={EducationalActivityQrScannerScreen} />
         <Stack.Screen name="EducationalActivityQrDisplay" component={EducationalActivityQrDisplayScreen} />
+        <Stack.Screen name="EducatorHub" component={EducatorHubScreen} />
+        <Stack.Screen name="EducatorTraineeProfile" component={EducatorTraineeProfileScreen} />
+        <Stack.Screen name="EducatorSpotCheck" component={EducatorSpotCheckScreen} />
+        <Stack.Screen name="EducatorSpotCheckDetails" component={EducatorSpotCheckDetailsScreen} />
         <Stack.Screen name="ScheduleBuilder" component={MobileSchedulingUnavailableScreen} />
         <Stack.Screen name="SchedulingMasterData" component={MobileSchedulingUnavailableScreen} />
         <Stack.Screen name="SchedulingEmployeeProfilesReadiness" component={MobileSchedulingUnavailableScreen} />
@@ -972,4 +980,3 @@ const onboarding = {
   button: { minHeight: 56, borderRadius: 20, backgroundColor: colors.navy, alignItems: 'center' as const, justifyContent: 'center' as const, flexDirection: 'row' as const, gap: 8 },
   buttonText: { color: '#fff', fontSize: 15, fontWeight: '900' as const },
 };
-

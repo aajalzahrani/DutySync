@@ -707,6 +707,7 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
           impactByBucket[key] = coverageValue(afterDay, group, shift) - coverageValue(beforeDay, group, shift);
         }));
         const buckets = eventPlanBuckets(beforeDay, event);
+        const sequence = eventSequence(event);
         return {
           id: event.id,
           employeeId: event.employeeId,
@@ -723,7 +724,7 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
           newShiftCode: event.newShiftCode,
           code: event.code,
           hours: event.hours,
-          codeChangeSequence: event.codeChangeSequence,
+          ...(sequence > 0 ? { codeChangeSequence: sequence } : {}),
           affectsActual: ACTIVE_EVENT_IMPACT_STATUSES.has(clean(event.status))
             && (UNAVAILABLE_EVENT_TYPES.has(event.eventType) || SUPPORT_EVENT_TYPES.has(event.eventType) || event.eventType === "code_change"),
           buckets,
@@ -1117,7 +1118,7 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
         },
       };
       batch.set(db.collection(DAY_COLLECTION).doc(date), {
-        ...computeDayDocument(base, settings, capacityState),
+        ...stableClone(computeDayDocument(base, settings, capacityState)),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: false });
     });
@@ -1316,7 +1317,7 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
       current.engine = current.engine || {};
       current.engine[sourceKey] = byDate?.[date] || {};
       batch.set(refs[index], {
-        ...computeDayDocument(current, settings, capacityState),
+        ...stableClone(computeDayDocument(current, settings, capacityState)),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: false });
       writes += 1;
@@ -1354,7 +1355,7 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
       current.engine = current.engine || {};
       current.engine.roster = rosterByDate?.[date] || {};
       batch.set(refs[index], {
-        ...computeDayDocument(current, settings, capacityState),
+        ...stableClone(computeDayDocument(current, settings, capacityState)),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: false });
       writes += 1;
@@ -1486,7 +1487,7 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
         const date = entry.dates[index];
         const current = stableClone(daySnap.data() || {});
         const next = mutator(date, current) || current;
-        batch.set(refs[index], { ...computeDayDocument({ ...next, date }, settings, capacityState), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: false });
+        batch.set(refs[index], { ...stableClone(computeDayDocument({ ...next, date }, settings, capacityState)), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: false });
         writes += 1;
       });
       if (writes) {
@@ -1665,7 +1666,7 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
       snaps.forEach((snap, index) => {
         if (!snap.exists || safeNumber(snap.data()?.schemaVersion) !== PULSE_SCHEMA_VERSION) return;
         const current = { ...(snap.data() || {}), date: dates[index] };
-        batch.set(refs[index], { ...computeDayDocument(current, settings, capacityState), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: false });
+        batch.set(refs[index], { ...stableClone(computeDayDocument(current, settings, capacityState)), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: false });
         writes += 1;
       });
       if (writes) {

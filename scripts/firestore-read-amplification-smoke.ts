@@ -677,7 +677,9 @@ async function main() {
     assert.match(source, /\{ \.\.\.coreCoverageDocs, \.\.\.remainingCoverageDocs \}/);
     assert.match(source, /const \{ weeklyCoverage, current: baseTodayCoverage, next: baseNextCoverage \} = rosterCoverage/);
     assert.doesNotMatch(source, /loadOperationalCoveragePair/);
-    assert.match(source, /loadLiveRequestsSnapshot/);
+    assert.doesNotMatch(source, /loadLiveRequestsSnapshot/);
+    assert.doesNotMatch(source, /collection\(db, ['\"]requests['\"]/);
+    assert.doesNotMatch(source, /collection\(db, ['\"]swaps['\"]/);
   });
 
   await test('read reduction diff adds no client listeners writes or periodic timers', () => {

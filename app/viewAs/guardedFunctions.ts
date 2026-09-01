@@ -4,6 +4,7 @@ import {
   assertViewAsMutationAllowed,
   educationalViewAsRequest,
   isViewAsActive,
+  isViewAsEmployeePreview,
 } from './viewAsRuntime';
 import { assertExecutiveShowcaseProductionAllowed, isExecutiveShowcaseRuntimeActive } from '../showcase/executiveShowcaseRuntime';
 
@@ -29,6 +30,21 @@ const VIEW_AS_READ_ONLY_CALLABLES = new Set([
   'loadTimeBalanceManagement',
 ]);
 
+const EDUCATOR_HUB_VIEW_AS_READ_ACTIONS = new Set([
+  'access', 'home', 'recent', 'search_orientee', 'duty_context', 'trainee', 'history', 'details',
+]);
+
+function educatorHubAction(data: any) {
+  return String(data && typeof data === 'object' && !Array.isArray(data) ? data.action || '' : '').trim().toLowerCase();
+}
+
+function isEducatorHubViewAsRead(name: string, data: any) {
+  return isViewAsEmployeePreview()
+    && name === 'educatorHubApi'
+    && EDUCATOR_HUB_VIEW_AS_READ_ACTIONS.has(educatorHubAction(data));
+}
+
+
 const VIEW_AS_CONTEXT_CALLABLES = new Set([
   'loadOperationsPulseReadModel',
   'loadAvailableEducationalSessions',
@@ -46,18 +62,20 @@ const VIEW_AS_CONTEXT_CALLABLES = new Set([
   'loadTimeBalanceManagement',
 ]);
 
-function assertCallableAllowed(name: unknown) {
+function assertCallableAllowed(name: unknown, data?: any) {
   const callableName = String(name || '').trim();
   if (isExecutiveShowcaseRuntimeActive()) {
     assertExecutiveShowcaseProductionAllowed(`Cloud Function ${callableName || 'call'}`);
   }
   if (!isViewAsActive()) return;
   if (VIEW_AS_READ_ONLY_CALLABLES.has(callableName)) return;
+  if (isEducatorHubViewAsRead(callableName, data)) return;
   assertViewAsMutationAllowed(`Cloud Function ${callableName || 'call'}`);
 }
 
 function previewPayload(name: string, data: any) {
-  if (!isViewAsActive() || !VIEW_AS_CONTEXT_CALLABLES.has(name)) return data;
+  const educatorRead = isEducatorHubViewAsRead(name, data);
+  if (!isViewAsActive() || (!VIEW_AS_CONTEXT_CALLABLES.has(name) && !educatorRead)) return data;
   const preview = educationalViewAsRequest();
   if (!preview) return data;
   const base = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
@@ -68,12 +86,12 @@ export const httpsCallable: typeof firebaseHttpsCallable = ((functionsInstance: 
   const callable: any = (firebaseHttpsCallable as any)(functionsInstance, name, options);
   if (isExecutiveShowcaseRuntimeActive()) {
     const showcaseGuarded: any = (data?: any) => {
-      assertCallableAllowed(name);
+      assertCallableAllowed(name, data);
       return callable(data);
     };
     if (typeof callable.stream === 'function') {
       showcaseGuarded.stream = (data?: any) => {
-        assertCallableAllowed(name);
+        assertCallableAllowed(name, data);
         return callable.stream(data);
       };
     }
@@ -81,12 +99,12 @@ export const httpsCallable: typeof firebaseHttpsCallable = ((functionsInstance: 
   }
   if (!isViewAsActive()) return callable;
   const guarded: any = (data?: any) => {
-    assertCallableAllowed(name);
+    assertCallableAllowed(name, data);
     return callable(previewPayload(name, data));
   };
   if (typeof callable.stream === 'function') {
     guarded.stream = (data?: any) => {
-      assertCallableAllowed(name);
+      assertCallableAllowed(name, data);
       return callable.stream(previewPayload(name, data));
     };
   }

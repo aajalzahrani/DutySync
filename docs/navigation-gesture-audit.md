@@ -2,7 +2,7 @@
 
 ## Scope
 
-This audit covers the single Root Stack and Bottom Tabs registered in `App.tsx`. It classifies all 57 registered route names. Native iOS child routes use the shared edge-swipe policy. Android child routes rely on the React Navigation stack and do not add a global BackHandler or custom full-screen pan. Demo uses the same `MainTabs`, screen registrations, and back policy as the production Line Manager path; there are no Demo-only routes.
+This audit covers the single Root Stack and Bottom Tabs registered in `App.tsx`. It classifies every registered route name. Native iOS child routes use the shared edge-swipe policy. Android child routes rely on the React Navigation stack and do not add a global BackHandler or custom full-screen pan. Demo uses the same `MainTabs`, screen registrations, and back policy as the production Line Manager path; there are no Demo-only routes.
 
 Static source and contract tests confirm registration, options, cleanup, and fallback behavior. They do not replace a physical iOS edge-swipe or Android predictive-Back test.
 
@@ -38,6 +38,7 @@ The legitimate roots are `Login`, `MainTabs`, `HomeTab`, `RequestsTab`, `Booking
 | ResourceTable | `ResourceTableScreen` | Root Stack | Child | Yes | Same component, local data/actions | Enabled edge-only | Stack pop | No | External links blocked in Demo |
 | HelpfulTools | `HelpfulToolsScreen` | Root Stack | Child | Yes | Same component | Enabled | Stack pop | No | Approved |
 | ProfileGroupDetail | `ProfileGroupDetailWrapper` / `ProfileGroupDetailScreen` | Root Stack | Child | Yes | Same component and role gate | Enabled | Stack pop | No | Approved |
+| TimeBalance | `TimeBalanceScreen` | Root Stack | Child / deep link | Yes | Same component | Enabled | Stack pop | No | Approved safe fallback |
 | Bookings | `BookingsScreen` | Root Stack | Child / deep link | Yes | Same component, local bookings | Enabled | Stack pop | No | Approved |
 | Events | `EventsScreen` | Root Stack | Child / deep link | Yes | Same component, local Events | Enabled | Stack pop | No | Approved |
 | IosEventDetails | `IosEventDetailsScreen` | Root Stack | Child | Yes | Full-screen iOS Event details | Enabled | Stack pop | No | Approved |
@@ -64,6 +65,10 @@ The legitimate roots are `Login`, `MainTabs`, `HomeTab`, `RequestsTab`, `Booking
 | SwapRequest | `SwapRequestScreen` | Root Stack | Guarded form | Yes | Same component, local Shift Swap | Enabled | beforeRemove | Yes | Approved |
 | SwapInbox | `SwapInboxScreen` | Root Stack | Child / deep link | Yes | Same component, local Shift Swap | Enabled | Stack pop | No | Approved |
 | SwapApprovals | `SwapApprovalsScreen` | Root Stack | Child / deep link | Yes | Same component, local Shift Swap | Enabled | Stack pop | No | Approved |
+| EducatorHub | `EducatorHubScreen` | Root Stack | Child | Yes | Not exposed in Showcase/View As | Enabled | Stack pop | No | Approved |
+| EducatorTraineeProfile | `EducatorTraineeProfileScreen` | Root Stack | Child | Yes | Not exposed in Showcase/View As | Enabled | Stack pop | No | Approved |
+| EducatorSpotCheck | `EducatorSpotCheckScreen` | Root Stack | Guarded form | Yes | Not exposed in Showcase/View As | Enabled | beforeRemove | Yes | Approved |
+| EducatorSpotCheckDetails | `EducatorSpotCheckDetailsScreen` | Root Stack | Child | Yes | Not exposed in Showcase/View As | Enabled | Stack pop | No | Approved |
 | PortalNotFound | `PortalNotFoundScreen` | Root Stack | Deep-link fallback | Browser portal fallback | Same component | Enabled | Stack pop or replace with Operations Portal | No | Approved portal fallback |
 | HomeTab | `HomeScreen` | Bottom Tabs | Root | Yes | Same component | N/A | Tab root | No | Approved root |
 | RequestsTab | `RequestsScreen` | Bottom Tabs | Root | Yes | Same component | N/A | Tab root | No | Approved root |

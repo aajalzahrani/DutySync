@@ -1,9 +1,11 @@
 import * as Application from 'expo-application';
 import { LinearGradient } from 'expo-linear-gradient';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Keyboard,
   KeyboardAvoidingView,
   Linking,
   Platform,
@@ -85,14 +87,22 @@ type BroadcastOperationalGroup = 'cc' | 'gc' | 'er';
 type BroadcastOperationalSlot = 'current' | 'next';
 type BroadcastRoleGroup = 'supervisor' | 'line_manager' | 'operation';
 
+type BroadcastAudienceEmployeeTarget = {
+  employeeDocumentId?: string;
+  employeeId?: string;
+  employeeName?: string;
+};
+
 type BroadcastAudience = {
   kind: BroadcastAudienceKind;
+  employees?: BroadcastAudienceEmployeeTarget[];
   employeeDocumentId?: string;
   employeeId?: string;
   employeeName?: string;
   group?: BroadcastOperationalGroup;
   slot?: BroadcastOperationalSlot;
   role?: BroadcastRoleGroup;
+  includeOrientees?: boolean;
 };
 
 type BroadcastEmployeeCandidate = {
@@ -139,11 +149,19 @@ const broadcastPreviewCache = new Map<string, BroadcastPreview>();
 const broadcastPreviewInFlight = new Map<string, Promise<BroadcastPreview>>();
 
 function broadcastAudienceKey(audience: BroadcastAudience) {
+  const employeeTargets = Array.isArray(audience.employees)
+    ? audience.employees
+      .map((target) => `${target.employeeDocumentId || ''}|${target.employeeId || ''}`)
+      .sort()
+      .join(',')
+    : '';
   return [
     audience.kind,
     audience.role || '',
     audience.group || '',
     audience.slot || '',
+    typeof audience.includeOrientees === 'boolean' ? (audience.includeOrientees ? 'orientees:on' : 'orientees:off') : '',
+    employeeTargets,
     audience.employeeDocumentId || '',
     audience.employeeId || '',
   ].join(':');
@@ -167,6 +185,25 @@ function broadcastReasonLabel(reason: string) {
   };
   return labels[reason] || reason.replace(/_/g, ' ');
 }
+
+
+type ScheduledBroadcastItem = {
+  id: string;
+  title: string;
+  body: string;
+  audience: BroadcastAudience | null;
+  targetLabel: string;
+  status: 'scheduled' | 'processing' | 'sent' | 'failed' | 'cancelled' | string;
+  scheduledAtMs: number;
+  revision: number;
+  recipientCount?: number;
+  excludedCount?: number;
+  failureReason?: string;
+};
+
+type BroadcastDeliveryMode = 'now' | 'schedule';
+
+const MAX_BROADCAST_SPECIFIC_EMPLOYEES = 100;
 
 function createBroadcastId() {
   return `broadcast_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
@@ -255,9 +292,11 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
   const [broadcastRoleGroup, setBroadcastRoleGroup] = useState<BroadcastRoleGroup>('supervisor');
   const [broadcastOperationalGroup, setBroadcastOperationalGroup] = useState<BroadcastOperationalGroup>('cc');
   const [broadcastOperationalSlot, setBroadcastOperationalSlot] = useState<BroadcastOperationalSlot>('current');
+  const [broadcastIncludeOrientees, setBroadcastIncludeOrientees] = useState(true);
   const [broadcastEmployeeQuery, setBroadcastEmployeeQuery] = useState('');
   const [broadcastEmployeeResults, setBroadcastEmployeeResults] = useState<BroadcastEmployeeCandidate[]>([]);
-  const [selectedBroadcastEmployee, setSelectedBroadcastEmployee] = useState<BroadcastEmployeeCandidate | null>(null);
+  const [selectedBroadcastEmployees, setSelectedBroadcastEmployees] = useState<BroadcastEmployeeCandidate[]>([]);
+  const broadcastEmployeeSearchInputRef = useRef<TextInput | null>(null);
   const [searchingBroadcastEmployees, setSearchingBroadcastEmployees] = useState(false);
   const [broadcastEmployeeSearchError, setBroadcastEmployeeSearchError] = useState('');
   const [broadcastId, setBroadcastId] = useState(createBroadcastId);
@@ -266,6 +305,16 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
   const [broadcastPreviewVerified, setBroadcastPreviewVerified] = useState(false);
   const [loadingBroadcastPreview, setLoadingBroadcastPreview] = useState(false);
   const [broadcastPreviewError, setBroadcastPreviewError] = useState('');
+  const [broadcastDirectory, setBroadcastDirectory] = useState<BroadcastEmployeeCandidate[]>([]);
+  const [broadcastDirectoryLoaded, setBroadcastDirectoryLoaded] = useState(false);
+  const [broadcastDeliveryMode, setBroadcastDeliveryMode] = useState<BroadcastDeliveryMode>('now');
+  const [broadcastScheduleAt, setBroadcastScheduleAt] = useState(() => new Date(Date.now() + 30 * 60 * 1000));
+  const [broadcastSchedulePicker, setBroadcastSchedulePicker] = useState<'date' | 'time' | null>(null);
+  const [scheduledBroadcasts, setScheduledBroadcasts] = useState<ScheduledBroadcastItem[]>([]);
+  const [loadingScheduledBroadcasts, setLoadingScheduledBroadcasts] = useState(false);
+  const [savingScheduledBroadcast, setSavingScheduledBroadcast] = useState(false);
+  const [editingScheduledBroadcastId, setEditingScheduledBroadcastId] = useState('');
+
   const broadcastDraftRevisionRef = useRef(0);
   const [loadingPersonnelFileControls, setLoadingPersonnelFileControls] = useState(false);
   const [personnelFileControlsError, setPersonnelFileControlsError] = useState('');
@@ -276,6 +325,10 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
     blockBooking: false,
     blockingCertificateKeys: { ...PERSONNEL_BLOCKING_CERTIFICATE_DEFAULTS },
   });
+
+  useEffect(() => {
+    if (groupKey === 'broadcastNotification' && ownerOnly) void loadScheduledBroadcasts();
+  }, [groupKey, ownerOnly]);
 
   useEffect(() => {
     let mounted = true;
@@ -314,11 +367,19 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
 
   const broadcastAudience = useMemo<BroadcastAudience>(() => {
     if (broadcastAudienceKind === 'specific_employee') {
+      const first = selectedBroadcastEmployees[0];
       return {
         kind: 'specific_employee',
-        employeeDocumentId: selectedBroadcastEmployee?.employeeDocumentId || '',
-        employeeId: selectedBroadcastEmployee?.employeeId || '',
-        employeeName: selectedBroadcastEmployee?.employeeName || '',
+        employees: selectedBroadcastEmployees.map((employee) => ({
+          employeeDocumentId: employee.employeeDocumentId,
+          employeeId: employee.employeeId,
+          employeeName: employee.employeeName,
+        })),
+        // Keep the first selected recipient in the legacy scalar fields so an
+        // installed older callable can still fail safely to an exact one-person preview.
+        employeeDocumentId: first?.employeeDocumentId || '',
+        employeeId: first?.employeeId || '',
+        employeeName: first?.employeeName || '',
       };
     }
     if (broadcastAudienceKind === 'role_group') {
@@ -327,8 +388,11 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
     if (broadcastAudienceKind === 'operational_group') {
       return { kind: 'operational_group', group: broadcastOperationalGroup, slot: broadcastOperationalSlot };
     }
+    if (broadcastAudienceKind === 'on_duty_now' || broadcastAudienceKind === 'next_shift') {
+      return { kind: broadcastAudienceKind, includeOrientees: broadcastIncludeOrientees };
+    }
     return { kind: broadcastAudienceKind };
-  }, [broadcastAudienceKind, broadcastOperationalGroup, broadcastOperationalSlot, broadcastRoleGroup, selectedBroadcastEmployee]);
+  }, [broadcastAudienceKind, broadcastIncludeOrientees, broadcastOperationalGroup, broadcastOperationalSlot, broadcastRoleGroup, selectedBroadcastEmployees]);
 
   function invalidateBroadcastPreview() {
     broadcastDraftRevisionRef.current += 1;
@@ -373,12 +437,67 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
     invalidateBroadcastPreview();
   }
 
+  function selectBroadcastOrienteeScope(includeOrientees: boolean) {
+    setBroadcastIncludeOrientees(includeOrientees);
+    invalidateBroadcastPreview();
+  }
+
+  function broadcastEmployeeSelectionKey(candidate: BroadcastEmployeeCandidate) {
+    return `${candidate.employeeDocumentId || ''}:${candidate.employeeId || ''}`;
+  }
+
   function selectBroadcastEmployee(candidate: BroadcastEmployeeCandidate) {
-    setSelectedBroadcastEmployee(candidate);
-    setBroadcastEmployeeQuery(candidate.employeeName || candidate.employeeId || '');
+    const key = broadcastEmployeeSelectionKey(candidate);
+    const alreadySelected = selectedBroadcastEmployees.some((employee) => broadcastEmployeeSelectionKey(employee) === key || (!!candidate.employeeId && employee.employeeId === candidate.employeeId));
+    if (alreadySelected) return;
+    if (selectedBroadcastEmployees.length >= MAX_BROADCAST_SPECIFIC_EMPLOYEES) {
+      setBroadcastEmployeeSearchError(`Up to ${MAX_BROADCAST_SPECIFIC_EMPLOYEES} specific employees can be selected.`);
+      return;
+    }
+    setSelectedBroadcastEmployees((current) => {
+      const duplicate = current.some((employee) => broadcastEmployeeSelectionKey(employee) === key || (!!candidate.employeeId && employee.employeeId === candidate.employeeId));
+      if (duplicate || current.length >= MAX_BROADCAST_SPECIFIC_EMPLOYEES) return current;
+      return [...current, candidate];
+    });
+    setBroadcastEmployeeQuery('');
     setBroadcastEmployeeResults([]);
     setBroadcastEmployeeSearchError('');
     invalidateBroadcastPreview();
+    requestAnimationFrame(() => broadcastEmployeeSearchInputRef.current?.focus());
+  }
+
+  function removeBroadcastEmployee(candidate: BroadcastEmployeeCandidate) {
+    const key = broadcastEmployeeSelectionKey(candidate);
+    setSelectedBroadcastEmployees((current) => current.filter((employee) => broadcastEmployeeSelectionKey(employee) !== key));
+    invalidateBroadcastPreview();
+    requestAnimationFrame(() => broadcastEmployeeSearchInputRef.current?.focus());
+  }
+
+  function clearBroadcastEmployees() {
+    setSelectedBroadcastEmployees([]);
+    setBroadcastEmployeeQuery('');
+    setBroadcastEmployeeResults([]);
+    setBroadcastEmployeeSearchError('');
+    invalidateBroadcastPreview();
+    requestAnimationFrame(() => broadcastEmployeeSearchInputRef.current?.focus());
+  }
+
+  async function ensureBroadcastDirectoryLoaded() {
+    if (broadcastDirectoryLoaded || searchingBroadcastEmployees) return broadcastDirectory;
+    setSearchingBroadcastEmployees(true);
+    try {
+      const currentAuthUser = auth.currentUser;
+      if (!currentAuthUser) throw new Error('Authentication is required.');
+      const idToken = await currentAuthUser.getIdToken();
+      const callable = httpsCallable(cloudFunctions, 'previewBroadcastRecipients');
+      const response: any = await callable({ action: 'directory_v1', idToken });
+      const candidates = Array.isArray(response?.data?.candidates) ? response.data.candidates as BroadcastEmployeeCandidate[] : [];
+      setBroadcastDirectory(candidates);
+      setBroadcastDirectoryLoaded(true);
+      return candidates;
+    } finally {
+      setSearchingBroadcastEmployees(false);
+    }
   }
 
   async function searchBroadcastEmployeeDirectory() {
@@ -390,23 +509,105 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
       return;
     }
     try {
-      setSearchingBroadcastEmployees(true);
       setBroadcastEmployeeSearchError('');
-      const currentAuthUser = auth.currentUser;
-      if (!currentAuthUser) throw new Error('Authentication is required.');
-      const idToken = await currentAuthUser.getIdToken();
-      const callable = httpsCallable(cloudFunctions, 'previewBroadcastRecipients');
-      const response: any = await callable({ action: 'search_employee', query, idToken });
-      const candidates = Array.isArray(response?.data?.candidates) ? response.data.candidates as BroadcastEmployeeCandidate[] : [];
-      setBroadcastEmployeeResults(candidates);
-      if (!candidates.length) setBroadcastEmployeeSearchError('No employee record matched this search. Try another name or employee ID.');
+      const candidates = broadcastDirectoryLoaded ? broadcastDirectory : await ensureBroadcastDirectoryLoaded();
+      const needle = query.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ');
+      const digits = query.replace(/\D/g, '').replace(/^0+/, '');
+      const matches = candidates.filter((candidate) => {
+        const values = [candidate.employeeName, candidate.employeeId, candidate.email, candidate.department, candidate.role, candidate.sourceLabel]
+          .map((value) => String(value || '').normalize('NFKC').toLowerCase());
+        if (values.some((value) => value.includes(needle))) return true;
+        if (digits) return String(candidate.employeeId || '').replace(/\D/g, '').replace(/^0+/, '').includes(digits);
+        return false;
+      }).slice(0, 30);
+      setBroadcastEmployeeResults(matches);
+      if (!matches.length) setBroadcastEmployeeSearchError('No employee record matched this search. Try another name or employee ID.');
     } catch (error) {
       console.log('Broadcast employee search error:', error);
       setBroadcastEmployeeResults([]);
       setBroadcastEmployeeSearchError(dataLoadErrorMessage(error, 'Employee search is unavailable. Please try again.'));
-    } finally {
-      setSearchingBroadcastEmployees(false);
     }
+  }
+
+  async function loadScheduledBroadcasts() {
+    if (!ownerOnly || loadingScheduledBroadcasts) return;
+    try {
+      setLoadingScheduledBroadcasts(true);
+      const currentAuthUser = auth.currentUser;
+      if (!currentAuthUser) throw new Error('Authentication is required.');
+      const idToken = await currentAuthUser.getIdToken();
+      const callable = httpsCallable(cloudFunctions, 'listScheduledBroadcasts');
+      const response: any = await callable({ idToken });
+      const items = Array.isArray(response?.data?.items) ? response.data.items as ScheduledBroadcastItem[] : [];
+      setScheduledBroadcasts(items);
+    } catch (error) {
+      console.log('Scheduled broadcasts load error:', error);
+    } finally {
+      setLoadingScheduledBroadcasts(false);
+    }
+  }
+
+  async function saveScheduledBroadcast() {
+    if (!ownerOnly || savingScheduledBroadcast) return;
+    const title = broadcastTitle.trim();
+    const body = broadcastBody.trim();
+    if (!title || !body) { Alert.alert('Complete the message', 'Enter the broadcast title and message.'); return; }
+    if (broadcastAudience.kind === 'specific_employee' && selectedBroadcastEmployees.length === 0) { Alert.alert('Select employees', 'Add at least one employee.'); return; }
+    if (broadcastScheduleAt.getTime() < Date.now() + 60_000) { Alert.alert('Choose a later time', 'Schedule at least one minute from now.'); return; }
+    Keyboard.dismiss();
+    try {
+      setSavingScheduledBroadcast(true);
+      const currentAuthUser = auth.currentUser;
+      if (!currentAuthUser) throw new Error('Authentication is required.');
+      const idToken = await currentAuthUser.getIdToken();
+      const callable = httpsCallable(cloudFunctions, 'scheduleBroadcastNotification');
+      await callable({ idToken, scheduleId: editingScheduledBroadcastId || undefined, title, body, audience: broadcastAudience, targetScope: broadcastTargetScope, scheduledAtMs: broadcastScheduleAt.getTime() });
+      setBroadcastTitle(''); setBroadcastBody(''); setEditingScheduledBroadcastId(''); setBroadcastDeliveryMode('now'); setBroadcastScheduleAt(new Date(Date.now() + 30 * 60 * 1000));
+      setSelectedBroadcastEmployees([]); setBroadcastEmployeeQuery(''); setBroadcastEmployeeResults([]); setBroadcastPreview(null); setBroadcastPreviewVerified(false); setBroadcastId(createBroadcastId());
+      await loadScheduledBroadcasts();
+      Alert.alert('Scheduled', 'Broadcast queued for the selected time.');
+    } catch (error) {
+      Alert.alert('Schedule failed', dataLoadErrorMessage(error, 'The broadcast could not be scheduled.'));
+    } finally { setSavingScheduledBroadcast(false); }
+  }
+
+  async function cancelScheduledBroadcast(item: ScheduledBroadcastItem) {
+    try {
+      const currentAuthUser = auth.currentUser; if (!currentAuthUser) throw new Error('Authentication is required.');
+      const idToken = await currentAuthUser.getIdToken();
+      const callable = httpsCallable(cloudFunctions, 'cancelScheduledBroadcast');
+      await callable({ idToken, scheduleId: item.id });
+      await loadScheduledBroadcasts();
+    } catch (error) { Alert.alert('Cancel failed', dataLoadErrorMessage(error, 'The scheduled broadcast could not be cancelled.')); }
+  }
+
+  function editScheduledBroadcast(item: ScheduledBroadcastItem) {
+    setEditingScheduledBroadcastId(item.id); setBroadcastTitle(item.title); setBroadcastBody(item.body); setBroadcastDeliveryMode('schedule'); setBroadcastScheduleAt(new Date(item.scheduledAtMs));
+    const audience = item.audience;
+    if (audience?.kind) {
+      setBroadcastAudienceKind(audience.kind);
+      setBroadcastIncludeOrientees(audience.includeOrientees !== false);
+      if (audience.group) setBroadcastOperationalGroup(audience.group);
+      if (audience.slot) setBroadcastOperationalSlot(audience.slot);
+      if (audience.role) setBroadcastRoleGroup(audience.role);
+      if (audience.kind === 'specific_employee') {
+        const selected = (audience.employees || []).map((employee) => ({
+          employeeDocumentId: String(employee.employeeDocumentId || ''),
+          employeeId: String(employee.employeeId || ''),
+          employeeName: String(employee.employeeName || employee.employeeId || 'Employee'),
+          role: 'employee',
+          sourceLabel: 'Selected',
+          accessAllowed: true,
+        }));
+        setSelectedBroadcastEmployees(selected);
+      }
+    }
+    invalidateBroadcastPreview();
+  }
+
+  function duplicateScheduledBroadcast(item: ScheduledBroadcastItem) {
+    editScheduledBroadcast({ ...item, id: '', scheduledAtMs: Date.now() + 30 * 60 * 1000 });
+    setEditingScheduledBroadcastId('');
   }
 
   async function verifyBroadcastRecipients() {
@@ -417,11 +618,12 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
       Alert.alert('Complete the message', 'Enter the broadcast title and message before verifying recipients.');
       return;
     }
-    if (broadcastAudience.kind === 'specific_employee' && !broadcastAudience.employeeDocumentId && !broadcastAudience.employeeId) {
-      Alert.alert('Select an employee', 'Search for and select the employee who should receive this broadcast.');
+    if (broadcastAudience.kind === 'specific_employee' && selectedBroadcastEmployees.length === 0) {
+      Alert.alert('Select employees', 'Add at least one employee before verifying recipients.');
       return;
     }
 
+    Keyboard.dismiss();
     const audienceKey = broadcastAudienceKey(broadcastAudience);
     const previewKey = `${broadcastPreviewAccountKey}:${broadcastId}:${audienceKey}:${title}:${body}`;
     const requestRevision = broadcastDraftRevisionRef.current;
@@ -646,6 +848,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
 
   function confirmBroadcastSend() {
     if (!broadcastPreviewVerified || !broadcastPreview?.previewToken || broadcasting) return;
+    Keyboard.dismiss();
     if (!broadcastPreviewIsFresh(broadcastPreview)) {
       invalidateBroadcastPreview();
       Alert.alert('Recipient Preview Expired', 'Verify recipients again before sending. DutySync will not send from an expired snapshot.');
@@ -701,7 +904,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
       setBroadcastBody('');
       setBroadcastAudienceKind('all');
       setBroadcastTargetScope('all');
-      setSelectedBroadcastEmployee(null);
+      setSelectedBroadcastEmployees([]);
       setBroadcastEmployeeQuery('');
       setBroadcastEmployeeResults([]);
       setBroadcastPreview(null);
@@ -1122,9 +1325,9 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
         const audienceTileWidth: '31.7%' | '48.5%' | '100%' = audienceColumns === 3 ? '31.7%' : audienceColumns === 2 ? '48.5%' : '100%';
         const audienceOptions: Array<{ kind: BroadcastAudienceKind; title: string; subtitle: string; icon: keyof typeof Ionicons.glyphMap; tone: string; soft: string }> = [
           { kind: 'all', title: 'All Eligible', subtitle: 'Everyone currently eligible for DutySync notifications.', icon: 'people-outline', tone: '#4E79BD', soft: '#EEF5FF' },
-          { kind: 'specific_employee', title: 'Specific Employee', subtitle: 'Find one Staff or Orientee record by name or ID.', icon: 'person-add-outline', tone: '#6651C7', soft: '#F4F0FF' },
-          { kind: 'on_duty_now', title: 'On Duty Now', subtitle: 'Everyone working in the current effective DutySync shift, including active coverage assignments.', icon: 'radio-outline', tone: '#C65B4E', soft: '#FFF0EB' },
-          { kind: 'next_shift', title: 'Next Shift', subtitle: 'Everyone scheduled in the next effective DutySync shift, including active coverage assignments.', icon: 'time-outline', tone: '#7B63CC', soft: '#F3F0FF' },
+          { kind: 'specific_employee', title: 'Specific Employees', subtitle: 'Add one or more Staff or Orientees.', icon: 'person-add-outline', tone: '#6651C7', soft: '#F4F0FF' },
+          { kind: 'on_duty_now', title: 'On Duty Now', subtitle: 'Current effective DutySync shift.', icon: 'radio-outline', tone: '#C65B4E', soft: '#FFF0EB' },
+          { kind: 'next_shift', title: 'Next Shift', subtitle: 'Next effective DutySync shift.', icon: 'time-outline', tone: '#7B63CC', soft: '#F3F0FF' },
           { kind: 'operational_group', title: 'Operational Group', subtitle: 'Target CC, GC or ER on the current or next shift.', icon: 'grid-outline', tone: '#2B7655', soft: '#EDF8F1' },
           { kind: 'role_group', title: 'Role Group', subtitle: 'Supervisors, Line Managers or Operation.', icon: 'git-network-outline', tone: '#A96E17', soft: '#FFF6E5' },
         ];
@@ -1132,7 +1335,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
         const contextLabel = broadcastPreview?.context?.serviceDate
           ? `${broadcastPreview.context.shift === 'night' ? 'Night' : 'Day'} · ${broadcastPreview.context.serviceDate}`
           : '';
-        const canVerifyAudience = broadcastAudience.kind !== 'specific_employee' || !!selectedBroadcastEmployee;
+        const canVerifyAudience = broadcastAudience.kind !== 'specific_employee' || selectedBroadcastEmployees.length > 0;
         return (
           <>
             <View style={s.broadcastSteps}>
@@ -1236,88 +1439,128 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
               {broadcastAudienceKind === 'specific_employee' && (
                 <View style={s.audienceConfigurator}>
                   <View style={s.configuratorHeading}>
-                    <View style={s.configuratorIcon}><Ionicons name="search-outline" size={18} color="#6651C7" /></View>
+                    <View style={s.configuratorIcon}><Ionicons name="people-outline" size={18} color="#6651C7" /></View>
                     <View style={{ flex: 1 }}>
-                      <Text style={s.configuratorTitle}>Find an employee</Text>
-                      <Text style={s.configuratorSubtitle}>Search Staff and Orientee identity fields without changing their access.</Text>
+                      <Text style={s.configuratorTitle}>Select employees</Text>
+                      <Text style={s.configuratorSubtitle}>Search and add recipients.</Text>
                     </View>
                   </View>
-                  {selectedBroadcastEmployee ? (
-                    <View style={s.selectedEmployeeCard}>
-                      <View style={s.recipientAvatar}><Text style={s.recipientAvatarText}>{getInitials(selectedBroadcastEmployee.employeeName || selectedBroadcastEmployee.employeeId)}</Text></View>
-                      <View style={s.recipientCopy}>
-                        <Text style={s.recipientName}>{selectedBroadcastEmployee.employeeName || 'Employee'}</Text>
-                        <Text style={s.recipientMeta}>{selectedBroadcastEmployee.employeeId || 'No employee ID'} · {String(selectedBroadcastEmployee.role || 'employee').replace(/_/g, ' ')}</Text>
-                        <Text style={s.recipientSubMeta}>{selectedBroadcastEmployee.sourceLabel || 'Employee'}{selectedBroadcastEmployee.department ? ` · ${selectedBroadcastEmployee.department}` : ''}</Text>
+
+                  <View style={s.employeeSearchRow}>
+                    <TextInput
+                      ref={broadcastEmployeeSearchInputRef}
+                      value={broadcastEmployeeQuery}
+                      onChangeText={(value) => { setBroadcastEmployeeQuery(value); setBroadcastEmployeeSearchError(''); setBroadcastEmployeeResults([]); }}
+                      onSubmitEditing={() => { void searchBroadcastEmployeeDirectory(); }}
+                      returnKeyType="search"
+                      blurOnSubmit={false}
+                      placeholder="Name, employee ID, email, department"
+                      placeholderTextColor={colors.mutedText}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      style={s.employeeSearchInput}
+                      accessibilityLabel="Search employees for broadcast"
+                    />
+                    <TouchableOpacity
+                      style={[s.employeeSearchBtn, searchingBroadcastEmployees && s.primaryBtnDisabled]}
+                      onPress={() => { void searchBroadcastEmployeeDirectory(); }}
+                      disabled={searchingBroadcastEmployees}
+                      accessibilityRole="button"
+                      accessibilityLabel="Search employee directory"
+                    >
+                      {searchingBroadcastEmployees ? <ActivityIndicator color="#fff" /> : <Ionicons name="search" size={19} color="#fff" />}
+                    </TouchableOpacity>
+                  </View>
+
+                  {!!selectedBroadcastEmployees.length && (
+                    <View style={s.selectedEmployeesBlock}>
+                      <View style={s.selectedEmployeesHeader}>
+                        <Text style={s.selectedEmployeesCount}>{selectedBroadcastEmployees.length} selected</Text>
+                        {selectedBroadcastEmployees.length > 1 && (
+                          <TouchableOpacity onPress={clearBroadcastEmployees} hitSlop={TAP_HIT_SLOP} accessibilityRole="button" accessibilityLabel="Clear selected employees">
+                            <Text style={s.clearEmployeesText}>Clear</Text>
+                          </TouchableOpacity>
+                        )}
                       </View>
-                      <TouchableOpacity
-                        style={s.changeEmployeeBtn}
-                        onPress={() => { setSelectedBroadcastEmployee(null); setBroadcastEmployeeQuery(''); invalidateBroadcastPreview(); }}
-                        accessibilityRole="button"
-                        accessibilityLabel="Change selected employee"
-                      >
-                        <Ionicons name="close" size={18} color="#6651C7" />
-                      </TouchableOpacity>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={s.selectedEmployeesRow}>
+                        {selectedBroadcastEmployees.map((employee) => (
+                          <View key={broadcastEmployeeSelectionKey(employee)} style={s.selectedEmployeeChip}>
+                            <View style={s.selectedEmployeeChipAvatar}><Text style={s.selectedEmployeeChipAvatarText}>{getInitials(employee.employeeName || employee.employeeId)}</Text></View>
+                            <View style={s.selectedEmployeeChipCopy}>
+                              <Text style={s.selectedEmployeeChipName} numberOfLines={1}>{employee.employeeName || 'Employee'}</Text>
+                              <Text style={s.selectedEmployeeChipMeta} numberOfLines={1}>{employee.employeeId || 'No ID'}</Text>
+                            </View>
+                            <TouchableOpacity onPress={() => removeBroadcastEmployee(employee)} hitSlop={TAP_HIT_SLOP} accessibilityRole="button" accessibilityLabel={`Remove ${employee.employeeName || employee.employeeId}`}>
+                              <Ionicons name="close-circle" size={20} color="#6651C7" />
+                            </TouchableOpacity>
+                          </View>
+                        ))}
+                      </ScrollView>
                     </View>
-                  ) : (
-                    <>
-                      <View style={s.employeeSearchRow}>
-                        <TextInput
-                          value={broadcastEmployeeQuery}
-                          onChangeText={(value) => { setBroadcastEmployeeQuery(value); setBroadcastEmployeeSearchError(''); setBroadcastEmployeeResults([]); }}
-                          onSubmitEditing={() => { void searchBroadcastEmployeeDirectory(); }}
-                          returnKeyType="search"
-                          placeholder="Name, employee ID, email, department"
-                          placeholderTextColor={colors.mutedText}
-                          autoCapitalize="none"
-                          autoCorrect={false}
-                          style={s.employeeSearchInput}
-                          accessibilityLabel="Search employee for broadcast"
-                        />
-                        <TouchableOpacity
-                          style={[s.employeeSearchBtn, searchingBroadcastEmployees && s.primaryBtnDisabled]}
-                          onPress={() => { void searchBroadcastEmployeeDirectory(); }}
-                          disabled={searchingBroadcastEmployees}
-                          accessibilityRole="button"
-                          accessibilityLabel="Search employee directory"
-                        >
-                          {searchingBroadcastEmployees ? <ActivityIndicator color="#fff" /> : <Ionicons name="search" size={19} color="#fff" />}
-                        </TouchableOpacity>
-                      </View>
-                      {!!broadcastEmployeeSearchError && <Text style={s.previewError}>{broadcastEmployeeSearchError}</Text>}
-                      {!!broadcastEmployeeResults.length && (
-                        <View style={s.employeeResults}>
-                          {broadcastEmployeeResults.slice(0, 12).map((candidate) => {
-                            const unavailable = candidate.accessAllowed === false;
-                            return (
-                              <TouchableOpacity
-                                key={`${candidate.employeeDocumentId}:${candidate.employeeId}`}
-                                style={[s.employeeResultRow, unavailable && s.employeeResultRowDisabled]}
-                                onPress={() => { if (!unavailable) selectBroadcastEmployee(candidate); }}
-                                disabled={unavailable}
-                                activeOpacity={0.86}
-                                accessibilityRole="button"
-                                accessibilityState={{ disabled: unavailable }}
-                                accessibilityLabel={`${candidate.employeeName}, ${candidate.employeeId}, ${unavailable ? 'unavailable' : 'select employee'}`}
-                              >
-                                <View style={[s.employeeResultAvatar, unavailable && { backgroundColor: '#F1F2F4' }]}><Text style={[s.employeeResultAvatarText, unavailable && { color: colors.mutedText }]}>{getInitials(candidate.employeeName || candidate.employeeId)}</Text></View>
-                                <View style={s.recipientCopy}>
-                                  <Text style={s.recipientName}>{candidate.employeeName || 'Employee'}</Text>
-                                  <Text style={s.recipientMeta}>{candidate.employeeId || 'No employee ID'} · {String(candidate.role || 'employee').replace(/_/g, ' ')}</Text>
-                                  <Text style={s.recipientSubMeta}>{candidate.sourceLabel || 'Employee'}{candidate.department ? ` · ${candidate.department}` : ''}</Text>
-                                </View>
-                                <View style={[s.employeeStatusChip, unavailable ? s.employeeStatusChipMuted : s.employeeStatusChipReady]}>
-                                  <Ionicons name={unavailable ? 'lock-closed-outline' : 'checkmark-circle-outline'} size={13} color={unavailable ? '#7A8088' : '#2B7655'} />
-                                  <Text style={[s.employeeStatusText, unavailable ? { color: '#7A8088' } : { color: '#2B7655' }]}>{unavailable ? 'Unavailable' : 'Select'}</Text>
-                                </View>
-                              </TouchableOpacity>
-                            );
-                          })}
-                          {broadcastEmployeeResults.length > 12 && <Text style={s.resultsMoreText}>+{broadcastEmployeeResults.length - 12} more matches · refine the search to narrow the list.</Text>}
-                        </View>
-                      )}
-                    </>
                   )}
+
+                  {!!broadcastEmployeeSearchError && <Text style={s.previewError}>{broadcastEmployeeSearchError}</Text>}
+                  {!!broadcastEmployeeResults.length && (
+                    <View style={s.employeeResults}>
+                      {broadcastEmployeeResults.slice(0, 12).map((candidate) => {
+                        const unavailable = candidate.accessAllowed === false;
+                        const alreadySelected = selectedBroadcastEmployees.some((employee) => broadcastEmployeeSelectionKey(employee) === broadcastEmployeeSelectionKey(candidate) || (!!candidate.employeeId && employee.employeeId === candidate.employeeId));
+                        const disabled = unavailable || alreadySelected;
+                        return (
+                          <TouchableOpacity
+                            key={`${candidate.employeeDocumentId}:${candidate.employeeId}`}
+                            style={[s.employeeResultRow, disabled && s.employeeResultRowDisabled]}
+                            onPress={() => { if (!disabled) selectBroadcastEmployee(candidate); }}
+                            disabled={disabled}
+                            activeOpacity={0.86}
+                            accessibilityRole="button"
+                            accessibilityState={{ disabled }}
+                            accessibilityLabel={`${candidate.employeeName}, ${candidate.employeeId}, ${unavailable ? 'unavailable' : alreadySelected ? 'already selected' : 'add employee'}`}
+                          >
+                            <View style={[s.employeeResultAvatar, disabled && { backgroundColor: '#F1F2F4' }]}><Text style={[s.employeeResultAvatarText, disabled && { color: colors.mutedText }]}>{getInitials(candidate.employeeName || candidate.employeeId)}</Text></View>
+                            <View style={s.recipientCopy}>
+                              <Text style={s.recipientName}>{candidate.employeeName || 'Employee'}</Text>
+                              <Text style={s.recipientMeta}>{candidate.employeeId || 'No employee ID'} · {String(candidate.role || 'employee').replace(/_/g, ' ')}</Text>
+                              <Text style={s.recipientSubMeta}>{candidate.sourceLabel || 'Employee'}{candidate.department ? ` · ${candidate.department}` : ''}</Text>
+                            </View>
+                            <View style={[s.employeeStatusChip, disabled ? s.employeeStatusChipMuted : s.employeeStatusChipReady]}>
+                              <Ionicons name={unavailable ? 'lock-closed-outline' : alreadySelected ? 'checkmark-circle' : 'add-circle-outline'} size={13} color={disabled ? '#7A8088' : '#2B7655'} />
+                              <Text style={[s.employeeStatusText, disabled ? { color: '#7A8088' } : { color: '#2B7655' }]}>{unavailable ? 'Unavailable' : alreadySelected ? 'Added' : 'Add'}</Text>
+                            </View>
+                          </TouchableOpacity>
+                        );
+                      })}
+                      {broadcastEmployeeResults.length > 12 && <Text style={s.resultsMoreText}>+{broadcastEmployeeResults.length - 12} more matches</Text>}
+                    </View>
+                  )}
+                </View>
+              )}
+
+
+              {(broadcastAudienceKind === 'on_duty_now' || broadcastAudienceKind === 'next_shift') && (
+                <View style={s.audienceConfigurator}>
+                  <Text style={s.configuratorTitle}>Recipient scope</Text>
+                  <View style={s.segmentRow}>
+                    {([
+                      { key: false, label: 'Staff only' },
+                      { key: true, label: 'Staff + Orientees' },
+                    ] as const).map((item) => {
+                      const selected = broadcastIncludeOrientees === item.key;
+                      return (
+                        <TouchableOpacity
+                          key={String(item.key)}
+                          style={[s.segmentChip, s.segmentChipWide, selected && s.segmentChipActive]}
+                          onPress={() => selectBroadcastOrienteeScope(item.key)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected }}
+                          accessibilityLabel={item.label}
+                        >
+                          <Ionicons name={item.key ? 'people-outline' : 'person-outline'} size={16} color={selected ? '#fff' : colors.navy} />
+                          <Text style={[s.segmentChipText, selected && s.segmentChipTextActive]}>{item.label}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
                 </View>
               )}
 
@@ -1374,6 +1617,31 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                 </View>
               )}
 
+              <View style={s.audienceConfigurator}>
+                <Text style={s.configuratorTitle}>Delivery</Text>
+                <View style={s.segmentRow}>
+                  {([{ key: 'now' as const, label: 'Send now', icon: 'send-outline' as const }, { key: 'schedule' as const, label: 'Schedule', icon: 'calendar-outline' as const }]).map((item) => {
+                    const selected = broadcastDeliveryMode === item.key;
+                    return <TouchableOpacity key={item.key} style={[s.segmentChip, s.segmentChipWide, selected && s.segmentChipActive]} onPress={() => { setBroadcastDeliveryMode(item.key); invalidateBroadcastPreview(); }} accessibilityRole="button" accessibilityState={{ selected }}>
+                      <Ionicons name={item.icon} size={16} color={selected ? '#fff' : colors.navy} /><Text style={[s.segmentChipText, selected && s.segmentChipTextActive]}>{item.label}</Text>
+                    </TouchableOpacity>;
+                  })}
+                </View>
+                {broadcastDeliveryMode === 'schedule' && (
+                  <View style={s.scheduleTimeRow}>
+                    <TouchableOpacity style={s.scheduleTimeBtn} onPress={() => setBroadcastSchedulePicker('date')} accessibilityRole="button"><Ionicons name="calendar-outline" size={17} color={colors.navy} /><Text style={s.scheduleTimeText}>{broadcastScheduleAt.toLocaleDateString()}</Text></TouchableOpacity>
+                    <TouchableOpacity style={s.scheduleTimeBtn} onPress={() => setBroadcastSchedulePicker('time')} accessibilityRole="button"><Ionicons name="time-outline" size={17} color={colors.navy} /><Text style={s.scheduleTimeText}>{broadcastScheduleAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</Text></TouchableOpacity>
+                    {broadcastSchedulePicker && <DateTimePicker value={broadcastScheduleAt} mode={broadcastSchedulePicker} minimumDate={new Date()} onChange={(_, date) => { setBroadcastSchedulePicker(null); if (date) setBroadcastScheduleAt(date); }} />}
+                  </View>
+                )}
+              </View>
+
+              {broadcastDeliveryMode === 'schedule' ? (
+                <TouchableOpacity style={[s.verifyBtn, (!canVerifyAudience || savingScheduledBroadcast || !broadcastTitle.trim() || !broadcastBody.trim()) && s.verifyBtnDisabled]} onPress={() => { void saveScheduledBroadcast(); }} disabled={!canVerifyAudience || savingScheduledBroadcast || !broadcastTitle.trim() || !broadcastBody.trim()} accessibilityRole="button">
+                  {savingScheduledBroadcast ? <ActivityIndicator color="#fff" /> : <Ionicons name="calendar-outline" size={19} color="#fff" />}
+                  <Text style={s.verifyBtnText}>{savingScheduledBroadcast ? 'Scheduling...' : editingScheduledBroadcastId ? 'Update Schedule' : 'Schedule Broadcast'}</Text>
+                </TouchableOpacity>
+              ) : (
               <TouchableOpacity
                 style={[s.verifyBtn, (!canVerifyAudience || loadingBroadcastPreview || !broadcastTitle.trim() || !broadcastBody.trim()) && s.verifyBtnDisabled]}
                 onPress={() => { void verifyBroadcastRecipients(); }}
@@ -1386,8 +1654,25 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                 {loadingBroadcastPreview ? <ActivityIndicator color="#fff" /> : <Ionicons name="shield-checkmark-outline" size={19} color="#fff" />}
                 <Text style={s.verifyBtnText}>{loadingBroadcastPreview ? 'Verifying recipients...' : 'Verify Recipients'}</Text>
               </TouchableOpacity>
-              {!!broadcastPreviewError && <Text style={s.previewError}>{broadcastPreviewError}</Text>}
+              )}
+              {!!broadcastPreviewError && broadcastDeliveryMode === 'now' && <Text style={s.previewError}>{broadcastPreviewError}</Text>}
             </PremiumCard>
+
+            {!!scheduledBroadcasts.length && (
+              <PremiumCard style={s.previewCardV2}>
+                <View style={s.previewVerifiedHeader}><View><Text style={s.previewKicker}>SCHEDULED</Text><Text style={s.previewTitleV2}>Scheduled broadcasts</Text></View>{loadingScheduledBroadcasts && <ActivityIndicator color={colors.navy} />}</View>
+                {scheduledBroadcasts.filter((item) => ['scheduled', 'processing', 'failed'].includes(item.status)).map((item) => (
+                  <View key={item.id} style={s.scheduledRow}>
+                    <View style={s.recipientCopy}><Text style={s.recipientName}>{item.title}</Text><Text style={s.recipientMeta}>{new Date(item.scheduledAtMs).toLocaleString()} · {item.targetLabel}</Text>{item.status === 'failed' && <Text style={s.previewError}>Failed · {item.failureReason || 'Retry by editing'}</Text>}</View>
+                    <View style={s.scheduledActions}>
+                      {item.status !== 'processing' && <TouchableOpacity onPress={() => editScheduledBroadcast(item)} hitSlop={TAP_HIT_SLOP}><Ionicons name="create-outline" size={20} color={colors.navy} /></TouchableOpacity>}
+                      <TouchableOpacity onPress={() => duplicateScheduledBroadcast(item)} hitSlop={TAP_HIT_SLOP}><Ionicons name="copy-outline" size={19} color={colors.navy} /></TouchableOpacity>
+                      {item.status !== 'processing' && <TouchableOpacity onPress={() => { Alert.alert('Cancel scheduled broadcast?', item.title, [{ text: 'Keep', style: 'cancel' }, { text: 'Cancel Broadcast', style: 'destructive', onPress: () => { void cancelScheduledBroadcast(item); } }]); }} hitSlop={TAP_HIT_SLOP}><Ionicons name="close-circle-outline" size={20} color="#C65B4E" /></TouchableOpacity>}
+                    </View>
+                  </View>
+                ))}
+              </PremiumCard>
+            )}
 
             {broadcastPreview && (
               <PremiumCard style={broadcastPreviewVerified ? { ...s.previewCardV2, ...s.previewCardVerified } : s.previewCardV2}>
@@ -1996,14 +2281,29 @@ const s = StyleSheet.create({
   employeeStatusChipReady: { backgroundColor: '#E8F6EE' },
   employeeStatusChipMuted: { backgroundColor: '#EFF1F3' },
   employeeStatusText: { fontSize: 10, fontWeight: '900' },
-  selectedEmployeeCard: { minHeight: 76, borderRadius: 19, backgroundColor: '#fff', borderWidth: 1, borderColor: '#DCD5F4', padding: 11, flexDirection: 'row', alignItems: 'center', gap: 11 },
-  changeEmployeeBtn: { width: 40, height: 40, borderRadius: 14, backgroundColor: '#F0ECFF', alignItems: 'center', justifyContent: 'center' },
+  selectedEmployeesBlock: { marginTop: 10 },
+  selectedEmployeesHeader: { minHeight: 30, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
+  selectedEmployeesCount: { color: colors.navy, fontSize: 11.5, fontWeight: '900' },
+  clearEmployeesText: { color: '#6651C7', fontSize: 11.5, fontWeight: '900' },
+  selectedEmployeesRow: { gap: 8, paddingRight: 6 },
+  selectedEmployeeChip: { maxWidth: 220, minHeight: 50, borderRadius: 17, backgroundColor: '#FFFDFC', borderWidth: 1, borderColor: '#DCD5F4', paddingHorizontal: 9, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  selectedEmployeeChipAvatar: { width: 32, height: 32, borderRadius: 12, backgroundColor: '#EDE9FF', alignItems: 'center', justifyContent: 'center' },
+  selectedEmployeeChipAvatarText: { color: '#5141A9', fontSize: 10.5, fontWeight: '900' },
+  selectedEmployeeChipCopy: { minWidth: 0, flexShrink: 1 },
+  selectedEmployeeChipName: { color: colors.text, fontSize: 11.5, lineHeight: 15, fontWeight: '900' },
+  selectedEmployeeChipMeta: { color: colors.mutedText, fontSize: 10, lineHeight: 13, fontWeight: '700' },
   segmentRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
   segmentChip: { minHeight: 42, borderRadius: 15, paddingHorizontal: 12, borderWidth: 1, borderColor: '#DDE2E8', backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   segmentChipWide: { flexGrow: 1 },
   segmentChipActive: { backgroundColor: colors.navy, borderColor: colors.navy },
   segmentChipText: { color: colors.navy, fontSize: 11.5, fontWeight: '900' },
   segmentChipTextActive: { color: '#fff' },
+  scheduleTimeRow: { marginTop: 12, gap: 8 },
+  scheduleTimeBtn: { minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: '#D8E1EA', backgroundColor: '#FAFCFE', paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  scheduleTimeText: { color: colors.navy, fontWeight: '700', fontSize: 14 },
+  scheduledRow: { minHeight: 62, paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E5E9EE', flexDirection: 'row', alignItems: 'center', gap: 10 },
+  scheduledActions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+
   verifyBtn: { minHeight: 54, borderRadius: 18, marginTop: 16, backgroundColor: '#C65B4E', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, ...shadow.soft },
   verifyBtnDisabled: { opacity: 0.48 },
   verifyBtnText: { color: '#fff', fontSize: 14, fontWeight: '900' },

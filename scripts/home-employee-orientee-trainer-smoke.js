@@ -6,7 +6,7 @@ const root = path.resolve(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'app', 'HomeScreen.tsx'), 'utf8');
 
 const checks = [
-  ['Home derives orientee mode from role OR current roster duty', /const homeRosterOrienteeMode = isOrientee \|\| !!todayShift\?\.isOrientee;/],
+  ['Home derives orientee mode from role OR the resolved Home calendar duty', /const homeRosterOrienteeMode = isOrientee \|\| !!homeTodayShift\?\.isOrientee;/],
   ['employee with orientee duty enters reverse trainer resolver', /isOrientee: homeRosterOrienteeMode/],
   ['orientee-duty request key is distinct from normal staff', /homeRosterOrienteeMode \? 'orientee-duty' : 'staff'/],
   ['manual assignment lookup runs for orientee duty', /homeRosterOrienteeMode && preliminary\.displayShift && preliminary\.orienteeEntry/],

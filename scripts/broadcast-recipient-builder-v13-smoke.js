@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
+  MAX_SPECIFIC_EMPLOYEES,
   currentOperationalSlot,
   nextOperationalSlot,
   normalizeAudience,
@@ -40,6 +41,11 @@ deepEqual(
   '06:59 Riyadh belongs to the previous service-date Night shift',
 );
 deepEqual(
+  nextOperationalSlot(new Date('2026-08-31T03:30:00.000Z')),
+  { serviceDate: '2026-08-31', shift: 'day', window: 'next' },
+  '06:30 Riyadh on 31 Aug resolves Next Shift to Day 31 Aug only',
+);
+deepEqual(
   nextOperationalSlot(new Date('2026-08-19T03:59:00.000Z')),
   { serviceDate: '2026-08-19', shift: 'day', window: 'next' },
   '06:59 Riyadh resolves the next operational shift to the current-date Day shift',
@@ -60,6 +66,11 @@ deepEqual(
   '18:59 Riyadh remains inside the Day shift',
 );
 deepEqual(
+  nextOperationalSlot(new Date('2026-08-19T15:59:00.000Z')),
+  { serviceDate: '2026-08-19', shift: 'night', window: 'next' },
+  '18:59 Riyadh resolves Next Shift to same-date Night only',
+);
+deepEqual(
   currentOperationalSlot(new Date('2026-08-19T16:00:00.000Z')),
   { serviceDate: '2026-08-19', shift: 'night', window: 'current' },
   '19:00 Riyadh starts the Night shift exactly',
@@ -75,12 +86,39 @@ deepEqual(
 // -----------------------------------------------------------------------------
 deepEqual(normalizeAudience(null, 'all'), { kind: 'all' }, 'legacy all scope maps to the v2 all audience');
 deepEqual(normalizeAudience(null, 'supervisor'), { kind: 'role_group', role: 'supervisor' }, 'legacy Supervisor scope maps to role_group');
-deepEqual(normalizeAudience({ kind: 'next_shift' }), { kind: 'next_shift' }, 'Next Shift audience is accepted');
-deepEqual(normalizeAudience({ kind: 'on_duty_now' }), { kind: 'on_duty_now' }, 'On Duty Now audience is accepted');
+deepEqual(normalizeAudience({ kind: 'next_shift' }), { kind: 'next_shift', includeOrientees: true }, 'legacy Next Shift keeps Orientees included by default');
+deepEqual(normalizeAudience({ kind: 'next_shift', includeOrientees: false }), { kind: 'next_shift', includeOrientees: false }, 'Next Shift supports explicit Staff-only scope');
+deepEqual(normalizeAudience({ kind: 'on_duty_now' }), { kind: 'on_duty_now', includeOrientees: true }, 'legacy On Duty Now keeps Orientees included by default');
+deepEqual(normalizeAudience({ kind: 'on_duty_now', includeOrientees: false }), { kind: 'on_duty_now', includeOrientees: false }, 'On Duty Now supports explicit Staff-only scope');
 deepEqual(
   normalizeAudience({ kind: 'specific_employee', employeeId: '000123', employeeDocumentId: 'employee-doc' }),
-  { kind: 'specific_employee', employeeDocumentId: 'employee-doc', employeeId: '123' },
-  'Specific Employee audience canonicalizes the employee ID without losing document identity',
+  { kind: 'specific_employee', employees: [{ employeeDocumentId: 'employee-doc', employeeId: '123' }] },
+  'legacy Specific Employee audience canonicalizes into the multi-recipient target list without losing document identity',
+);
+deepEqual(
+  normalizeAudience({
+    kind: 'specific_employee',
+    employeeDocumentId: 'employee-doc-1',
+    employeeId: '000123',
+    employees: [
+      { employeeDocumentId: 'employee-doc-1', employeeId: '123' },
+      { employeeDocumentId: 'employee-doc-2', employeeId: '000456' },
+      { employeeDocumentId: 'employee-doc-2', employeeId: '456' },
+    ],
+  }),
+  {
+    kind: 'specific_employee',
+    employees: [
+      { employeeDocumentId: 'employee-doc-1', employeeId: '123' },
+      { employeeDocumentId: 'employee-doc-2', employeeId: '456' },
+    ],
+  },
+  'Specific Employees accepts multiple exact targets and de-duplicates legacy/scalar overlap',
+);
+equal(
+  normalizeAudience({ kind: 'specific_employee', employees: Array.from({ length: MAX_SPECIFIC_EMPLOYEES + 1 }, (_, index) => ({ employeeId: String(index + 1) })) }),
+  null,
+  'Specific Employees rejects oversized target payloads server-side',
 );
 deepEqual(
   normalizeAudience({ kind: 'operational_group', group: 'CCTT + Bronch', slot: 'next' }),
@@ -207,6 +245,31 @@ equal(effective.get('104')?.isOrientee, true, 'effective roster preserves Orient
 equal(effective.get('105')?.group, 'cc', 'active Overtime can add an employee to the effective on-duty audience');
 equal(effective.get('105')?.shiftCode, 'D5', 'active Overtime preserves its approved operational code');
 
+// Legacy coverageStaff rows can lack an explicit shift even though shiftCode is
+// authoritative. Next Shift must remain one operational slot, never same-date Day+Night.
+const mixedCoverageWithoutExplicitShift = [{
+  id: `${serviceDate}_cc`,
+  onDutyStaffDay: [],
+  onDutyStaffNight: [],
+  coverageStaff: [
+    { employeeIdNormalized: '201', employeeName: 'Day Coverage', area: 'cc', shiftCode: 'D6' },
+    { employeeIdNormalized: '202', employeeName: 'Night Coverage', area: 'cc', shiftCode: 'N6' },
+    { employeeIdNormalized: '203', employeeName: 'Day Clinic', category: 'pft', rosterType: 'ambulatory', shiftCode: 'P1' },
+    { employeeIdNormalized: '204', employeeName: 'Night Supervisor', category: 'supervisorNight', rosterType: 'cc', shiftCode: 'NS' },
+  ],
+  orienteeStaff: [],
+}];
+const dayOnlyFromShiftCode = effectiveOperationalMembers({
+  coverageDocuments: mixedCoverageWithoutExplicitShift,
+  events: [],
+  slot: { serviceDate, shift: 'day', window: 'next' },
+});
+check(dayOnlyFromShiftCode.has('201'), 'Next Day includes legacy coverageStaff whose schedule code classifies as Day');
+check(dayOnlyFromShiftCode.has('203'), 'Next Day keeps daytime clinic coverage inferred from the schedule code');
+check(!dayOnlyFromShiftCode.has('202'), 'Next Day excludes Night coverage when the legacy row has no explicit shift');
+check(!dayOnlyFromShiftCode.has('204'), 'Next Day excludes Night supervisor coverage inferred from the schedule code');
+check(Array.from(dayOnlyFromShiftCode.values()).every((member) => member.shift === 'day'), 'Next Shift resolves one Day operational slot, not a same-date Day+Night union');
+
 // -----------------------------------------------------------------------------
 // Notification recipient eligibility remains the same production contract.
 // -----------------------------------------------------------------------------
@@ -254,6 +317,23 @@ resolved = resolveRecipientsFromLoaded({
 equal(resolved.eligibleCount, 0, 'Specific Employee does not bypass current employee-access eligibility');
 equal(resolved.excludedReasons.manual_disabled, 1, 'Specific Employee explains an access-blocked recipient instead of silently sending');
 
+resolved = resolveRecipientsFromLoaded({
+  audience: normalizeAudience({
+    kind: 'specific_employee',
+    employees: [
+      { employeeDocumentId: 'doc-101', employeeId: '101' },
+      { employeeDocumentId: 'doc-102', employeeId: '102' },
+      { employeeDocumentId: 'missing-doc', employeeId: '9999' },
+    ],
+  }),
+  employees: recipientEmployees,
+  activeDeviceEmployees,
+  now: searchNow,
+});
+deepEqual(resolved.recipients.map((row) => row.employeeId).sort(), ['101', '102'], 'Specific Employees resolves every selected eligible employee into one verified audience');
+equal(resolved.excludedReasons.employee_not_found, 1, 'Specific Employees reports a selected employee record that disappeared before verification');
+equal(new Set(resolved.recipients.map((row) => row.employeeId)).size, resolved.recipients.length, 'Specific Employees recipient resolution remains de-duplicated');
+
 const operationalMembers = new Map([
   ['101', { employeeId: '101', employeeName: 'Supervisor Ready', group: 'cc', shift: 'day', shiftCode: 'D1' }],
   ['102', { employeeId: '102', employeeName: 'Manager Ready', group: 'er', shift: 'day', shiftCode: 'D50' }],
@@ -274,6 +354,34 @@ deepEqual(resolved.recipients.map((row) => row.employeeId), ['102', '104', '101'
 }), 'On Duty Now intersects effective roster membership with notification eligibility');
 equal(resolved.excludedReasons.no_active_device, 1, 'On Duty Now reports an on-duty employee who lacks an active notification device');
 equal(resolved.excludedReasons.missing_employee_profile, 1, 'On Duty Now reports schedule members missing an employee profile');
+
+resolved = resolveRecipientsFromLoaded({
+  audience: { kind: 'on_duty_now', includeOrientees: false },
+  employees: recipientEmployees,
+  activeDeviceEmployees,
+  operational: { members: operationalMembers },
+  now: searchNow,
+});
+check(!resolved.recipients.some((row) => row.employeeId === '104'), 'On Duty Now Staff-only scope excludes active Orientees');
+check(resolved.recipients.some((row) => row.employeeId === '101') && resolved.recipients.some((row) => row.employeeId === '102'), 'On Duty Now Staff-only scope preserves eligible scheduled Staff');
+
+resolved = resolveRecipientsFromLoaded({
+  audience: { kind: 'next_shift', includeOrientees: true },
+  employees: recipientEmployees,
+  activeDeviceEmployees,
+  operational: { members: operationalMembers },
+  now: searchNow,
+});
+check(resolved.recipients.some((row) => row.employeeId === '104'), 'Next Shift Staff + Orientees scope includes active Orientees');
+
+resolved = resolveRecipientsFromLoaded({
+  audience: { kind: 'next_shift', includeOrientees: false },
+  employees: recipientEmployees,
+  activeDeviceEmployees,
+  operational: { members: operationalMembers },
+  now: searchNow,
+});
+check(!resolved.recipients.some((row) => row.employeeId === '104'), 'Next Shift Staff-only scope excludes active Orientees');
 
 resolved = resolveRecipientsFromLoaded({
   audience: { kind: 'operational_group', group: 'cc', slot: 'current' },
@@ -316,13 +424,26 @@ check(audienceSource.includes('db.collection("employees").limit(MAX_EMPLOYEE_DOC
 check(audienceSource.includes('db.collection("notificationDevices").where("enabled", "==", true).limit(MAX_DEVICE_DOCS).get()'), 'v2 recipient resolution reuses the bounded enabled-device read contract');
 check(audienceSource.includes('buildEmployeeSlotState'), 'current/next-shift audiences reuse the production Shift Event effective-assignment resolver');
 check(audienceSource.includes('loadConfirmedBookingLeaveEvents'), 'current/next-shift audiences include confirmed Booking leave impact');
+check(audienceSource.includes('audience.includeOrientees === false'), 'operational audience resolver enforces explicit Staff-only Orientee exclusion server-side');
+check(audienceSource.includes('raw.includeOrientees !== false'), 'legacy operational audiences preserve the existing include-Orientees behavior when the new field is absent');
 check(audienceSource.includes('rosterDailyCoverage'), 'current/next-shift audiences use production rosterDailyCoverage rather than invented schedule data');
 
-for (const label of ['All Eligible', 'Specific Employee', 'On Duty Now', 'Next Shift', 'Operational Group', 'Role Group']) {
+check(profileSource.includes('Staff only') && profileSource.includes('Staff + Orientees'), 'operational audience UI exposes a compact Staff-only versus Staff + Orientees selector');
+check(profileSource.includes('broadcastIncludeOrientees'), 'operational audience selection is bound into the client audience state');
+check(profileSource.includes("includeOrientees: broadcastIncludeOrientees"), 'verified preview payload includes the selected Orientee scope');
+check(profileSource.includes("typeof audience.includeOrientees === 'boolean'"), 'preview cache key changes when Orientee scope changes');
+for (const label of ['All Eligible', 'Specific Employees', 'On Duty Now', 'Next Shift', 'Operational Group', 'Role Group']) {
   check(profileSource.includes(label), `Broadcast Recipient Builder exposes ${label}`);
 }
 check(profileSource.includes("targetScope: broadcastTargetScope, idToken"), 'existing preview callable token/targetScope compatibility remains visible to legacy loading regression');
 check(profileSource.includes("action: 'search_employee'"), 'Specific Employee search stays behind the Owner callable instead of adding client Firestore reads');
+check(profileSource.includes('const [selectedBroadcastEmployees, setSelectedBroadcastEmployees] = useState<BroadcastEmployeeCandidate[]>([])'), 'Specific Employees uses explicit multi-selection state');
+check(profileSource.includes('employees: selectedBroadcastEmployees.map((employee) => ({'), 'Specific Employees sends selected identities in the audience contract');
+check(profileSource.includes('blurOnSubmit={false}') && profileSource.includes('broadcastEmployeeSearchInputRef.current?.focus()'), 'Specific Employees supports keyboard-first repeated entry without forcing dismissal after each add');
+check(profileSource.includes('keyboardShouldPersistTaps="always"'), 'selected-recipient controls remain tappable while the keyboard is open');
+check(profileSource.includes('Keyboard.dismiss();'), 'verify/send transitions dismiss the keyboard before downstream confirmation or preview');
+check(audienceSource.includes('classifyScheduleCode(member.shiftCode || member.code'), 'operational audience infers missing coverageStaff shift from the canonical schedule-code classifier');
+check(audienceSource.includes('specificEmployeeTargetsForAudience'), 'server recipient resolution accepts legacy scalar and multi-recipient Specific Employee contracts');
 check(profileSource.includes('broadcastPreviewInFlight.get(previewKey)'), 'recipient preview keeps in-flight request coalescing');
 check(profileSource.includes('broadcastPreviewCache.get(previewKey)'), 'recipient preview keeps bounded in-memory reuse for the same exact composition');
 check(profileSource.includes('setBroadcastTitle(value);\n    invalidateBroadcastPreview();') && profileSource.includes('setBroadcastBody(value);\n    invalidateBroadcastPreview();'), 'changing title/body always invalidates recipient verification, including in-flight previews');
@@ -399,9 +520,10 @@ class FakeDb {
       { id: 'e103', data: { employeeId: '103', fullName: 'Booking Leave Staff', role: 'employee' } },
       { id: 'e104', data: { employeeId: '104', fullName: 'Overtime Staff', role: 'employee' } },
       { id: 'e105', data: { employeeId: '105', fullName: 'PFT Coverage Staff', role: 'employee' } },
+      { id: 'e106', data: { employeeId: '106', fullName: 'Active Orientee', role: 'orientee' } },
     ],
     notificationDevices: [
-      ...['101', '102', '103', '104', '105'].map((employeeId) => ({
+      ...['101', '102', '103', '104', '105', '106'].map((employeeId) => ({
         id: `device-${employeeId}`,
         data: { employeeId, enabled: true, registrationStatus: 'active', permissionStatus: 'granted', expoPushToken: `ExpoPushToken[token${employeeId}]` },
       })),
@@ -422,7 +544,9 @@ class FakeDb {
             { employeeIdNormalized: '102', employeeName: 'Moved ER Staff', category: 'gc', shift: 'day', shiftCode: 'D10' },
             { employeeIdNormalized: '105', employeeName: 'PFT Coverage Staff', category: 'pft', shift: 'day', shiftCode: 'PFT' },
           ],
-          orienteeStaff: [],
+          orienteeStaff: [
+            { employeeIdNormalized: '106', employeeName: 'Active Orientee', targetArea: 'cc', orienteeCode: 'O1', orienteeUnassigned: false, orienteeResolutionValid: true },
+          ],
         },
       },
     ],
@@ -453,7 +577,12 @@ class FakeDb {
   });
   const integrationResolved = await resolveBroadcastAudience({ db: fakeDb, audience: { kind: 'on_duty_now' }, now: integrationNow });
   deepEqual(integrationResolved.context, { serviceDate: integrationDate, shift: 'day', window: 'current' }, 'end-to-end resolver uses the correct current Riyadh operational slot');
-  deepEqual(integrationResolved.recipients.map((row) => row.employeeId), ['102', '104', '105'], 'end-to-end resolver applies Shift Events and confirmed Booking leave while preserving active specialty coverage staff');
+  deepEqual(integrationResolved.recipients.map((row) => row.employeeId), ['106', '102', '104', '105'], 'end-to-end resolver applies Shift Events and confirmed Booking leave while preserving active specialty coverage staff and Orientees by legacy default');
+  check(!integrationResolved.recipients.some((row) => row.employeeId === '101'), 'active Shift Event leave is excluded from the operational broadcast audience');
+  check(!integrationResolved.recipients.some((row) => row.employeeId === '103'), 'confirmed Booking leave is excluded from the operational broadcast audience');
+  const integrationStaffOnly = await resolveBroadcastAudience({ db: fakeDb, audience: { kind: 'on_duty_now', includeOrientees: false }, now: integrationNow });
+  check(!integrationStaffOnly.recipients.some((row) => row.employeeId === '106'), 'end-to-end Staff-only operational scope excludes the active Orientee');
+  check(integrationStaffOnly.recipients.some((row) => row.employeeId === '102') && integrationStaffOnly.recipients.some((row) => row.employeeId === '104') && integrationStaffOnly.recipients.some((row) => row.employeeId === '105'), 'end-to-end Staff-only operational scope preserves eligible scheduled Staff and coverage assignments');
   equal(integrationResolved.recipientPreview.filter((row) => row.employeeId === '102').length, 1, 'end-to-end resolver de-duplicates staff exposed in both primary and coverage lists');
   equal(integrationResolved.recipientPreview.find((row) => row.employeeId === '105')?.group, 'PFT', 'On Duty Now includes production coverageStaff specialties without pretending they are CC/GC/ER');
   equal(integrationResolved.recipientPreview.find((row) => row.employeeId === '102')?.group, 'ER', 'end-to-end preview reflects a Code Change into ER');
@@ -464,7 +593,7 @@ class FakeDb {
   check(fakeDb.reads.some((entry) => entry.includes('query:employees')), 'end-to-end resolver uses the existing bounded employee eligibility source');
   check(fakeDb.reads.some((entry) => entry.includes('query:notificationDevices')), 'end-to-end resolver uses the existing enabled-device eligibility source');
 
-  console.log(`\nBroadcast Recipient Builder v1.3 smoke passed: ${checks} assertions.`);
+  console.log(`\nBroadcast Recipient Builder v1.5 smoke passed: ${checks} assertions.`);
 })().catch((error) => {
   console.error(error);
   process.exit(1);

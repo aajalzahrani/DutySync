@@ -18,7 +18,6 @@ type DashboardHeroProps = {
   ccCount: number;
   gcCount: number;
   erCount: number;
-  pendingRequests: number;
   refreshing: boolean;
   canRefresh: boolean;
   lastRefreshLabel: string;
@@ -37,7 +36,6 @@ export function OperationsDashboardHero({
   ccCount,
   gcCount,
   erCount,
-  pendingRequests,
   refreshing,
   canRefresh,
   lastRefreshLabel,
@@ -131,14 +129,6 @@ export function OperationsDashboardHero({
           label="On duty"
           value={String(totalActive)}
           tone="sage"
-        />
-        <View style={styles.signalDivider} />
-        <HeroSignal
-          icon="swap-horizontal-outline"
-          label="Requests"
-          value={String(pendingRequests)}
-          secondary="Pending"
-          tone="coral"
         />
         <View style={styles.signalDivider} />
         <HeroSignal

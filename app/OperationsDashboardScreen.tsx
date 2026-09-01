@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
-import { collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, onSnapshot, query, serverTimestamp, where } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
@@ -136,7 +136,7 @@ const OWNER_REFRESH_TTL = 10 * 60 * 1000;
 const HIT_SLOP_10 = { top: 10, bottom: 10, left: 10, right: 10 };
 const HIT_SLOP_8 = { top: 8, bottom: 8, left: 8, right: 8 };
 const DASHBOARD_CACHE_SCHEMA_VERSION = 'v4';
-const DASHBOARD_SUMMARY_CACHE_KEY = 'dutysync:dashboard:summary:v5';
+const DASHBOARD_SUMMARY_CACHE_KEY = 'dutysync:dashboard:summary:v6';
 const DASHBOARD_COVERAGE_CACHE_KEY = `dutysync:dashboard:coverage:${DASHBOARD_CACHE_SCHEMA_VERSION}`;
 const DASHBOARD_ONCALL_CACHE_KEY = `dutysync:dashboard:oncall:${DASHBOARD_CACHE_SCHEMA_VERSION}`;
 const DASHBOARD_META_CACHE_KEY = `dutysync:dashboard:meta:${DASHBOARD_CACHE_SCHEMA_VERSION}`;
@@ -154,19 +154,6 @@ const ACTIVE_EVENT_IMPACT_STATUSES = [
   'operation_closed',
   'line_manager_closed',
 ];
-const ACTIONABLE_SWAP_STATUSES = new Set([
-  '',
-  'pending',
-  'pending_employee',
-  'pending_employee_response',
-  'pending_b',
-  'accepted_by_employee',
-  'employee_accepted',
-  'pending_operation',
-  'pending_operation_approval',
-  'pending_operation_review',
-]);
-
 type QuickCodeChangeTarget = {
   key: string;
   area: string;
@@ -822,15 +809,13 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       const canHitServer = bypassCooldown || !hasUsableSummaryCache || shouldHitServer({ isOwnerUser, force, meta, refreshCooldownMs });
 
       if (!canHitServer) {
-        const [scheduleStatus, liveRequestsSnapshot, authoritativeLoadStatsSnapshot] = await Promise.all([
+        const [scheduleStatus, authoritativeLoadStatsSnapshot] = await Promise.all([
           loadScheduleStatus(),
-          loadLiveRequestsSnapshot(usableCachedSummary.requestsSnapshot),
           authoritativeLoadStatsPromise || Promise.resolve(null),
         ]);
         const nextCachedSummary = {
           ...usableCachedSummary,
           scheduleStatus,
-          requestsSnapshot: liveRequestsSnapshot,
           ...(authoritativeLoadStatsSnapshot ? {
             loadStatsSnapshot: authoritativeLoadStatsSnapshot,
             loadStatsByContext: authoritativeLoadStatsSnapshot.valuesBySelection,
@@ -865,11 +850,10 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
           : [cachedTodayCoverage];
         const weeklyDates = uniqueStrings(cachedWeeklyCoverage.map((day: CoverageDay) => day.date));
         const eventDates = uniqueStrings([cachedTodayCoverage.date, cachedNextCoverage.date, ...weeklyDates]);
-        const [loadStatsSnapshot, eventImpactsByDate, baseCoverageDocsByDate, liveRequestsSnapshot] = await Promise.all([
+        const [loadStatsSnapshot, eventImpactsByDate, baseCoverageDocsByDate] = await Promise.all([
           authoritativeLoadStatsPromise || loadDashboardLoadStats([currentSlot, nextSlot], loadStatsRefreshOptions),
           loadDashboardImpactMap(eventDates),
           loadBaseCoverageDocsForDates(eventDates, currentRosterUploadId),
-          loadLiveRequestsSnapshot(usableCachedSummary.requestsSnapshot),
         ]);
         const baseRosterCoverage = selectDashboardRosterCoverage(loadContext, baseCoverageDocsByDate, weeklyDates);
         const baseTodayCoverage = baseRosterCoverage.current;
@@ -886,7 +870,6 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
           loadStatsSnapshot,
           loadStatsByContext: loadStatsSnapshot.valuesBySelection,
           staffAdjustmentsToday: {},
-          requestsSnapshot: liveRequestsSnapshot,
           scheduleStatus,
           coverageSource: 'rosterDailyCoverage',
           lastRefreshAt: loadContext.capturedAtIso,
@@ -907,7 +890,6 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       const coverageDates = dashboardRosterCoverageDates(loadContext);
       const coreCoverageDates = uniqueStrings([slotsForLoad.current.date, slotsForLoad.next.date]);
       const remainingCoverageDates = coverageDates.filter((date) => !coreCoverageDates.includes(date));
-      const summaryPromise = getDoc(doc(db, 'summaries', 'dashboard_current'));
       const coverageSettingsPromise = getDoc(doc(db, 'settings', 'coverage'));
       const onCallPromise = loadOnCallForwardWeek(loadContext);
       const coreCoverageDocsPromise = loadCoverageDocsByDates(coreCoverageDates);
@@ -925,7 +907,6 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         todayCoverage: coreTodayCoverage,
         nextCoverage: coreNextCoverage,
         weeklyCoverage: coreWeeklyCoverage,
-        requestsSnapshot: normalizeRequestsSnapshot(baseSummary.requestsSnapshot),
         scheduleStatus,
         coverageSource: 'rosterDailyCoverage',
         lastRefreshAt: loadContext.capturedAtIso,
@@ -942,8 +923,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       if (coreCommitted) markLoadSuccess('server-core');
 
       enrichmentPerformance = startPerformancePhase('dashboard', 'background-enrichment');
-      const [summarySnap, coverageSnap, remainingCoverageDocs, nextOnCall, resolvedScheduleStatus] = await Promise.all([
-        summaryPromise,
+      const [coverageSnap, remainingCoverageDocs, nextOnCall, resolvedScheduleStatus] = await Promise.all([
         coverageSettingsPromise,
         remainingCoverageDocsPromise,
         onCallPromise,
@@ -959,15 +939,11 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       );
       const { weeklyCoverage, current: baseTodayCoverage, next: baseNextCoverage } = rosterCoverage;
       const nextCoverageSettings = normalizeCoverageSettings(coverageSnap.exists() ? coverageSnap.data() : null);
-      const enrichedBaseSummary = {
-        ...baseSummary,
-        ...(summarySnap.exists() ? summarySnap.data() : {}),
-      };
+      const enrichedBaseSummary = baseSummary;
       const eventDates = uniqueStrings([baseTodayCoverage.date, baseNextCoverage.date, ...weeklyCoverage.map((day) => day.date)]);
-      const [loadStatsSnapshot, eventImpactsByDate, liveRequestsSnapshot] = await Promise.all([
+      const [loadStatsSnapshot, eventImpactsByDate] = await Promise.all([
         authoritativeLoadStatsPromise || loadDashboardLoadStats([slotsForLoad.current, slotsForLoad.next], loadStatsRefreshOptions),
         loadDashboardImpactMap(eventDates),
-        loadLiveRequestsSnapshot(summarySnap.exists() ? (summarySnap.data() as any)?.requestsSnapshot : cachedSummary?.requestsSnapshot),
       ]);
       const adjustedWeeklyCoverage = weeklyCoverage.map((day) => applyEventImpactsToCoverageDay(day, eventImpactsByDate[day.date] || []));
       const todayCoverage = applyEventImpactsToCoverageDay(baseTodayCoverage, eventImpactsByDate[baseTodayCoverage.date] || []);
@@ -980,7 +956,6 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         loadStatsSnapshot,
         loadStatsByContext: loadStatsSnapshot.valuesBySelection,
         staffAdjustmentsToday: {},
-        requestsSnapshot: liveRequestsSnapshot,
         scheduleStatus,
         coverageSource: 'rosterDailyCoverage',
         lastRefreshAt: loadContext.capturedAtIso,
@@ -1306,8 +1281,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
                 ccCount={currentCcCount}
                 gcCount={currentGcCount}
                 erCount={currentErCount}
-                pendingRequests={safeNumber(data.requestsSnapshot?.pending)}
-                refreshing={refreshing}
+                  refreshing={refreshing}
                 canRefresh={canRefresh}
                 lastRefreshLabel={lastRefreshDate ? formatTime(lastRefreshDate) : 'Not yet'}
                 nextRefreshLabel={canRefresh ? 'Ready' : undefined}
@@ -1423,33 +1397,6 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
                   />
                 </AdaptiveGrid>
 
-                <SectionHeader icon="school-outline" title="Education" subtitle="Three-day educator and orientee coverage" tone="purple" />
-                <PremiumCard style={StyleSheet.flatten([s.sectionCard, s.educationSurface, isPortalPresentation && s.portalSectionCard])}>
-                  <AdaptiveGrid minItemWidth={86} maxColumns={3} gap={8} style={s.educationRow} testID="dashboard-education-grid">
-                    <EducationDayTile
-                      label="Today"
-                      icon="school-outline"
-                      tile={todayEducationTile}
-                      ideal={getEducationIdealCount(c)}
-                      onPress={() => selectCoverageTile(todayEducationTile)}
-                    />
-                    <EducationDayTile
-                      label="Tomorrow"
-                      icon="calendar-number-outline"
-                      tile={tomorrowEducationTile}
-                      ideal={getEducationIdealCount(c)}
-                      onPress={() => selectCoverageTile(tomorrowEducationTile)}
-                    />
-                    <EducationDayTile
-                      label="Upcoming"
-                      icon="calendar-outline"
-                      tile={upcomingEducationTile}
-                      ideal={getEducationIdealCount(c)}
-                      onPress={() => selectCoverageTile(upcomingEducationTile)}
-                    />
-                  </AdaptiveGrid>
-                </PremiumCard>
-
                 <SectionHeader icon="call-outline" title="On-call This Week" subtitle="Seven-day on-call roster" tone="coral" />
                 <PremiumCard style={StyleSheet.flatten([s.sectionCard, isPortalPresentation && s.portalSectionCard])}>
                   {onCallWeek.length ? (
@@ -1470,31 +1417,18 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
                 <DashboardChapter
                   eyebrow="WORKFLOW"
                   title="Operational Signals"
-                  subtitle="Requests, schedule freshness and publishing tools"
+                  subtitle="Schedule freshness and publishing tools"
                   icon="git-network-outline"
                   tone="purple"
                 />
 
                 <AdaptiveGrid
                   minItemWidth={isPortalPresentation ? 360 : 280}
-                  maxColumns={isPortalPresentation ? 2 : 1}
-                  gap={isPortalPresentation ? 14 : 0}
+                  maxColumns={1}
+                  gap={0}
                   style={s.dashboardModuleGrid}
                   testID="dashboard-workflow-signals-grid"
                 >
-                  <View style={s.dashboardModule}>
-                    <SectionHeader icon="swap-horizontal-outline" title="Requests" subtitle="Request and swap movement" tone="purple" />
-                    <PremiumCard style={StyleSheet.flatten([s.sectionCard, s.requestSurface, isPortalPresentation && s.portalSectionCard])}>
-                      <View style={s.requestSignalRail} testID="dashboard-request-grid">
-                        <RequestStat title="Pending" value={data.requestsSnapshot?.pending ?? 0} color={colors.amber} icon="time-outline" />
-                        <RequestStat title="Approved" value={data.requestsSnapshot?.approved ?? 0} color={colors.sage} icon="checkmark-circle-outline" />
-                        <RequestStat title="Rejected" value={data.requestsSnapshot?.rejected ?? 0} color={colors.coral} icon="close-circle-outline" />
-                        <RequestStat title="Swap" value={data.requestsSnapshot?.shiftSwapRequests ?? 0} color={colors.purple} icon="swap-horizontal-outline" />
-                      </View>
-                      <StatusBarRow data={data.requestsSnapshot || {}} />
-                    </PremiumCard>
-                  </View>
-
                   <View style={s.dashboardModule}>
                     <SectionHeader icon="cloud-done-outline" title="Schedule Status" subtitle="Latest imported schedule data" tone="sage" />
                     <ScheduleStatusPanel status={data.scheduleStatus || {}} />
@@ -2498,6 +2432,322 @@ function clinicTileIdentity(title: string) {
   return { surface: '#FCFAF7', soft: colors.cream2, icon: colors.navy };
 }
 
+
+type EducatorHubEducationWorkspaceData = Readonly<{
+  contextDateKey: string;
+  settings: any;
+  tiles: readonly SelectedCoverageTile[];
+}>;
+
+const EDUCATOR_HUB_EDUCATION_CACHE_MS = 60 * 1000;
+let educatorHubEducationCache: {
+  key: string;
+  cachedAt: number;
+  value: EducatorHubEducationWorkspaceData;
+} | null = null;
+let educatorHubEducationInFlight: {
+  key: string;
+  promise: Promise<EducatorHubEducationWorkspaceData>;
+} | null = null;
+
+function educatorHubEducationCacheKey(cacheIdentity: string, dateKey: string) {
+  const identity = String(cacheIdentity || '').trim().toLowerCase();
+  const date = String(dateKey || '').trim();
+  return identity && date ? `${identity}:${date}` : '';
+}
+
+async function loadEducatorHubEducationWorkspaceData({
+  userRole,
+  cacheIdentity,
+  force = false,
+}: {
+  userRole: any;
+  cacheIdentity: string;
+  force?: boolean;
+}): Promise<EducatorHubEducationWorkspaceData> {
+  const dashboardContext = buildDashboardContext({
+    now: new Date(),
+    userRole: roleKey(userRole),
+  });
+  const educationCalendarContext = buildEducationCalendarContext(dashboardContext.educationCalendarDateKey);
+  const upcomingDateKey = addIsoDateDays(educationCalendarContext.todayDateKey, 2);
+  const dates = [
+    educationCalendarContext.todayDateKey,
+    educationCalendarContext.tomorrowDateKey,
+    upcomingDateKey,
+  ];
+  const key = educatorHubEducationCacheKey(cacheIdentity, educationCalendarContext.todayDateKey);
+  const now = Date.now();
+
+  if (!force && key && educatorHubEducationCache?.key === key
+    && now - educatorHubEducationCache.cachedAt < EDUCATOR_HUB_EDUCATION_CACHE_MS) {
+    return educatorHubEducationCache.value;
+  }
+  if (key && educatorHubEducationInFlight?.key === key) {
+    return educatorHubEducationInFlight.promise;
+  }
+
+  const promise = (async (): Promise<EducatorHubEducationWorkspaceData> => {
+    const [docsByDate, shiftEventImpactsByDate, bookingImpactsByDate, settingsSnapshot] = await Promise.all([
+      loadCoverageDocsByDates(dates),
+      loadShiftEventImpactMapByQuery(dates),
+      loadConfirmedBookingLeaveImpactMap(dates),
+      getDoc(doc(db, 'settings', 'coverage')),
+    ]);
+
+    const coverageDays = selectDashboardRosterCoverage(
+      dashboardContext,
+      docsByDate,
+      dates,
+    ).weeklyCoverage.map((day) =>
+      applyEventImpactsToCoverageDay(day, [
+        ...(shiftEventImpactsByDate[day.date] || []),
+        ...((bookingImpactsByDate[day.date] || []) as DashboardEventImpact[]),
+      ])
+    );
+
+    const settings = normalizeCoverageSettings(settingsSnapshot.exists() ? settingsSnapshot.data() : null);
+    const selections = dates.map((date) =>
+      selectEducationCoverageForDate<OnDutyStaffMember, OrienteeStaffMember, CoverageDay>(coverageDays, date)
+    );
+    const ideal = getEducationIdealCount(settings);
+    const value: EducatorHubEducationWorkspaceData = Object.freeze({
+      contextDateKey: educationCalendarContext.todayDateKey,
+      settings,
+      tiles: Object.freeze([
+        buildEducationTile('Today 9D', 'school-outline', selections[0], ideal),
+        buildEducationTile('Tomorrow 9D', 'calendar-number-outline', selections[1], ideal),
+        buildEducationTile('Upcoming 9D', 'calendar-outline', selections[2], ideal),
+      ]),
+    });
+    return value;
+  })();
+
+  if (key) educatorHubEducationInFlight = { key, promise };
+  try {
+    const value = await promise;
+    if (key) educatorHubEducationCache = { key, cachedAt: Date.now(), value };
+    return value;
+  } finally {
+    if (key && educatorHubEducationInFlight?.promise === promise) {
+      educatorHubEducationInFlight = null;
+    }
+  }
+}
+
+export function EducatorHubEducationWorkspace({
+  user,
+  navigation,
+  cacheIdentity,
+}: {
+  user: any;
+  navigation?: any;
+  cacheIdentity: string;
+}) {
+  const [data, setData] = useState<EducatorHubEducationWorkspaceData | null>(null);
+  const [loadedIdentity, setLoadedIdentity] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
+  const [selected, setSelected] = useState<SelectedCoverageTile | null>(null);
+  const requestRef = useRef(0);
+  const hasLoadedRef = useRef(false);
+  const loadStatsFreshnessRef = useRef<DashboardLoadStatsFreshnessTracker | null>(null);
+
+  if (!loadStatsFreshnessRef.current) {
+    loadStatsFreshnessRef.current = createDashboardLoadStatsFreshnessTracker(readLoadStats);
+  }
+
+  const visibleData = loadedIdentity === cacheIdentity ? data : null;
+  const visibleError = loadedIdentity === cacheIdentity ? error : '';
+  const settings = visibleData?.settings || fallbackCoverageSettings();
+  const todayTile = visibleData?.tiles?.[0] || null;
+  const todayEducators = Math.max(0, safeNumber(todayTile?.value));
+  const todayOrientees = Array.isArray(todayTile?.orienteeStaff) ? todayTile!.orienteeStaff!.length : 0;
+  const horizonDays = visibleData?.tiles?.length || 3;
+
+  async function refreshWorkspace(force = false) {
+    const requestId = ++requestRef.current;
+    if (force) setRefreshing(true);
+    else setLoading(true);
+    setError('');
+    setSelected((current) => (loadedIdentity === cacheIdentity ? current : null));
+
+    try {
+      const next = await loadEducatorHubEducationWorkspaceData({
+        userRole: user?.role,
+        cacheIdentity,
+        force,
+      });
+      if (requestId !== requestRef.current) return;
+
+      setData(next);
+      setLoadedIdentity(cacheIdentity);
+      setError('');
+      setSelected((current) => {
+        if (!current) return null;
+        return next.tiles.find((tile) =>
+          tile.title === current.title && tile.date === current.date
+        ) || null;
+      });
+    } catch (loadError: any) {
+      if (requestId !== requestRef.current) return;
+      console.log('Educator Hub Education workspace load error:', loadError);
+      setLoadedIdentity(cacheIdentity);
+      setError(loadError?.message || 'Could not load Education coverage.');
+    } finally {
+      if (requestId === requestRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+        hasLoadedRef.current = true;
+      }
+    }
+  }
+
+  useEffect(() => {
+    hasLoadedRef.current = false;
+    void refreshWorkspace(false);
+    return () => {
+      requestRef.current += 1;
+    };
+  }, [cacheIdentity, user?.role]);
+
+  useEffect(() => {
+    const unsubscribe = navigation?.addListener?.('focus', () => {
+      if (hasLoadedRef.current) void refreshWorkspace(true);
+    });
+    return unsubscribe;
+  }, [navigation, cacheIdentity, user?.role]);
+
+  return (
+    <View style={s.educatorHubEducationWrap} testID="educator-hub-education-workspace">
+      <View style={s.educatorHubEducationHero}>
+        <View pointerEvents="none" style={s.educatorHubEducationOrbA} />
+        <View pointerEvents="none" style={s.educatorHubEducationOrbB} />
+        <View style={s.educatorHubEducationHeroTop}>
+          <View style={s.educatorHubEducationIdentity}>
+            <View style={s.educatorHubEducationHeroIcon}>
+              <Ionicons name="school-outline" size={24} color="#FFFFFF" />
+            </View>
+            <View style={s.educatorHubEducationHeroCopy}>
+              <Text style={s.educatorHubEducationKicker}>EDUCATION / ROSTER SYNC</Text>
+              <Text style={s.educatorHubEducationTitle}>9D Education Command Center</Text>
+              <Text style={s.educatorHubEducationSub}>
+                Trainer alignment, trainee context, and three-day Education coverage using the same operational roster logic.
+              </Text>
+            </View>
+          </View>
+          <View style={s.educatorHubEducationLivePill}>
+            <View style={s.educatorHubEducationLiveDot} />
+            <Text style={s.educatorHubEducationLiveText}>CURRENT</Text>
+          </View>
+        </View>
+
+        <View style={s.educatorHubEducationMetrics}>
+          {[
+            { label: 'TODAY 9D', value: todayEducators },
+            { label: 'ORIENTEES', value: todayOrientees },
+            { label: 'DAY HORIZON', value: horizonDays },
+          ].map((metric, index) => (
+            <View
+              key={metric.label}
+              style={[s.educatorHubEducationMetric, index > 0 && s.educatorHubEducationMetricDivider]}
+            >
+              <Text style={s.educatorHubEducationMetricValue}>{metric.value}</Text>
+              <Text style={s.educatorHubEducationMetricLabel} numberOfLines={1}>{metric.label}</Text>
+            </View>
+          ))}
+        </View>
+      </View>
+
+      <PremiumCard style={s.educatorHubEducationDaysCard}>
+        <View style={s.educatorHubEducationDaysHead}>
+          <View style={s.educatorHubEducationDaysCopy}>
+            <Text style={s.educatorHubEducationDaysKicker}>THREE-DAY VIEW</Text>
+            <Text style={s.educatorHubEducationDaysTitle}>Education coverage</Text>
+            <Text style={s.educatorHubEducationDaysSub}>Today / Tomorrow / Upcoming</Text>
+          </View>
+          <TouchableOpacity
+            style={[s.educatorHubEducationRefresh, (refreshing || loading) && s.educatorHubEducationRefreshDisabled]}
+            onPress={() => void refreshWorkspace(true)}
+            disabled={refreshing || loading}
+            activeOpacity={0.84}
+            accessibilityRole="button"
+            accessibilityLabel="Refresh Education coverage"
+            hitSlop={HIT_SLOP_8}
+          >
+            {refreshing || loading
+              ? <ActivityIndicator size="small" color={colors.navy} />
+              : <Ionicons name="refresh-outline" size={20} color={colors.navy} />}
+          </TouchableOpacity>
+        </View>
+
+        {loading && !visibleData ? (
+          <View style={s.educatorHubEducationLoading}>
+            <ActivityIndicator color={colors.purple} />
+            <Text style={s.educatorHubEducationLoadingText}>Loading Education coverage...</Text>
+          </View>
+        ) : visibleData ? (
+          <AdaptiveGrid
+            minItemWidth={86}
+            maxColumns={3}
+            gap={8}
+            style={s.educatorHubEducationGrid}
+            testID="educator-hub-education-grid"
+          >
+            {visibleData.tiles.map((tile, index) => (
+              <EducationDayTile
+                key={tile.title}
+                label={index === 0 ? 'Today' : index === 1 ? 'Tomorrow' : 'Upcoming'}
+                icon={index === 0 ? 'school-outline' : index === 1 ? 'calendar-number-outline' : 'calendar-outline'}
+                tile={tile}
+                ideal={getEducationIdealCount(settings)}
+                onPress={() => setSelected(tile)}
+              />
+            ))}
+          </AdaptiveGrid>
+        ) : (
+          <View style={s.educatorHubEducationEmpty}>
+            <Ionicons name="cloud-offline-outline" size={23} color={colors.coral} />
+            <Text style={s.educatorHubEducationEmptyTitle}>Education coverage unavailable</Text>
+            <Text style={s.educatorHubEducationEmptyText}>No operational Education snapshot could be loaded.</Text>
+            <TouchableOpacity
+              style={s.educatorHubEducationRetry}
+              onPress={() => void refreshWorkspace(true)}
+              activeOpacity={0.84}
+              accessibilityRole="button"
+            >
+              <Text style={s.educatorHubEducationRetryText}>Try again</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {!!visibleError && !!visibleData && (
+          <View style={s.educatorHubEducationInlineError}>
+            <Ionicons name="alert-circle-outline" size={17} color={colors.coral} />
+            <Text style={s.educatorHubEducationInlineErrorText}>
+              Refresh failed. Showing the last available Education snapshot.
+            </Text>
+          </View>
+        )}
+      </PremiumCard>
+
+      <CoverageStaffModal
+        selected={loadedIdentity === cacheIdentity ? selected : null}
+        user={user}
+        navigation={navigation}
+        actingSupervisorAccess={null}
+        loadStatsFreshness={loadStatsFreshnessRef.current!}
+        onLoadStatsResolved={() => {}}
+        rosterUploadId=""
+        settings={settings}
+        onChanged={() => { void refreshWorkspace(true); }}
+        onOperationalEventCommitted={() => { void refreshWorkspace(true); }}
+        onClose={() => setSelected(null)}
+      />
+    </View>
+  );
+}
 
 function CoverageStaffModal({
   selected,
@@ -4594,37 +4844,6 @@ function ScheduleStatusFact({ icon, label, value }: { icon: any; label: string; 
   );
 }
 
-function RequestStat({ title, value, color, icon }: any) {
-  const portal = usePortalPresentation();
-  const compact = portal?.density === 'compact';
-  return (
-    <View style={[s.requestStat, { backgroundColor: `${color}0D` }, compact && s.portalRequestStat]}>
-      <View style={s.requestStatTop}>
-        <View style={[s.requestIcon, { backgroundColor: `${color}18` }]}>
-          <Ionicons name={icon || 'ellipse-outline'} size={16} color={color} />
-        </View>
-        <View style={[s.requestDot, { backgroundColor: color }]} />
-      </View>
-      <Text style={[s.requestValue, compact && s.portalRequestValue]}>{value}</Text>
-      <Text style={s.requestTitle} numberOfLines={1}>{title}</Text>
-    </View>
-  );
-}
-
-function StatusBarRow({ data }: any) {
-  const pending = safeNumber(data.pending);
-  const approved = safeNumber(data.approved);
-  const rejected = safeNumber(data.rejected);
-  const total = Math.max(1, pending + approved + rejected);
-  return (
-    <View style={s.statusBarWrap}>
-      <View style={[s.statusSegment, { flex: safeFlex(pending, total), backgroundColor: colors.amber }]} />
-      <View style={[s.statusSegment, { flex: safeFlex(approved, total), backgroundColor: colors.sage }]} />
-      <View style={[s.statusSegment, { flex: safeFlex(rejected, total), backgroundColor: colors.coral }]} />
-    </View>
-  );
-}
-
 function ProgressLine({ pct, color }: any) {
   const width = `${clampPercent(pct)}%`;
   return (
@@ -4660,13 +4879,6 @@ function formatPeriod(year: any, period: any) {
 function safeNumber(value: any) {
   const n = Number(value);
   return Number.isFinite(n) ? n : 0;
-}
-
-function safeFlex(value: any, total: any) {
-  const numerator = Math.max(0, safeNumber(value));
-  const denominator = Math.max(1, safeNumber(total));
-  const result = numerator / denominator;
-  return Number.isFinite(result) ? result : 0;
 }
 
 function clampPercent(value: any) {
@@ -5022,13 +5234,6 @@ function buildDemoDashboardBundle(context: DashboardContext) {
     weeklyCoverage,
     loadStatsSnapshot,
     loadStatsByContext,
-    requestsSnapshot: normalizeRequestsSnapshot({
-      vacationRequests: 6,
-      shiftSwapRequests: 3,
-      pending: 4,
-      approved: 3,
-      rejected: 2,
-    }),
     scheduleStatus: {
       lastUpload: formatDateTime(now),
       uploadedBy: 'Demo Operation Lead',
@@ -5233,89 +5438,9 @@ function fallbackSummary(context: DashboardContext) {
     todayCoverage: today,
     nextCoverage: next,
     weeklyCoverage: [today],
-    requestsSnapshot: normalizeRequestsSnapshot(null),
     scheduleStatus: { lastUpload: 'Not available', uploadedBy: 'Not available', coveredPeriod: 'Not available', totalEmployees: 'Not available' },
   };
 }
-
-function normalizeRequestsSnapshot(value: any) {
-  const raw = value || {};
-  return {
-    vacationRequests: safeCount(raw.vacationRequests),
-    shiftSwapRequests: safeCount(raw.shiftSwapRequests),
-    pending: safeCount(raw.pending),
-    approved: safeCount(raw.approved),
-    rejected: safeCount(raw.rejected),
-  };
-}
-
-async function loadLiveRequestsSnapshot(fallback?: any) {
-  const next = {
-    vacationRequests: 0,
-    shiftSwapRequests: 0,
-    pending: 0,
-    approved: 0,
-    rejected: 0,
-  };
-
-  try {
-    const [requestsSnap, swapsSnap] = await Promise.all([
-      getDocs(query(collection(db, 'requests'), orderBy('createdAt', 'desc'), limit(200))),
-      getDocs(query(collection(db, 'swaps'), orderBy('createdAt', 'desc'), limit(160))),
-    ]);
-
-    requestsSnap.forEach((requestDoc) => {
-      const raw: any = requestDoc.data() || {};
-      const type = String(raw.requestType || raw.type || '').toLowerCase();
-      if (!type.includes('swap')) next.vacationRequests += 1;
-      tallyRequestStatus(next, raw.status || raw.operationDecision || raw.employeeBResponse);
-    });
-
-    swapsSnap.forEach((swapDoc) => {
-      const raw: any = swapDoc.data() || {};
-      const status = raw.status || raw.operationDecision || raw.employeeBResponse;
-      if (!isActionableSwapStatus(status)) return;
-      next.shiftSwapRequests += 1;
-      next.pending += 1;
-    });
-
-    return normalizeRequestsSnapshot(next);
-  } catch (error) {
-    console.log('Dashboard request stats load error:', error);
-    return normalizeRequestsSnapshot(fallback);
-  }
-}
-
-function isActionableSwapStatus(statusValue: any) {
-  const status = String(statusValue || '').trim().toLowerCase();
-  return ACTIONABLE_SWAP_STATUSES.has(status) || (status.includes('pending') && !status.includes('reject') && !status.includes('cancel'));
-}
-
-function tallyRequestStatus(target: { pending: number; approved: number; rejected: number }, statusValue: any) {
-  const status = String(statusValue || '').trim().toLowerCase();
-  if (!status) {
-    target.pending += 1;
-    return;
-  }
-
-  if (status.includes('reject') || status.includes('declin') || status.includes('cancel')) {
-    target.rejected += 1;
-    return;
-  }
-
-  if (status.includes('approv') || status === 'accepted' || status.includes('closed') || status.includes('completed')) {
-    target.approved += 1;
-    return;
-  }
-
-  target.pending += 1;
-}
-
-function safeCount(value: any) {
-  const parsed = Number(value || 0);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
 
 function compareNatural(a: string, b: string) {
   return String(a || '').localeCompare(String(b || ''), undefined, {
@@ -5533,6 +5658,43 @@ const s = StyleSheet.create({
   clinicGridSpacer: { width: '100%', minHeight: 0 },
   educationSurface: { padding: 10 },
   educationRow: {},
+  educatorHubEducationWrap: { width: '100%', marginBottom: 14 },
+  educatorHubEducationHero: { minHeight: 214, borderRadius: 28, backgroundColor: colors.navy, paddingHorizontal: 16, paddingTop: 17, paddingBottom: 15, marginBottom: 12, overflow: 'hidden' },
+  educatorHubEducationOrbA: { position: 'absolute', width: 188, height: 188, borderRadius: 94, right: -54, top: -72, backgroundColor: 'rgba(164,147,255,0.13)' },
+  educatorHubEducationOrbB: { position: 'absolute', width: 126, height: 126, borderRadius: 63, left: -42, bottom: -64, backgroundColor: 'rgba(244,116,99,0.10)' },
+  educatorHubEducationHeroTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 },
+  educatorHubEducationIdentity: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'flex-start', gap: 11 },
+  educatorHubEducationHeroIcon: { width: 50, height: 50, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
+  educatorHubEducationHeroCopy: { flex: 1, minWidth: 0 },
+  educatorHubEducationKicker: { color: '#CFC6FF', fontSize: 10.5, lineHeight: 13, fontWeight: '900', letterSpacing: 1.05 },
+  educatorHubEducationTitle: { color: '#FFFFFF', fontSize: 20.5, lineHeight: 25, fontWeight: '900', letterSpacing: -0.35, marginTop: 4 },
+  educatorHubEducationSub: { color: 'rgba(255,255,255,0.72)', fontSize: 12.5, lineHeight: 18, fontWeight: '700', marginTop: 5 },
+  educatorHubEducationLivePill: { minHeight: 30, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.10)', flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, borderWidth: 1, borderColor: 'rgba(255,255,255,0.09)' },
+  educatorHubEducationLiveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#91D3AE' },
+  educatorHubEducationLiveText: { color: '#FFFFFF', fontSize: 9.5, lineHeight: 12, fontWeight: '900', letterSpacing: 0.65 },
+  educatorHubEducationMetrics: { minHeight: 66, marginTop: 17, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.075)', flexDirection: 'row', alignItems: 'stretch', overflow: 'hidden' },
+  educatorHubEducationMetric: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5, paddingVertical: 9 },
+  educatorHubEducationMetricDivider: { borderLeftWidth: 1, borderLeftColor: 'rgba(255,255,255,0.10)' },
+  educatorHubEducationMetricValue: { color: '#FFFFFF', fontSize: 22, lineHeight: 26, fontWeight: '900' },
+  educatorHubEducationMetricLabel: { color: 'rgba(255,255,255,0.62)', fontSize: 9.2, lineHeight: 12, fontWeight: '900', letterSpacing: 0.35, marginTop: 2 },
+  educatorHubEducationDaysCard: { padding: 12, marginBottom: 0 },
+  educatorHubEducationDaysHead: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 9 },
+  educatorHubEducationDaysCopy: { flex: 1, minWidth: 0 },
+  educatorHubEducationDaysKicker: { color: colors.purple, fontSize: 10, lineHeight: 12, fontWeight: '900', letterSpacing: 0.9 },
+  educatorHubEducationDaysTitle: { color: colors.text, fontSize: 18, lineHeight: 22, fontWeight: '900', marginTop: 2 },
+  educatorHubEducationDaysSub: { color: colors.mutedText, fontSize: 11.5, lineHeight: 15, fontWeight: '800', marginTop: 2 },
+  educatorHubEducationRefresh: { width: 44, height: 44, borderRadius: 16, backgroundColor: colors.cream2, alignItems: 'center', justifyContent: 'center' },
+  educatorHubEducationRefreshDisabled: { opacity: 0.62 },
+  educatorHubEducationGrid: {},
+  educatorHubEducationLoading: { minHeight: 126, alignItems: 'center', justifyContent: 'center', gap: 9 },
+  educatorHubEducationLoadingText: { color: colors.mutedText, fontSize: 12.5, lineHeight: 17, fontWeight: '800' },
+  educatorHubEducationEmpty: { minHeight: 154, borderRadius: 18, backgroundColor: '#FBFAFF', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 15 },
+  educatorHubEducationEmptyTitle: { color: colors.text, fontSize: 14.5, lineHeight: 19, fontWeight: '900', marginTop: 7, textAlign: 'center' },
+  educatorHubEducationEmptyText: { color: colors.mutedText, fontSize: 11.5, lineHeight: 16, fontWeight: '700', marginTop: 3, textAlign: 'center' },
+  educatorHubEducationRetry: { minHeight: 44, borderRadius: 14, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, marginTop: 11 },
+  educatorHubEducationRetryText: { color: '#FFFFFF', fontSize: 12.5, lineHeight: 16, fontWeight: '900' },
+  educatorHubEducationInlineError: { minHeight: 44, borderRadius: 14, backgroundColor: '#FFF4F1', flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 10, marginTop: 9 },
+  educatorHubEducationInlineErrorText: { flex: 1, minWidth: 0, color: colors.coral, fontSize: 11.5, lineHeight: 16, fontWeight: '800' },
   educationDayTile: { width: '100%', minWidth: 0, minHeight: 126, borderRadius: 16, backgroundColor: '#FBFAFF', padding: 8, borderWidth: 0, shadowOpacity: 0, elevation: 0 },
   educationDayTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 5 },
   educationDayIcon: { width: 29, height: 29, borderRadius: 10, backgroundColor: '#F0EDFF', alignItems: 'center', justifyContent: 'center' },
@@ -5554,17 +5716,6 @@ const s = StyleSheet.create({
   onCallDate: { color: '#B9443A', fontSize: 12.5, lineHeight: 16, fontWeight: '900' },
   onCallName: { color: colors.text, fontSize: 13.5, lineHeight: 18, fontWeight: '900', marginTop: 10 },
   onCallNameCompact: { fontSize: 12.5, lineHeight: 17 },
-  requestGrid: {},
-  requestSurface: { padding: 10 },
-  requestSignalRail: { flexDirection: 'row', alignItems: 'stretch', gap: 7 },
-  requestStat: { flex: 1, minWidth: 0, minHeight: 82, borderRadius: 16, borderWidth: 0, paddingHorizontal: 8, paddingVertical: 9, justifyContent: 'space-between' },
-  requestStatTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
-  requestStatCopy: { flex: 1, minWidth: 0 },
-  requestIcon: { width: 28, height: 28, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  requestDot: { width: 6, height: 6, borderRadius: 3 },
-  requestValue: { color: colors.text, fontSize: 21, lineHeight: 24, fontWeight: '900', marginTop: 5 },
-  requestTitle: { color: '#5F6B7C', fontSize: 11.5, lineHeight: 15, fontWeight: '800', marginTop: 1 },
-  statusBarWrap: { flexDirection: 'row', height: 9, borderRadius: 999, overflow: 'hidden', backgroundColor: colors.cream2, marginTop: 12 },
   scheduleStatusCard: { marginBottom: 14, borderRadius: 22, backgroundColor: '#FFFFFF', borderWidth: 0, padding: 14, shadowOpacity: 0, shadowRadius: 0, elevation: 0 },
   scheduleStatusTop: { flexDirection: 'row', alignItems: 'center', gap: 11 },
   scheduleStatusMark: { width: 44, height: 44, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EEF8F2', borderWidth: 0 },
@@ -5576,7 +5727,6 @@ const s = StyleSheet.create({
   scheduleStatusFactIcon: { width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF', borderWidth: 0 },
   scheduleStatusFactLabel: { color: '#5F6B7C', fontSize: 12.5, lineHeight: 16, fontWeight: '800', marginTop: 7 },
   scheduleStatusFactValue: { color: colors.text, fontSize: 13, lineHeight: 17, fontWeight: '900', marginTop: 2 },
-  statusSegment: { height: '100%' },
   emptyText: { color: colors.mutedText, fontSize: 13, fontWeight: '800', lineHeight: 19 },
   inlineEmptyState: { minHeight: 78, flexDirection: 'row', alignItems: 'center', gap: 11, borderRadius: 18, backgroundColor: '#FFF4E8', borderWidth: 0, padding: 11 },
   inlineEmptyIcon: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cream2 },
@@ -5903,8 +6053,6 @@ const s = StyleSheet.create({
   portalTileValue: { fontSize: 21, lineHeight: 24 },
   portalWeekItem: { width: 108, minHeight: 112, borderRadius: 13, paddingVertical: 10, paddingHorizontal: 9, shadowOpacity: 0.04, shadowRadius: 12 },
   portalOnCallChip: { width: 112, minHeight: 76, borderRadius: 13, padding: 10 },
-  portalRequestStat: { width: '100%', minWidth: 0, minHeight: 72, borderRadius: 13, padding: 11 },
-  portalRequestValue: { fontSize: 24, marginTop: 6 },
   portalExportCard: { minHeight: 76, borderRadius: 14, padding: 12, marginBottom: 12, shadowOpacity: 0.05, shadowRadius: 16 },
   dashboardErrorCard: { alignItems: 'center', marginTop: 22, paddingVertical: 28, paddingHorizontal: 20, borderRadius: 24, backgroundColor: '#FFFFFF', borderWidth: 0, shadowOpacity: 0, shadowRadius: 0, elevation: 0 },
   dashboardErrorIcon: { width: 56, height: 56, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coralSoft, marginBottom: 12 },
