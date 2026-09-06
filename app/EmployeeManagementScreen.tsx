@@ -30,7 +30,6 @@ import {
   limit,
   orderBy,
   query,
-  serverTimestamp,
   startAt,
   where,
 } from 'firebase/firestore';
@@ -40,7 +39,7 @@ import { colors, shadow } from './theme';
 import { FieldRow, PremiumCard, roleKey, ui } from './DutySyncUI';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { useAppSession } from './session/AppSessionContext';
-import { setDoc, updateDoc, writeBatch } from './viewAs/guardedFirestore';
+import { setEmployeeShowcaseAuthority, upsertEmployeeAuthorityRecords } from './employeeAuthorityService';
 import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 import {
   canonicalEmployeeId,
@@ -317,7 +316,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
       const existingByEmployeeId = await loadExistingEmployees([...employeeIds, ...managerIds]);
       const incomingNameById = new Map(rows.map((row) => [row.employeeId, row.fullName]));
       const resultSummary: Summary = { total: rows.length, added: 0, updated: 0, skipped: 0, roleIgnored: 0, deleted: 0 };
-      const writes: { ref: any; data: any; merge: boolean }[] = [];
+      const writes: { documentId: string; data: any; create: boolean }[] = [];
 
       rows.forEach((row) => {
         const existing = existingByEmployeeId.get(row.employeeId);
@@ -346,15 +345,14 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
           lineManagerEmployeeId: row.lineManagerEmployeeId,
           lineManagerName: managerName,
           role: nextRole,
-          updatedBy: user?.employeeId || user?.id || 'system',
           setInitialActive: !existing,
         });
 
         if (!existing) {
           writes.push({
-            ref: doc(db, 'employees', row.employeeId),
-            data: { ...nextData, accountStatus: 'not_activated', mustChangePassword: false, createdAt: serverTimestamp(), createdBy: user?.employeeId || user?.id || 'system' },
-            merge: true,
+            documentId: row.employeeId,
+            data: nextData,
+            create: true,
           });
           resultSummary.added += 1;
           return;
@@ -366,14 +364,16 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
           return;
         }
 
-        writes.push({ ref: doc(db, 'employees', existing._docId || row.employeeId), data: nextData, merge: true });
+        writes.push({ documentId: existing._docId || row.employeeId, data: nextData, create: false });
         resultSummary.updated += 1;
       });
 
-      for (let i = 0; i < writes.length; i += 450) {
-        const batch = writeBatch(db);
-        writes.slice(i, i + 450).forEach((write) => batch.set(write.ref, write.data, { merge: write.merge }));
-        await batch.commit();
+      if (writes.length) {
+        await upsertEmployeeAuthorityRecords(writes.map((write) => ({
+          documentId: write.documentId,
+          create: write.create,
+          fields: write.data,
+        })));
       }
 
       setSummary(resultSummary);
@@ -460,13 +460,11 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
     const effective = resolveEffectiveEmployeeFields(selected, nextOverrides, riyadhTodayIso());
     const payload = {
       ...effective,
-      updatedAt: serverTimestamp(),
-      updatedBy: user?.employeeId || user?.id || 'system',
     };
 
     try {
       setSaving(true);
-      await updateDoc(doc(db, 'employees', selected._docId), payload);
+      await upsertEmployeeAuthorityRecords([{ documentId: selected._docId, create: false, fields: payload }]);
       const updated = { ...selected, ...effective, manualOverrides: nextOverrides } as EmployeeRecord;
       setSelected(updated);
       setResults((previous) => previous.map((record) => record._docId === updated._docId ? updated : record));
@@ -547,7 +545,6 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
             lineManagerEmployeeId,
             lineManagerName: managerName,
             role,
-            updatedBy: user?.employeeId || user?.id || 'system',
             setInitialActive: false,
           }),
           ...effective,
@@ -560,26 +557,12 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
           lineManagerEmployeeId,
           lineManagerName: managerName,
           role,
-          updatedBy: user?.employeeId || user?.id || 'system',
           setInitialActive: isNew,
         });
       }
 
       const docId = selected?._docId || employeeId;
-      const employeeRef = doc(db, 'employees', docId);
-      if (isNew) {
-        await setDoc(employeeRef, {
-          ...payload,
-          accountStatus: 'not_activated',
-          mustChangePassword: false,
-          createdAt: serverTimestamp(),
-          createdBy: user?.employeeId || user?.id || 'system',
-        }, { merge: true });
-      } else {
-        // updateDoc replaces the manualOverrides map supplied in payload, so fields
-        // intentionally removed by "Use Imported Value" do not survive a merge write.
-        await updateDoc(employeeRef, payload);
-      }
+      await upsertEmployeeAuthorityRecords([{ documentId: docId, create: isNew, fields: payload }]);
       const updated = { ...(selected || {}), ...payload, _docId: docId } as EmployeeRecord;
       updateEmployeeLocal(updated);
       Alert.alert('Saved', isNew ? 'Employee was added. They can activate their account from Activate Account.' : sourceBacked ? 'Employee overrides and access data were updated.' : 'Employee data updated.');
@@ -618,18 +601,20 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
     const payload = {
       accessExperience: showcaseEnabled ? EXECUTIVE_SHOWCASE_ACCESS_EXPERIENCE : 'standard',
       executiveShowcase: assignment,
-      executiveShowcaseUpdatedAt: serverTimestamp(),
-      executiveShowcaseUpdatedBy: user?.employeeId || user?.id || 'system',
     };
 
     try {
       setSavingShowcase(true);
-      await updateDoc(doc(db, 'employees', selected._docId), payload);
+      await setEmployeeShowcaseAuthority({
+        targetDocumentId: selected._docId,
+        accessExperience: payload.accessExperience,
+        executiveShowcase: payload.executiveShowcase,
+      });
       const updated = {
         ...selected,
         accessExperience: payload.accessExperience,
         executiveShowcase: assignment,
-        executiveShowcaseUpdatedBy: payload.executiveShowcaseUpdatedBy,
+        executiveShowcaseUpdatedBy: user?.employeeId || user?.id || 'system',
       } as EmployeeRecord;
       updateEmployeeLocal(updated);
       Alert.alert(
@@ -1209,7 +1194,7 @@ function getManagerName(managerId: string, incomingNameById: Map<string, string>
   return incomingNameById.get(managerId) || existingByEmployeeId.get(managerId)?.fullName || existingByEmployeeId.get(managerId)?.employeeName || '';
 }
 
-function buildEmployeePayload(input: { employeeId: string; fullName: string; email: string; lineManagerEmployeeId: string; lineManagerName: string; role: string; updatedBy: string; setInitialActive?: boolean }) {
+function buildEmployeePayload(input: { employeeId: string; fullName: string; email: string; lineManagerEmployeeId: string; lineManagerName: string; role: string; setInitialActive?: boolean }) {
   const fullName = normalizeEmployeeName(input.fullName);
   const fullNameKey = nameKey(fullName);
   return {
@@ -1225,8 +1210,6 @@ function buildEmployeePayload(input: { employeeId: string; fullName: string; ema
     role: input.role,
     email: normalizeEmployeeEmail(input.email),
     ...(input.setInitialActive ? { isActive: true } : {}),
-    updatedAt: serverTimestamp(),
-    updatedBy: input.updatedBy,
   };
 }
 

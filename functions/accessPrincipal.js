@@ -5,6 +5,11 @@ const PRINCIPAL_COLLECTION = "employeeAccessPrincipals";
 const SCOPE_COLLECTION = "employeeAccessScopes";
 const MANAGER_FIELDS = ["lineManagerId", "lineManagerEmployeeId", "lineManager"];
 
+function serverTimestamp(admin) {
+  const FieldValue = admin?.firestore?.FieldValue || require("firebase-admin/firestore").FieldValue;
+  return FieldValue.serverTimestamp();
+}
+
 function clean(value) {
   return String(value ?? "").trim();
 }
@@ -78,7 +83,7 @@ function buildAccessPrincipal({ admin, employeeDocumentId, employee, canonicalEm
     sourceRecordEligible: hasSourceMetadata ? (staffStatusActive || orienteeSourcePresent) : false,
     accessStartsAt: riyadhDateBoundary(admin, startDate, false),
     accessEndsAt: riyadhDateBoundary(admin, endDate, true),
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: serverTimestamp(admin),
   };
 }
 
@@ -144,7 +149,7 @@ async function syncEmployeeScope({ db, admin, employeeDocumentId, employee, cano
     return;
   }
   const scope = await buildEmployeeScope({ db, employeeDocumentId, employee, canonicalEmployeeId });
-  if (scope) await ref.set({ ...scope, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: false });
+  if (scope) await ref.set({ ...scope, updatedAt: serverTimestamp(admin) }, { merge: false });
 }
 
 async function loadDirectReports(db, employee, employeeDocumentId, canonicalEmployeeId) {

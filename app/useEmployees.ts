@@ -2,7 +2,7 @@
 import { useEffect, useState, useMemo } from 'react';
 import {
   collection, getDocs, limit, onSnapshot, query, where,
-  doc, Timestamp,
+  doc,
   getDoc,
 } from 'firebase/firestore';
 import { db } from './firebaseConfig';
@@ -11,7 +11,7 @@ import { getCurrentRosterUploadKeys, loadCurrentRosterUploads } from './currentR
 import { getPeriodForDate } from './usePeriodCalculation';
 import { normalizeManagerReferenceFieldsForStorage } from './managerScopeCore';
 import { startPerformancePhase } from './performance/performanceLogger';
-import { addDoc, deleteDoc, updateDoc } from './viewAs/guardedFirestore';
+import { deleteEmployeeAuthorityRecord, upsertEmployeeAuthorityRecords } from './employeeAuthorityService';
 
 export interface Employee {
   id: string;
@@ -202,37 +202,36 @@ export function useEmployees(activeOnly = true, localRows?: Employee[]) {
 
 export async function addEmployee(data: Omit<Employee, 'id'> & { password?: string }) {
   const managerReferences = normalizeManagerReferenceFieldsForStorage(data);
-  await addDoc(collection(db, 'employees'), {
-    ...data,
+  const documentId = doc(collection(db, 'employees')).id;
+  const { password: _password, ...employeeData } = data;
+  await upsertEmployeeAuthorityRecords([{ documentId, create: true, fields: {
+    ...employeeData,
     ...managerReferences,
     fullNameKey: String(data.fullName || data.employeeName || '').trim().toLowerCase(),
     employeeName: data.employeeName || data.fullName,
     lineManagerId: String(data.lineManagerId || data.lineManagerEmployeeId || ''),
-    createdAt: Timestamp.now(),
-  });
+  } }]);
 }
 
 export async function updateEmployee(id: string, data: Partial<Employee>) {
   const fullName = data.fullName || data.employeeName;
   const managerReferences = normalizeManagerReferenceFieldsForStorage(data);
-  await updateDoc(doc(db, 'employees', id), {
+  await upsertEmployeeAuthorityRecords([{ documentId: id, create: false, fields: {
     ...data,
     ...managerReferences,
     ...(fullName ? { fullNameKey: String(fullName).trim().toLowerCase(), employeeName: fullName } : {}),
     ...(data.lineManagerEmployeeId ? { lineManagerId: String(data.lineManagerEmployeeId) } : {}),
-    updatedAt: Timestamp.now(),
-  });
+  } }]);
 }
 
 export async function deactivateEmployee(id: string) {
-  await updateDoc(doc(db, 'employees', id), {
+  await upsertEmployeeAuthorityRecords([{ documentId: id, create: false, fields: {
     isActive: false,
-    updatedAt: Timestamp.now(),
-  });
+  } }]);
 }
 
 export async function deleteEmployeePermanently(id: string) {
-  await deleteDoc(doc(db, 'employees', id));
+  await deleteEmployeeAuthorityRecord(id);
 }
 
 export function useEmployeeSearch(

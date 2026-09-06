@@ -5,6 +5,50 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function ownsEmployeeRecord() {
+      return signedIn()
+        && resource.data.authUid is string
+        && resource.data.authUid == request.auth.uid
+        && request.resource.data.authUid == resource.data.authUid;
+    }
+
+    function changesOnlyEmployeeSelfServiceFields() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+        'policyAcceptedVersion',
+        'privacyAcceptedVersion',
+        'policyAcceptedAt',
+        'mustChangePassword',
+        'passwordChangedAt',
+        'leaveBalances'
+      ]);
+    }
+
+    match /employees/{employeeId} {
+      // Cross-employee directory reads remain temporarily compatible in P0-A.
+      allow read: if signedIn();
+      allow create, delete: if false;
+      allow update: if ownsEmployeeRecord() && changesOnlyEmployeeSelfServiceFields();
+    }
+
+    match /employeeAccessPrincipals/{document=**} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    match /employeeAccessScopes/{document=**} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    match /employeeAuthUidBindings/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /shiftEventOperationalLocks/{document=**} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
     match /educationalActivities/{activityId} {
       allow read, write: if false;
 
@@ -98,9 +142,19 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /educatorHub/{document=**} {
+      allow read, write: if false;
+    }
+
     match /{collectionId}/{document=**} {
       allow read, write: if signedIn()
-        && collectionId != 'educationalActivities'
+        && collectionId != 'employees'
+        && collectionId != 'employeeAccessPrincipals'
+        && collectionId != 'employeeAccessScopes'
+        && collectionId != 'employeeAuthUidBindings'
+        && collectionId != 'shiftEventOperationalLocks'
+        && collectionId != 'educatorHub'
+      && collectionId != 'educationalActivities'
         && collectionId != 'educationalActivitySessions'
         && collectionId != 'educationalActivityBookings'
         && collectionId != 'educationalActivityAttendanceRequests'

@@ -86,6 +86,7 @@ const {
 } = require('./eventNotificationContract');
 const { createEducationalActivitiesFunctions } = require('./educationalActivities');
 const { createEducatorHubCallable, createEducatorHubHandler } = require('./educatorHub');
+const { createEducatorSummativeCallable, createEducatorSummativeHandler } = require('./educatorSummative');
 const { createAppControlHandlers } = require('./appControl');
 const { createOperationsPulseReadModel } = require('./operationsPulseReadModel');
 const { createPlanBaselineService } = require('./planBaselineService');
@@ -105,6 +106,8 @@ const {
   createAccessPrincipalHandlers,
   syncAccessPrincipalForEmployee,
 } = require('./accessPrincipal');
+const { createEmployeeAuthorityMutationHandler } = require('./employeeAuthorityMutation');
+const { claimEmployeeAuthUidBinding } = require('./employeeAuthUidBinding');
 
 admin.initializeApp();
 
@@ -134,6 +137,18 @@ const educatorHubHandler = createEducatorHubHandler({
 });
 const educatorHubCallable = createEducatorHubCallable({
   handler: educatorHubHandler,
+  normalizeCallableInvocation,
+});
+
+const educatorSummativeHandler = createEducatorSummativeHandler({
+  db,
+  HttpsError: functions.https.HttpsError,
+  canonicalEmployeeId,
+  evaluateEmployeeAccess,
+  isEducation9DCode,
+});
+const educatorSummativeCallable = createEducatorSummativeCallable({
+  handler: educatorSummativeHandler,
   normalizeCallableInvocation,
 });
 
@@ -208,6 +223,16 @@ const mutateShiftEventOperationalHandler = createShiftEventMutationHandler({
   canonicalEmployeeId,
 });
 
+const mutateEmployeeDirectoryHandler = createEmployeeAuthorityMutationHandler({
+  admin,
+  db,
+  canonicalEmployeeId,
+  normalizeRole,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+  HttpsError: functions.https.HttpsError,
+});
+
 const timeBalanceService = createTimeBalanceFunctions({
   functions,
   functionsV1,
@@ -235,6 +260,7 @@ Object.entries(educationalActivityFunctions).forEach(([name, handler]) => {
 });
 
 exports.educatorHubApi = functions.https.onCall(educatorHubCallable);
+exports.educatorSummativeApi = functions.https.onCall(educatorSummativeCallable);
 
 Object.entries(planBaselineService.exports).forEach(([name, handler]) => {
   exports[name] = handler;
@@ -261,6 +287,11 @@ exports.validateActingSupervisorAccess = functions.https.onCall(async (requestOr
 exports.mutateShiftEventOperational = functions.https.onCall(async (requestOrData, responseOrContext) => {
   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   return mutateShiftEventOperationalHandler(payload, context);
+});
+
+exports.mutateEmployeeDirectory = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return mutateEmployeeDirectoryHandler(payload, context);
 });
 
 const appControlCallableExports = {
@@ -946,7 +977,7 @@ const password = String(payload.password || payload.newPassword || '').trim();
     throw new functions.https.HttpsError('failed-precondition', 'Employee ID and email do not match our records.');
   }
 
-  if (employee.data.authUid || employee.data.accountStatus === 'activated') {
+  if (employee.data.accountStatus === 'activated') {
     throw new functions.https.HttpsError('already-exists', 'This account is already activated.');
   }
 
@@ -959,14 +990,9 @@ const password = String(payload.password || payload.newPassword || '').trim();
   }
 
   let userRecord;
+  let createdAuthUser = false;
   try {
     userRecord = await auth.getUserByEmail(email);
-    // If an Auth user exists but the employee was not linked yet, link it instead of creating duplicate.
-    await auth.updateUser(userRecord.uid, {
-      password,
-      displayName: employee.data.fullName || employee.data.employeeName || employeeId,
-      disabled: false,
-    });
   } catch (error) {
     if (error.code !== 'auth/user-not-found') throw error;
     userRecord = await auth.createUser({
@@ -975,10 +1001,27 @@ const password = String(payload.password || payload.newPassword || '').trim();
       displayName: employee.data.fullName || employee.data.employeeName || employeeId,
       disabled: false,
     });
+    createdAuthUser = true;
+  }
+
+  await claimEmployeeAuthUidBinding({
+    db,
+    admin,
+    uid: userRecord.uid,
+    employeeDocumentId: employee.id,
+    canonicalEmployeeId,
+    HttpsError: functions.https.HttpsError,
+  });
+
+  if (!createdAuthUser) {
+    await auth.updateUser(userRecord.uid, {
+      password,
+      displayName: employee.data.fullName || employee.data.employeeName || employeeId,
+      disabled: false,
+    });
   }
 
   await employee.ref.set({
-    authUid: userRecord.uid,
     accountStatus: 'activated',
     mustChangePassword: false,
     activatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -1021,10 +1064,12 @@ exports.resetEmployeeTemporaryPassword = functions.https.onCall(async (requestOr
   }
 
   let uid = employee.data.authUid || '';
+  let resolvedAuthUser = null;
   if (!uid) {
     try {
       const userRecord = await auth.getUserByEmail(email);
       uid = userRecord.uid;
+      resolvedAuthUser = userRecord;
     } catch (error) {
       if (error.code !== 'auth/user-not-found') throw error;
       const created = await auth.createUser({
@@ -1034,8 +1079,23 @@ exports.resetEmployeeTemporaryPassword = functions.https.onCall(async (requestOr
         disabled: false,
       });
       uid = created.uid;
+      resolvedAuthUser = created;
     }
+  } else {
+    resolvedAuthUser = await auth.getUser(uid);
   }
+  if (normalizeEmail(resolvedAuthUser?.email) !== email) {
+    throw new functions.https.HttpsError('failed-precondition', 'Employee and Firebase account email do not match.');
+  }
+
+  await claimEmployeeAuthUidBinding({
+    db,
+    admin,
+    uid,
+    employeeDocumentId: employee.id,
+    canonicalEmployeeId,
+    HttpsError: functions.https.HttpsError,
+  });
 
   await auth.updateUser(uid, {
     password: temporaryPassword,
@@ -1043,7 +1103,6 @@ exports.resetEmployeeTemporaryPassword = functions.https.onCall(async (requestOr
   });
 
   await employee.ref.set({
-    authUid: uid,
     accountStatus: 'activated',
     mustChangePassword: true,
     passwordResetAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -1094,6 +1153,14 @@ exports.deleteEmployeeAccount = functions.https.onCall(async (requestOrData, res
   }
 
   if (uidToDelete) {
+    await claimEmployeeAuthUidBinding({
+      db,
+      admin,
+      uid: uidToDelete,
+      employeeDocumentId: employee.id,
+      canonicalEmployeeId,
+      HttpsError: functions.https.HttpsError,
+    });
     try {
       await auth.deleteUser(uidToDelete);
     } catch (error) {
@@ -1115,6 +1182,9 @@ exports.deleteMyAccount = functions.https.onCall(createSelfDeleteAccountHandler(
   db,
   auth,
   functions,
+  admin,
+  canonicalEmployeeId,
+  claimEmployeeAuthUidBinding,
 }));
 
 exports.submitAccessRequest = functions.https.onCall(async (data) => {
