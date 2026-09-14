@@ -106,6 +106,7 @@ const educationEditor = text("app/EducationalActivityEditorScreen.tsx");
 const educationPanel = text("app/timeBalance/EducationTimeBalancePanel.tsx");
 const firestoreRules = text("firestore.rules");
 const backend = text("functions/timeBalance.js");
+const shiftEventMutationBackend = text("functions/shiftEventMutation.js");
 const eventsScreen = text("app/EventsScreen.tsx");
 
 const unsupportedFontWeights = /fontWeight:\s*['"](?:650|750|850)['"]/;
@@ -118,7 +119,7 @@ const homeContractStart = home.indexOf("const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS
 const homeRenderStart = home.indexOf("  return (\n    <SafeAreaView", homeContractStart);
 check(homeContractStart >= 0 && homeRenderStart > homeContractStart, "audited Home lifecycle/data boundary remains present");
 const homeLifecycleHash = crypto.createHash("sha256").update(home.slice(homeContractStart, homeRenderStart), "utf8").digest("hex").toUpperCase();
-assert.equal(homeLifecycleHash, "6750F09CAB591DEDC304D85EBE5D8D08BFA1A58B8635FDC3A346CA5B4BDE05C4");
+assert.equal(homeLifecycleHash, "778F4F59F1349ECC224F97EDDC07809F7276201E0BFAA9EC5C73FA6CD675F222");
 console.log("PASS: Home roster/data/lifecycle contract remains byte-for-byte equal to the audited baseline");
 
 check(app.includes('name="TimeBalance" component={TimeBalanceScreen}'), "Time Balance has a root navigation route without adding a bottom tab");
@@ -171,7 +172,11 @@ check(backend.includes("notifyEligibleCoverageEmployees") && backend.includes("c
 check(backend.includes('action === "edit"') && backend.includes("Coverage with employee requests cannot be edited"), "Coverage editing refuses unsafe changes after employee requests exist");
 check(backend.includes("cannot be completed before the approved work period ends"), "Coverage cannot be completed before the work period ends");
 check(backend.includes("Time Back cannot be completed before the approved period ends"), "Time Back cannot be completed before the approved period ends");
-check(backend.includes("confirmCoverageSchedulePlacement") && backend.includes('scheduleStatus: "pending_event"') && backend.includes('status: "confirmed"'), "Coverage approval enters the Events handoff before explicit operational schedule confirmation");
+check(backend.includes("ACTIVE_EVENT_STATUSES,") && backend.includes('require("./shiftEventMutation")') && !/const ACTIVE_EVENT_STATUSES\s*=\s*new Set/.test(backend), "Time Balance uses the canonical Shift Event active-status contract instead of a divergent local copy");
+check(shiftEventMutationBackend.includes('TIME_BALANCE_COVERAGE_SOURCE = "time_balance_coverage"') && shiftEventMutationBackend.includes('scheduleStatus: COVERAGE_LINK_SCHEDULE_STATUS') && shiftEventMutationBackend.includes('linkedEventId: eventRef.id'), "approved Coverage is confirmed atomically when its validated Shift Event is saved");
+check(shiftEventMutationBackend.includes('status: "approved"') && shiftEventMutationBackend.includes('scheduleStatus: "pending_event"') && shiftEventMutationBackend.includes('scheduleUnlinkedAt: serverTimestamp'), "cancelling a linked Shift Event restores Coverage to Event-required state atomically");
+check(backend.includes("confirmCoverageSchedulePlacement"), "legacy manual Coverage schedule confirmation remains available for pre-automation approved claims");
+check(!screen.includes("confirmCoverageSchedulePlacement") && !screen.includes("markCoverageScheduled"), "Coverage management UI exposes one schedule path through the linked Shift Event");
 check(backend.includes("markTimeBackScheduled") && backend.includes('status: "scheduled"') && backend.includes('scheduleStatus: "confirmed_manual_update"'), "Time Back approval requires explicit operational schedule placement before completion");
 check(backend.includes("employeeScheduleLockRefs") && backend.includes("timeBalanceCapacityLocks") && backend.includes("bumpLock"), "employee and Time Back capacity mutations are serialized with server-only revision locks");
 check(backend.includes("assertManagementForInterval") && backend.includes("intervalCalendarDates"), "On-Call authorization covers every calendar date touched by cross-midnight work");

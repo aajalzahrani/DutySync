@@ -20,7 +20,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
-import { doc, getDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import { httpsCallable } from './viewAs/guardedFunctions';
 
 import { EmptyBox, FieldRow, PremiumCard, canUseDashboard, getInitials, roleKey, ui } from './DutySyncUI';
@@ -44,7 +44,6 @@ import {
 } from './accountDeletionService';
 import { dataLoadErrorMessage } from './dataLoading/dataLoadingCore';
 import { startPerformancePhase } from './performance/performanceLogger';
-import { setDoc } from './viewAs/guardedFirestore';
 
 type GroupKey =
   | 'myProfile'
@@ -824,19 +823,21 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
     try {
       setSavingPersonnelFileControls(true);
       const enforcementEnabled = !!(next.blockSwap || next.blockDaysOff);
-      await setDoc(doc(db, 'settings', 'personnelFile'), {
-        enabled: true,
-        employeeHomeCardEnabled: true,
-        enforcement: {
-          enabled: enforcementEnabled,
-          blockSwap: !!next.blockSwap,
-          blockDaysOff: !!next.blockDaysOff,
-          blockBooking: !!next.blockBooking,
+      const callable = httpsCallable(cloudFunctions, 'personnelFileControlApi');
+      await callable({
+        action: 'update_settings',
+        patch: {
+          enabled: true,
+          employeeHomeCardEnabled: true,
+          enforcement: {
+            enabled: enforcementEnabled,
+            blockSwap: !!next.blockSwap,
+            blockDaysOff: !!next.blockDaysOff,
+            blockBooking: !!next.blockBooking,
+          },
+          blockingCertificateKeys: next.blockingCertificateKeys,
         },
-        blockingCertificateKeys: next.blockingCertificateKeys,
-        updatedAt: serverTimestamp(),
-        updatedBy: user?.employeeId || user?.email || 'owner-profile',
-      }, { merge: true });
+      });
     } catch (error) {
       console.log('Personnel file controls save error:', error);
       setPersonnelFileControls(previous);

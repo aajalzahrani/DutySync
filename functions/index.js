@@ -14,6 +14,7 @@ const {
   importPersonnelFileFromBase64,
   isPersonnelFileName,
 } = require('./personnelFileSync');
+const { createPersonnelFilePlatform } = require('./personnelFilePlatform');
 const {
   STAFF_DATA_ROSTER_TYPE,
   ORIENTEE_DATA_ROSTER_TYPE,
@@ -93,7 +94,7 @@ const { createPlanBaselineService } = require('./planBaselineService');
 const { createLoadStatsReminderFunctions } = require('./loadStatsReminder');
 const { createNotificationHealthHandler } = require('./notificationHealth');
 const { createActingSupervisorAccessHandler } = require('./actingSupervisorAccess');
-const { createShiftEventMutationHandler } = require('./shiftEventMutation');
+const { createShiftEventMutationHandler, processDueEventLifecycle } = require('./shiftEventMutation');
 const { createTimeBalanceFunctions } = require('./timeBalance');
 const {
   audienceLabel: getBroadcastAudienceLabel,
@@ -107,6 +108,7 @@ const {
   syncAccessPrincipalForEmployee,
 } = require('./accessPrincipal');
 const { createEmployeeAuthorityMutationHandler } = require('./employeeAuthorityMutation');
+const { createEmployeeDirectoryReadHandler } = require('./employeeDirectoryRead');
 const { claimEmployeeAuthUidBinding } = require('./employeeAuthUidBinding');
 
 admin.initializeApp();
@@ -233,11 +235,30 @@ const mutateEmployeeDirectoryHandler = createEmployeeAuthorityMutationHandler({
   HttpsError: functions.https.HttpsError,
 });
 
+const readEmployeeDirectoryHandler = createEmployeeDirectoryReadHandler({
+  functions,
+  db,
+  canonicalEmployeeId,
+  normalizeRole,
+});
+
 const timeBalanceService = createTimeBalanceFunctions({
   functions,
   functionsV1,
   admin,
   db,
+  resolveAuthenticatedEmployee,
+  normalizeRole,
+  canonicalEmployeeId,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+});
+
+const personnelFilePlatform = createPersonnelFilePlatform({
+  functionsV1,
+  admin,
+  db,
+  HttpsError: functions.https.HttpsError,
   resolveAuthenticatedEmployee,
   normalizeRole,
   canonicalEmployeeId,
@@ -254,6 +275,12 @@ Object.entries(timeBalanceService.callables).forEach(([name, handler]) => {
 Object.entries(timeBalanceService.triggers).forEach(([name, handler]) => {
   exports[name] = handler;
 });
+
+exports.personnelFileControlApi = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return personnelFilePlatform.handler(payload, context);
+});
+exports.purgeInactivePersonnelFileOnEmployeeInactive = personnelFilePlatform.inactiveTrigger;
 
 Object.entries(educationalActivityFunctions).forEach(([name, handler]) => {
   exports[name] = handler;
@@ -292,6 +319,11 @@ exports.mutateShiftEventOperational = functions.https.onCall(async (requestOrDat
 exports.mutateEmployeeDirectory = functions.https.onCall(async (requestOrData, responseOrContext) => {
   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   return mutateEmployeeDirectoryHandler(payload, context);
+});
+
+exports.readEmployeeDirectory = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return readEmployeeDirectoryHandler(payload, context);
 });
 
 const appControlCallableExports = {
@@ -2318,6 +2350,7 @@ function eventTypeLabel(eventType) {
 
 const EVENT_LEAVE_TYPES = new Set(["sick_leave", "emergency_leave", "annual_leave", "death_leave", "accompany_leave"]);
 const EVENT_FOLLOW_UP_TYPES = new Set(["sick_leave", "emergency_leave", "annual_leave", "death_leave", "accompany_leave", "absence", "code_change", "time_owing"]);
+const EVENT_LINE_MANAGER_CLOSURE_TYPES = new Set(["early_leave", "late_coming"]);
 const EVENT_SUPPORT_TYPES = new Set(["overtime", "time_owing"]);
 const EVENT_SILENT_TYPES = new Set(["code_change", "early_leave", "late_coming", "booking_leave"]);
 const EVENT_CANCEL_PUSH_TYPES = new Set([]);
@@ -2406,6 +2439,8 @@ function shouldPushEventNotification({ event, recipientId, reason }) {
   const actor = actorIdFromEvent(event, reason);
   if (!recipient || actor === recipient) return false;
 
+  if (reason === "follow_up") return EVENT_FOLLOW_UP_TYPES.has(eventType);
+  if (reason === "line_manager_closure") return EVENT_LINE_MANAGER_CLOSURE_TYPES.has(eventType);
   if (reason !== "created") return false;
   if (!isEventTodayOrTomorrow(event)) return false;
 
@@ -2588,6 +2623,7 @@ function eventTitleForReason(event, reason) {
   if (reason === "cancelled") return `${label} cancelled`;
   if (reason === "updated") return `${label} updated`;
   if (reason === "follow_up") return `${label} follow-up due`;
+  if (reason === "line_manager_closure") return `${label} ready to close`;
   if (reason === "orientee_unmatched") return "Orientee needs matching";
   return label;
 }
@@ -2604,6 +2640,7 @@ function eventMessageForReason(event, reason) {
   if (reason === "cancelled") return `${label} for ${name}${datePart}${shiftPart} was cancelled.`;
   if (reason === "updated") return `${label} for ${name}${datePart}${shiftPart} was updated.`;
   if (reason === "follow_up") return `${label} for ${name}${datePart}${shiftPart} needs follow-up.`;
+  if (reason === "line_manager_closure") return `${label} for ${name}${datePart}${shiftPart} is ready for Line Manager closure.`;
   if (reason === "orientee_unmatched") return `One or more orientees need trainer review${datePart}${shiftPart}.`;
   return `${label} update for ${name}${datePart}${shiftPart}.`;
 }
@@ -2622,6 +2659,10 @@ async function resolveEventRecipients(event, reason) {
     if (clean) recipients.set(clean, clean);
   };
 
+  if (reason === "follow_up" || reason === "line_manager_closure") {
+    addRecipient(await getLineManagerIdForEvent(event));
+    return Array.from(recipients.values());
+  }
   if (reason !== "created") return [];
   const recipientKind = classifyEventNotificationRecipient(event.eventType);
   if (recipientKind === "line_manager") {
@@ -2658,7 +2699,7 @@ function eventFollowUpDueDate(event) {
 }
 
 async function syncEventFollowUpFields(ref, event) {
-  return;
+  return { ref, event };
 }
 
 async function sendEventNotifications(eventId, event, reason, options = {}) {
@@ -2705,10 +2746,34 @@ exports.syncEventNotificationsOnWrite = functionsV1.firestore.document("shiftEve
   });
 
 exports.dailyEventFollowUpReminders = functionsV1.pubsub
-  .schedule("0 10 * * *")
+  .schedule("10 7,10,19 * * *")
   .timeZone("Asia/Riyadh")
   .onRun(async () => {
-    console.log("dailyEventFollowUpReminders disabled for Events workflow.");
+    const transitions = await processDueEventLifecycle({ admin, db, now: new Date(), limit: 200 });
+    const followUps = transitions.filter((item) => item.kind === "follow_up_due");
+    for (const transition of followUps) {
+      await sendEventNotifications(transition.eventId, transition.event, "follow_up", {
+        title: eventTitleForReason(transition.event, "follow_up"),
+        message: eventMessageForReason(transition.event, "follow_up"),
+        priority: "normal",
+        extra: { lifecycleAction: "follow_up_due" },
+      });
+    }
+    const lineManagerClosures = transitions.filter((item) => item.kind === "line_manager_closure_due");
+    for (const transition of lineManagerClosures) {
+      await sendEventNotifications(transition.eventId, transition.event, "line_manager_closure", {
+        title: eventTitleForReason(transition.event, "line_manager_closure"),
+        message: eventMessageForReason(transition.event, "line_manager_closure"),
+        priority: "normal",
+        extra: { lifecycleAction: "line_manager_closure_due" },
+      });
+    }
+    console.log("Event lifecycle automation complete.", {
+      processed: transitions.length,
+      followUps: followUps.length,
+      lineManagerClosures: lineManagerClosures.length,
+      codeChangesClosed: transitions.filter((item) => item.kind === "code_change_closed").length,
+    });
     return null;
   });
 
@@ -3242,6 +3307,10 @@ function isDeadlineExceededError(error) {
   return msg.includes("deadline_exceeded") || msg.includes("deadline exceeded");
 }
 
+function isPersonnelFileImportPausedError(error) {
+  return String(error?.code || "").toLowerCase() === "personnel_file_import_paused";
+}
+
 async function runImportWithRetry(params, attempts = 2) {
   let lastError = null;
   for (let i = 0; i < attempts; i++) {
@@ -3755,6 +3824,25 @@ async function processOneDriveQueueJob(jobRef, jobData) {
     return { processed: true, status: "done" };
   } catch (caught) {
     const error = caught instanceof Error ? caught : new Error(String(caught || "Schedule import failed."));
+    if (isPersonnelFileImportPausedError(error)) {
+      const message = String(error.publicMessage || error.message || "Personnel File import is paused.");
+      await Promise.all([
+        jobRef.set({
+          status: "skipped",
+          skipReason: "personnel_file_import_paused",
+          finishedAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          storagePath: "",
+        }, { merge: true }),
+        updateOneDriveEvent(eventId, {
+          status: "skipped",
+          message,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }),
+      ]);
+      await deleteOneDrivePayload(storagePath);
+      return { processed: true, status: "skipped", reason: "personnel_file_import_paused" };
+    }
     error.importPhase = lastImportProgress.currentPhase;
     error.processedWrites = Number(lastImportProgress.processedWrites || 0);
     error.failedWrites = Math.max(1, Number(lastImportProgress.failedWrites || 0));
@@ -3984,15 +4072,21 @@ exports.importScheduleManually = functionsV1
         result,
       };
     } catch (error) {
+      const personnelImportPaused = isPersonnelFileImportPausedError(error);
       await eventRef.set({
         rosterType: manualRosterType,
-        status: 'failed',
+        status: personnelImportPaused ? 'skipped' : 'failed',
         message: normalizeSyncFailureMessage(error),
-        failedAt: admin.firestore.FieldValue.serverTimestamp(),
+        ...(personnelImportPaused
+          ? { skipReason: 'personnel_file_import_paused', skippedAt: admin.firestore.FieldValue.serverTimestamp() }
+          : { failedAt: admin.firestore.FieldValue.serverTimestamp() }),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true });
       console.log('importScheduleManually error:', error?.message || error);
       if (error instanceof functions.https.HttpsError) throw error;
+      if (personnelImportPaused) {
+        throw new functions.https.HttpsError('failed-precondition', normalizeSyncFailureMessage(error));
+      }
       throw new functions.https.HttpsError(
         'internal',
         normalizeSyncFailureMessage(error)

@@ -23,30 +23,151 @@ service cloud.firestore {
       ]);
     }
 
+    function currentAccessPrincipal() {
+      return get(/databases/$(database)/documents/employeeAccessPrincipals/$(request.auth.uid));
+    }
+
+    function principalHasCurrentAccess(principal) {
+      return principal.data.uid == request.auth.uid
+        && principal.data.isActive == true
+        && principal.data.accessApproved == true
+        && principal.data.manuallyDisabled != true
+        && (
+          (principal.data.sourceAccessRequired == false && principal.data.legacyAccessAllowed == true)
+          || (
+            principal.data.sourceAccessRequired == true
+            && principal.data.sourceRecordEligible == true
+            && (principal.data.accessStartsAt == null || request.time >= principal.data.accessStartsAt)
+            && (principal.data.accessEndsAt == null || request.time < principal.data.accessEndsAt)
+          )
+        );
+    }
+
+    function canReadOperationalEmployeeDirectory() {
+      let principal = currentAccessPrincipal();
+      return signedIn()
+        && principalHasCurrentAccess(principal)
+        && (
+          principal.data.role in ['owner', 'operation', 'supervisor']
+          || (
+            principal.data.role == 'line_manager'
+            && (
+              resource.data.employeeId == principal.data.employeeId
+              || resource.data.lineManagerId == principal.data.employeeId
+              || resource.data.secondLevelManagerId == principal.data.employeeId
+            )
+          )
+        );
+    }
+
+    function canReadStaffEmployeeDirectory() {
+      let principal = currentAccessPrincipal();
+      return signedIn()
+        && principalHasCurrentAccess(principal)
+        && principal.data.role in ['owner', 'operation', 'line_manager', 'supervisor', 'admin', 'management'];
+    }
+
+    function canReadNotificationEmployeeIdentity() {
+      let principal = currentAccessPrincipal();
+      return signedIn()
+        && principalHasCurrentAccess(principal)
+        && (
+          principal.data.role == 'owner'
+          || resource.data.employeeIdNormalized == principal.data.employeeId
+        );
+    }
+
+    function canReadPersonnelFile(personnelEmployeeId) {
+      let principal = currentAccessPrincipal();
+      return signedIn()
+        && principalHasCurrentAccess(principal)
+        && (
+          principal.data.employeeId == personnelEmployeeId
+          || principal.data.role in ['owner', 'operation', 'line_manager']
+        );
+    }
+
     match /employees/{employeeId} {
-      // Cross-employee directory reads remain temporarily compatible in P0-A.
-      allow read: if signedIn();
+      // P0-B strict preview: employee records are private to the authenticated owner.
+      allow read: if signedIn()
+        && resource.data.authUid is string
+        && resource.data.authUid == request.auth.uid;
       allow create, delete: if false;
       allow update: if ownsEmployeeRecord() && changesOnlyEmployeeSelfServiceFields();
     }
 
-    match /employeeAccessPrincipals/{document=**} {
+    match /employeeDirectory/{employeeDocumentId} {
       allow read: if signedIn();
       allow write: if false;
     }
 
-    match /employeeAccessScopes/{document=**} {
-      allow read: if signedIn();
+    match /employeeOperationalDirectory/{employeeDocumentId} {
+      allow read: if canReadOperationalEmployeeDirectory();
       allow write: if false;
+    }
+
+    match /employeeStaffDirectory/{employeeDocumentId} {
+      allow read: if canReadStaffEmployeeDirectory();
+      allow write: if false;
+    }
+
+    match /employeeNotificationIdentities/{employeeDocumentId} {
+      allow read: if canReadNotificationEmployeeIdentity();
+      allow write: if false;
+    }
+
+    match /employeeAccessPrincipals/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /employeeAccessScopes/{document=**} {
+      allow read, write: if false;
     }
 
     match /employeeAuthUidBindings/{document=**} {
       allow read, write: if false;
     }
 
-    match /shiftEventOperationalLocks/{document=**} {
-      allow read: if signedIn();
+    match /personnelFiles/{employeeId} {
+      allow read: if canReadPersonnelFile(employeeId);
       allow write: if false;
+    }
+
+    match /settings/{settingId} {
+      allow read: if signedIn();
+      allow write: if signedIn() && settingId != 'personnelFile';
+    }
+
+    match /personnelRequirementCatalog/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /personnelRequirementAssignments/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /personnelAuditEvents/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /personnelFileSyncRuns/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /personnelCredentialSubmissions/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /personnelBookingSubmissions/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /personnelVerificationSources/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /shiftEventOperationalLocks/{document=**} {
+      allow read, write: if false;
     }
 
     match /educationalActivities/{activityId} {
@@ -149,9 +270,22 @@ service cloud.firestore {
     match /{collectionId}/{document=**} {
       allow read, write: if signedIn()
         && collectionId != 'employees'
+        && collectionId != 'employeeDirectory'
+        && collectionId != 'employeeOperationalDirectory'
+        && collectionId != 'employeeStaffDirectory'
+        && collectionId != 'employeeNotificationIdentities'
         && collectionId != 'employeeAccessPrincipals'
         && collectionId != 'employeeAccessScopes'
         && collectionId != 'employeeAuthUidBindings'
+        && collectionId != 'personnelFiles'
+        && collectionId != 'settings'
+        && collectionId != 'personnelRequirementCatalog'
+        && collectionId != 'personnelRequirementAssignments'
+        && collectionId != 'personnelAuditEvents'
+        && collectionId != 'personnelFileSyncRuns'
+        && collectionId != 'personnelCredentialSubmissions'
+        && collectionId != 'personnelBookingSubmissions'
+        && collectionId != 'personnelVerificationSources'
         && collectionId != 'shiftEventOperationalLocks'
         && collectionId != 'educatorHub'
       && collectionId != 'educationalActivities'

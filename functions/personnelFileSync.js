@@ -93,6 +93,7 @@ const PERSONNEL_BLOCKING_CERTIFICATE_DEFAULTS = {
 const DEFAULT_SETTINGS = {
   enabled: false,
   employeeHomeCardEnabled: true,
+  legacyImportEnabled: true,
   enforcement: {
     enabled: false,
     blockSwap: false,
@@ -406,6 +407,7 @@ function normalizePersonnelSettings(raw) {
     employeeHomeCardEnabled: typeof raw?.employeeHomeCardEnabled === "boolean"
       ? raw.employeeHomeCardEnabled
       : DEFAULT_SETTINGS.employeeHomeCardEnabled,
+    legacyImportEnabled: raw?.legacyImportEnabled !== false,
     enforcement: {
       enabled: typeof raw?.enforcement?.enabled === "boolean" ? raw.enforcement.enabled : DEFAULT_SETTINGS.enforcement.enabled,
       blockSwap: typeof raw?.enforcement?.blockSwap === "boolean" ? raw.enforcement.blockSwap : DEFAULT_SETTINGS.enforcement.blockSwap,
@@ -650,13 +652,16 @@ function scanPersonnelWorkbookFromBase64(base64, fileName, settings = DEFAULT_SE
 }
 
 async function loadPersonnelSettings(db) {
-  try {
-    const snap = await db.collection("settings").doc("personnelFile").get();
-    return normalizePersonnelSettings(snap.exists ? snap.data() || {} : {});
-  } catch (error) {
-    console.log("Personnel File settings load failed, using defaults:", error?.message || error);
-    return normalizePersonnelSettings({});
-  }
+  const snap = await db.collection("settings").doc("personnelFile").get();
+  return normalizePersonnelSettings(snap.exists ? snap.data() || {} : {});
+}
+
+function createPersonnelFileImportPausedError() {
+  const error = new Error("Personnel File legacy import is paused in Personnel File Control Center.");
+  error.code = "personnel_file_import_paused";
+  error.publicMessage = "Personnel File import is paused. Resume it from Personnel File Control Center before importing a new Personnel file.";
+  error.nonRetryable = true;
+  return error;
 }
 
 async function importPersonnelFileFromBase64(ctx, payload = {}) {
@@ -673,6 +678,7 @@ async function importPersonnelFileFromBase64(ctx, payload = {}) {
   }
 
   const settings = await loadPersonnelSettings(db);
+  if (settings.legacyImportEnabled === false) throw createPersonnelFileImportPausedError();
   const scanned = scanPersonnelWorkbookFromBase64(fileContentBase64, fileName, settings);
   const sourceLabel = String(payload.source || "manual_upload").trim().toLowerCase() === "onedrive"
     ? "OneDrive"
@@ -766,4 +772,6 @@ module.exports = {
   normalizeEmployeeId,
   normalizePersonnelStatusForLogic,
   consolidatePersonnelItems,
+  normalizePersonnelSettings,
+  createPersonnelFileImportPausedError,
 };
