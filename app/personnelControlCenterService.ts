@@ -37,6 +37,26 @@ export type PersonnelControlSubmission = {
   contentType: string;
   byteSize: number;
   verificationUrl?: string;
+  verification?: {
+    provider?: string;
+    providerName?: string;
+    mode?: string;
+    status?: 'officially_verified' | 'official_invalid' | 'official_mismatch' | 'assisted' | 'source_unavailable' | 'needs_review' | 'auto_pending' | string;
+    officialUrl?: string;
+    directUrl?: string;
+    lookupLabel?: string;
+    lookupValue?: string;
+    holderName?: string;
+    courseName?: string;
+    validFrom?: string;
+    expiryDate?: string;
+    nameMatched?: boolean | null;
+    courseMatched?: boolean | null;
+    expiryMatched?: boolean | null;
+    alternatives?: Array<{ provider?: string; providerName?: string; officialUrl?: string }>;
+    checkedAt?: string | null;
+    errorCode?: string;
+  } | null;
   ocrText?: string;
   reviewReason?: string;
   storageAvailable?: boolean;
@@ -134,6 +154,8 @@ export type PersonnelVerificationSource = {
   allowedHosts?: string[];
   officialUrl?: string;
   enabled?: boolean;
+  verificationMode?: string;
+  providerOptions?: Array<{ provider?: string; displayName?: string; officialUrl?: string }>;
 };
 
 export type PersonnelAuditEvent = {

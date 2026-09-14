@@ -73,6 +73,22 @@ function errorMessage(error: any, fallback: string) {
   return fallback;
 }
 
+function verificationStatusCopy(status: any) {
+  const value = lower(status);
+  if (value === 'officially_verified') return { title: 'Officially verified', detail: 'The official Saudi Heart Association result matched the submitted certificate.', tone: 'ok' as const };
+  if (value === 'official_invalid') return { title: 'Official verification failed', detail: 'The official source reported this certificate ID as invalid.', tone: 'bad' as const };
+  if (value === 'official_mismatch') return { title: 'Official result needs attention', detail: 'The official record was found, but one or more certificate details did not match.', tone: 'bad' as const };
+  if (value === 'source_unavailable') return { title: 'Official source unavailable', detail: 'DutySync could not complete the automatic check. Use the official source below.', tone: 'warn' as const };
+  if (value === 'assisted') return { title: 'Official check ready', detail: 'Open the official source below to complete verification.', tone: 'purple' as const };
+  return { title: 'Under review', detail: 'Review the document and official source before applying the update.', tone: 'purple' as const };
+}
+
+function openOfficialUrl(url: any) {
+  const value = clean(url);
+  if (!/^https:\/\//i.test(value)) return;
+  void Linking.openURL(value);
+}
+
 export default function StaffPersonnelFileLookupScreen({ navigation }: any) {
   const session = useAppSession();
   const [home, setHome] = useState<PersonnelControlHome | null>(null);
@@ -552,6 +568,9 @@ function ReviewModal({ submission, onClose, onReviewed }: { submission: Personne
 
   const imageEvidence = evidence && evidence.contentType.startsWith('image/') ? personnelEvidenceDataUri(evidence) : '';
   const p = submission.precheck || {};
+  const verification = submission.verification || null;
+  const verificationCopy = verificationStatusCopy(verification?.status);
+  const verificationTone = verificationCopy.tone === 'ok' ? '#2B7655' : verificationCopy.tone === 'bad' ? '#B9443A' : verificationCopy.tone === 'warn' ? '#8F5A00' : '#5C4DAF';
   return (
     <Modal visible transparent animationType="slide" onRequestClose={busy ? undefined : onClose}>
       <View style={s.modalBackdrop}><View style={s.modalSheet}>
@@ -566,19 +585,27 @@ function ReviewModal({ submission, onClose, onReviewed }: { submission: Personne
             <InfoTile label="File" value={`${submission.fileName || 'Document'} · ${bytesLabel(submission.byteSize)}`} />
           </AdaptiveGrid>
 
-          <View style={s.precheckPanel}><Text style={s.cardTitle}>Verification pre-check</Text><View style={s.precheckWrap}>
-            <Signal label="Auto approval" ok={p.autoApproval === false} text={p.autoApproval === false ? 'Disabled' : 'Unexpected'} />
-            <Signal label="Keyword" ok={p.keywordMatched === true} neutral={p.keywordMatched == null} text={p.keywordMatched == null ? 'N/A' : p.keywordMatched ? 'Matched' : 'Not matched'} />
-            <Signal label="Employee ID" ok={p.employeeIdMatched === true} neutral={p.employeeIdMatched == null} text={p.employeeIdMatched == null ? 'N/A' : p.employeeIdMatched ? 'Matched' : 'Not matched'} />
-            <Signal label="Official source" ok={p.verificationSourceMatched === true} neutral={!p.verificationSourceConfigured} text={!p.verificationSourceConfigured ? 'Not configured' : p.verificationSourceMatched ? 'Matched' : 'Not matched'} />
-          </View></View>
+          {submission.submissionKind !== 'booking' && (
+            <View style={s.precheckPanel}>
+              <View style={s.evidenceHeader}><View style={s.flex}><Text style={s.cardTitle}>Verification</Text><Text style={[s.cardSubtitle, { color: verificationTone }]}>{verificationCopy.title}</Text></View><Ionicons name={verificationCopy.tone === 'ok' ? 'checkmark-circle' : verificationCopy.tone === 'bad' ? 'alert-circle' : 'shield-checkmark-outline'} size={24} color={verificationTone} /></View>
+              <Text style={s.cardSubtitle}>{verificationCopy.detail}</Text>
+              {!!verification?.providerName && <View style={s.precheckWrap}><Signal label="Official source" ok={verification?.status === 'officially_verified'} neutral={verification?.status !== 'officially_verified'} text={verification.providerName} /><Signal label="Course" ok={verification?.courseMatched === true} neutral={verification?.courseMatched == null} text={verification?.courseName || (verification?.courseMatched == null ? 'Checked during review' : verification?.courseMatched ? 'Matched' : 'Mismatch')} />{verification?.holderName ? <Signal label="Certificate holder" ok={verification?.nameMatched === true} neutral={verification?.nameMatched == null} text={verification.holderName} /> : null}{verification?.expiryDate ? <Signal label="Official expiry" ok={verification?.expiryMatched === true} neutral={verification?.expiryMatched == null} text={verification.expiryDate} /> : null}</View>}
+              {!!verification?.lookupValue && <Text style={s.cardSubtitle}>{verification.lookupLabel || 'Reference'}: {verification.lookupValue}</Text>}
+              {!!(verification?.directUrl || verification?.officialUrl) && <TouchableOpacity style={[s.linkBtn, { marginTop: 10 }]} onPress={() => openOfficialUrl(verification?.directUrl || verification?.officialUrl)}><Ionicons name="open-outline" size={17} color="#5C4DAF" /><Text style={s.linkBtnText}>{verification?.status === 'officially_verified' ? 'Open official result' : 'Verify with official source'}</Text></TouchableOpacity>}
+              {(verification?.alternatives || []).map((item, index) => item?.officialUrl ? <TouchableOpacity key={`${item.provider || index}`} style={[s.linkBtn, { marginTop: 8 }]} onPress={() => openOfficialUrl(item.officialUrl)}><Ionicons name="open-outline" size={17} color="#5C4DAF" /><Text style={s.linkBtnText}>Check {item.providerName || 'official source'}</Text></TouchableOpacity> : null)}
+              {!verification && p.verificationSourceMatched === true && !!submission.verificationUrl && <TouchableOpacity style={[s.linkBtn, { marginTop: 10 }]} onPress={() => openOfficialUrl(submission.verificationUrl)}><Ionicons name="open-outline" size={17} color="#5C4DAF" /><Text style={s.linkBtnText}>Open trusted verification link</Text></TouchableOpacity>}
+            </View>
+          )}
 
-          {!!submission.verificationUrl && <TouchableOpacity style={s.linkBtn} onPress={() => { void Linking.openURL(submission.verificationUrl!); }}><Ionicons name="open-outline" size={17} color="#5C4DAF" /><Text style={s.linkBtnText}>Open verification link</Text></TouchableOpacity>}
+          <View style={s.precheckPanel}><Text style={s.cardTitle}>Document checks</Text><View style={s.precheckWrap}>
+            <Signal label="Certificate type" ok={p.keywordMatched === true} neutral={p.keywordMatched == null} text={p.keywordMatched == null ? 'Review document' : p.keywordMatched ? 'Matched' : 'Needs review'} />
+            <Signal label="Employee reference" ok={p.employeeIdMatched === true} neutral={p.employeeIdMatched == null} text={p.employeeIdMatched == null ? 'Review document' : p.employeeIdMatched ? 'Matched' : 'Needs review'} />
+          </View></View>
 
           <View style={s.evidenceCard}>
             <View style={s.evidenceHeader}><View style={s.flex}><Text style={s.cardTitle}>Submitted evidence</Text><Text style={s.cardSubtitle}>{submission.contentType || 'File'} · server signature verified at upload</Text></View><TouchableOpacity style={s.secondarySmall} onPress={() => { void loadEvidence(submission.contentType === 'application/pdf'); }} disabled={loadingEvidence || busy}>{loadingEvidence ? <ActivityIndicator size="small" color={colors.navy} /> : <Text style={s.secondarySmallText}>{submission.contentType === 'application/pdf' ? 'Open PDF' : evidence ? 'Reload' : 'Load'}</Text>}</TouchableOpacity></View>
             {!!imageEvidence && <Image source={{ uri: imageEvidence }} resizeMode="contain" style={s.evidenceImage} />}
-            {!!submission.ocrText && <View style={s.ocrBox}><Text style={s.ocrLabel}>OCR PRE-CHECK</Text><Text style={s.ocrText}>{submission.ocrText}</Text></View>}
+            {!!submission.ocrText && <View style={s.ocrBox}><Text style={s.ocrLabel}>EXTRACTED DOCUMENT TEXT</Text><Text style={s.ocrText}>{submission.ocrText}</Text></View>}
           </View>
 
           <Text style={s.fieldLabel}>Review note {submission.status === 'needs_review' ? '' : '(optional)'}</Text>

@@ -1,6 +1,7 @@
 "use strict";
 
 const crypto = require("crypto");
+const zlib = require("zlib");
 
 const SUBMISSION_SCHEMA_VERSION = 1;
 const CREDENTIAL_SUBMISSIONS = "personnelCredentialSubmissions";
@@ -12,6 +13,25 @@ const MAX_OCR_CHARS = 6000;
 const MAX_EMPLOYEE_SUBMISSIONS = 100;
 const MAX_REVIEW_QUEUE = 100;
 const MAX_LIFECYCLE_QUEUE = 100;
+const MAX_VERIFICATION_SIGNAL_CHARS = 40000;
+const MAX_VERIFIER_RESPONSE_CHARS = 300000;
+const HEART_REQUIREMENT_KEYS = new Set(["bls_certificate", "acls_certificate", "pals_certificate", "nrp_certificate"]);
+const SHA_SEARCH_URL = "https://shacpr.org.sa/Certificates/VerifyECertificate";
+const AHA_VERIFY_URL = "https://ecards.heart.org/student/myecards";
+const SCFHS_VERIFY_URL = "https://scfhs.org.sa/portaleservices/Pages/RegistrationValidity.aspx?lang=en-us";
+const SHA_EXPECTED_COURSE = Object.freeze({
+  bls_certificate: "bls",
+  acls_certificate: "acls",
+  pals_certificate: "pals",
+  nrp_certificate: "nrp",
+});
+const DEFAULT_VERIFICATION_SOURCES = Object.freeze({
+  bls_certificate: Object.freeze({ requirementKey: "bls_certificate", displayName: "BLS Certificate", officialUrl: SHA_SEARCH_URL, allowedHosts: ["shacpr.org.sa", "heart.org"], enabled: true, verificationMode: "auto_or_assisted", providerOptions: [Object.freeze({ provider: "sha", displayName: "Saudi Heart Association", officialUrl: SHA_SEARCH_URL }), Object.freeze({ provider: "aha", displayName: "American Heart Association", officialUrl: AHA_VERIFY_URL })] }),
+  acls_certificate: Object.freeze({ requirementKey: "acls_certificate", displayName: "ACLS Certificate", officialUrl: SHA_SEARCH_URL, allowedHosts: ["shacpr.org.sa", "heart.org"], enabled: true, verificationMode: "auto_or_assisted", providerOptions: [Object.freeze({ provider: "sha", displayName: "Saudi Heart Association", officialUrl: SHA_SEARCH_URL }), Object.freeze({ provider: "aha", displayName: "American Heart Association", officialUrl: AHA_VERIFY_URL })] }),
+  pals_certificate: Object.freeze({ requirementKey: "pals_certificate", displayName: "PALS Certificate", officialUrl: SHA_SEARCH_URL, allowedHosts: ["shacpr.org.sa", "heart.org"], enabled: true, verificationMode: "auto_or_assisted", providerOptions: [Object.freeze({ provider: "sha", displayName: "Saudi Heart Association", officialUrl: SHA_SEARCH_URL }), Object.freeze({ provider: "aha", displayName: "American Heart Association", officialUrl: AHA_VERIFY_URL })] }),
+  nrp_certificate: Object.freeze({ requirementKey: "nrp_certificate", displayName: "NRP Certificate", officialUrl: SHA_SEARCH_URL, allowedHosts: ["shacpr.org.sa", "heart.org"], enabled: true, verificationMode: "auto_or_assisted", providerOptions: [Object.freeze({ provider: "sha", displayName: "Saudi Heart Association", officialUrl: SHA_SEARCH_URL }), Object.freeze({ provider: "aha", displayName: "American Heart Association", officialUrl: AHA_VERIFY_URL })] }),
+  scfhs_license: Object.freeze({ requirementKey: "scfhs_license", displayName: "SCFHS License", officialUrl: SCFHS_VERIFY_URL, allowedHosts: ["scfhs.org.sa"], enabled: true, verificationMode: "assisted", providerOptions: [Object.freeze({ provider: "scfhs", displayName: "Saudi Commission for Health Specialties", officialUrl: SCFHS_VERIFY_URL })] }),
+});
 
 const OFFICIAL_KEYWORDS = Object.freeze({
   bls_certificate: ["bls", "basic life support"],
@@ -110,6 +130,254 @@ function safeHttpsUrl(value) {
 function hostAllowed(host, allowedHosts) {
   const normalized = String(host || "").toLowerCase();
   return (allowedHosts || []).some((allowed) => normalized === allowed || normalized.endsWith(`.${allowed}`));
+}
+
+function defaultVerificationSource(key) {
+  const value = DEFAULT_VERIFICATION_SOURCES[key];
+  return value ? JSON.parse(JSON.stringify(value)) : null;
+}
+
+function mergeVerificationSource(key, custom) {
+  const base = defaultVerificationSource(key) || {};
+  return custom ? { ...base, ...custom, requirementKey: key } : (Object.keys(base).length ? base : null);
+}
+
+function decodeHtmlEntities(value) {
+  return String(value || "")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">");
+}
+
+function printableSignalText(value) {
+  return decodeHtmlEntities(String(value || ""))
+    .replace(/[^\x20-\x7E\r\n]+/g, " ")
+    .replace(/\\([()\\])/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractPdfVerificationSignals(buffer) {
+  if (!Buffer.isBuffer(buffer) || !buffer.length) return "";
+  const parts = [];
+  const raw = buffer.toString("latin1");
+  const rawPrintable = printableSignalText(raw);
+  if (rawPrintable) parts.push(rawPrintable.slice(0, 14000));
+  const streamPattern = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+  let match;
+  let count = 0;
+  let totalInflated = 0;
+  while ((match = streamPattern.exec(raw)) && count < 40 && totalInflated < 2 * 1024 * 1024) {
+    count += 1;
+    const prefix = raw.slice(Math.max(0, match.index - 500), match.index);
+    let content = Buffer.from(match[1], "latin1");
+    try {
+      if (/\/FlateDecode\b/.test(prefix)) content = zlib.inflateSync(content, { maxOutputLength: 1024 * 1024 });
+    } catch {
+      continue;
+    }
+    totalInflated += content.length;
+    const text = printableSignalText(content.toString("latin1"));
+    if (text) parts.push(text.slice(0, 10000));
+  }
+  return parts.join(" ").slice(0, MAX_VERIFICATION_SIGNAL_CHARS);
+}
+
+function normalizeCandidateUrl(raw) {
+  let value = decodeHtmlEntities(String(raw || "")).trim().replace(/[\])}>.,;]+$/g, "");
+  if (!value) return null;
+  if (!/^https:\/\//i.test(value)) value = `https://${value}`;
+  return safeHttpsUrl(value);
+}
+
+function extractVerificationUrls(signalText) {
+  const text = String(signalText || "");
+  const patterns = [
+    /https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9_~:/?#\[\]@!$&'()*+,;=%.-]*/gi,
+    /(?:www\.)?shacpr\.org\.sa\/[A-Za-z0-9_~:/?#\[\]@!$&'()*+,;=%.-]*/gi,
+    /(?:www\.)?ecards\.heart\.org\/[A-Za-z0-9_~:/?#\[\]@!$&'()*+,;=%.-]*/gi,
+    /(?:www\.)?heart\.org\/[A-Za-z0-9_~:/?#\[\]@!$&'()*+,;=%.-]*/gi,
+  ];
+  const results = [];
+  const seen = new Set();
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(pattern)) {
+      const parsed = normalizeCandidateUrl(match[0]);
+      if (!parsed || seen.has(parsed.href)) continue;
+      seen.add(parsed.href);
+      results.push(parsed);
+      if (results.length >= 20) return results;
+    }
+  }
+  return results;
+}
+
+function normalizePersonTokens(value) {
+  return Array.from(new Set(String(value || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9 ]+/g, " ").split(/\s+/).filter((token) => token.length >= 2)));
+}
+
+function comparePersonName(expected, official) {
+  const a = normalizePersonTokens(expected);
+  const b = normalizePersonTokens(official);
+  if (a.length < 2 || b.length < 2) return null;
+  const bSet = new Set(b);
+  const intersection = a.filter((token) => bSet.has(token)).length;
+  return intersection / Math.min(a.length, b.length) >= 0.75;
+}
+
+function parseShaDate(value) {
+  const raw = cleanText(value, 60);
+  const match = raw.match(/^(\d{1,2})[-\s]([A-Za-z]{3,9})[-\s](\d{4})$/);
+  if (!match) return "";
+  const months = { jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06", jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12" };
+  const month = months[match[2].slice(0, 3).toLowerCase()];
+  if (!month) return "";
+  return `${match[3]}-${month}-${String(match[1]).padStart(2, "0")}`;
+}
+
+function htmlToCompactText(html) {
+  return decodeHtmlEntities(String(html || ""))
+    .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function parseSaudiHeartVerificationHtml(html) {
+  const text = htmlToCompactText(html).slice(0, MAX_VERIFIER_RESPONSE_CHARS);
+  if (/Invalid\s+eCertificate\s+ID/i.test(text) || /Invalid\s+Certificate/i.test(text)) {
+    return { status: "invalid", holderName: "", courseName: "", validFrom: "", expiryDate: "" };
+  }
+  const holder = text.match(/Certificate\s+Holder\s+Name:\s*(.*?)\s+Course\s+Name:/i)?.[1] || "";
+  const course = text.match(/Course\s+Name:\s*(.*?)\s+Certificate\s+Valid\s+From:/i)?.[1] || "";
+  const validFromRaw = text.match(/Certificate\s+Valid\s+From:\s*(.*?)\s+Certificate\s+Expiry\s+Date:/i)?.[1] || "";
+  const expiryRaw = text.match(/Certificate\s+Expiry\s+Date:\s*([^<]{1,80}?)(?:\s+About\s+Us|\s+Popular\s+Courses|\s+Search\s+E-Certificate|$)/i)?.[1] || "";
+  if (!holder || !course || !expiryRaw) return { status: "inconclusive", holderName: cleanText(holder, 180), courseName: cleanText(course, 140), validFrom: parseShaDate(validFromRaw), expiryDate: parseShaDate(expiryRaw) };
+  return { status: "found", holderName: cleanText(holder, 180), courseName: cleanText(course, 140), validFrom: parseShaDate(validFromRaw), expiryDate: parseShaDate(expiryRaw) };
+}
+
+function expectedCourseMatches(key, courseName) {
+  const expected = SHA_EXPECTED_COURSE[key];
+  return expected ? cleanText(courseName, 180).toLowerCase().includes(expected) : null;
+}
+
+function trustedShaResultUrl(raw) {
+  const parsed = safeHttpsUrl(raw);
+  if (!parsed || !hostAllowed(parsed.host, ["shacpr.org.sa"])) return null;
+  const url = new URL(parsed.href);
+  if (!/^\/Certificates\/VerifyCertificate$/i.test(url.pathname)) return null;
+  if (!cleanText(url.searchParams.get("param"), 600)) return null;
+  return parsed;
+}
+
+async function fetchTrustedShaHtml(rawUrl) {
+  let current = trustedShaResultUrl(rawUrl);
+  if (!current) throw new Error("untrusted_sha_verification_url");
+  for (let hop = 0; hop < 3; hop += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    let response;
+    try {
+      response = await fetch(current.href, { method: "GET", redirect: "manual", signal: controller.signal, headers: { accept: "text/html,application/xhtml+xml", "user-agent": "DutySync-Personnel-Verification/1.0" } });
+    } finally {
+      clearTimeout(timer);
+    }
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get("location");
+      if (!location) throw new Error("sha_redirect_without_location");
+      const next = new URL(location, current.href);
+      current = trustedShaResultUrl(next.href);
+      if (!current) throw new Error("sha_redirect_untrusted");
+      continue;
+    }
+    if (!response.ok) throw new Error(`sha_http_${response.status}`);
+    const contentLength = Number(response.headers.get("content-length") || 0);
+    if (contentLength > 1024 * 1024) throw new Error("sha_response_too_large");
+    return (await response.text()).slice(0, MAX_VERIFIER_RESPONSE_CHARS);
+  }
+  throw new Error("sha_redirect_limit");
+}
+
+function extractLookupValue(text, provider) {
+  const signal = String(text || "");
+  if (provider === "aha") {
+    return cleanText(signal.match(/\becard\s*(?:code|id)?\s*[:#]?\s*([A-Za-z0-9-]{6,40})\b/i)?.[1], 80);
+  }
+  if (provider === "scfhs") {
+    const patterns = [
+      /\bscfhs\s+(?:registration\s+)?(?:no\.?|number|id)\s*[:#]?\s*([A-Za-z0-9-]{4,30})\b/i,
+      /\bregistration\s+(?:no\.?|number|id)\s*[:#]?\s*([A-Za-z0-9-]{4,30})\b/i,
+      /\bfile\s+(?:no\.?|number|id)\s*[:#]?\s*([A-Za-z0-9-]{4,30})\b/i,
+    ];
+    for (const pattern of patterns) {
+      const value = cleanText(signal.match(pattern)?.[1], 80);
+      if (value) return value;
+    }
+    return "";
+  }
+  return "";
+}
+
+function buildVerificationCandidate({ key, signalText, legacyVerificationUrl, source }) {
+  if (!source || source.enabled === false) return null;
+  const urls = extractVerificationUrls(signalText);
+  const legacy = legacyVerificationUrl?.href ? legacyVerificationUrl : null;
+  if (legacy) urls.unshift(legacy);
+  const shaDirect = urls.map((value) => trustedShaResultUrl(value.href)).find(Boolean) || null;
+  const lowerSignal = String(signalText || "").toLowerCase();
+  if (key === "scfhs_license") {
+    return { provider: "scfhs", providerName: "Saudi Commission for Health Specialties", mode: "assisted", status: "assisted", officialUrl: SCFHS_VERIFY_URL, directUrl: "", lookupLabel: "Registration / file number", lookupValue: extractLookupValue(signalText, "scfhs"), alternatives: [] };
+  }
+  if (!HEART_REQUIREMENT_KEYS.has(key)) return null;
+  const ahaDetected = /american\s+heart\s+association|ecards\.heart\.org|heart\.org\/rqiverify|\baha\b/i.test(lowerSignal);
+  const shaDetected = !!shaDirect || /saudi\s+heart\s+association|shacpr\.org\.sa|ksa\s*cpr|\bsha\s+(?:bls|acls|pals|nrp)/i.test(lowerSignal);
+  if (shaDirect || (shaDetected && !ahaDetected)) {
+    return { provider: "sha", providerName: "Saudi Heart Association", mode: shaDirect ? "automatic" : "assisted", status: shaDirect ? "auto_pending" : "assisted", officialUrl: shaDirect?.href || SHA_SEARCH_URL, directUrl: shaDirect?.href || "", lookupLabel: "eCertificate ID", lookupValue: "", alternatives: [{ provider: "aha", providerName: "American Heart Association", officialUrl: AHA_VERIFY_URL }] };
+  }
+  if (ahaDetected) {
+    return { provider: "aha", providerName: "American Heart Association", mode: "assisted", status: "assisted", officialUrl: AHA_VERIFY_URL, directUrl: "", lookupLabel: "eCard code", lookupValue: extractLookupValue(signalText, "aha"), alternatives: [{ provider: "sha", providerName: "Saudi Heart Association", officialUrl: SHA_SEARCH_URL }] };
+  }
+  return { provider: "heart_unknown", providerName: "Heart certificate", mode: "assisted", status: "assisted", officialUrl: SHA_SEARCH_URL, directUrl: "", lookupLabel: "", lookupValue: "", alternatives: [{ provider: "aha", providerName: "American Heart Association", officialUrl: AHA_VERIFY_URL }] };
+}
+
+async function resolveSubmissionVerification({ key, buffer, ocrText, legacyVerificationUrl, source, employeeName, expiryDate }) {
+  const signalText = `${cleanText(ocrText, MAX_OCR_CHARS)} ${extractPdfVerificationSignals(buffer)}`.slice(0, MAX_VERIFICATION_SIGNAL_CHARS);
+  const candidate = buildVerificationCandidate({ key, signalText, legacyVerificationUrl, source });
+  if (!candidate) return null;
+  const result = { ...candidate, checkedAt: null, holderName: "", courseName: "", validFrom: "", expiryDate: "", nameMatched: null, courseMatched: null, expiryMatched: null, errorCode: "" };
+  if (candidate.provider !== "sha" || !candidate.directUrl) return result;
+  try {
+    const html = await fetchTrustedShaHtml(candidate.directUrl);
+    const parsed = parseSaudiHeartVerificationHtml(html);
+    result.checkedAt = new Date().toISOString();
+    result.holderName = parsed.holderName || "";
+    result.courseName = parsed.courseName || "";
+    result.validFrom = parsed.validFrom || "";
+    result.expiryDate = parsed.expiryDate || "";
+    if (parsed.status === "invalid") {
+      result.status = "official_invalid";
+      return result;
+    }
+    result.nameMatched = comparePersonName(employeeName, parsed.holderName);
+    result.courseMatched = expectedCourseMatches(key, parsed.courseName);
+    result.expiryMatched = parsed.expiryDate && expiryDate ? parsed.expiryDate === expiryDate : null;
+    if (parsed.status === "found" && result.nameMatched === true && result.courseMatched === true && result.expiryMatched === true) {
+      result.status = "officially_verified";
+    } else if (parsed.status === "found" && (result.nameMatched === false || result.courseMatched === false || result.expiryMatched === false)) {
+      result.status = "official_mismatch";
+    } else {
+      result.status = "needs_review";
+    }
+    return result;
+  } catch (error) {
+    result.status = "source_unavailable";
+    result.errorCode = cleanText(error?.name === "AbortError" ? "timeout" : error?.message || "verification_unavailable", 100);
+    return result;
+  }
 }
 
 function requirementKeywords(key) {
@@ -229,6 +497,7 @@ function publicSubmission(doc) {
     contentType: cleanText(data.contentType, 80),
     byteSize: Number(data.byteSize || 0),
     verificationUrl: cleanText(data.verificationUrl, 1500),
+    verification: data.verification && typeof data.verification === "object" ? data.verification : null,
     precheck: data.precheck || null,
     submittedAt: data.submittedAt || null,
     reviewedAt: data.reviewedAt || null,
@@ -293,7 +562,7 @@ function createPersonnelSubmissionService(options) {
 
   async function loadVerificationSource(key) {
     const snap = await db.collection(VERIFICATION_SOURCES).doc(key).get();
-    return snap.exists ? { id: snap.id, ...(snap.data() || {}) } : null;
+    return mergeVerificationSource(key, snap.exists ? { id: snap.id, ...(snap.data() || {}) } : null);
   }
 
   async function employeeSubmissionDocs(employeeId) {
@@ -416,11 +685,18 @@ function createPersonnelSubmissionService(options) {
     if (payload.verificationUrl && !verificationUrl) throw new HttpsError("invalid-argument", "Verification links must use HTTPS.");
     const verificationSource = await loadVerificationSource(key);
     const ocrText = cleanText(payload.ocrText, MAX_OCR_CHARS);
+    const employeeName = cleanText(actor.data?.fullName || actor.data?.employeeName || actor.data?.name || actor.employeeId, 180);
+    const verification = submissionKind === "credential" && verificationSource
+      ? await resolveSubmissionVerification({ key, buffer, ocrText, legacyVerificationUrl: verificationUrl, source: verificationSource, employeeName, expiryDate })
+      : null;
+    const trustedVerificationUrl = safeHttpsUrl(verification?.directUrl || verification?.officialUrl || "");
     const precheck = {
-      ...buildSubmissionPrecheck({ requirement: { ...requirement, key }, ocrText, employeeId: actor.employeeId, verificationUrl, verificationSource, fileFamily: detected.family }),
+      ...buildSubmissionPrecheck({ requirement: { ...requirement, key }, ocrText, employeeId: actor.employeeId, verificationUrl: trustedVerificationUrl, verificationSource, fileFamily: detected.family }),
       pdfPageCount: pdfPageCount || null,
       pdfPageCountVerified: detected.family === "pdf" ? pdfPageCount > 0 : null,
       maxPages,
+      verificationStatus: cleanText(verification?.status, 60),
+      verificationProvider: cleanText(verification?.provider, 40),
     };
 
     const ref = db.collection(collectionName).doc();
@@ -428,7 +704,6 @@ function createPersonnelSubmissionService(options) {
     const file = personnelStorageBucket().file(path);
     const hash = crypto.createHash("sha256").update(buffer).digest("hex").toUpperCase();
     const fileName = safeFileName(payload.fileName, detected.extension);
-    const employeeName = cleanText(actor.data?.fullName || actor.data?.employeeName || actor.data?.name || actor.employeeId, 180);
     const submittedAt = FieldValue.serverTimestamp();
 
     await ref.create({
@@ -450,8 +725,9 @@ function createPersonnelSubmissionService(options) {
       storageDeletionPending: false,
       ocrText,
       ocrMode: detected.family === "image" ? (ocrText ? "device_image_ocr" : "device_image_ocr_unavailable") : "pdf_no_device_ocr",
-      verificationUrl: verificationUrl?.href || "",
-      verificationHost: verificationUrl?.host || "",
+      verificationUrl: cleanText(verification?.directUrl || verificationUrl?.href || "", 1500),
+      verificationHost: cleanText(trustedVerificationUrl?.host || verificationUrl?.host || "", 255),
+      verification,
       precheck,
       submittedAt,
       submittedByUid: cleanText(actor.callerUid, 180),
@@ -485,9 +761,9 @@ function createPersonnelSubmissionService(options) {
       targetEmployeeId: actor.employeeId,
       requirementKey: key,
       source: "personnel_self_service",
-      safeDetails: { submissionId: ref.id, contentType: detected.contentType, byteSize: buffer.length, precheck: precheck.outcome },
+      safeDetails: { submissionId: ref.id, contentType: detected.contentType, byteSize: buffer.length, precheck: precheck.outcome, verificationStatus: cleanText(verification?.status, 60), verificationProvider: cleanText(verification?.provider, 40) },
     });
-    return { submission: publicSubmission({ id: ref.id, ...({ submissionKind, requirementKey: key, requirementName: requirement.displayName, status: "needs_review", expiryDate, bookingDate, fileName, contentType: detected.contentType, byteSize: buffer.length, verificationUrl: verificationUrl?.href || "", precheck }) }) };
+    return { submission: publicSubmission({ id: ref.id, ...({ submissionKind, requirementKey: key, requirementName: requirement.displayName, status: "needs_review", expiryDate, bookingDate, fileName, contentType: detected.contentType, byteSize: buffer.length, verificationUrl: cleanText(verification?.directUrl || verificationUrl?.href || "", 1500), verification, precheck }) }) };
   }
 
   async function locateOwnSubmission(actor, submissionId, submissionKind) {
@@ -763,7 +1039,9 @@ function createPersonnelSubmissionService(options) {
 
   async function listVerificationSources() {
     const snap = await db.collection(VERIFICATION_SOURCES).limit(100).get();
-    return { sources: snap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) })) };
+    const custom = new Map(snap.docs.map((doc) => [doc.id, { id: doc.id, ...(doc.data() || {}) }]));
+    const keys = new Set([...Object.keys(DEFAULT_VERIFICATION_SOURCES), ...custom.keys()]);
+    return { sources: Array.from(keys).map((key) => mergeVerificationSource(key, custom.get(key) || null)).filter(Boolean) };
   }
 
   async function upsertVerificationSource(payload, actor) {
@@ -848,6 +1126,15 @@ module.exports = {
   MAX_FILE_BYTES,
   detectSubmissionFileType,
   estimatePdfPageCount,
+  DEFAULT_VERIFICATION_SOURCES,
+  extractPdfVerificationSignals,
+  extractVerificationUrls,
+  parseSaudiHeartVerificationHtml,
+  buildVerificationCandidate,
+  comparePersonName,
+  parseShaDate,
+  resolveSubmissionVerification,
+  fetchTrustedShaHtml,
   decodeSubmissionBase64,
   safeHttpsUrl,
   buildSubmissionPrecheck,

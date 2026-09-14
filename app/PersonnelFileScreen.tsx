@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import DateTimePicker from '@react-native-community/datetimepicker';
@@ -550,7 +550,6 @@ function PersonnelSubmissionModal({ visible, target, onClose, onSubmitted }: { v
   const [evidence, setEvidence] = useState<PersonnelPickedEvidence | null>(null);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [showDatePicker, setShowDatePicker] = useState(false);
-  const [verificationUrl, setVerificationUrl] = useState('');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -559,7 +558,6 @@ function PersonnelSubmissionModal({ visible, target, onClose, onSubmitted }: { v
     setEvidence(null);
     setSelectedDate(null);
     setShowDatePicker(false);
-    setVerificationUrl('');
     setBusy(false);
   }, [replacementAllowed, target?.requirement.key, visible]);
 
@@ -587,7 +585,6 @@ function PersonnelSubmissionModal({ visible, target, onClose, onSubmitted }: { v
         requirementKey: requirement.key,
         expiryDate: submissionKind === 'credential' ? dateKey : null,
         bookingDate: submissionKind === 'booking' ? dateKey : null,
-        verificationUrl,
         evidence,
       });
       Alert.alert('Submitted for review', 'Your current Personnel File remains active until this submission is reviewed and approved.');
@@ -643,23 +640,6 @@ function PersonnelSubmissionModal({ visible, target, onClose, onSubmitted }: { v
             />
           )}
 
-          {submissionKind === 'credential' && requirement.officialVerificationEligible && (
-            <>
-              <Text style={s.submissionFieldLabel}>Verification link <Text style={s.submissionOptional}>(optional)</Text></Text>
-              <TextInput
-                value={verificationUrl}
-                onChangeText={setVerificationUrl}
-                placeholder="https://official-verification-site/..."
-                placeholderTextColor={colors.mutedText}
-                style={s.submissionInput}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="url"
-                editable={!busy}
-              />
-            </>
-          )}
-
           <TouchableOpacity style={s.filePickerCard} onPress={() => { void chooseDocument(); }} disabled={busy} activeOpacity={0.86} accessibilityRole="button">
             <View style={s.filePickerIcon}><Ionicons name={evidence ? 'checkmark-circle-outline' : 'cloud-upload-outline'} size={23} color={evidence ? colors.sage : colors.navy} /></View>
             <View style={s.filePickerCopy}>
@@ -672,7 +652,7 @@ function PersonnelSubmissionModal({ visible, target, onClose, onSubmitted }: { v
           {!!evidence?.ocrText && (
             <View style={s.ocrNotice}>
               <Ionicons name="scan-outline" size={17} color="#5C4DAF" />
-              <Text style={s.ocrNoticeText}>Image text pre-check completed. Final approval still requires Personnel File review.</Text>
+              <Text style={s.ocrNoticeText}>Document details were detected. DutySync will prepare the official verification route for review.</Text>
             </View>
           )}
 
