@@ -1,0 +1,757 @@
+"use strict";
+
+const crypto = require("crypto");
+
+const SUBMISSION_SCHEMA_VERSION = 1;
+const CREDENTIAL_SUBMISSIONS = "personnelCredentialSubmissions";
+const BOOKING_SUBMISSIONS = "personnelBookingSubmissions";
+const VERIFICATION_SOURCES = "personnelVerificationSources";
+const STORAGE_ROOT = "personnel-submissions";
+const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_OCR_CHARS = 6000;
+const MAX_EMPLOYEE_SUBMISSIONS = 100;
+const MAX_REVIEW_QUEUE = 100;
+
+const OFFICIAL_KEYWORDS = Object.freeze({
+  bls_certificate: ["bls", "basic life support"],
+  acls_certificate: ["acls", "advanced cardiovascular life support", "advanced cardiac life support"],
+  pals_certificate: ["pals", "pediatric advanced life support"],
+  nrp_certificate: ["nrp", "neonatal resuscitation"],
+  scfhs_license: ["scfhs", "saudi commission for health specialties", "saudi commission"],
+  kfmc_id: ["kfmc", "king fahad medical city"],
+});
+
+function cleanText(value, maxLength = 300) {
+  return String(value == null ? "" : value).normalize("NFKC").replace(/\s+/g, " ").trim().slice(0, maxLength);
+}
+
+function normalizeStatus(value) {
+  const raw = cleanText(value, 80).toLowerCase();
+  if (raw.includes("book")) return "booked";
+  if (raw.includes("near") || raw.includes("soon") || raw.includes("expiring")) return "nearly_expired";
+  if (raw.includes("active") || raw.includes("valid") || raw.includes("complete") || raw.includes("done")) return "active";
+  if (raw.includes("missing") || raw.includes("required")) return "missing_required";
+  if (raw.includes("expir")) return "expired";
+  return raw.replace(/[^a-z0-9]+/g, "_");
+}
+
+function canonicalRequirementAlias(value, requirementKey) {
+  const raw = requirementKey(value);
+  const aliases = {
+    bls: "bls_certificate",
+    acls: "acls_certificate",
+    pals: "pals_certificate",
+    nrp: "nrp_certificate",
+    scfhs: "scfhs_license",
+    medical_malpractice: "medical_malpractice_insurance",
+    fire_response: "fire_response_certificate",
+    disaster_management: "disaster_management_certificate",
+    basic_infection_control_skills_license: "basic_infection_control_skills_license_bicsl",
+    bicsl: "basic_infection_control_skills_license_bicsl",
+    cyber_security: "cyber_security_certificate",
+    isbar: "isbar_certificate",
+    basic_radiation_safety: "basic_radiation_safety_certificate",
+    bg_machine: "bg_machine_certificate",
+  };
+  return aliases[raw] || raw;
+}
+
+function detectSubmissionFileType(buffer) {
+  if (!Buffer.isBuffer(buffer) || !buffer.length) return null;
+  if (buffer.length >= 5 && buffer.subarray(0, 5).toString("ascii") === "%PDF-") {
+    return { contentType: "application/pdf", extension: "pdf", family: "pdf" };
+  }
+  if (buffer.length >= 8
+    && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47
+    && buffer[4] === 0x0d && buffer[5] === 0x0a && buffer[6] === 0x1a && buffer[7] === 0x0a) {
+    return { contentType: "image/png", extension: "png", family: "image" };
+  }
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return { contentType: "image/jpeg", extension: "jpg", family: "image" };
+  }
+  return null;
+}
+
+function estimatePdfPageCount(buffer) {
+  if (!Buffer.isBuffer(buffer) || !buffer.length) return 0;
+  const sample = buffer.toString("latin1");
+  const matches = sample.match(/\/Type\s*\/Page\b/g);
+  return Array.isArray(matches) ? matches.length : 0;
+}
+
+function decodeSubmissionBase64(value) {
+  const raw = String(value || "").replace(/\s+/g, "");
+  if (!raw || raw.length > Math.ceil(MAX_FILE_BYTES * 4 / 3) + 16) throw new Error("invalid_file_content");
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) throw new Error("invalid_file_content");
+  const buffer = Buffer.from(raw, "base64");
+  if (!buffer.length || buffer.length > MAX_FILE_BYTES) throw new Error("invalid_file_size");
+  return buffer;
+}
+
+function safeFileName(value, fallbackExtension = "bin") {
+  const raw = String(value || "").split(/[\\/]/).pop() || "document";
+  const sanitized = raw.normalize("NFKC").replace(/[^A-Za-z0-9._() -]+/g, "_").replace(/\s+/g, " ").trim().slice(0, 120);
+  return sanitized || `document.${fallbackExtension}`;
+}
+
+function safeHttpsUrl(value) {
+  const raw = cleanText(value, 1500);
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:") return null;
+    return { href: parsed.href.slice(0, 1500), host: parsed.hostname.toLowerCase() };
+  } catch {
+    return null;
+  }
+}
+
+function hostAllowed(host, allowedHosts) {
+  const normalized = String(host || "").toLowerCase();
+  return (allowedHosts || []).some((allowed) => normalized === allowed || normalized.endsWith(`.${allowed}`));
+}
+
+function requirementKeywords(key) {
+  return OFFICIAL_KEYWORDS[key] || [];
+}
+
+function buildSubmissionPrecheck({ requirement, ocrText, employeeId, verificationUrl, verificationSource, fileFamily }) {
+  const normalizedOcr = cleanText(ocrText, MAX_OCR_CHARS).toLowerCase();
+  const keywords = requirementKeywords(requirement.key);
+  const keywordMatched = keywords.length ? keywords.some((value) => normalizedOcr.includes(value)) : null;
+  const employeeDigits = String(employeeId || "").replace(/\D/g, "");
+  const ocrDigits = normalizedOcr.replace(/\D/g, "");
+  const employeeIdMatched = employeeDigits ? ocrDigits.includes(employeeDigits) : null;
+  const sourceHosts = Array.isArray(verificationSource?.allowedHosts)
+    ? verificationSource.allowedHosts.map((value) => cleanText(value, 255).toLowerCase()).filter(Boolean)
+    : [];
+  const verificationSourceMatched = verificationUrl && sourceHosts.length
+    ? hostAllowed(verificationUrl.host, sourceHosts)
+    : false;
+  const imageOcrAvailable = fileFamily === "image" && normalizedOcr.length > 0;
+  const supported = imageOcrAvailable
+    && (keywordMatched !== false)
+    && (employeeIdMatched === true || verificationSourceMatched === true);
+  return {
+    outcome: supported ? "auto_supported_needs_review" : "needs_review",
+    autoApproval: false,
+    fileSignatureVerified: true,
+    imageOcrAvailable,
+    keywordMatched,
+    employeeIdMatched,
+    verificationSourceMatched,
+    verificationSourceConfigured: sourceHosts.length > 0,
+  };
+}
+
+function submissionAllowedForStatus(status, hasCurrent) {
+  if (!hasCurrent) return true;
+  return ["nearly_expired", "booked", "expired", "missing_required", "missing"].includes(normalizeStatus(status));
+}
+
+function statusCounts(items) {
+  const summary = {
+    totalRecords: items.length,
+    active: 0,
+    nearlyExpired: 0,
+    expired: 0,
+    booked: 0,
+    missingRequired: 0,
+    actionNeeded: 0,
+    blockingIssues: 0,
+    compliant: true,
+  };
+  for (const item of items) {
+    const status = normalizeStatus(item.status || item.employeeVisibleStatus);
+    if (status === "active") summary.active += 1;
+    if (status === "nearly_expired") { summary.nearlyExpired += 1; summary.actionNeeded += 1; }
+    if (status === "expired") { summary.expired += 1; summary.actionNeeded += 1; }
+    if (status === "booked") summary.booked += 1;
+    if (status === "missing_required" || status === "missing") { summary.missingRequired += 1; summary.actionNeeded += 1; }
+  }
+  return summary;
+}
+
+function applyBlocking(items, settings, requirementKey, catalog = []) {
+  const blockingReasons = [];
+  const catalogByKey = new Map((catalog || []).map((entry) => [requirementKey(entry.key), entry]));
+  const normalizedItems = items.map((item) => {
+    const key = canonicalRequirementAlias(item.certificateKey || item.certificateName || item.certificate || "", requirementKey);
+    const status = normalizeStatus(item.status || item.employeeVisibleStatus);
+    const configuredBlocking = settings.blockingCertificateKeys?.[key];
+    const catalogBehavior = cleanText(catalogByKey.get(key)?.blockingBehavior, 30);
+    const blockingCertificate = typeof configuredBlocking === "boolean"
+      ? configuredBlocking
+      : catalogBehavior === "blocking";
+    const bookedSafe = status === "booked" && !!item.bookingDate && settings.rules?.bookedDoesNotBlock !== false;
+    const blocks = blockingCertificate && !bookedSafe && (
+      (status === "expired" && settings.rules?.expiredBlocks !== false)
+      || ((status === "missing_required" || status === "missing") && settings.rules?.missingRequiredBlocks !== false)
+      || (status === "nearly_expired" && settings.rules?.nearlyExpiredBlocks === true)
+    );
+    if (blocks) blockingReasons.push(`${status}_${key}`);
+    return {
+      ...item,
+      certificateKey: key || item.certificateKey,
+      blocksSwap: blocks,
+      blocksDaysOff: blocks,
+      blocksBooking: blocks,
+    };
+  });
+  const summary = statusCounts(normalizedItems);
+  summary.blockingIssues = blockingReasons.length;
+  summary.compliant = summary.blockingIssues === 0 && summary.actionNeeded === 0;
+  return {
+    items: normalizedItems,
+    summary,
+    restrictions: {
+      canRequestSwap: summary.blockingIssues === 0,
+      canRequestDaysOff: summary.blockingIssues === 0,
+      canRequestBooking: settings.enforcement?.blockBooking === true ? summary.blockingIssues === 0 : true,
+      blockingReasons: Array.from(new Set(blockingReasons)),
+    },
+  };
+}
+
+function publicSubmission(doc) {
+  const data = doc.data ? doc.data() : doc;
+  const id = doc.id || data.id || "";
+  return {
+    id,
+    submissionKind: cleanText(data.submissionKind, 30),
+    requirementKey: cleanText(data.requirementKey, 90),
+    requirementName: cleanText(data.requirementName, 140),
+    status: cleanText(data.status, 40),
+    expiryDate: data.expiryDate || null,
+    bookingDate: data.bookingDate || null,
+    fileName: cleanText(data.fileName, 140),
+    contentType: cleanText(data.contentType, 80),
+    byteSize: Number(data.byteSize || 0),
+    verificationUrl: cleanText(data.verificationUrl, 1500),
+    precheck: data.precheck || null,
+    submittedAt: data.submittedAt || null,
+    reviewedAt: data.reviewedAt || null,
+    reviewReason: cleanText(data.reviewReason, 500),
+    storageAvailable: !!data.storagePath,
+  };
+}
+
+function createPersonnelSubmissionService(options) {
+  const {
+    admin,
+    db,
+    HttpsError,
+    requirementKey,
+    isoDateKey,
+    resolvePersonnelCredentialStatus,
+    builtinRequirements,
+    loadSettings,
+    listRequirementCatalog,
+    audit,
+  } = options;
+  const FieldValue = admin.firestore.FieldValue;
+  const Timestamp = admin.firestore.Timestamp;
+
+  function personnelStorageBucket() {
+    const appOptions = admin.app()?.options || {};
+    let firebaseConfig = {};
+    try {
+      firebaseConfig = JSON.parse(process.env.FIREBASE_CONFIG || "{}");
+    } catch {
+      firebaseConfig = {};
+    }
+    const projectId = cleanText(appOptions.projectId || firebaseConfig.projectId || process.env.GCLOUD_PROJECT || "", 180);
+    const bucketName = cleanText(
+      appOptions.storageBucket
+        || firebaseConfig.storageBucket
+        || (projectId === "staff-request-app" ? "staff-request-app.firebasestorage.app" : ""),
+      255,
+    );
+    if (!bucketName) throw new HttpsError("failed-precondition", "Personnel Storage is not configured for this project.");
+    return admin.storage().bucket(bucketName);
+  }
+
+  const selfActions = new Set(["portal_state", "submit_credential", "submit_booking", "cancel_submission", "get_my_submission_file"]);
+  const controlActions = new Set(["list_review_queue", "review_submission", "list_verification_sources", "upsert_verification_source", "get_submission_file"]);
+
+  async function assignmentState(employeeId) {
+    const snap = await db.collection("personnelRequirementAssignments").doc(employeeId).get();
+    return snap.exists && snap.data()?.requirements && typeof snap.data().requirements === "object" ? snap.data().requirements : {};
+  }
+
+  async function loadVerificationSource(key) {
+    const snap = await db.collection(VERIFICATION_SOURCES).doc(key).get();
+    return snap.exists ? { id: snap.id, ...(snap.data() || {}) } : null;
+  }
+
+  async function employeeSubmissionDocs(employeeId) {
+    const [credentialSnap, bookingSnap] = await Promise.all([
+      db.collection(CREDENTIAL_SUBMISSIONS).where("employeeId", "==", employeeId).limit(MAX_EMPLOYEE_SUBMISSIONS).get(),
+      db.collection(BOOKING_SUBMISSIONS).where("employeeId", "==", employeeId).limit(MAX_EMPLOYEE_SUBMISSIONS).get(),
+    ]);
+    return [...credentialSnap.docs, ...bookingSnap.docs];
+  }
+
+  function itemKey(item) {
+    return canonicalRequirementAlias(item?.certificateKey || item?.certificateName || item?.certificate || item?.displayName || "", requirementKey);
+  }
+
+  async function portalState(actor) {
+    const [fileSnap, assignments, catalog, docs] = await Promise.all([
+      db.collection("personnelFiles").doc(actor.employeeId).get(),
+      assignmentState(actor.employeeId),
+      listRequirementCatalog(),
+      employeeSubmissionDocs(actor.employeeId),
+    ]);
+    const file = fileSnap.exists ? fileSnap.data() || {} : {};
+    const items = Array.isArray(file.items) ? file.items : [];
+    const keys = new Set(items.map(itemKey).filter(Boolean));
+    Object.entries(assignments).forEach(([key, value]) => { if (value?.assigned === true) keys.add(requirementKey(key)); });
+    docs.forEach((doc) => { const key = requirementKey(doc.data()?.requirementKey); if (key) keys.add(key); });
+    const byKey = new Map(catalog.map((entry) => [requirementKey(entry.key), entry]));
+    const requirements = Array.from(keys).map((key) => {
+      const requirement = byKey.get(key) || { key, displayName: key.replace(/_/g, " "), enabled: true, documentType: "pdf", expiryRequired: true, bookingPolicy: "unconfigured" };
+      const current = items.find((item) => itemKey(item) === key) || null;
+      const assigned = assignments[key]?.assigned === true;
+      return {
+        key,
+        displayName: cleanText(requirement.displayName || key, 140),
+        documentType: cleanText(requirement.documentType || "pdf", 40),
+        expiryRequired: requirement.expiryRequired !== false,
+        bookingPolicy: cleanText(requirement.bookingPolicy || "unconfigured", 40),
+        bookable: requirement.bookingPolicy === "bookable" || requirement.bookable === true,
+        verificationMode: cleanText(requirement.verificationMode || "internal", 40),
+        officialVerificationEligible: requirement.officialVerificationEligible === true,
+        assigned,
+        currentStatus: current ? cleanText(current.status || current.employeeVisibleStatus, 80) : "Missing Required",
+        currentExists: !!current,
+        canSubmitReplacement: submissionAllowedForStatus(current?.status || current?.employeeVisibleStatus || "missing_required", !!current),
+      };
+    }).sort((a, b) => a.displayName.localeCompare(b.displayName));
+    const submissions = docs.map(publicSubmission).sort((a, b) => String(b.submittedAt || "").localeCompare(String(a.submittedAt || "")));
+    return { requirements, submissions };
+  }
+
+  async function resolveRequirement(actor, rawKey) {
+    const key = requirementKey(rawKey);
+    if (!key) throw new HttpsError("invalid-argument", "Requirement is required.");
+    const [catalog, assignments, fileSnap] = await Promise.all([
+      listRequirementCatalog(),
+      assignmentState(actor.employeeId),
+      db.collection("personnelFiles").doc(actor.employeeId).get(),
+    ]);
+    const requirement = catalog.find((entry) => requirementKey(entry.key) === key);
+    if (!requirement || requirement.enabled === false) throw new HttpsError("failed-precondition", "This Personnel File requirement is not active.");
+    const file = fileSnap.exists ? fileSnap.data() || {} : {};
+    const current = (Array.isArray(file.items) ? file.items : []).find((item) => itemKey(item) === key) || null;
+    const builtin = !!builtinRequirements[key];
+    const assigned = assignments[key]?.assigned === true;
+    if (!builtin && !assigned && !current) throw new HttpsError("permission-denied", "This Personnel File requirement is not assigned to your account.");
+    return { key, requirement, current, assigned, file };
+  }
+
+  async function pendingSubmissionExists(employeeId, key, collectionName) {
+    const snap = await db.collection(collectionName).where("employeeId", "==", employeeId).limit(MAX_EMPLOYEE_SUBMISSIONS).get();
+    return snap.docs.some((doc) => requirementKey(doc.data()?.requirementKey) === key && cleanText(doc.data()?.status, 40) === "needs_review");
+  }
+
+  async function submit(payload, actor, submissionKind) {
+    const { key, requirement, current, assigned } = await resolveRequirement(actor, payload.requirementKey);
+    if (submissionKind === "credential" && current && !submissionAllowedForStatus(current?.status || current?.employeeVisibleStatus, true)) {
+      throw new HttpsError("failed-precondition", "This credential is current and is not yet eligible for replacement.");
+    }
+    if (submissionKind === "booking" && requirement.bookingPolicy !== "bookable" && requirement.bookable !== true) {
+      throw new HttpsError("failed-precondition", "Booking evidence is not enabled for this requirement.");
+    }
+
+    let buffer;
+    try { buffer = decodeSubmissionBase64(payload.fileContentBase64); }
+    catch (error) {
+      const reason = String(error?.message || "invalid_file");
+      throw new HttpsError("invalid-argument", reason === "invalid_file_size" ? "The selected file must be 5 MB or smaller." : "The selected file could not be validated.");
+    }
+    const detected = detectSubmissionFileType(buffer);
+    if (!detected) throw new HttpsError("invalid-argument", "Only PDF, JPG, JPEG, or PNG files are accepted.");
+    const documentType = cleanText(requirement.documentType || "pdf", 40);
+    if (documentType === "pdf" && detected.family !== "pdf") throw new HttpsError("invalid-argument", "This requirement accepts PDF documents only.");
+    if (!["pdf", "image_or_pdf"].includes(documentType)) throw new HttpsError("failed-precondition", "This requirement does not accept a document upload.");
+    const pdfPageCount = detected.family === "pdf" ? estimatePdfPageCount(buffer) : 0;
+    const maxPages = Math.max(1, Math.min(5, Number(requirement.maxPages || 1)));
+    if (pdfPageCount > 0 && pdfPageCount > maxPages) {
+      throw new HttpsError("invalid-argument", `This requirement accepts up to ${maxPages} PDF page${maxPages === 1 ? "" : "s"}.`);
+    }
+
+    const today = actor.todayDateKey;
+    let expiryDate = null;
+    let bookingDate = null;
+    if (submissionKind === "credential" && requirement.expiryRequired !== false) {
+      expiryDate = isoDateKey(payload.expiryDate);
+      if (!expiryDate) throw new HttpsError("invalid-argument", "Select the credential expiry date.");
+      if (expiryDate < today) throw new HttpsError("invalid-argument", "The replacement credential expiry date cannot be in the past.");
+    }
+    if (submissionKind === "booking") {
+      bookingDate = isoDateKey(payload.bookingDate);
+      if (!bookingDate) throw new HttpsError("invalid-argument", "Select the confirmed booking date.");
+      if (bookingDate < today) throw new HttpsError("invalid-argument", "The booking date cannot be in the past.");
+    }
+
+    const collectionName = submissionKind === "booking" ? BOOKING_SUBMISSIONS : CREDENTIAL_SUBMISSIONS;
+    if (await pendingSubmissionExists(actor.employeeId, key, collectionName)) {
+      throw new HttpsError("already-exists", "A submission for this item is already waiting for review.");
+    }
+
+    const verificationUrl = safeHttpsUrl(payload.verificationUrl);
+    if (payload.verificationUrl && !verificationUrl) throw new HttpsError("invalid-argument", "Verification links must use HTTPS.");
+    const verificationSource = await loadVerificationSource(key);
+    const ocrText = cleanText(payload.ocrText, MAX_OCR_CHARS);
+    const precheck = {
+      ...buildSubmissionPrecheck({ requirement: { ...requirement, key }, ocrText, employeeId: actor.employeeId, verificationUrl, verificationSource, fileFamily: detected.family }),
+      pdfPageCount: pdfPageCount || null,
+      pdfPageCountVerified: detected.family === "pdf" ? pdfPageCount > 0 : null,
+      maxPages,
+    };
+
+    const ref = db.collection(collectionName).doc();
+    const path = `${STORAGE_ROOT}/${actor.employeeId}/${submissionKind}/${key}/${ref.id}.${detected.extension}`;
+    const file = personnelStorageBucket().file(path);
+    const hash = crypto.createHash("sha256").update(buffer).digest("hex").toUpperCase();
+    const fileName = safeFileName(payload.fileName, detected.extension);
+    const employeeName = cleanText(actor.data?.fullName || actor.data?.employeeName || actor.data?.name || actor.employeeId, 180);
+    const submittedAt = FieldValue.serverTimestamp();
+
+    await file.save(buffer, {
+      resumable: false,
+      validation: "md5",
+      metadata: {
+        contentType: detected.contentType,
+        cacheControl: "private, no-store, max-age=0",
+        metadata: {
+          dutysyncKind: "personnel_submission",
+          employeeId: actor.employeeId,
+          requirementKey: key,
+          submissionId: ref.id,
+        },
+      },
+    });
+
+    try {
+      await ref.create({
+        schemaVersion: SUBMISSION_SCHEMA_VERSION,
+        submissionKind,
+        employeeId: actor.employeeId,
+        employeeDocumentId: cleanText(actor.id, 300),
+        employeeName,
+        requirementKey: key,
+        requirementName: cleanText(requirement.displayName || key, 140),
+        status: "needs_review",
+        expiryDate,
+        bookingDate,
+        fileName,
+        contentType: detected.contentType,
+        byteSize: buffer.length,
+        sha256: hash,
+        storagePath: path,
+        ocrText,
+        ocrMode: detected.family === "image" ? (ocrText ? "device_image_ocr" : "device_image_ocr_unavailable") : "pdf_no_device_ocr",
+        verificationUrl: verificationUrl?.href || "",
+        verificationHost: verificationUrl?.host || "",
+        precheck,
+        submittedAt,
+        submittedByUid: cleanText(actor.callerUid, 180),
+        submittedByEmployeeId: actor.employeeId,
+        updatedAt: submittedAt,
+      });
+    } catch (error) {
+      await file.delete({ ignoreNotFound: true }).catch(() => null);
+      throw error;
+    }
+
+    await audit(actor, submissionKind === "booking" ? "booking_evidence_submitted" : "credential_replacement_submitted", {
+      targetEmployeeId: actor.employeeId,
+      requirementKey: key,
+      source: "personnel_self_service",
+      safeDetails: { submissionId: ref.id, contentType: detected.contentType, byteSize: buffer.length, precheck: precheck.outcome },
+    });
+    return { submission: publicSubmission({ id: ref.id, ...({ submissionKind, requirementKey: key, requirementName: requirement.displayName, status: "needs_review", expiryDate, bookingDate, fileName, contentType: detected.contentType, byteSize: buffer.length, verificationUrl: verificationUrl?.href || "", precheck }) }) };
+  }
+
+  async function locateOwnSubmission(actor, submissionId, submissionKind) {
+    const collectionName = submissionKind === "booking" ? BOOKING_SUBMISSIONS : CREDENTIAL_SUBMISSIONS;
+    const ref = db.collection(collectionName).doc(cleanText(submissionId, 160));
+    const snap = await ref.get();
+    if (!snap.exists || cleanText(snap.data()?.employeeId, 100) !== actor.employeeId) throw new HttpsError("not-found", "Submission was not found.");
+    return { ref, snap, collectionName };
+  }
+
+  async function cancelSubmission(payload, actor) {
+    const submissionKind = cleanText(payload.submissionKind, 30) === "booking" ? "booking" : "credential";
+    const { ref, snap } = await locateOwnSubmission(actor, payload.submissionId, submissionKind);
+    const data = snap.data() || {};
+    if (cleanText(data.status, 40) !== "needs_review") throw new HttpsError("failed-precondition", "Only a submission waiting for review can be cancelled.");
+    await ref.set({ status: "cancelled", cancelledAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    if (data.storagePath) {
+      await personnelStorageBucket().file(data.storagePath).delete({ ignoreNotFound: true }).catch(() => null);
+      await ref.set({ storagePath: "", storageDeletedAt: FieldValue.serverTimestamp() }, { merge: true });
+    }
+    await audit(actor, "personnel_submission_cancelled", { targetEmployeeId: actor.employeeId, requirementKey: data.requirementKey, source: "personnel_self_service", safeDetails: { submissionId: ref.id, submissionKind } });
+    return { cancelled: true, submissionId: ref.id };
+  }
+
+  async function loadSubmissionFile(ref, data) {
+    if (!data.storagePath) throw new HttpsError("not-found", "The submitted file is no longer available.");
+    const [buffer] = await personnelStorageBucket().file(data.storagePath).download();
+    if (buffer.length > MAX_FILE_BYTES) throw new HttpsError("resource-exhausted", "The submitted file is larger than the supported review limit.");
+    return { fileName: cleanText(data.fileName, 140), contentType: cleanText(data.contentType, 80), byteSize: buffer.length, fileContentBase64: buffer.toString("base64") };
+  }
+
+  async function getMySubmissionFile(payload, actor) {
+    const submissionKind = cleanText(payload.submissionKind, 30) === "booking" ? "booking" : "credential";
+    const { ref, snap } = await locateOwnSubmission(actor, payload.submissionId, submissionKind);
+    return loadSubmissionFile(ref, snap.data() || {});
+  }
+
+  async function listReviewQueue() {
+    const [credentialSnap, bookingSnap] = await Promise.all([
+      db.collection(CREDENTIAL_SUBMISSIONS).where("status", "==", "needs_review").limit(MAX_REVIEW_QUEUE).get(),
+      db.collection(BOOKING_SUBMISSIONS).where("status", "==", "needs_review").limit(MAX_REVIEW_QUEUE).get(),
+    ]);
+    return {
+      submissions: [...credentialSnap.docs, ...bookingSnap.docs]
+        .map((doc) => ({ ...publicSubmission(doc), employeeId: cleanText(doc.data()?.employeeId, 100), employeeName: cleanText(doc.data()?.employeeName, 180), ocrText: cleanText(doc.data()?.ocrText, MAX_OCR_CHARS) }))
+        .slice(0, MAX_REVIEW_QUEUE),
+    };
+  }
+
+  async function locateSubmissionForReview(payload) {
+    const submissionKind = cleanText(payload.submissionKind, 30) === "booking" ? "booking" : "credential";
+    const collectionName = submissionKind === "booking" ? BOOKING_SUBMISSIONS : CREDENTIAL_SUBMISSIONS;
+    const ref = db.collection(collectionName).doc(cleanText(payload.submissionId, 160));
+    const snap = await ref.get();
+    if (!snap.exists) throw new HttpsError("not-found", "Submission was not found.");
+    return { ref, snap, submissionKind };
+  }
+
+  async function getSubmissionFileForControl(payload) {
+    const { ref, snap } = await locateSubmissionForReview(payload);
+    return loadSubmissionFile(ref, snap.data() || {});
+  }
+
+  async function supersedePreviousSubmission(previousId, collectionName, replacementId) {
+    if (!previousId || previousId === replacementId) return;
+    const ref = db.collection(collectionName).doc(previousId);
+    const snap = await ref.get();
+    if (!snap.exists) return;
+    const data = snap.data() || {};
+    if (data.storagePath) await personnelStorageBucket().file(data.storagePath).delete({ ignoreNotFound: true }).catch(() => null);
+    await ref.set({ status: "superseded", supersededBy: replacementId, storagePath: "", storageDeletedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true }).catch(() => null);
+  }
+
+  async function reviewSubmission(payload, actor) {
+    const decision = cleanText(payload.decision, 30).toLowerCase();
+    if (!["approve", "reject"].includes(decision)) throw new HttpsError("invalid-argument", "Review decision must be approve or reject.");
+    const reviewReason = cleanText(payload.reviewReason, 500);
+    const { ref, snap, submissionKind } = await locateSubmissionForReview(payload);
+    const submission = snap.data() || {};
+    if (cleanText(submission.status, 40) !== "needs_review") throw new HttpsError("failed-precondition", "This submission has already been reviewed.");
+    const targetEmployeeId = cleanText(submission.employeeId, 100);
+    const key = requirementKey(submission.requirementKey);
+
+    if (decision === "reject") {
+      await ref.set({ status: "rejected", reviewReason, reviewedAt: FieldValue.serverTimestamp(), reviewedBy: actor.employeeId, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      if (submission.storagePath) {
+        await personnelStorageBucket().file(submission.storagePath).delete({ ignoreNotFound: true }).catch(() => null);
+        await ref.set({ storagePath: "", storageDeletedAt: FieldValue.serverTimestamp() }, { merge: true });
+      }
+      await audit(actor, "personnel_submission_rejected", { targetEmployeeId, requirementKey: key, safeDetails: { submissionId: ref.id, submissionKind, reviewReason } });
+      return { reviewed: true, decision: "rejected", submissionId: ref.id };
+    }
+
+    const settings = await loadSettings();
+    const catalog = await listRequirementCatalog();
+    const requirement = catalog.find((entry) => requirementKey(entry.key) === key) || { key, displayName: submission.requirementName || key, warningDays: 30, expiryRequired: true };
+    const fileRef = db.collection("personnelFiles").doc(targetEmployeeId);
+    let previousEvidenceId = "";
+
+    await db.runTransaction(async (transaction) => {
+      const [freshSubmissionSnap, fileSnap] = await Promise.all([transaction.get(ref), transaction.get(fileRef)]);
+      const freshSubmission = freshSubmissionSnap.data() || {};
+      if (!freshSubmissionSnap.exists || cleanText(freshSubmission.status, 40) !== "needs_review") throw new HttpsError("aborted", "Submission changed during review. Reload and try again.");
+      const file = fileSnap.exists ? fileSnap.data() || {} : {};
+      const items = Array.isArray(file.items) ? [...file.items] : [];
+      const index = items.findIndex((item) => itemKey(item) === key);
+      const existing = index >= 0 ? { ...items[index] } : {};
+      const verifiedAt = Timestamp.now();
+      let updated;
+      if (submissionKind === "booking") {
+        if (requirement.bookingPolicy !== "bookable" && requirement.bookable !== true) throw new HttpsError("failed-precondition", "Booking is no longer enabled for this requirement.");
+        const status = resolvePersonnelCredentialStatus({
+          asOfDate: actor.todayDateKey,
+          requirementKey: key,
+          warningDays: requirement.warningDays,
+          required: existing.required !== false,
+          hasCredential: index >= 0,
+          expiryRequired: requirement.expiryRequired !== false,
+          expiryDate: existing.expiryDate,
+          bookingApproved: true,
+          bookingDate: freshSubmission.bookingDate,
+        });
+        previousEvidenceId = cleanText(existing.bookingEvidenceSubmissionId, 160);
+        updated = {
+          ...existing,
+          certificateKey: key,
+          certificateName: cleanText(existing.certificateName || existing.certificate || requirement.displayName || key, 140),
+          certificate: cleanText(existing.certificate || existing.certificateName || requirement.displayName || key, 140),
+          itemType: existing.itemType || "Certificate",
+          required: existing.required !== false,
+          bookingDate: freshSubmission.bookingDate,
+          status: status.status,
+          employeeVisibleStatus: status.status,
+          bookingEvidenceSubmissionId: ref.id,
+          bookingVerificationStatus: "verified",
+          bookingVerifiedAt: verifiedAt,
+          bookingVerifiedBy: actor.employeeId,
+        };
+      } else {
+        const status = resolvePersonnelCredentialStatus({
+          asOfDate: actor.todayDateKey,
+          requirementKey: key,
+          warningDays: requirement.warningDays,
+          required: existing.required !== false,
+          hasCredential: true,
+          expiryRequired: requirement.expiryRequired !== false,
+          expiryDate: freshSubmission.expiryDate,
+        });
+        previousEvidenceId = cleanText(existing.evidenceSubmissionId, 160);
+        updated = {
+          ...existing,
+          certificateKey: key,
+          certificateName: cleanText(existing.certificateName || existing.certificate || requirement.displayName || key, 140),
+          certificate: cleanText(existing.certificate || existing.certificateName || requirement.displayName || key, 140),
+          itemType: existing.itemType || (key === "scfhs_license" ? "License" : "Certificate"),
+          required: existing.required !== false,
+          expiryDate: freshSubmission.expiryDate || null,
+          bookingDate: null,
+          status: status.status,
+          employeeVisibleStatus: status.status,
+          evidenceSubmissionId: ref.id,
+          verificationStatus: "verified",
+          verifiedAt,
+          verifiedBy: actor.employeeId,
+        };
+      }
+      if (index >= 0) items[index] = updated; else items.push(updated);
+      const recalculated = applyBlocking(items, settings, requirementKey, catalog);
+      transaction.set(fileRef, {
+        employeeId: targetEmployeeId,
+        employeeIdNormalized: targetEmployeeId,
+        staffName: cleanText(file.staffName || freshSubmission.employeeName || targetEmployeeId, 180),
+        items: recalculated.items,
+        summary: recalculated.summary,
+        restrictions: recalculated.restrictions,
+        updatedAt: FieldValue.serverTimestamp(),
+        sourceUpdatedAt: FieldValue.serverTimestamp(),
+        lastSelfServiceReviewAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+      transaction.set(ref, {
+        status: "approved",
+        reviewReason,
+        reviewedAt: FieldValue.serverTimestamp(),
+        reviewedBy: actor.employeeId,
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+    });
+
+    if (previousEvidenceId) {
+      await supersedePreviousSubmission(previousEvidenceId, submissionKind === "booking" ? BOOKING_SUBMISSIONS : CREDENTIAL_SUBMISSIONS, ref.id);
+    }
+    await audit(actor, "personnel_submission_approved", { targetEmployeeId, requirementKey: key, safeDetails: { submissionId: ref.id, submissionKind } });
+    return { reviewed: true, decision: "approved", submissionId: ref.id };
+  }
+
+  async function listVerificationSources() {
+    const snap = await db.collection(VERIFICATION_SOURCES).limit(100).get();
+    return { sources: snap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) })) };
+  }
+
+  async function upsertVerificationSource(payload, actor) {
+    const key = requirementKey(payload.requirementKey || payload.key);
+    if (!key) throw new HttpsError("invalid-argument", "Requirement is required.");
+    const hosts = Array.from(new Set((Array.isArray(payload.allowedHosts) ? payload.allowedHosts : [])
+      .map((value) => cleanText(value, 255).toLowerCase().replace(/^https?:\/\//, "").split("/")[0])
+      .filter((value) => /^[a-z0-9.-]+$/.test(value))))
+      .slice(0, 12);
+    const official = safeHttpsUrl(payload.officialUrl);
+    if (payload.officialUrl && !official) throw new HttpsError("invalid-argument", "Official verification URL must use HTTPS.");
+    if (official && hosts.length && !hostAllowed(official.host, hosts)) throw new HttpsError("invalid-argument", "Official verification URL must match an allowed host.");
+    const ref = db.collection(VERIFICATION_SOURCES).doc(key);
+    await ref.set({
+      schemaVersion: SUBMISSION_SCHEMA_VERSION,
+      requirementKey: key,
+      displayName: cleanText(payload.displayName || key.replace(/_/g, " "), 140),
+      allowedHosts: hosts,
+      officialUrl: official?.href || "",
+      enabled: payload.enabled !== false,
+      updatedAt: FieldValue.serverTimestamp(),
+      updatedBy: actor.employeeId,
+    }, { merge: true });
+    await audit(actor, "verification_source_updated", { requirementKey: key, safeDetails: { allowedHosts: hosts, enabled: payload.enabled !== false } });
+    return { source: { requirementKey: key, displayName: cleanText(payload.displayName || key.replace(/_/g, " "), 140), allowedHosts: hosts, officialUrl: official?.href || "", enabled: payload.enabled !== false } };
+  }
+
+  async function purgeEmployee(employeeId) {
+    const [credentialSnap, bookingSnap] = await Promise.all([
+      db.collection(CREDENTIAL_SUBMISSIONS).where("employeeId", "==", employeeId).get(),
+      db.collection(BOOKING_SUBMISSIONS).where("employeeId", "==", employeeId).get(),
+    ]);
+    const docs = [...credentialSnap.docs, ...bookingSnap.docs];
+    for (let index = 0; index < docs.length; index += 400) {
+      const batch = db.batch();
+      docs.slice(index, index + 400).forEach((doc) => batch.delete(doc.ref));
+      await batch.commit();
+    }
+    await personnelStorageBucket().deleteFiles({ prefix: `${STORAGE_ROOT}/${employeeId}/`, force: true }).catch(() => null);
+    return { submissionsDeleted: docs.length };
+  }
+
+  async function handleSelf(action, payload, actor) {
+    if (action === "portal_state") return portalState(actor);
+    if (action === "submit_credential") return submit(payload, actor, "credential");
+    if (action === "submit_booking") return submit(payload, actor, "booking");
+    if (action === "cancel_submission") return cancelSubmission(payload, actor);
+    if (action === "get_my_submission_file") return getMySubmissionFile(payload, actor);
+    throw new HttpsError("invalid-argument", "Unsupported Personnel File self-service action.");
+  }
+
+  async function handleControl(action, payload, actor) {
+    if (action === "list_review_queue") return listReviewQueue();
+    if (action === "review_submission") return reviewSubmission(payload, actor);
+    if (action === "list_verification_sources") return listVerificationSources();
+    if (action === "upsert_verification_source") return upsertVerificationSource(payload, actor);
+    if (action === "get_submission_file") return getSubmissionFileForControl(payload);
+    throw new HttpsError("invalid-argument", "Unsupported Personnel File control action.");
+  }
+
+  return {
+    selfActions,
+    controlActions,
+    handleSelf,
+    handleControl,
+    purgeEmployee,
+  };
+}
+
+module.exports = {
+  SUBMISSION_SCHEMA_VERSION,
+  CREDENTIAL_SUBMISSIONS,
+  BOOKING_SUBMISSIONS,
+  VERIFICATION_SOURCES,
+  STORAGE_ROOT,
+  MAX_FILE_BYTES,
+  detectSubmissionFileType,
+  estimatePdfPageCount,
+  decodeSubmissionBase64,
+  safeHttpsUrl,
+  buildSubmissionPrecheck,
+  submissionAllowedForStatus,
+  createPersonnelSubmissionService,
+};

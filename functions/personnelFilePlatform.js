@@ -4,6 +4,7 @@ const {
   buildDutyRosterSnapshot,
   applyOperationalLocksToDutySnapshot,
 } = require("./educatorHub");
+const { createPersonnelSubmissionService } = require("./personnelSubmission");
 
 const PLATFORM_SCHEMA_VERSION = 2;
 const PERSONNEL_SETTINGS_PATH = "settings/personnelFile";
@@ -55,7 +56,7 @@ function builtinRequirement(key, displayName, options = {}) {
     enabled: true,
     expiryRequired: true,
     documentRequired: !kfmcId,
-    documentType: kfmcId ? "camera" : "pdf",
+    documentType: kfmcId ? "image_or_pdf" : "pdf",
     maxPages: insurance ? 5 : 1,
     maxFileSizeBytes: MAX_PDF_BYTES,
     bookingPolicy,
@@ -252,7 +253,7 @@ function sanitizeRequirementInput(input = {}, previous = {}) {
   if (!displayName) throw new Error("requirement_display_name_required");
 
   const documentTypeRaw = cleanText(input.documentType != null ? input.documentType : previous.documentType, 30).toLowerCase();
-  const allowedDocumentTypes = new Set(["pdf", "camera", "date_only", "none"]);
+  const allowedDocumentTypes = new Set(["pdf", "image_or_pdf", "date_only", "none"]);
   const documentType = allowedDocumentTypes.has(documentTypeRaw) ? documentTypeRaw : "pdf";
   const insurance = key === "medical_malpractice_insurance";
   const maxPagesRequested = Number(input.maxPages != null ? input.maxPages : previous.maxPages);
@@ -295,7 +296,7 @@ function sanitizeRequirementInput(input = {}, previous = {}) {
     documentRequired: input.documentRequired != null ? input.documentRequired !== false : previous.documentRequired !== false,
     documentType,
     maxPages,
-    maxFileSizeBytes: documentType === "pdf" ? MAX_PDF_BYTES : 0,
+    maxFileSizeBytes: ["pdf", "image_or_pdf"].includes(documentType) ? MAX_PDF_BYTES : 0,
     bookingPolicy,
     bookable: bookingPolicy === "bookable",
     verificationMode,
@@ -348,7 +349,7 @@ function createPersonnelFilePlatform(options) {
     return applyOperationalLocksToDutySnapshot(buildDutyRosterSnapshot(coverageDocs), locks, canonicalEmployeeId);
   }
 
-  async function resolveControlActor(payload, context) {
+  async function resolveSelfActor(payload, context) {
     const employee = await resolveAuthenticatedEmployee(context, payload);
     const dateKey = todayIsoRiyadh();
     const access = evaluateEmployeeAccess(employee.data || {}, dateKey);
@@ -360,9 +361,16 @@ function createPersonnelFilePlatform(options) {
       employeeId = "";
     }
     if (!employeeId) throw new HttpsError("failed-precondition", "Employee identity could not be verified.");
-    const role = normalizeRole(employee.data?.role);
+    return { ...employee, employeeId, role: normalizeRole(employee.data?.role), todayDateKey: dateKey, accessReason: "self" };
+  }
+
+  async function resolveControlActor(payload, context) {
+    const employee = await resolveSelfActor(payload, context);
+    const dateKey = employee.todayDateKey;
+    const employeeId = employee.employeeId;
+    const role = employee.role;
     if (CONTROL_ROLES.has(role)) {
-      return { ...employee, employeeId, role, todayDateKey: dateKey, accessReason: role };
+      return { ...employee, accessReason: role };
     }
 
     const duty = await loadEffectiveDutySnapshot(dateKey);
@@ -520,9 +528,29 @@ function createPersonnelFilePlatform(options) {
     return loadEmployeeRequirements({ employeeDocumentId: target.id });
   }
 
+  const submissionService = createPersonnelSubmissionService({
+    admin,
+    db,
+    HttpsError,
+    requirementKey,
+    isoDateKey,
+    resolvePersonnelCredentialStatus,
+    builtinRequirements: BUILTIN_REQUIREMENTS,
+    loadSettings,
+    listRequirementCatalog,
+    audit,
+  });
+
   async function handler(payload = {}, context = {}) {
     const action = cleanText(payload.action, 80).toLowerCase();
+    if (submissionService.selfActions.has(action)) {
+      const selfActor = await resolveSelfActor(payload, context);
+      return submissionService.handleSelf(action, payload, selfActor);
+    }
     const actor = await resolveControlActor(payload, context);
+    if (submissionService.controlActions.has(action)) {
+      return submissionService.handleControl(action, payload, actor);
+    }
     if (action === "access") {
       return { allowed: true, reason: actor.accessReason, role: actor.role, todayDateKey: actor.todayDateKey };
     }
@@ -545,6 +573,7 @@ function createPersonnelFilePlatform(options) {
     try { employeeId = canonicalEmployeeId(after.employeeIdNormalized || after.employeeId || context.params?.employeeDocId || ""); } catch { employeeId = ""; }
     if (!employeeId) return null;
 
+    const submissionPurge = await submissionService.purgeEmployee(employeeId);
     const batch = db.batch();
     batch.delete(db.collection(PERSONNEL_FILES).doc(employeeId));
     batch.delete(db.collection(REQUIREMENT_ASSIGNMENTS).doc(employeeId));
@@ -559,6 +588,8 @@ function createPersonnelFilePlatform(options) {
       details: {
         employeeDocumentId: cleanText(context.params?.employeeDocId, 300),
         deletedOperationalRoots: [PERSONNEL_FILES, REQUIREMENT_ASSIGNMENTS],
+        deletedSubmissionCount: submissionPurge.submissionsDeleted,
+        deletedStoragePrefix: `personnel-submissions/${employeeId}/`,
         historicalDutySyncReferencesPreserved: true,
       },
       createdAt: FieldValue.serverTimestamp(),
@@ -577,6 +608,7 @@ function createPersonnelFilePlatform(options) {
     helpers: {
       loadSettings,
       listRequirementCatalog,
+      resolveSelfActor,
       resolveControlActor,
       purgeInactiveEmployee,
     },
