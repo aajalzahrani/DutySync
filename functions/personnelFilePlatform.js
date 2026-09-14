@@ -23,6 +23,8 @@ const OFFICIAL_REQUIREMENT_KEYS = new Set([
 const SIXTY_DAY_REQUIREMENT_KEYS = new Set(OFFICIAL_REQUIREMENT_KEYS);
 const MAX_PDF_BYTES = 5 * 1024 * 1024;
 const DUTY_OPERATIONAL_LOCK_LIMIT = 1200;
+const CONTROL_REPORT_LIMIT = 500;
+const CONTROL_AUDIT_LIMIT = 80;
 
 const DEFAULT_BLOCKING = Object.freeze({
   bls_certificate: true,
@@ -387,6 +389,28 @@ function createPersonnelFilePlatform(options) {
     return { ...employee, employeeId, role, todayDateKey: dateKey, accessReason: "duty_9q" };
   }
 
+  function controlCapabilities(actor) {
+    const configRole = actor.role === "owner" || actor.role === "operation";
+    return {
+      canReview: true,
+      canViewCompliance: true,
+      canAssignRequirements: true,
+      canConfigureRequirements: configRole,
+      canConfigureVerificationSources: configRole,
+      canConfigureEnforcement: actor.role === "owner",
+    };
+  }
+
+  function requireConfigurationActor(actor, label) {
+    if (actor.role !== "owner" && actor.role !== "operation") {
+      throw new HttpsError("permission-denied", `${label || "Personnel File configuration"} is available to Owner and Operation only.`);
+    }
+  }
+
+  function requireOwnerActor(actor) {
+    if (actor.role !== "owner") throw new HttpsError("permission-denied", "Personnel File enforcement settings are Owner-only.");
+  }
+
   async function audit(actor, action, details = {}) {
     await db.collection(AUDIT_EVENTS).add({
       schemaVersion: PLATFORM_SCHEMA_VERSION,
@@ -431,6 +455,94 @@ function createPersonnelFilePlatform(options) {
       merged.set(key, { ...base, ...raw, key, persisted: true });
     });
     return Array.from(merged.values()).sort((a, b) => String(a.displayName || a.key).localeCompare(String(b.displayName || b.key)));
+  }
+
+  function publicPersonnelFileSummary(doc) {
+    const data = doc.data ? doc.data() || {} : doc || {};
+    const summary = data.summary || {};
+    const restrictions = data.restrictions || {};
+    return {
+      employeeId: cleanText(data.employeeIdNormalized || data.employeeId || doc.id || "", 100),
+      employeeName: cleanText(data.staffName || data.employeeName || data.employeeIdNormalized || doc.id || "Employee", 180),
+      summary: {
+        totalRecords: Number(summary.totalRecords || 0),
+        active: Number(summary.active || 0),
+        nearlyExpired: Number(summary.nearlyExpired || 0),
+        expired: Number(summary.expired || 0),
+        booked: Number(summary.booked || 0),
+        missingRequired: Number(summary.missingRequired || 0),
+        actionNeeded: Number(summary.actionNeeded || 0),
+        blockingIssues: Number(summary.blockingIssues || 0),
+        compliant: summary.compliant === true,
+      },
+      restrictions: {
+        canRequestSwap: restrictions.canRequestSwap !== false,
+        canRequestDaysOff: restrictions.canRequestDaysOff !== false,
+        canRequestBooking: restrictions.canRequestBooking !== false,
+      },
+      updatedAt: data.updatedAt || data.lastSyncedAt || data.sourceUpdatedAt || null,
+    };
+  }
+
+  async function loadComplianceReport() {
+    const snap = await db.collection(PERSONNEL_FILES).limit(CONTROL_REPORT_LIMIT).get();
+    const employees = snap.docs.map(publicPersonnelFileSummary)
+      .sort((a, b) => a.employeeName.localeCompare(b.employeeName));
+    const metrics = employees.reduce((acc, row) => {
+      acc.employees += 1;
+      if (row.summary.compliant) acc.compliantEmployees += 1;
+      if (row.summary.actionNeeded > 0 || row.summary.blockingIssues > 0) acc.actionNeededEmployees += 1;
+      acc.active += row.summary.active;
+      acc.expiring += row.summary.nearlyExpired;
+      acc.expired += row.summary.expired;
+      acc.missing += row.summary.missingRequired;
+      acc.booked += row.summary.booked;
+      acc.blockingIssues += row.summary.blockingIssues;
+      return acc;
+    }, { employees: 0, compliantEmployees: 0, actionNeededEmployees: 0, active: 0, expiring: 0, expired: 0, missing: 0, booked: 0, blockingIssues: 0 });
+    return { metrics, employees, truncated: snap.size >= CONTROL_REPORT_LIMIT, limit: CONTROL_REPORT_LIMIT };
+  }
+
+  async function loadEmployeeControlState(payload) {
+    let employeeId = "";
+    try { employeeId = canonicalEmployeeId(payload.employeeId || payload.employeeIdNormalized || ""); } catch { employeeId = ""; }
+    if (!employeeId) throw new HttpsError("invalid-argument", "Employee ID is required.");
+    const [fileSnap, assignmentSnap] = await Promise.all([
+      db.collection(PERSONNEL_FILES).doc(employeeId).get(),
+      db.collection(REQUIREMENT_ASSIGNMENTS).doc(employeeId).get(),
+    ]);
+    const file = fileSnap.exists ? fileSnap.data() || {} : null;
+    const assignmentData = assignmentSnap.exists ? assignmentSnap.data() || {} : {};
+    return {
+      employeeId,
+      file: file ? { ...file, employeeIdNormalized: employeeId } : null,
+      requirements: assignmentData.requirements && typeof assignmentData.requirements === "object" ? assignmentData.requirements : {},
+      requirementsUpdatedAt: assignmentData.updatedAt || null,
+    };
+  }
+
+  async function listRecentAudit() {
+    const snap = await db.collection(AUDIT_EVENTS).orderBy("createdAt", "desc").limit(CONTROL_AUDIT_LIMIT).get();
+    return {
+      events: snap.docs.map((doc) => {
+        const data = doc.data() || {};
+        return {
+          id: doc.id,
+          action: cleanText(data.action, 100),
+          actor: data.actor && typeof data.actor === "object" ? {
+            employeeId: cleanText(data.actor.employeeId, 100),
+            role: cleanText(data.actor.role, 60),
+            accessReason: cleanText(data.actor.accessReason, 60),
+          } : {},
+          targetEmployeeId: cleanText(data.targetEmployeeId, 100),
+          requirementKey: requirementKey(data.requirementKey),
+          source: cleanText(data.source, 80),
+          details: data.details && typeof data.details === "object" ? data.details : {},
+          createdAt: data.createdAt || null,
+        };
+      }),
+      limit: CONTROL_AUDIT_LIMIT,
+    };
   }
 
   async function upsertRequirement(payload, actor) {
@@ -541,6 +653,32 @@ function createPersonnelFilePlatform(options) {
     audit,
   });
 
+  async function controlCenterHome(actor) {
+    const [reviewQueue, lifecycle] = await Promise.all([
+      submissionService.listReviewQueue(),
+      submissionService.listLifecycleIssues(),
+    ]);
+    const submissions = Array.isArray(reviewQueue.submissions) ? reviewQueue.submissions : [];
+    return {
+      access: {
+        allowed: true,
+        reason: actor.accessReason,
+        role: actor.role,
+        todayDateKey: actor.todayDateKey,
+        employeeId: actor.employeeId,
+        capabilities: controlCapabilities(actor),
+      },
+      reviewQueue: submissions,
+      reviewSummary: {
+        total: submissions.length,
+        credentials: submissions.filter((entry) => entry.submissionKind !== "booking").length,
+        bookings: submissions.filter((entry) => entry.submissionKind === "booking").length,
+        precheckSupported: submissions.filter((entry) => entry.precheck?.outcome === "auto_supported_needs_review").length,
+      },
+      lifecycleIssues: Array.isArray(lifecycle.issues) ? lifecycle.issues : [],
+    };
+  }
+
   async function handler(payload = {}, context = {}) {
     const action = cleanText(payload.action, 80).toLowerCase();
     if (submissionService.selfActions.has(action)) {
@@ -549,15 +687,20 @@ function createPersonnelFilePlatform(options) {
     }
     const actor = await resolveControlActor(payload, context);
     if (submissionService.controlActions.has(action)) {
+      if (action === "upsert_verification_source") requireConfigurationActor(actor, "Verification source configuration");
       return submissionService.handleControl(action, payload, actor);
     }
     if (action === "access") {
-      return { allowed: true, reason: actor.accessReason, role: actor.role, todayDateKey: actor.todayDateKey };
+      return { allowed: true, reason: actor.accessReason, role: actor.role, todayDateKey: actor.todayDateKey, employeeId: actor.employeeId, capabilities: controlCapabilities(actor) };
     }
+    if (action === "control_center_home") return controlCenterHome(actor);
+    if (action === "load_compliance_report") return loadComplianceReport();
+    if (action === "load_employee_control_state") return loadEmployeeControlState(payload);
+    if (action === "list_recent_audit") return listRecentAudit();
     if (action === "load_settings") return { settings: await loadSettings() };
-    if (action === "update_settings") return { settings: await updateSettings(payload, actor) };
+    if (action === "update_settings") { requireOwnerActor(actor); return { settings: await updateSettings(payload, actor) }; }
     if (action === "list_requirement_catalog") return { requirements: await listRequirementCatalog() };
-    if (action === "upsert_requirement") return upsertRequirement(payload, actor);
+    if (action === "upsert_requirement") { requireConfigurationActor(actor, "Requirement configuration"); return upsertRequirement(payload, actor); }
     if (action === "load_employee_requirements") return loadEmployeeRequirements(payload);
     if (action === "assign_requirement") return setEmployeeRequirement(payload, actor, true);
     if (action === "remove_requirement") return setEmployeeRequirement(payload, actor, false);

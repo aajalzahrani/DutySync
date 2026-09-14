@@ -1,264 +1,703 @@
-import Ionicons from './icons/DutySyncIonicons';
-import React, { useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Image,
+  Linking,
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Ionicons from './icons/DutySyncIonicons';
 
 import { colors, shadow } from './theme';
-import { EmptyBox, PremiumCard, formatDateTime, ui } from './DutySyncUI';
+import { EmptyBox, PremiumCard, formatHumanDate, ui } from './DutySyncUI';
 import AdaptiveGrid from './components/AdaptiveGrid';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { useAppSession } from './session/AppSessionContext';
-import {
-  PersonnelFileRecord,
-  canViewStaffPersonnelFiles,
-  personnelStatusLabel,
-  searchPersonnelFiles,
-  buildDemoPersonnelFile,
-} from './personnelFileService';
-import { getDemoEmployees, isDemoUser } from './demoData';
 import ProfileJourneyHero from './profile/ProfileJourneyChrome';
+import {
+  assignPersonnelRequirement,
+  loadPersonnelComplianceReport,
+  loadPersonnelControlHome,
+  loadPersonnelEmployeeControlState,
+  loadPersonnelRecentAudit,
+  loadPersonnelRequirementCatalog,
+  loadPersonnelSubmissionEvidence,
+  loadPersonnelVerificationSources,
+  openPersonnelPdfEvidence,
+  personnelCallableDateLabel,
+  personnelEvidenceDataUri,
+  removePersonnelRequirement,
+  retryPersonnelStorageCleanup,
+  reviewPersonnelSubmission,
+  savePersonnelRequirement,
+  savePersonnelVerificationSource,
+  type PersonnelAuditEvent,
+  type PersonnelComplianceReport,
+  type PersonnelComplianceRow,
+  type PersonnelControlHome,
+  type PersonnelControlSubmission,
+  type PersonnelEmployeeControlState,
+  type PersonnelRequirement,
+  type PersonnelSubmissionEvidence,
+  type PersonnelVerificationSource,
+} from './personnelControlCenterService';
 
-function num(value: any) {
-  return Number(value || 0);
+const HIT = { top: 8, bottom: 8, left: 8, right: 8 } as const;
+type TabKey = 'review' | 'compliance' | 'requirements' | 'audit';
+type QueueFilter = 'all' | 'credential' | 'booking' | 'precheck';
+type ComplianceFilter = 'all' | 'action' | 'expired' | 'expiring' | 'missing' | 'compliant';
+
+function num(value: any) { return Number(value || 0); }
+function clean(value: any) { return String(value || '').trim(); }
+function lower(value: any) { return clean(value).toLowerCase(); }
+function pretty(value: any) { return clean(value).replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase()); }
+function bytesLabel(value: any) {
+  const bytes = num(value);
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function statusLabel(record: PersonnelFileRecord) {
-  if (record?.summary?.compliant === true && num(record?.summary?.actionNeeded) === 0 && num(record?.summary?.blockingIssues) === 0) {
-    return 'Compliant';
-  }
-  return 'Action needed';
+function errorMessage(error: any, fallback: string) {
+  const code = lower(error?.code || error?.message);
+  if (code.includes('permission-denied')) return 'Personnel File Control Center access is not active for this account.';
+  if (code.includes('unauthenticated')) return 'Please sign in again to continue.';
+  return fallback;
 }
 
-function staffId(record: PersonnelFileRecord) {
-  return record.employeeIdRaw || record.employeeId || record.employeeIdNormalized || 'Not available';
-}
-
-export default function StaffPersonnelFileLookupScreen({ navigation, route }: any) {
+export default function StaffPersonnelFileLookupScreen({ navigation }: any) {
   const session = useAppSession();
-  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
-  const allowed = canViewStaffPersonnelFiles(user?.role);
-  const [searchText, setSearchText] = useState('');
-  const [results, setResults] = useState<PersonnelFileRecord[]>([]);
-  const [selected, setSelected] = useState<PersonnelFileRecord | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [searched, setSearched] = useState(false);
+  const [home, setHome] = useState<PersonnelControlHome | null>(null);
+  const [tab, setTab] = useState<TabKey>('review');
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [queueFilter, setQueueFilter] = useState<QueueFilter>('all');
+  const [selectedSubmission, setSelectedSubmission] = useState<PersonnelControlSubmission | null>(null);
+  const [report, setReport] = useState<PersonnelComplianceReport | null>(null);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportError, setReportError] = useState('');
+  const [complianceFilter, setComplianceFilter] = useState<ComplianceFilter>('all');
+  const [staffSearch, setStaffSearch] = useState('');
+  const [selectedEmployee, setSelectedEmployee] = useState<PersonnelComplianceRow | null>(null);
+  const [employeeState, setEmployeeState] = useState<PersonnelEmployeeControlState | null>(null);
+  const [employeeLoading, setEmployeeLoading] = useState(false);
+  const [requirements, setRequirements] = useState<PersonnelRequirement[]>([]);
+  const [sources, setSources] = useState<PersonnelVerificationSource[]>([]);
+  const [requirementsLoading, setRequirementsLoading] = useState(false);
+  const [requirementsError, setRequirementsError] = useState('');
+  const [editingRequirement, setEditingRequirement] = useState<PersonnelRequirement | null | 'new'>(null);
+  const [audit, setAudit] = useState<PersonnelAuditEvent[]>([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState('');
+  const [cleanupBusyId, setCleanupBusyId] = useState('');
 
-  async function runSearch() {
-    if (!allowed || loading) return;
+  async function refreshHome() {
     try {
       setLoading(true);
       setError('');
-      setSearched(true);
-      const rows = isDemoUser(user)
-        ? getDemoEmployees()
-          .filter((employee) => {
-            const query = searchText.trim().toLowerCase();
-            return !query || `${employee.employeeId} ${employee.fullName}`.toLowerCase().includes(query);
-          })
-          .map((employee) => buildDemoPersonnelFile(employee))
-        : await searchPersonnelFiles(searchText, 500);
-      setResults(rows);
-      setSelected(null);
-    } catch (searchError) {
-      console.log('Staff personnel file search error:', searchError);
-      setError('Could not load Personnel File records.');
-      setResults([]);
-      setSelected(null);
+      const next = await loadPersonnelControlHome();
+      setHome(next);
+    } catch (loadError) {
+      console.log('Personnel Control Center load error:', loadError);
+      setHome(null);
+      setError(errorMessage(loadError, 'Personnel File Control Center could not be loaded.'));
     } finally {
       setLoading(false);
     }
   }
 
-  const summary = selected?.summary || {};
-  const restrictions = selected?.restrictions || {};
-  const items = Array.isArray(selected?.items) ? selected.items : [];
+  useEffect(() => {
+    void refreshHome();
+    const unsubscribe = navigation?.addListener?.('focus', refreshHome);
+    return () => unsubscribe?.();
+  }, [navigation]);
+
+  async function ensureCompliance() {
+    if (report || reportLoading) return;
+    try {
+      setReportLoading(true);
+      setReportError('');
+      setReport(await loadPersonnelComplianceReport());
+    } catch (loadError) {
+      console.log('Personnel compliance report error:', loadError);
+      setReportError('Compliance report could not be loaded.');
+    } finally {
+      setReportLoading(false);
+    }
+  }
+
+  async function ensureRequirements(force = false) {
+    if ((!force && requirements.length) || requirementsLoading) return;
+    try {
+      setRequirementsLoading(true);
+      setRequirementsError('');
+      const [catalog, verificationSources] = await Promise.all([
+        loadPersonnelRequirementCatalog(),
+        loadPersonnelVerificationSources(),
+      ]);
+      setRequirements(catalog);
+      setSources(verificationSources);
+    } catch (loadError) {
+      console.log('Personnel requirements error:', loadError);
+      setRequirementsError('Requirement configuration could not be loaded.');
+    } finally {
+      setRequirementsLoading(false);
+    }
+  }
+
+  async function ensureAudit(force = false) {
+    if ((!force && audit.length) || auditLoading) return;
+    try {
+      setAuditLoading(true);
+      setAuditError('');
+      setAudit(await loadPersonnelRecentAudit());
+    } catch (loadError) {
+      console.log('Personnel audit error:', loadError);
+      setAuditError('Personnel audit history could not be loaded.');
+    } finally {
+      setAuditLoading(false);
+    }
+  }
+
+  function selectTab(next: TabKey) {
+    setTab(next);
+    if (next === 'compliance') void ensureCompliance();
+    if (next === 'requirements') void ensureRequirements();
+    if (next === 'audit') void ensureAudit();
+  }
+
+  async function openEmployee(row: PersonnelComplianceRow) {
+    try {
+      setSelectedEmployee(row);
+      setEmployeeLoading(true);
+      setEmployeeState(await loadPersonnelEmployeeControlState(row.employeeId));
+      if (!requirements.length) await ensureRequirements();
+    } catch (loadError) {
+      console.log('Personnel employee detail error:', loadError);
+      Alert.alert('Could not load employee', 'The Personnel File details could not be loaded.');
+      setSelectedEmployee(null);
+      setEmployeeState(null);
+    } finally {
+      setEmployeeLoading(false);
+    }
+  }
+
+  async function toggleAssignment(requirement: PersonnelRequirement, assigned: boolean) {
+    if (!selectedEmployee || employeeLoading) return;
+    try {
+      setEmployeeLoading(true);
+      if (assigned) await removePersonnelRequirement(selectedEmployee.employeeId, requirement.key);
+      else await assignPersonnelRequirement(selectedEmployee.employeeId, requirement.key);
+      setEmployeeState(await loadPersonnelEmployeeControlState(selectedEmployee.employeeId));
+    } catch (actionError) {
+      Alert.alert('Could not update requirement', errorMessage(actionError, 'The employee requirement could not be updated.'));
+    } finally {
+      setEmployeeLoading(false);
+    }
+  }
+
+  async function retryCleanup(item: PersonnelControlSubmission) {
+    try {
+      setCleanupBusyId(item.id);
+      await retryPersonnelStorageCleanup(item.id, item.submissionKind);
+      await refreshHome();
+      if (tab === 'audit') await ensureAudit(true);
+    } catch (cleanupError) {
+      Alert.alert('Cleanup still pending', errorMessage(cleanupError, 'Secure evidence cleanup could not be completed yet.'));
+    } finally {
+      setCleanupBusyId('');
+    }
+  }
+
+  const queue = useMemo(() => {
+    const rows = home?.reviewQueue || [];
+    if (queueFilter === 'credential') return rows.filter((item) => item.submissionKind !== 'booking');
+    if (queueFilter === 'booking') return rows.filter((item) => item.submissionKind === 'booking');
+    if (queueFilter === 'precheck') return rows.filter((item) => item.precheck?.outcome === 'auto_supported_needs_review');
+    return rows;
+  }, [home?.reviewQueue, queueFilter]);
+
+  const reportRows = useMemo(() => {
+    const rows = report?.employees || [];
+    const needle = lower(staffSearch);
+    return rows.filter((row) => {
+      const summary = row.summary || ({} as any);
+      const matchesSearch = !needle || `${row.employeeName} ${row.employeeId}`.toLowerCase().includes(needle);
+      if (!matchesSearch) return false;
+      if (complianceFilter === 'action') return num(summary.actionNeeded) > 0 || num(summary.blockingIssues) > 0;
+      if (complianceFilter === 'expired') return num(summary.expired) > 0;
+      if (complianceFilter === 'expiring') return num(summary.nearlyExpired) > 0;
+      if (complianceFilter === 'missing') return num(summary.missingRequired) > 0;
+      if (complianceFilter === 'compliant') return summary.compliant === true;
+      return true;
+    });
+  }, [complianceFilter, report?.employees, staffSearch]);
+
+  const access = home?.access;
+  const roleLabel = access?.reason === 'duty_9q' ? 'Effective 9Q' : pretty(access?.role || access?.reason || 'Reviewer');
 
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
-      <ScrollView contentContainerStyle={[ui.scroll, s.journeyScroll]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={[ui.scroll, s.scroll]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <ProfileJourneyHero
-          title="Staff Personnel Files"
-          subtitle="Search and view employee Personnel File status."
-          eyebrow="COMPLIANCE ACCESS"
+          title="Personnel File Control Center"
+          subtitle="Review evidence, monitor compliance, manage requirements, and keep Personnel records audit-ready."
+          eyebrow="PERSONNEL CONTROL"
           kind="personnel"
           tone="sage"
           onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
           preview={session.isViewAsActive}
         />
 
-        {!allowed ? (
-          <EmptyBox title="Access restricted" subtitle="This page is available to Line Manager, Operation, and Owner roles." />
+        {loading ? (
+          <StatePanel icon="sync-outline" title="Verifying control access" text="DutySync is checking your current Personnel File authority." loading />
+        ) : error ? (
+          <EmptyBox title="Access restricted" subtitle={error} />
+        ) : !home || !access?.allowed ? (
+          <EmptyBox title="Access restricted" subtitle="Personnel File Control Center access is not active for this account." />
         ) : (
           <>
-            <PremiumCard>
-              <Text style={s.cardTitle}>Find Employee</Text>
-              <TextInput
-                value={searchText}
-                onChangeText={setSearchText}
-                placeholder="Search by name or KFMC ID"
-                placeholderTextColor={colors.mutedText}
-                style={s.input}
-                autoCapitalize="none"
-                returnKeyType="search"
-                onSubmitEditing={runSearch}
+            <View style={s.accessRow}>
+              <View style={s.accessBadge}><Ionicons name="shield-checkmark-outline" size={17} color="#2B7655" /><Text style={s.accessBadgeText}>{roleLabel}</Text></View>
+              <Text style={s.accessDate}>Operational date {access.todayDateKey || '—'}</Text>
+            </View>
+
+            <AdaptiveGrid minItemWidth={100} maxColumns={4} gap={10}>
+              <Metric label="Needs Review" value={home.reviewSummary.total} tone="warn" icon="hourglass-outline" />
+              <Metric label="Credentials" value={home.reviewSummary.credentials} tone="info" icon="document-text-outline" />
+              <Metric label="Bookings" value={home.reviewSummary.bookings} tone="purple" icon="ticket-outline" />
+              <Metric label="Cleanup" value={home.lifecycleIssues.length} tone={home.lifecycleIssues.length ? 'bad' : 'ok'} icon="sparkles-outline" />
+            </AdaptiveGrid>
+
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.tabs}>
+              {([
+                ['review', 'Review', 'checkmark-done-outline'],
+                ['compliance', 'Compliance', 'analytics-outline'],
+                ['requirements', 'Requirements', 'options-outline'],
+                ['audit', 'Audit', 'time-outline'],
+              ] as Array<[TabKey, string, any]>).map(([key, label, icon]) => (
+                <TouchableOpacity key={key} style={[s.tab, tab === key && s.tabActive]} onPress={() => selectTab(key)} accessibilityRole="button" accessibilityState={{ selected: tab === key }}>
+                  <Ionicons name={icon} size={16} color={tab === key ? '#fff' : colors.navy} />
+                  <Text style={[s.tabText, tab === key && s.tabTextActive]}>{label}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+
+            {tab === 'review' && (
+              <ReviewTab home={home} rows={queue} filter={queueFilter} setFilter={setQueueFilter} onOpen={setSelectedSubmission} onRefresh={refreshHome} />
+            )}
+
+            {tab === 'compliance' && (
+              <ComplianceTab
+                report={report}
+                loading={reportLoading}
+                error={reportError}
+                rows={reportRows}
+                search={staffSearch}
+                setSearch={setStaffSearch}
+                filter={complianceFilter}
+                setFilter={setComplianceFilter}
+                onOpen={openEmployee}
+                onRefresh={async () => { setReport(null); await ensureCompliance(); }}
               />
-              <TouchableOpacity style={[s.searchBtn, loading && { opacity: 0.6 }]} onPress={runSearch} disabled={loading} activeOpacity={0.86}>
-                {loading ? <ActivityIndicator color="#fff" /> : <Text style={s.searchText}>Search</Text>}
-              </TouchableOpacity>
-            </PremiumCard>
-
-            {!!error && <EmptyBox title="Could not load" subtitle={error} />}
-
-            {!searched && !loading && !error && (
-              <EmptyBox title="Ready to search" subtitle="Enter a staff name or KFMC ID to view Personnel File status." />
             )}
 
-            {searched && !loading && !error && results.length === 0 && (
-              <EmptyBox title="No matching records" subtitle="Try another staff name or KFMC ID." />
+            {tab === 'requirements' && (
+              <RequirementsTab
+                access={access}
+                requirements={requirements}
+                sources={sources}
+                loading={requirementsLoading}
+                error={requirementsError}
+                onEdit={(item) => setEditingRequirement(item)}
+                onAdd={() => setEditingRequirement('new')}
+                onRefresh={() => ensureRequirements(true)}
+              />
             )}
 
-            {results.length > 0 && (
-              <PremiumCard>
-                <Text style={s.cardTitle}>Results</Text>
-                {results.map((record) => {
-                  const active = selected?.employeeIdNormalized === record.employeeIdNormalized;
-                  return (
-                    <TouchableOpacity
-                      key={record.employeeIdNormalized || `${record.staffName}-${staffId(record)}`}
-                      style={[s.resultRow, active && s.resultRowActive]}
-                      onPress={() => setSelected(record)}
-                      activeOpacity={0.86}
-                      hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text style={s.resultName}>{record.staffName || 'Unnamed staff'}</Text>
-                        <Text style={s.resultSub}>KFMC ID: {staffId(record)}</Text>
-                      </View>
-                      <View style={s.resultStatus}>
-                        <Text style={[s.statusText, statusLabel(record) === 'Compliant' && s.statusOk]}>{statusLabel(record)}</Text>
-                        <Text style={s.statusSub}>Expired {num(record.summary?.expired)} | Soon {num(record.summary?.nearlyExpired)}</Text>
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })}
-              </PremiumCard>
-            )}
-
-            {selected && (
-              <PremiumCard>
-                <Text style={s.cardTitle}>Personnel File Summary</Text>
-                <Text style={s.staffName}>{selected.staffName || 'Unnamed staff'}</Text>
-                <Text style={s.staffMeta}>KFMC ID: {staffId(selected)}</Text>
-                <Text style={s.staffMeta}>Last synced: {formatDateTime(selected.lastSyncedAt || selected.updatedAt || selected.sourceUpdatedAt)}</Text>
-
-                <AdaptiveGrid minItemWidth={92} maxColumns={3} gap={10} style={s.summaryGrid}>
-                  <SummaryTile label="Total" value={summary.totalRecords} />
-                  <SummaryTile label="Active" value={summary.active} good />
-                  <SummaryTile label="Expired" value={summary.expired} alert />
-                  <SummaryTile label="Nearly Expired" value={summary.nearlyExpired} />
-                  <SummaryTile label="Booked" value={summary.booked} />
-                  <SummaryTile label="Action Needed" value={summary.actionNeeded} alert />
-                </AdaptiveGrid>
-
-                <View style={s.sectionBlock}>
-                  <Text style={s.sectionTitle}>Restrictions</Text>
-                  <RestrictionRow label="Swap" allowed={restrictions.canRequestSwap !== false} />
-                  <RestrictionRow label="Days Off" allowed={restrictions.canRequestDaysOff !== false} />
-                  <RestrictionRow label="Booking" allowed={restrictions.canRequestBooking !== false} />
-                  {Array.isArray(restrictions.blockingReasons) && restrictions.blockingReasons.length > 0 && (
-                    <Text style={s.reasonText}>{restrictions.blockingReasons.join(', ')}</Text>
-                  )}
-                </View>
-
-                <View style={s.sectionBlock}>
-                  <Text style={s.sectionTitle}>Certificates & Items</Text>
-                  {items.length === 0 ? (
-                    <Text style={s.emptyLine}>No item details available.</Text>
-                  ) : (
-                    items.map((item, index) => (
-                      <View key={`${item.certificateKey || item.certificateName || index}`} style={s.itemRow}>
-                        <View style={{ flex: 1 }}>
-                          <Text style={s.itemTitle}>{item.certificateName || item.displayName || item.certificate || item.certificateKey || 'Personnel item'}</Text>
-                          <Text style={s.itemSub}>{item.itemType || 'Record'} | Expires: {formatDateTime(item.expiryDate)}</Text>
-                          {!!item.bookingDate && <Text style={s.itemSub}>Booked: {formatDateTime(item.bookingDate)}</Text>}
-                        </View>
-                        <Text style={[s.itemStatus, normalizeItemAlert(item.status || item.employeeVisibleStatus) && s.itemStatusAlert]}>
-                          {personnelStatusLabel(item.status || item.employeeVisibleStatus)}
-                        </Text>
-                      </View>
-                    ))
-                  )}
-                </View>
-              </PremiumCard>
+            {tab === 'audit' && (
+              <AuditTab
+                events={audit}
+                loading={auditLoading}
+                error={auditError}
+                lifecycle={home.lifecycleIssues}
+                cleanupBusyId={cleanupBusyId}
+                onRetryCleanup={retryCleanup}
+                onRefresh={async () => { await Promise.all([ensureAudit(true), refreshHome()]); }}
+              />
             )}
           </>
         )}
       </ScrollView>
+
+      <ReviewModal
+        submission={selectedSubmission}
+        onClose={() => setSelectedSubmission(null)}
+        onReviewed={async () => { setSelectedSubmission(null); await refreshHome(); if (report) { setReport(null); await ensureCompliance(); } }}
+      />
+
+      <EmployeeModal
+        row={selectedEmployee}
+        state={employeeState}
+        requirements={requirements}
+        loading={employeeLoading}
+        canAssign={access?.capabilities?.canAssignRequirements === true}
+        onClose={() => { setSelectedEmployee(null); setEmployeeState(null); }}
+        onToggleAssignment={toggleAssignment}
+      />
+
+      <RequirementEditor
+        value={editingRequirement}
+        sources={sources}
+        canConfigure={access?.capabilities?.canConfigureRequirements === true}
+        canConfigureSources={access?.capabilities?.canConfigureVerificationSources === true}
+        onClose={() => setEditingRequirement(null)}
+        onSaved={async () => { setEditingRequirement(null); await ensureRequirements(true); }}
+      />
     </SafeAreaView>
   );
 }
 
-function normalizeItemAlert(status: any) {
-  const text = String(status || '').toLowerCase();
-  return text.includes('expir') || text.includes('miss');
-}
-
-function SummaryTile({ label, value, good, alert }: { label: string; value: any; good?: boolean; alert?: boolean }) {
+function ReviewTab({ home, rows, filter, setFilter, onOpen, onRefresh }: any) {
   return (
-    <View style={s.summaryTile}>
-      <Text style={s.summaryLabel}>{label}</Text>
-      <Text style={[s.summaryValue, good && s.goodText, alert && s.alertText]}>{num(value)}</Text>
+    <View style={s.sectionGap}>
+      <SectionHeader eyebrow="REVIEW WORKSPACE" title="Evidence waiting for a decision" subtitle="The current approved Personnel record stays active until a replacement is approved." action="Refresh" onAction={onRefresh} />
+      <View style={s.chipRow}>
+        {([['all', 'All'], ['credential', 'Credentials'], ['booking', 'Bookings'], ['precheck', 'Pre-check supported']] as Array<[QueueFilter, string]>).map(([key, label]) => (
+          <Chip key={key} label={label} active={filter === key} onPress={() => setFilter(key)} />
+        ))}
+      </View>
+      {!rows.length ? (
+        <StatePanel icon="checkmark-circle-outline" title="Review queue is clear" text="No Personnel evidence is waiting for review." />
+      ) : (
+        <View style={s.stack}>
+          {rows.map((item: PersonnelControlSubmission) => <ReviewQueueRow key={`${item.submissionKind}:${item.id}`} item={item} onPress={() => onOpen(item)} />)}
+        </View>
+      )}
+      {!!home.lifecycleIssues?.length && (
+        <View style={s.lifecycleNotice}><Ionicons name="information-circle-outline" size={18} color="#8F5A00" /><Text style={s.lifecycleNoticeText}>{home.lifecycleIssues.length} secure-storage cleanup item{home.lifecycleIssues.length === 1 ? '' : 's'} need attention. Open Audit to retry cleanup without losing the metadata trail.</Text></View>
+      )}
     </View>
   );
 }
 
-function RestrictionRow({ label, allowed }: { label: string; allowed: boolean }) {
+function ReviewQueueRow({ item, onPress }: { item: PersonnelControlSubmission; onPress: () => void }) {
+  const supported = item.precheck?.outcome === 'auto_supported_needs_review';
   return (
-    <View style={s.restrictionRow}>
-      <Text style={s.restrictionLabel}>{label}</Text>
-      <Text style={[s.restrictionValue, allowed ? s.goodText : s.alertText]}>{allowed ? 'Allowed' : 'Blocked'}</Text>
+    <TouchableOpacity style={s.reviewRow} onPress={onPress} activeOpacity={0.86} accessibilityRole="button" accessibilityLabel={`Review ${item.requirementName} for ${item.employeeName}`}>
+      <View style={[s.reviewIcon, item.submissionKind === 'booking' ? s.reviewIconPurple : s.reviewIconBlue]}><Ionicons name={item.submissionKind === 'booking' ? 'ticket-outline' : 'document-text-outline'} size={20} color={item.submissionKind === 'booking' ? '#5C4DAF' : '#35679F'} /></View>
+      <View style={s.flex}>
+        <Text style={s.rowKicker}>{item.submissionKind === 'booking' ? 'BOOKING EVIDENCE' : 'CREDENTIAL REPLACEMENT'}</Text>
+        <Text style={s.rowTitle}>{item.requirementName || pretty(item.requirementKey)}</Text>
+        <Text style={s.rowMeta}>{item.employeeName || 'Employee'} · {item.employeeId || 'No ID'}</Text>
+        <Text style={s.rowSub}>{personnelCallableDateLabel(item.submittedAt)} · {bytesLabel(item.byteSize)}</Text>
+      </View>
+      <View style={s.rowRight}>
+        {supported && <View style={s.precheckBadge}><Ionicons name="scan-outline" size={12} color="#5C4DAF" /><Text style={s.precheckBadgeText}>Supported</Text></View>}
+        <Ionicons name="chevron-forward" size={19} color={colors.mutedText} />
+      </View>
+    </TouchableOpacity>
+  );
+}
+
+function ComplianceTab({ report, loading, error, rows, search, setSearch, filter, setFilter, onOpen, onRefresh }: any) {
+  if (loading && !report) return <StatePanel icon="analytics-outline" title="Building compliance report" text="Reading the bounded Personnel File summary set." loading />;
+  if (error && !report) return <StatePanel icon="alert-circle-outline" title="Report unavailable" text={error} action="Retry" onAction={onRefresh} />;
+  if (!report) return <StatePanel icon="analytics-outline" title="Compliance report" text="Open this tab to load the current Personnel summary." action="Load" onAction={onRefresh} />;
+  const m = report.metrics || {};
+  return (
+    <View style={s.sectionGap}>
+      <SectionHeader eyebrow="COMPLIANCE REPORT" title="Current Personnel readiness" subtitle={report.truncated ? `Showing the first ${report.limit} records.` : `${num(m.employees)} employee records reviewed.`} action="Refresh" onAction={onRefresh} />
+      <AdaptiveGrid minItemWidth={96} maxColumns={4} gap={10}>
+        <Metric label="Employees" value={m.employees} tone="info" icon="people-outline" />
+        <Metric label="Compliant" value={m.compliantEmployees} tone="ok" icon="shield-checkmark-outline" />
+        <Metric label="Action" value={m.actionNeededEmployees} tone="warn" icon="warning-outline" />
+        <Metric label="Blocking" value={m.blockingIssues} tone="bad" icon="lock-closed-outline" />
+        <Metric label="Expired" value={m.expired} tone="bad" icon="alert-circle-outline" />
+        <Metric label="Expiring" value={m.expiring} tone="warn" icon="time-outline" />
+        <Metric label="Missing" value={m.missing} tone="bad" icon="help-circle-outline" />
+        <Metric label="Booked" value={m.booked} tone="purple" icon="ticket-outline" />
+      </AdaptiveGrid>
+      <TextInput value={search} onChangeText={setSearch} placeholder="Search employee name or KFMC ID" placeholderTextColor={colors.mutedText} style={s.searchInput} autoCapitalize="none" />
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRow}>
+        {([['all', 'All'], ['action', 'Action'], ['expired', 'Expired'], ['expiring', 'Expiring'], ['missing', 'Missing'], ['compliant', 'Compliant']] as Array<[ComplianceFilter, string]>).map(([key, label]) => <Chip key={key} label={label} active={filter === key} onPress={() => setFilter(key)} />)}
+      </ScrollView>
+      <View style={s.stack}>
+        {rows.map((row: PersonnelComplianceRow) => <ComplianceRow key={row.employeeId} row={row} onPress={() => onOpen(row)} />)}
+        {!rows.length && <StatePanel icon="search-outline" title="No matching employees" text="Try another filter or search value." />}
+      </View>
     </View>
   );
 }
+
+function ComplianceRow({ row, onPress }: { row: PersonnelComplianceRow; onPress: () => void }) {
+  const action = num(row.summary.actionNeeded) > 0 || num(row.summary.blockingIssues) > 0;
+  return (
+    <TouchableOpacity style={s.employeeRow} onPress={onPress} activeOpacity={0.86}>
+      <View style={[s.employeeAvatar, action ? s.employeeAvatarWarn : s.employeeAvatarOk]}><Ionicons name={action ? 'warning-outline' : 'checkmark-outline'} size={19} color={action ? '#B9443A' : '#2B7655'} /></View>
+      <View style={s.flex}><Text style={s.rowTitle}>{row.employeeName}</Text><Text style={s.rowMeta}>KFMC ID {row.employeeId}</Text><Text style={s.rowSub}>Expired {num(row.summary.expired)} · Expiring {num(row.summary.nearlyExpired)} · Missing {num(row.summary.missingRequired)}</Text></View>
+      <View style={[s.statusBadge, action ? s.statusBadgeWarn : s.statusBadgeOk]}><Text style={[s.statusBadgeText, { color: action ? '#B9443A' : '#2B7655' }]}>{action ? 'Action' : 'Compliant'}</Text></View>
+    </TouchableOpacity>
+  );
+}
+
+function RequirementsTab({ access, requirements, sources, loading, error, onEdit, onAdd, onRefresh }: any) {
+  if (loading && !requirements.length) return <StatePanel icon="options-outline" title="Loading requirements" text="Reading the server-authoritative Personnel requirement catalog." loading />;
+  if (error && !requirements.length) return <StatePanel icon="alert-circle-outline" title="Requirements unavailable" text={error} action="Retry" onAction={onRefresh} />;
+  const canConfigure = access?.capabilities?.canConfigureRequirements === true;
+  const sourceMap = new Map<string, PersonnelVerificationSource>();
+  (sources as PersonnelVerificationSource[]).forEach((item) => {
+    sourceMap.set(item.requirementKey || item.id || '', item);
+  });
+  return (
+    <View style={s.sectionGap}>
+      <SectionHeader eyebrow="REQUIREMENT CATALOG" title="Personnel requirements" subtitle={canConfigure ? 'Owner and Operation can update the catalog. Reviewers see the same authoritative configuration.' : 'Read-only requirement catalog for your current reviewer access.'} action={canConfigure ? 'Add' : 'Refresh'} onAction={canConfigure ? onAdd : onRefresh} />
+      <View style={s.stack}>
+        {requirements.map((item: PersonnelRequirement) => {
+          const source = sourceMap.get(item.key);
+          return (
+            <TouchableOpacity key={item.key} style={s.requirementRow} onPress={() => onEdit(item)} activeOpacity={0.86}>
+              <View style={[s.requirementIcon, { backgroundColor: item.enabled === false ? '#F1F2F4' : '#EEF8F1' }]}><Ionicons name={item.bookable ? 'ticket-outline' : 'document-text-outline'} size={19} color={item.enabled === false ? '#7C838C' : '#2B7655'} /></View>
+              <View style={s.flex}><Text style={s.rowTitle}>{item.displayName}</Text><Text style={s.rowMeta}>{item.key}</Text><Text style={s.rowSub}>{pretty(item.documentType)} · {num(item.warningDays)} day warning · {item.bookable ? 'Bookable' : 'Not bookable'}{source?.officialUrl ? ' · Verification source' : ''}</Text></View>
+              <View style={[s.statusBadge, item.enabled === false ? s.statusBadgeNeutral : s.statusBadgeOk]}><Text style={[s.statusBadgeText, { color: item.enabled === false ? '#6C747E' : '#2B7655' }]}>{item.enabled === false ? 'Off' : 'Active'}</Text></View>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+function AuditTab({ events, loading, error, lifecycle, cleanupBusyId, onRetryCleanup, onRefresh }: any) {
+  return (
+    <View style={s.sectionGap}>
+      <SectionHeader eyebrow="AUDIT & LIFECYCLE" title="Recent Personnel activity" subtitle="Server-authored events and secure-storage cleanup remain separate from employee-editable data." action="Refresh" onAction={onRefresh} />
+      {!!lifecycle.length && (
+        <PremiumCard style={s.lifecycleCard}>
+          <Text style={s.cardTitle}>Storage cleanup attention</Text>
+          <Text style={s.cardSubtitle}>These submissions remain referenced until secure evidence deletion succeeds.</Text>
+          {lifecycle.map((item: PersonnelControlSubmission) => (
+            <View key={`${item.submissionKind}:${item.id}`} style={s.lifecycleRow}>
+              <View style={s.flex}><Text style={s.rowTitle}>{item.requirementName || pretty(item.requirementKey)}</Text><Text style={s.rowMeta}>{item.employeeName || item.employeeId} · {pretty(item.storageDeletionReason || 'cleanup pending')}</Text></View>
+              <TouchableOpacity style={s.retryBtn} onPress={() => onRetryCleanup(item)} disabled={cleanupBusyId === item.id}>{cleanupBusyId === item.id ? <ActivityIndicator size="small" color="#8F5A00" /> : <Text style={s.retryBtnText}>Retry</Text>}</TouchableOpacity>
+            </View>
+          ))}
+        </PremiumCard>
+      )}
+      {loading && !events.length ? <StatePanel icon="time-outline" title="Loading audit" text="Reading the latest server-authored Personnel events." loading /> : error && !events.length ? <StatePanel icon="alert-circle-outline" title="Audit unavailable" text={error} /> : (
+        <View style={s.stack}>{events.map((event: PersonnelAuditEvent) => <AuditRow key={event.id} event={event} />)}{!events.length && <StatePanel icon="time-outline" title="No recent audit events" text="Personnel actions will appear here after they occur." />}</View>
+      )}
+    </View>
+  );
+}
+
+function AuditRow({ event }: { event: PersonnelAuditEvent }) {
+  const actor = event.actor || {};
+  return (
+    <View style={s.auditRow}>
+      <View style={s.auditDot} />
+      <View style={s.flex}><Text style={s.rowTitle}>{pretty(event.action)}</Text><Text style={s.rowMeta}>{actor.employeeId || 'System'} · {pretty(actor.accessReason || actor.role || 'system')}</Text><Text style={s.rowSub}>{event.targetEmployeeId ? `Employee ${event.targetEmployeeId} · ` : ''}{event.requirementKey ? `${pretty(event.requirementKey)} · ` : ''}{personnelCallableDateLabel(event.createdAt)}</Text></View>
+    </View>
+  );
+}
+
+function ReviewModal({ submission, onClose, onReviewed }: { submission: PersonnelControlSubmission | null; onClose: () => void; onReviewed: () => Promise<void> | void }) {
+  const [reason, setReason] = useState('');
+  const [evidence, setEvidence] = useState<PersonnelSubmissionEvidence | null>(null);
+  const [loadingEvidence, setLoadingEvidence] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => { setReason(''); setEvidence(null); setLoadingEvidence(false); setBusy(false); }, [submission?.id]);
+  if (!submission) return null;
+
+  async function loadEvidence(openPdf = false) {
+    try {
+      setLoadingEvidence(true);
+      const next = evidence || await loadPersonnelSubmissionEvidence(submission.id, submission.submissionKind);
+      setEvidence(next);
+      if (openPdf && next.contentType === 'application/pdf') await openPersonnelPdfEvidence(next, submission.id);
+    } catch (loadError) {
+      Alert.alert('Evidence unavailable', errorMessage(loadError, 'The submitted evidence could not be loaded.'));
+    } finally { setLoadingEvidence(false); }
+  }
+
+  function confirmDecision(decision: 'approve' | 'reject' | 'request_new_document') {
+    if (decision !== 'approve' && reason.trim().length < 3) { Alert.alert('Add a review reason', 'A short reason is required before returning or rejecting a document.'); return; }
+    const title = decision === 'approve' ? 'Approve Personnel evidence?' : decision === 'request_new_document' ? 'Request a new document?' : 'Reject Personnel evidence?';
+    const message = decision === 'approve'
+      ? 'The approved data will replace the matching canonical Personnel record. The previous approved evidence will be superseded after the transaction succeeds.'
+      : decision === 'request_new_document'
+        ? 'The current approved Personnel record stays unchanged. The employee can submit a new document using your review reason.'
+        : 'The current approved Personnel record stays unchanged. This submitted evidence will be rejected.';
+    Alert.alert(title, message, [{ text: 'Cancel', style: 'cancel' }, { text: decision === 'approve' ? 'Approve' : decision === 'request_new_document' ? 'Request New' : 'Reject', style: decision === 'approve' ? 'default' : 'destructive', onPress: () => { void submitDecision(decision); } }]);
+  }
+
+  async function submitDecision(decision: 'approve' | 'reject' | 'request_new_document') {
+    try {
+      setBusy(true);
+      await reviewPersonnelSubmission({ submissionId: submission.id, submissionKind: submission.submissionKind, decision, reviewReason: reason.trim() });
+      await onReviewed();
+    } catch (reviewError) {
+      Alert.alert('Review not completed', errorMessage(reviewError, 'The Personnel review could not be completed. Reload and try again.'));
+    } finally { setBusy(false); }
+  }
+
+  const imageEvidence = evidence && evidence.contentType.startsWith('image/') ? personnelEvidenceDataUri(evidence) : '';
+  const p = submission.precheck || {};
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={busy ? undefined : onClose}>
+      <View style={s.modalBackdrop}><View style={s.modalSheet}>
+        <View style={s.modalHandle} />
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.modalScroll}>
+          <View style={s.modalHeader}><View style={s.modalHeaderIcon}><Ionicons name="shield-checkmark-outline" size={22} color={colors.navy} /></View><View style={s.flex}><Text style={s.modalKicker}>PERSONNEL REVIEW</Text><Text style={s.modalTitle}>{submission.requirementName || pretty(submission.requirementKey)}</Text><Text style={s.modalSubtitle}>{submission.employeeName || 'Employee'} · {submission.employeeId}</Text></View><TouchableOpacity style={s.closeBtn} onPress={onClose} disabled={busy}><Ionicons name="close" size={20} color={colors.navy} /></TouchableOpacity></View>
+
+          <AdaptiveGrid minItemWidth={112} maxColumns={2} gap={9}>
+            <InfoTile label="Submission" value={submission.submissionKind === 'booking' ? 'Booking evidence' : 'Credential replacement'} />
+            <InfoTile label="Submitted" value={personnelCallableDateLabel(submission.submittedAt)} />
+            <InfoTile label={submission.submissionKind === 'booking' ? 'Booking date' : 'Expiry date'} value={submission.bookingDate || submission.expiryDate || 'Not provided'} />
+            <InfoTile label="File" value={`${submission.fileName || 'Document'} · ${bytesLabel(submission.byteSize)}`} />
+          </AdaptiveGrid>
+
+          <View style={s.precheckPanel}><Text style={s.cardTitle}>Verification pre-check</Text><View style={s.precheckWrap}>
+            <Signal label="Auto approval" ok={p.autoApproval === false} text={p.autoApproval === false ? 'Disabled' : 'Unexpected'} />
+            <Signal label="Keyword" ok={p.keywordMatched === true} neutral={p.keywordMatched == null} text={p.keywordMatched == null ? 'N/A' : p.keywordMatched ? 'Matched' : 'Not matched'} />
+            <Signal label="Employee ID" ok={p.employeeIdMatched === true} neutral={p.employeeIdMatched == null} text={p.employeeIdMatched == null ? 'N/A' : p.employeeIdMatched ? 'Matched' : 'Not matched'} />
+            <Signal label="Official source" ok={p.verificationSourceMatched === true} neutral={!p.verificationSourceConfigured} text={!p.verificationSourceConfigured ? 'Not configured' : p.verificationSourceMatched ? 'Matched' : 'Not matched'} />
+          </View></View>
+
+          {!!submission.verificationUrl && <TouchableOpacity style={s.linkBtn} onPress={() => { void Linking.openURL(submission.verificationUrl!); }}><Ionicons name="open-outline" size={17} color="#5C4DAF" /><Text style={s.linkBtnText}>Open verification link</Text></TouchableOpacity>}
+
+          <View style={s.evidenceCard}>
+            <View style={s.evidenceHeader}><View style={s.flex}><Text style={s.cardTitle}>Submitted evidence</Text><Text style={s.cardSubtitle}>{submission.contentType || 'File'} · server signature verified at upload</Text></View><TouchableOpacity style={s.secondarySmall} onPress={() => { void loadEvidence(submission.contentType === 'application/pdf'); }} disabled={loadingEvidence || busy}>{loadingEvidence ? <ActivityIndicator size="small" color={colors.navy} /> : <Text style={s.secondarySmallText}>{submission.contentType === 'application/pdf' ? 'Open PDF' : evidence ? 'Reload' : 'Load'}</Text>}</TouchableOpacity></View>
+            {!!imageEvidence && <Image source={{ uri: imageEvidence }} resizeMode="contain" style={s.evidenceImage} />}
+            {!!submission.ocrText && <View style={s.ocrBox}><Text style={s.ocrLabel}>OCR PRE-CHECK</Text><Text style={s.ocrText}>{submission.ocrText}</Text></View>}
+          </View>
+
+          <Text style={s.fieldLabel}>Review note {submission.status === 'needs_review' ? '' : '(optional)'}</Text>
+          <TextInput value={reason} onChangeText={setReason} placeholder="Add the decision reason or reviewer note" placeholderTextColor={colors.mutedText} multiline maxLength={500} style={[s.searchInput, s.reasonInput]} editable={!busy} />
+
+          <TouchableOpacity style={[s.approveBtn, busy && s.disabled]} onPress={() => confirmDecision('approve')} disabled={busy}><Ionicons name="checkmark-circle-outline" size={18} color="#fff" /><Text style={s.approveText}>Approve & Apply</Text></TouchableOpacity>
+          <View style={s.decisionRow}><TouchableOpacity style={[s.requestBtn, busy && s.disabled]} onPress={() => confirmDecision('request_new_document')} disabled={busy}><Ionicons name="return-down-back-outline" size={17} color="#8F5A00" /><Text style={s.requestText}>Request New Document</Text></TouchableOpacity><TouchableOpacity style={[s.rejectBtn, busy && s.disabled]} onPress={() => confirmDecision('reject')} disabled={busy}><Ionicons name="close-circle-outline" size={17} color="#B9443A" /><Text style={s.rejectText}>Reject</Text></TouchableOpacity></View>
+        </ScrollView>
+      </View></View>
+    </Modal>
+  );
+}
+
+function EmployeeModal({ row, state, requirements, loading, canAssign, onClose, onToggleAssignment }: any) {
+  if (!row) return null;
+  const items = Array.isArray(state?.file?.items) ? state.file.items : [];
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={onClose}><View style={s.modalBackdrop}><View style={s.modalSheet}><View style={s.modalHandle} /><ScrollView contentContainerStyle={s.modalScroll} showsVerticalScrollIndicator={false}>
+      <View style={s.modalHeader}><View style={s.modalHeaderIcon}><Ionicons name="person-outline" size={22} color={colors.navy} /></View><View style={s.flex}><Text style={s.modalKicker}>EMPLOYEE PERSONNEL FILE</Text><Text style={s.modalTitle}>{row.employeeName}</Text><Text style={s.modalSubtitle}>KFMC ID {row.employeeId}</Text></View><TouchableOpacity style={s.closeBtn} onPress={onClose}><Ionicons name="close" size={20} color={colors.navy} /></TouchableOpacity></View>
+      {loading && !state ? <ActivityIndicator color={colors.coral} style={{ marginVertical: 30 }} /> : !state?.file ? <EmptyBox title="No Personnel File" subtitle="No canonical Personnel File exists for this employee yet." /> : <>
+        <AdaptiveGrid minItemWidth={96} maxColumns={3} gap={9}><Metric label="Active" value={state.file.summary?.active} tone="ok" icon="checkmark-circle-outline" /><Metric label="Expired" value={state.file.summary?.expired} tone="bad" icon="alert-circle-outline" /><Metric label="Missing" value={state.file.summary?.missingRequired} tone="bad" icon="help-circle-outline" /><Metric label="Expiring" value={state.file.summary?.nearlyExpired} tone="warn" icon="time-outline" /><Metric label="Booked" value={state.file.summary?.booked} tone="purple" icon="ticket-outline" /><Metric label="Blocking" value={state.file.summary?.blockingIssues} tone="bad" icon="lock-closed-outline" /></AdaptiveGrid>
+        <Text style={s.subheading}>Current canonical records</Text>
+        <View style={s.stack}>{items.map((item: any, index: number) => <View key={`${item.certificateKey || index}`} style={s.itemRow}><View style={s.flex}><Text style={s.rowTitle}>{item.certificateName || item.displayName || pretty(item.certificateKey)}</Text><Text style={s.rowMeta}>{item.itemType || 'Record'} · {item.expiryDate ? `Expires ${formatHumanDate(item.expiryDate)}` : 'No expiry on file'}</Text>{item.bookingDate ? <Text style={s.rowSub}>Booked {formatHumanDate(item.bookingDate)}</Text> : null}</View><Text style={[s.itemStatus, lower(item.status).includes('expir') || lower(item.status).includes('miss') ? s.itemStatusBad : s.itemStatusGood]}>{clean(item.employeeVisibleStatus || item.status || 'Unknown')}</Text></View>)}</View>
+        <Text style={s.subheading}>Dynamic requirements</Text>
+        <Text style={s.cardSubtitle}>{canAssign ? 'Tap a requirement to assign or remove it for this employee.' : 'Requirement assignments are read-only for your access.'}</Text>
+        <View style={s.assignmentWrap}>{requirements.filter((item: PersonnelRequirement) => item.enabled !== false).map((item: PersonnelRequirement) => { const assigned = state.requirements?.[item.key]?.assigned === true; return <TouchableOpacity key={item.key} style={[s.assignmentChip, assigned && s.assignmentChipActive]} disabled={!canAssign || loading} onPress={() => onToggleAssignment(item, assigned)}><Ionicons name={assigned ? 'checkmark-circle' : 'add-circle-outline'} size={15} color={assigned ? '#fff' : colors.navy} /><Text style={[s.assignmentText, assigned && s.assignmentTextActive]}>{item.displayName}</Text></TouchableOpacity>; })}</View>
+      </>}
+    </ScrollView></View></View></Modal>
+  );
+}
+
+function RequirementEditor({ value, sources, canConfigure, canConfigureSources, onClose, onSaved }: any) {
+  const open = !!value;
+  const existing = value && value !== 'new' ? value as PersonnelRequirement : null;
+  const source = existing ? (sources || []).find((item: PersonnelVerificationSource) => (item.requirementKey || item.id) === existing.key) : null;
+  const [key, setKey] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [warningDays, setWarningDays] = useState('30');
+  const [enabled, setEnabled] = useState(true);
+  const [expiryRequired, setExpiryRequired] = useState(true);
+  const [documentType, setDocumentType] = useState('pdf');
+  const [bookingPolicy, setBookingPolicy] = useState('unconfigured');
+  const [blockingBehavior, setBlockingBehavior] = useState('inherit');
+  const [officialUrl, setOfficialUrl] = useState('');
+  const [allowedHosts, setAllowedHosts] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setKey(existing?.key || '');
+    setDisplayName(existing?.displayName || '');
+    setWarningDays(String(existing?.warningDays || 30));
+    setEnabled(existing?.enabled !== false);
+    setExpiryRequired(existing?.expiryRequired !== false);
+    setDocumentType(existing?.documentType || 'pdf');
+    setBookingPolicy(existing?.bookingPolicy || 'unconfigured');
+    setBlockingBehavior(existing?.blockingBehavior || 'inherit');
+    setOfficialUrl(source?.officialUrl || '');
+    setAllowedHosts(Array.isArray(source?.allowedHosts) ? source.allowedHosts.join(', ') : '');
+    setBusy(false);
+  }, [existing?.key, open, source?.officialUrl]);
+
+  if (!value) return null;
+  async function save() {
+    if (!canConfigure) return;
+    try {
+      setBusy(true);
+      const saved = await savePersonnelRequirement({ key, displayName, warningDays: Number(warningDays || 30), enabled, expiryRequired, documentRequired: documentType !== 'none' && documentType !== 'date_only', documentType, bookingPolicy, bookable: bookingPolicy === 'bookable', verificationMode: existing?.verificationMode || 'internal', officialVerificationEligible: existing?.officialVerificationEligible === true, blockingBehavior } as any);
+      if (canConfigureSources && (officialUrl.trim() || allowedHosts.trim() || source)) {
+        await savePersonnelVerificationSource({ requirementKey: saved.key, displayName: saved.displayName, officialUrl: officialUrl.trim(), allowedHosts: allowedHosts.split(',').map((item) => item.trim()).filter(Boolean), enabled: true });
+      }
+      await onSaved();
+    } catch (saveError) { Alert.alert('Could not save requirement', errorMessage(saveError, String(saveError?.message || 'The requirement could not be saved.'))); }
+    finally { setBusy(false); }
+  }
+  return <Modal visible={open} transparent animationType="slide" onRequestClose={busy ? undefined : onClose}><View style={s.modalBackdrop}><View style={s.modalSheet}><View style={s.modalHandle} /><ScrollView contentContainerStyle={s.modalScroll} showsVerticalScrollIndicator={false}>
+    <View style={s.modalHeader}><View style={s.modalHeaderIcon}><Ionicons name="options-outline" size={22} color={colors.navy} /></View><View style={s.flex}><Text style={s.modalKicker}>REQUIREMENT CONFIGURATION</Text><Text style={s.modalTitle}>{existing ? existing.displayName : 'New Personnel requirement'}</Text><Text style={s.modalSubtitle}>{canConfigure ? 'Server-authoritative configuration' : 'Read-only configuration'}</Text></View><TouchableOpacity style={s.closeBtn} onPress={onClose} disabled={busy}><Ionicons name="close" size={20} color={colors.navy} /></TouchableOpacity></View>
+    <Text style={s.fieldLabel}>Requirement key</Text><TextInput value={key} onChangeText={setKey} editable={!existing && canConfigure && !busy} placeholder="example_certificate" placeholderTextColor={colors.mutedText} style={s.searchInput} autoCapitalize="none" />
+    <Text style={s.fieldLabel}>Display name</Text><TextInput value={displayName} onChangeText={setDisplayName} editable={canConfigure && !busy} style={s.searchInput} />
+    <Text style={s.fieldLabel}>Warning days</Text><TextInput value={warningDays} onChangeText={setWarningDays} editable={canConfigure && !busy} keyboardType="number-pad" style={s.searchInput} />
+    <ToggleRow label="Requirement enabled" value={enabled} onChange={setEnabled} disabled={!canConfigure || busy} /><ToggleRow label="Expiry date required" value={expiryRequired} onChange={setExpiryRequired} disabled={!canConfigure || busy} />
+    <Text style={s.fieldLabel}>Document type</Text><View style={s.chipRow}>{['pdf', 'image_or_pdf', 'date_only', 'none'].map((item) => <Chip key={item} label={pretty(item)} active={documentType === item} disabled={!canConfigure || busy} onPress={() => setDocumentType(item)} />)}</View>
+    <Text style={s.fieldLabel}>Booking policy</Text><View style={s.chipRow}>{['bookable', 'not_bookable', 'unconfigured'].map((item) => <Chip key={item} label={pretty(item)} active={bookingPolicy === item} disabled={!canConfigure || busy} onPress={() => setBookingPolicy(item)} />)}</View>
+    <Text style={s.fieldLabel}>Blocking behavior</Text><View style={s.chipRow}>{['blocking', 'non_blocking', 'inherit'].map((item) => <Chip key={item} label={pretty(item)} active={blockingBehavior === item} disabled={!canConfigure || busy} onPress={() => setBlockingBehavior(item)} />)}</View>
+    <Text style={s.subheading}>Verification source</Text><Text style={s.fieldLabel}>Official HTTPS URL</Text><TextInput value={officialUrl} onChangeText={setOfficialUrl} editable={canConfigureSources && !busy} autoCapitalize="none" keyboardType="url" placeholder="https://..." placeholderTextColor={colors.mutedText} style={s.searchInput} /><Text style={s.fieldLabel}>Allowed hosts</Text><TextInput value={allowedHosts} onChangeText={setAllowedHosts} editable={canConfigureSources && !busy} autoCapitalize="none" placeholder="example.org, verify.example.org" placeholderTextColor={colors.mutedText} style={s.searchInput} />
+    {canConfigure ? <TouchableOpacity style={[s.approveBtn, busy && s.disabled]} onPress={() => { void save(); }} disabled={busy || !key.trim() || !displayName.trim()}>{busy ? <ActivityIndicator color="#fff" /> : <Ionicons name="save-outline" size={18} color="#fff" />}<Text style={s.approveText}>Save Requirement</Text></TouchableOpacity> : <StatePanel icon="lock-closed-outline" title="Read-only" text="Owner or Operation access is required to change requirement configuration." />}
+  </ScrollView></View></View></Modal>;
+}
+
+function SectionHeader({ eyebrow, title, subtitle, action, onAction }: any) { return <View style={s.sectionHeader}><View style={s.flex}><Text style={s.sectionEyebrow}>{eyebrow}</Text><Text style={s.sectionTitle}>{title}</Text><Text style={s.sectionSubtitle}>{subtitle}</Text></View>{action && <TouchableOpacity style={s.headerAction} onPress={onAction}><Text style={s.headerActionText}>{action}</Text></TouchableOpacity>}</View>; }
+function StatePanel({ icon, title, text, loading, action, onAction }: any) { return <View style={s.statePanel}>{loading ? <ActivityIndicator color={colors.coral} /> : <Ionicons name={icon} size={24} color={colors.navy} />}<Text style={s.stateTitle}>{title}</Text><Text style={s.stateText}>{text}</Text>{action && <TouchableOpacity style={s.stateAction} onPress={onAction}><Text style={s.stateActionText}>{action}</Text></TouchableOpacity>}</View>; }
+function Chip({ label, active, onPress, disabled }: any) { return <TouchableOpacity style={[s.chip, active && s.chipActive, disabled && s.disabled]} onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityState={{ selected: active, disabled: !!disabled }}><Text style={[s.chipText, active && s.chipTextActive]}>{label}</Text></TouchableOpacity>; }
+function ToggleRow({ label, value, onChange, disabled }: any) { return <View style={s.toggleRow}><Text style={s.toggleLabel}>{label}</Text><Switch value={!!value} onValueChange={onChange} disabled={disabled} trackColor={{ false: '#D9DEE6', true: colors.sage }} thumbColor="#fff" /></View>; }
+function InfoTile({ label, value }: any) { return <View style={s.infoTile}><Text style={s.infoLabel}>{label}</Text><Text style={s.infoValue}>{String(value || '—')}</Text></View>; }
+function Signal({ label, text, ok, neutral }: any) { const tone = neutral ? '#6C747E' : ok ? '#2B7655' : '#B9443A'; return <View style={s.signal}><Ionicons name={neutral ? 'remove-circle-outline' : ok ? 'checkmark-circle-outline' : 'alert-circle-outline'} size={15} color={tone} /><View><Text style={s.signalLabel}>{label}</Text><Text style={[s.signalValue, { color: tone }]}>{text}</Text></View></View>; }
+function Metric({ label, value, tone, icon }: any) { const visual: any = tone === 'ok' ? { c: '#2B7655', bg: '#F0F8F3' } : tone === 'bad' ? { c: '#B9443A', bg: '#FFF2EF' } : tone === 'purple' ? { c: '#5C4DAF', bg: '#F7F4FE' } : tone === 'warn' ? { c: '#9A6500', bg: '#FFF8EA' } : { c: '#35679F', bg: '#F1F6FB' }; return <View style={[s.metric, { backgroundColor: visual.bg }]}><Ionicons name={icon} size={18} color={visual.c} /><Text style={[s.metricValue, { color: visual.c }]}>{num(value)}</Text><Text style={s.metricLabel}>{label}</Text></View>; }
 
 const s = StyleSheet.create({
-  journeyScroll: { width: '100%', maxWidth: 980, alignSelf: 'center', paddingTop: 10 },
-  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 18 },
-  backBtn: { width: 56, height: 56, borderRadius: 20, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.lightBorder, ...shadow.soft },
-  kicker: { color: colors.coral, fontSize: 13, fontWeight: '900' },
-  title: { color: colors.text, fontSize: 30, fontWeight: '900', letterSpacing: -0.4 },
-  subtitle: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 3 },
-  cardTitle: { color: colors.text, fontSize: 19, fontWeight: '900', marginBottom: 12 },
-  input: { minHeight: 56, borderRadius: 20, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: colors.cream, paddingHorizontal: 16, color: colors.text, fontSize: 15, fontWeight: '800', marginBottom: 12 },
-  searchBtn: { minHeight: 54, borderRadius: 20, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center' },
-  searchText: { color: '#fff', fontSize: 15, fontWeight: '900' },
-  resultRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 72, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: 'rgba(16,33,61,0.07)' },
-  resultRowActive: { backgroundColor: colors.coralSoft, marginHorizontal: -8, paddingHorizontal: 8, borderRadius: 18, borderBottomWidth: 0 },
-  resultName: { color: colors.text, fontSize: 15, fontWeight: '900' },
-  resultSub: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 3 },
-  resultStatus: { alignItems: 'flex-end', maxWidth: 132 },
-  statusText: { color: colors.coral, fontSize: 12, fontWeight: '900' },
-  statusOk: { color: colors.sage },
-  statusSub: { color: colors.mutedText, fontSize: 10, fontWeight: '800', marginTop: 3, textAlign: 'right' },
-  staffName: { color: colors.text, fontSize: 22, fontWeight: '900' },
-  staffMeta: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 5 },
-  summaryGrid: { marginTop: 16 },
-  summaryTile: { width: '100%', minWidth: 0, borderRadius: 18, backgroundColor: colors.cream, padding: 12, borderWidth: 1, borderColor: colors.lightBorder },
-  summaryLabel: { color: colors.mutedText, fontSize: 11, fontWeight: '900' },
-  summaryValue: { color: colors.text, fontSize: 21, fontWeight: '900', marginTop: 5 },
-  sectionBlock: { marginTop: 18, paddingTop: 16, borderTopWidth: 1, borderTopColor: 'rgba(16,33,61,0.08)' },
-  sectionTitle: { color: colors.text, fontSize: 16, fontWeight: '900', marginBottom: 8 },
-  restrictionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8 },
-  restrictionLabel: { color: colors.mutedText, fontSize: 13, fontWeight: '900' },
-  restrictionValue: { fontSize: 13, fontWeight: '900' },
-  reasonText: { color: colors.coral, fontSize: 12, fontWeight: '800', lineHeight: 18, marginTop: 6 },
-  itemRow: { flexDirection: 'row', gap: 10, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: 'rgba(16,33,61,0.07)' },
-  itemTitle: { color: colors.text, fontSize: 14, fontWeight: '900' },
-  itemSub: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 4 },
-  itemStatus: { color: colors.sage, fontSize: 12, fontWeight: '900', textAlign: 'right', maxWidth: 96 },
-  itemStatusAlert: { color: colors.coral },
-  emptyLine: { color: colors.mutedText, fontSize: 13, fontWeight: '800' },
-  goodText: { color: colors.sage },
-  alertText: { color: colors.coral },
+  scroll: { width: '100%', maxWidth: 1040, alignSelf: 'center', paddingTop: 10, paddingBottom: 80, gap: 14 },
+  flex: { flex: 1, minWidth: 0 }, sectionGap: { gap: 12 }, stack: { gap: 10 }, disabled: { opacity: 0.5 },
+  accessRow: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  accessBadge: { minHeight: 36, borderRadius: 18, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#EEF8F1', borderWidth: 1, borderColor: '#D7E8DC' },
+  accessBadgeText: { color: '#2B7655', fontSize: 11.5, fontWeight: '900' }, accessDate: { color: colors.mutedText, fontSize: 11.5, fontWeight: '800' },
+  tabs: { gap: 8, paddingVertical: 2 }, tab: { minHeight: 44, borderRadius: 17, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder }, tabActive: { backgroundColor: colors.navy, borderColor: colors.navy }, tabText: { color: colors.navy, fontSize: 12, fontWeight: '900' }, tabTextActive: { color: '#fff' },
+  metric: { minHeight: 104, borderRadius: 22, padding: 12, borderWidth: 1, borderColor: 'rgba(16,33,61,0.06)' }, metricValue: { fontSize: 24, fontWeight: '900', marginTop: 10 }, metricLabel: { color: colors.text, fontSize: 11.5, fontWeight: '900', marginTop: 2 },
+  sectionHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginTop: 2 }, sectionEyebrow: { color: colors.coral, fontSize: 10.5, fontWeight: '900', letterSpacing: 1 }, sectionTitle: { color: colors.text, fontSize: 20, fontWeight: '900', marginTop: 2 }, sectionSubtitle: { color: colors.mutedText, fontSize: 12.5, lineHeight: 18, fontWeight: '700', marginTop: 4, maxWidth: 720 }, headerAction: { minHeight: 40, borderRadius: 14, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder }, headerActionText: { color: colors.navy, fontSize: 11.5, fontWeight: '900' },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 }, chip: { minHeight: 40, borderRadius: 999, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder }, chipActive: { backgroundColor: colors.navy, borderColor: colors.navy }, chipText: { color: colors.navy, fontSize: 11, fontWeight: '900' }, chipTextActive: { color: '#fff' },
+  statePanel: { minHeight: 150, borderRadius: 24, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', padding: 20, gap: 7 }, stateTitle: { color: colors.text, fontSize: 16, fontWeight: '900', textAlign: 'center' }, stateText: { color: colors.mutedText, fontSize: 12.5, lineHeight: 18, fontWeight: '700', textAlign: 'center', maxWidth: 520 }, stateAction: { minHeight: 42, borderRadius: 15, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.navy, marginTop: 6 }, stateActionText: { color: '#fff', fontSize: 12, fontWeight: '900' },
+  reviewRow: { minHeight: 100, borderRadius: 23, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 11, ...shadow.soft }, reviewIcon: { width: 46, height: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center' }, reviewIconBlue: { backgroundColor: '#EAF2FB' }, reviewIconPurple: { backgroundColor: '#F0ECFC' }, rowKicker: { color: colors.coral, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.8 }, rowTitle: { color: colors.text, fontSize: 14.5, lineHeight: 19, fontWeight: '900', marginTop: 2 }, rowMeta: { color: colors.mutedText, fontSize: 11.5, fontWeight: '800', marginTop: 3 }, rowSub: { color: colors.mutedText, fontSize: 10.5, fontWeight: '700', lineHeight: 15, marginTop: 3 }, rowRight: { alignItems: 'flex-end', gap: 12 }, precheckBadge: { minHeight: 27, borderRadius: 14, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#F0ECFC' }, precheckBadgeText: { color: '#5C4DAF', fontSize: 9.5, fontWeight: '900' },
+  lifecycleNotice: { borderRadius: 18, padding: 11, flexDirection: 'row', gap: 8, backgroundColor: '#FFF8EA', borderWidth: 1, borderColor: '#F0DFB9' }, lifecycleNoticeText: { flex: 1, color: '#7A5A22', fontSize: 11, lineHeight: 16, fontWeight: '700' },
+  searchInput: { minHeight: 52, borderRadius: 17, borderWidth: 1, borderColor: '#DCE2E9', backgroundColor: '#fff', paddingHorizontal: 13, color: colors.text, fontSize: 13, fontWeight: '700' }, reasonInput: { minHeight: 92, paddingTop: 12, textAlignVertical: 'top' },
+  employeeRow: { minHeight: 86, borderRadius: 22, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }, employeeAvatar: { width: 44, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center' }, employeeAvatarWarn: { backgroundColor: '#FFE6E2' }, employeeAvatarOk: { backgroundColor: '#E0F2E7' }, statusBadge: { minHeight: 30, borderRadius: 15, paddingHorizontal: 9, alignItems: 'center', justifyContent: 'center' }, statusBadgeWarn: { backgroundColor: '#FFEAE7' }, statusBadgeOk: { backgroundColor: '#EAF6EF' }, statusBadgeNeutral: { backgroundColor: '#EFF1F3' }, statusBadgeText: { fontSize: 10.5, fontWeight: '900' },
+  requirementRow: { minHeight: 92, borderRadius: 22, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }, requirementIcon: { width: 44, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  lifecycleCard: { borderRadius: 24, backgroundColor: '#FFF9EF', borderColor: '#F0DFB9' }, cardTitle: { color: colors.text, fontSize: 15, fontWeight: '900' }, cardSubtitle: { color: colors.mutedText, fontSize: 11.5, lineHeight: 17, fontWeight: '700', marginTop: 3 }, lifecycleRow: { minHeight: 64, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(16,33,61,0.08)', marginTop: 10, paddingTop: 10, flexDirection: 'row', alignItems: 'center', gap: 8 }, retryBtn: { minHeight: 40, minWidth: 58, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff', borderWidth: 1, borderColor: '#E5D4AF' }, retryBtnText: { color: '#8F5A00', fontSize: 10.5, fontWeight: '900' },
+  auditRow: { minHeight: 78, borderRadius: 20, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, padding: 12, flexDirection: 'row', gap: 10 }, auditDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.sage, marginTop: 6 },
+  modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(4,14,30,0.48)' }, modalSheet: { maxHeight: '94%', borderTopLeftRadius: 30, borderTopRightRadius: 30, backgroundColor: '#FFFDFC', paddingTop: 9, ...shadow.soft }, modalHandle: { width: 42, height: 5, borderRadius: 3, alignSelf: 'center', backgroundColor: '#D8DCE3', marginBottom: 8 }, modalScroll: { paddingHorizontal: 17, paddingBottom: 34, gap: 12 }, modalHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 }, modalHeaderIcon: { width: 46, height: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EAF0F7' }, modalKicker: { color: '#5C4DAF', fontSize: 10, fontWeight: '900', letterSpacing: 0.8 }, modalTitle: { color: colors.text, fontSize: 19, lineHeight: 23, fontWeight: '900', marginTop: 2 }, modalSubtitle: { color: colors.mutedText, fontSize: 11.5, fontWeight: '800', marginTop: 3 }, closeBtn: { width: 42, height: 42, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1F3F6' },
+  infoTile: { minHeight: 76, borderRadius: 18, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E7ED', padding: 11 }, infoLabel: { color: colors.mutedText, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.5 }, infoValue: { color: colors.text, fontSize: 12, lineHeight: 17, fontWeight: '900', marginTop: 5 },
+  precheckPanel: { borderRadius: 20, padding: 12, backgroundColor: '#F7F4FE', borderWidth: 1, borderColor: '#E3DDF8' }, precheckWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }, signal: { width: '48%', minHeight: 54, borderRadius: 15, backgroundColor: '#fff', padding: 9, flexDirection: 'row', alignItems: 'flex-start', gap: 7 }, signalLabel: { color: colors.mutedText, fontSize: 9.5, fontWeight: '800' }, signalValue: { fontSize: 10.5, fontWeight: '900', marginTop: 2 },
+  linkBtn: { minHeight: 48, borderRadius: 16, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#F7F4FE', borderWidth: 1, borderColor: '#E3DDF8' }, linkBtnText: { color: '#5C4DAF', fontSize: 12, fontWeight: '900' }, evidenceCard: { borderRadius: 20, padding: 12, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder }, evidenceHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 }, secondarySmall: { minHeight: 40, borderRadius: 14, paddingHorizontal: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F3F7FB', borderWidth: 1, borderColor: '#DDE6EF' }, secondarySmallText: { color: colors.navy, fontSize: 10.5, fontWeight: '900' }, evidenceImage: { width: '100%', height: 300, borderRadius: 16, backgroundColor: '#F4F5F7', marginTop: 12 }, ocrBox: { borderRadius: 16, padding: 10, backgroundColor: '#F7F4FE', marginTop: 10 }, ocrLabel: { color: '#5C4DAF', fontSize: 9.5, fontWeight: '900', letterSpacing: 0.6 }, ocrText: { color: '#514E63', fontSize: 10.5, lineHeight: 16, fontWeight: '600', marginTop: 5 },
+  fieldLabel: { color: colors.navy, fontSize: 11.5, fontWeight: '900', marginBottom: -5, marginTop: 3 }, approveBtn: { minHeight: 52, borderRadius: 18, backgroundColor: '#2B7655', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 }, approveText: { color: '#fff', fontSize: 13, fontWeight: '900' }, decisionRow: { flexDirection: 'row', gap: 8 }, requestBtn: { flex: 1, minHeight: 50, borderRadius: 17, backgroundColor: '#FFF8EA', borderWidth: 1, borderColor: '#F0DFB9', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 8 }, requestText: { color: '#8F5A00', fontSize: 11, fontWeight: '900', textAlign: 'center' }, rejectBtn: { minWidth: 100, minHeight: 50, borderRadius: 17, backgroundColor: '#FFF2EF', borderWidth: 1, borderColor: '#F0D0CA', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 10 }, rejectText: { color: '#B9443A', fontSize: 11, fontWeight: '900' },
+  subheading: { color: colors.text, fontSize: 16, fontWeight: '900', marginTop: 6 }, itemRow: { minHeight: 68, borderRadius: 17, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, padding: 10, flexDirection: 'row', gap: 8, alignItems: 'center' }, itemStatus: { maxWidth: 100, fontSize: 10.5, fontWeight: '900', textAlign: 'right' }, itemStatusGood: { color: '#2B7655' }, itemStatusBad: { color: '#B9443A' }, assignmentWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 }, assignmentChip: { minHeight: 40, borderRadius: 15, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#fff', borderWidth: 1, borderColor: '#DDE3EA' }, assignmentChipActive: { backgroundColor: colors.navy, borderColor: colors.navy }, assignmentText: { color: colors.navy, fontSize: 10.5, fontWeight: '900' }, assignmentTextActive: { color: '#fff' }, toggleRow: { minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: 'rgba(16,33,61,0.08)' }, toggleLabel: { flex: 1, color: colors.text, fontSize: 12.5, fontWeight: '800' },
 });

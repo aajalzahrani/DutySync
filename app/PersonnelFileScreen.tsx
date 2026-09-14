@@ -132,6 +132,15 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
     return map;
   }, [portalState?.submissions]);
 
+  const reviewFeedbackByKey = useMemo(() => {
+    const map = new Map<string, PersonnelSubmissionSummary>();
+    (portalState?.submissions || []).forEach((entry) => {
+      if (!['changes_requested', 'rejected'].includes(String(entry.status || ''))) return;
+      if (!map.has(entry.requirementKey)) map.set(entry.requirementKey, entry);
+    });
+    return map;
+  }, [portalState?.submissions]);
+
   async function refreshPortalState() {
     if (session.isViewAsActive) return;
     try {
@@ -296,6 +305,7 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
                       item={item}
                       requirement={requirement}
                       pending={pending}
+                      feedback={reviewFeedbackByKey.get(key) || null}
                       canSelfService={!session.isViewAsActive && !portalError}
                       cancelling={!!pending && cancellingSubmissionId === pending.id}
                       onUpdate={() => openSubmission(item)}
@@ -306,6 +316,24 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
               </View>
             ) : (
               <EmptyBox title="No items" subtitle="No certificates match this filter." />
+            )}
+
+            {!session.isViewAsActive && (
+              <TouchableOpacity
+                style={s.reviewerAccessCard}
+                onPress={() => navigation.navigate('StaffPersonnelFileLookupScreen', { user })}
+                activeOpacity={0.86}
+                accessibilityRole="button"
+                accessibilityLabel="Open Personnel File reviewer access"
+              >
+                <View style={s.reviewerAccessIcon}><Ionicons name="shield-checkmark-outline" size={20} color={colors.navy} /></View>
+                <View style={s.reviewerAccessCopy}>
+                  <Text style={s.reviewerAccessKicker}>AUTHORIZED REVIEWERS</Text>
+                  <Text style={s.reviewerAccessTitle}>Personnel File Control Center</Text>
+                  <Text style={s.reviewerAccessSub}>Reviewer access is verified by the server, including today’s effective 9Q duty.</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={colors.navy} />
+              </TouchableOpacity>
             )}
           </>
         )}
@@ -419,6 +447,7 @@ function CertificateRow({
   item,
   requirement,
   pending,
+  feedback,
   canSelfService,
   cancelling,
   onUpdate,
@@ -427,6 +456,7 @@ function CertificateRow({
   item: PersonnelFileItem;
   requirement?: PersonnelPortalRequirement;
   pending?: PersonnelSubmissionSummary | null;
+  feedback?: PersonnelSubmissionSummary | null;
   canSelfService: boolean;
   cancelling: boolean;
   onUpdate: () => void;
@@ -465,6 +495,16 @@ function CertificateRow({
           )}
         </View>
         {!!item.itemType && <Text style={s.itemType}>{String(item.itemType)}</Text>}
+
+        {!!feedback && !pending && (
+          <View style={feedback.status === 'changes_requested' ? s.reviewFeedbackRow : s.reviewFeedbackRejectedRow}>
+            <View style={s.reviewFeedbackIcon}><Ionicons name={feedback.status === 'changes_requested' ? 'return-down-back-outline' : 'close-circle-outline'} size={17} color={feedback.status === 'changes_requested' ? '#8F5A00' : '#B9443A'} /></View>
+            <View style={s.reviewFeedbackCopy}>
+              <Text style={feedback.status === 'changes_requested' ? s.reviewFeedbackTitle : s.reviewFeedbackRejectedTitle}>{feedback.status === 'changes_requested' ? 'New document requested' : 'Previous submission rejected'}</Text>
+              <Text style={s.reviewFeedbackText}>{feedback.reviewReason || (feedback.status === 'changes_requested' ? 'Please upload a new document for review.' : 'You can submit another document when this requirement is eligible.')}</Text>
+            </View>
+          </View>
+        )}
 
         {!!pending && (
           <View style={s.pendingSubmissionRow}>
@@ -792,6 +832,19 @@ const s = StyleSheet.create({
   pendingSubmissionMeta: { marginTop: 3, color: '#6E6880', fontSize: 10.5, lineHeight: 14, fontWeight: '700' },
   pendingCancelBtn: { minHeight: 38, minWidth: 58, borderRadius: 13, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8, backgroundColor: '#FFFDFC', borderWidth: 1, borderColor: '#E2DCEB' },
   pendingCancelText: { color: colors.coral, fontSize: 10.5, fontWeight: '900' },
+  reviewFeedbackRow: { marginTop: 10, minHeight: 58, borderRadius: 17, padding: 10, backgroundColor: '#FFF8EA', borderWidth: 1, borderColor: '#F0DFB9', flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  reviewFeedbackRejectedRow: { marginTop: 10, minHeight: 58, borderRadius: 17, padding: 10, backgroundColor: '#FFF2EF', borderWidth: 1, borderColor: '#F0D0CA', flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  reviewFeedbackIcon: { width: 30, height: 30, borderRadius: 11, backgroundColor: 'rgba(255,255,255,0.72)', alignItems: 'center', justifyContent: 'center' },
+  reviewFeedbackCopy: { flex: 1, minWidth: 0 },
+  reviewFeedbackTitle: { color: '#8F5A00', fontSize: 11.5, fontWeight: '900' },
+  reviewFeedbackRejectedTitle: { color: '#B9443A', fontSize: 11.5, fontWeight: '900' },
+  reviewFeedbackText: { color: '#6F6250', fontSize: 10.5, lineHeight: 15, fontWeight: '700', marginTop: 3 },
+  reviewerAccessCard: { minHeight: 76, borderRadius: 22, backgroundColor: '#F3F7FB', borderWidth: 1, borderColor: '#DCE5EF', padding: 12, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  reviewerAccessIcon: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#E4ECF5', alignItems: 'center', justifyContent: 'center' },
+  reviewerAccessCopy: { flex: 1, minWidth: 0 },
+  reviewerAccessKicker: { color: '#5C4DAF', fontSize: 9.5, fontWeight: '900', letterSpacing: 0.7 },
+  reviewerAccessTitle: { color: colors.navy, fontSize: 13.5, fontWeight: '900', marginTop: 2 },
+  reviewerAccessSub: { color: colors.mutedText, fontSize: 10.5, lineHeight: 15, fontWeight: '700', marginTop: 3 },
   updateDocumentBtn: { minHeight: 44, marginTop: 10, borderRadius: 15, paddingHorizontal: 11, backgroundColor: '#F3F7FB', borderWidth: 1, borderColor: '#DDE6EF', flexDirection: 'row', alignItems: 'center', gap: 7 },
   updateDocumentText: { flex: 1, color: colors.navy, fontSize: 11.5, fontWeight: '900' },
   submissionBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(4,14,30,0.42)' },

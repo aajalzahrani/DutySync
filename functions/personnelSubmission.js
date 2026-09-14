@@ -11,6 +11,7 @@ const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_OCR_CHARS = 6000;
 const MAX_EMPLOYEE_SUBMISSIONS = 100;
 const MAX_REVIEW_QUEUE = 100;
+const MAX_LIFECYCLE_QUEUE = 100;
 
 const OFFICIAL_KEYWORDS = Object.freeze({
   bls_certificate: ["bls", "basic life support"],
@@ -233,7 +234,18 @@ function publicSubmission(doc) {
     reviewedAt: data.reviewedAt || null,
     reviewReason: cleanText(data.reviewReason, 500),
     storageAvailable: !!data.storagePath,
+    storageDeletionPending: data.storageDeletionPending === true,
+    storageDeletionReason: cleanText(data.storageDeletionReason, 120),
   };
+}
+
+function timestampMillis(value) {
+  if (!value) return 0;
+  if (typeof value.toMillis === "function") return Number(value.toMillis() || 0);
+  if (Number.isFinite(Number(value._seconds))) return Number(value._seconds) * 1000 + Math.floor(Number(value._nanoseconds || 0) / 1000000);
+  if (Number.isFinite(Number(value.seconds))) return Number(value.seconds) * 1000 + Math.floor(Number(value.nanoseconds || 0) / 1000000);
+  const parsed = Date.parse(String(value));
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 function createPersonnelSubmissionService(options) {
@@ -272,7 +284,7 @@ function createPersonnelSubmissionService(options) {
   }
 
   const selfActions = new Set(["portal_state", "submit_credential", "submit_booking", "cancel_submission", "get_my_submission_file"]);
-  const controlActions = new Set(["list_review_queue", "review_submission", "list_verification_sources", "upsert_verification_source", "get_submission_file"]);
+  const controlActions = new Set(["list_review_queue", "review_submission", "list_verification_sources", "upsert_verification_source", "get_submission_file", "list_lifecycle_issues", "retry_storage_cleanup"]);
 
   async function assignmentState(employeeId) {
     const snap = await db.collection("personnelRequirementAssignments").doc(employeeId).get();
@@ -328,7 +340,7 @@ function createPersonnelSubmissionService(options) {
         canSubmitReplacement: submissionAllowedForStatus(current?.status || current?.employeeVisibleStatus || "missing_required", !!current),
       };
     }).sort((a, b) => a.displayName.localeCompare(b.displayName));
-    const submissions = docs.map(publicSubmission).sort((a, b) => String(b.submittedAt || "").localeCompare(String(a.submittedAt || "")));
+    const submissions = docs.map(publicSubmission).sort((a, b) => timestampMillis(b.submittedAt) - timestampMillis(a.submittedAt));
     return { requirements, submissions };
   }
 
@@ -352,7 +364,7 @@ function createPersonnelSubmissionService(options) {
 
   async function pendingSubmissionExists(employeeId, key, collectionName) {
     const snap = await db.collection(collectionName).where("employeeId", "==", employeeId).limit(MAX_EMPLOYEE_SUBMISSIONS).get();
-    return snap.docs.some((doc) => requirementKey(doc.data()?.requirementKey) === key && cleanText(doc.data()?.status, 40) === "needs_review");
+    return snap.docs.some((doc) => requirementKey(doc.data()?.requirementKey) === key && ["uploading", "needs_review"].includes(cleanText(doc.data()?.status, 40)));
   }
 
   async function submit(payload, actor, submissionKind) {
@@ -419,50 +431,53 @@ function createPersonnelSubmissionService(options) {
     const employeeName = cleanText(actor.data?.fullName || actor.data?.employeeName || actor.data?.name || actor.employeeId, 180);
     const submittedAt = FieldValue.serverTimestamp();
 
-    await file.save(buffer, {
-      resumable: false,
-      validation: "md5",
-      metadata: {
-        contentType: detected.contentType,
-        cacheControl: "private, no-store, max-age=0",
-        metadata: {
-          dutysyncKind: "personnel_submission",
-          employeeId: actor.employeeId,
-          requirementKey: key,
-          submissionId: ref.id,
-        },
-      },
+    await ref.create({
+      schemaVersion: SUBMISSION_SCHEMA_VERSION,
+      submissionKind,
+      employeeId: actor.employeeId,
+      employeeDocumentId: cleanText(actor.id, 300),
+      employeeName,
+      requirementKey: key,
+      requirementName: cleanText(requirement.displayName || key, 140),
+      status: "uploading",
+      expiryDate,
+      bookingDate,
+      fileName,
+      contentType: detected.contentType,
+      byteSize: buffer.length,
+      sha256: hash,
+      storagePath: path,
+      storageDeletionPending: false,
+      ocrText,
+      ocrMode: detected.family === "image" ? (ocrText ? "device_image_ocr" : "device_image_ocr_unavailable") : "pdf_no_device_ocr",
+      verificationUrl: verificationUrl?.href || "",
+      verificationHost: verificationUrl?.host || "",
+      precheck,
+      submittedAt,
+      submittedByUid: cleanText(actor.callerUid, 180),
+      submittedByEmployeeId: actor.employeeId,
+      updatedAt: submittedAt,
     });
 
     try {
-      await ref.create({
-        schemaVersion: SUBMISSION_SCHEMA_VERSION,
-        submissionKind,
-        employeeId: actor.employeeId,
-        employeeDocumentId: cleanText(actor.id, 300),
-        employeeName,
-        requirementKey: key,
-        requirementName: cleanText(requirement.displayName || key, 140),
-        status: "needs_review",
-        expiryDate,
-        bookingDate,
-        fileName,
-        contentType: detected.contentType,
-        byteSize: buffer.length,
-        sha256: hash,
-        storagePath: path,
-        ocrText,
-        ocrMode: detected.family === "image" ? (ocrText ? "device_image_ocr" : "device_image_ocr_unavailable") : "pdf_no_device_ocr",
-        verificationUrl: verificationUrl?.href || "",
-        verificationHost: verificationUrl?.host || "",
-        precheck,
-        submittedAt,
-        submittedByUid: cleanText(actor.callerUid, 180),
-        submittedByEmployeeId: actor.employeeId,
-        updatedAt: submittedAt,
+      await file.save(buffer, {
+        resumable: false,
+        validation: "md5",
+        metadata: {
+          contentType: detected.contentType,
+          cacheControl: "private, no-store, max-age=0",
+          metadata: {
+            dutysyncKind: "personnel_submission",
+            employeeId: actor.employeeId,
+            requirementKey: key,
+            submissionId: ref.id,
+          },
+        },
       });
+      await ref.set({ status: "needs_review", uploadedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     } catch (error) {
-      await file.delete({ ignoreNotFound: true }).catch(() => null);
+      const cleanup = await cleanupStoredEvidence(ref, { storagePath: path }, "upload_failed");
+      await ref.set({ status: "upload_failed", uploadFailure: cleanText(error?.code || error?.message || "upload_failed", 180), storageDeletionPending: cleanup.pending, updatedAt: FieldValue.serverTimestamp() }, { merge: true }).catch(() => null);
       throw error;
     }
 
@@ -483,18 +498,46 @@ function createPersonnelSubmissionService(options) {
     return { ref, snap, collectionName };
   }
 
+  async function cleanupStoredEvidence(ref, data, reason) {
+    const storagePath = cleanText(data?.storagePath, 800);
+    if (!storagePath) {
+      if (data?.storageDeletionPending === true) {
+        await ref.set({ storageDeletionPending: false, storageDeletionReason: "", storageCleanupLastError: "", updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      }
+      return { deleted: true, pending: false };
+    }
+    try {
+      await personnelStorageBucket().file(storagePath).delete({ ignoreNotFound: true });
+      await ref.set({
+        storagePath: "",
+        storageDeletionPending: false,
+        storageDeletionReason: "",
+        storageCleanupLastError: "",
+        storageDeletedAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+      return { deleted: true, pending: false };
+    } catch (error) {
+      await ref.set({
+        storageDeletionPending: true,
+        storageDeletionReason: cleanText(reason, 120),
+        storageCleanupLastError: cleanText(error?.code || error?.message || "storage_delete_failed", 180),
+        storageCleanupAttemptedAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true }).catch(() => null);
+      return { deleted: false, pending: true };
+    }
+  }
+
   async function cancelSubmission(payload, actor) {
     const submissionKind = cleanText(payload.submissionKind, 30) === "booking" ? "booking" : "credential";
     const { ref, snap } = await locateOwnSubmission(actor, payload.submissionId, submissionKind);
     const data = snap.data() || {};
     if (cleanText(data.status, 40) !== "needs_review") throw new HttpsError("failed-precondition", "Only a submission waiting for review can be cancelled.");
     await ref.set({ status: "cancelled", cancelledAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-    if (data.storagePath) {
-      await personnelStorageBucket().file(data.storagePath).delete({ ignoreNotFound: true }).catch(() => null);
-      await ref.set({ storagePath: "", storageDeletedAt: FieldValue.serverTimestamp() }, { merge: true });
-    }
-    await audit(actor, "personnel_submission_cancelled", { targetEmployeeId: actor.employeeId, requirementKey: data.requirementKey, source: "personnel_self_service", safeDetails: { submissionId: ref.id, submissionKind } });
-    return { cancelled: true, submissionId: ref.id };
+    const cleanup = await cleanupStoredEvidence(ref, data, "cancelled_submission");
+    await audit(actor, "personnel_submission_cancelled", { targetEmployeeId: actor.employeeId, requirementKey: data.requirementKey, source: "personnel_self_service", safeDetails: { submissionId: ref.id, submissionKind, storageCleanupPending: cleanup.pending } });
+    return { cancelled: true, submissionId: ref.id, storageCleanupPending: cleanup.pending };
   }
 
   async function loadSubmissionFile(ref, data) {
@@ -518,8 +561,43 @@ function createPersonnelSubmissionService(options) {
     return {
       submissions: [...credentialSnap.docs, ...bookingSnap.docs]
         .map((doc) => ({ ...publicSubmission(doc), employeeId: cleanText(doc.data()?.employeeId, 100), employeeName: cleanText(doc.data()?.employeeName, 180), ocrText: cleanText(doc.data()?.ocrText, MAX_OCR_CHARS) }))
+        .sort((a, b) => timestampMillis(b.submittedAt) - timestampMillis(a.submittedAt))
         .slice(0, MAX_REVIEW_QUEUE),
     };
+  }
+
+  async function listLifecycleIssues() {
+    const [credentialSnap, bookingSnap] = await Promise.all([
+      db.collection(CREDENTIAL_SUBMISSIONS).where("storageDeletionPending", "==", true).limit(MAX_LIFECYCLE_QUEUE).get(),
+      db.collection(BOOKING_SUBMISSIONS).where("storageDeletionPending", "==", true).limit(MAX_LIFECYCLE_QUEUE).get(),
+    ]);
+    return {
+      issues: [...credentialSnap.docs, ...bookingSnap.docs]
+        .map((doc) => ({
+          ...publicSubmission(doc),
+          employeeId: cleanText(doc.data()?.employeeId, 100),
+          employeeName: cleanText(doc.data()?.employeeName, 180),
+        }))
+        .sort((a, b) => timestampMillis(b.reviewedAt || b.submittedAt) - timestampMillis(a.reviewedAt || a.submittedAt))
+        .slice(0, MAX_LIFECYCLE_QUEUE),
+    };
+  }
+
+  async function retryStorageCleanup(payload, actor) {
+    const { ref, snap, submissionKind } = await locateSubmissionForReview(payload);
+    const data = snap.data() || {};
+    if (!data.storagePath) {
+      await ref.set({ storageDeletionPending: false, storageDeletionReason: "", storageCleanupLastError: "", updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      return { cleaned: true, submissionId: ref.id, submissionKind };
+    }
+    const cleanup = await cleanupStoredEvidence(ref, data, "control_center_retry");
+    await audit(actor, cleanup.pending ? "personnel_storage_cleanup_retry_failed" : "personnel_storage_cleanup_completed", {
+      targetEmployeeId: cleanText(data.employeeId, 100),
+      requirementKey: data.requirementKey,
+      safeDetails: { submissionId: ref.id, submissionKind },
+    });
+    if (cleanup.pending) throw new HttpsError("unavailable", "The stored evidence could not be cleaned up yet. Try again later.");
+    return { cleaned: true, submissionId: ref.id, submissionKind };
   }
 
   async function locateSubmissionForReview(payload) {
@@ -537,34 +615,47 @@ function createPersonnelSubmissionService(options) {
   }
 
   async function supersedePreviousSubmission(previousId, collectionName, replacementId) {
-    if (!previousId || previousId === replacementId) return;
+    if (!previousId || previousId === replacementId) return { pending: false };
     const ref = db.collection(collectionName).doc(previousId);
     const snap = await ref.get();
-    if (!snap.exists) return;
+    if (!snap.exists) return { pending: false };
     const data = snap.data() || {};
-    if (data.storagePath) await personnelStorageBucket().file(data.storagePath).delete({ ignoreNotFound: true }).catch(() => null);
-    await ref.set({ status: "superseded", supersededBy: replacementId, storagePath: "", storageDeletedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true }).catch(() => null);
+    await ref.set({ status: "superseded", supersededBy: replacementId, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    return cleanupStoredEvidence(ref, data, "superseded_evidence");
   }
 
   async function reviewSubmission(payload, actor) {
-    const decision = cleanText(payload.decision, 30).toLowerCase();
-    if (!["approve", "reject"].includes(decision)) throw new HttpsError("invalid-argument", "Review decision must be approve or reject.");
+    const decision = cleanText(payload.decision, 40).toLowerCase();
+    if (!["approve", "reject", "request_new_document"].includes(decision)) throw new HttpsError("invalid-argument", "Review decision must be approve, reject, or request a new document.");
     const reviewReason = cleanText(payload.reviewReason, 500);
+    if (decision !== "approve" && reviewReason.length < 3) throw new HttpsError("invalid-argument", "Add a short review reason before returning or rejecting a document.");
     const { ref, snap, submissionKind } = await locateSubmissionForReview(payload);
     const submission = snap.data() || {};
     if (cleanText(submission.status, 40) !== "needs_review") throw new HttpsError("failed-precondition", "This submission has already been reviewed.");
     const targetEmployeeId = cleanText(submission.employeeId, 100);
     const key = requirementKey(submission.requirementKey);
 
-    if (decision === "reject") {
-      await ref.set({ status: "rejected", reviewReason, reviewedAt: FieldValue.serverTimestamp(), reviewedBy: actor.employeeId, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-      if (submission.storagePath) {
-        await personnelStorageBucket().file(submission.storagePath).delete({ ignoreNotFound: true }).catch(() => null);
-        await ref.set({ storagePath: "", storageDeletedAt: FieldValue.serverTimestamp() }, { merge: true });
-      }
-      await audit(actor, "personnel_submission_rejected", { targetEmployeeId, requirementKey: key, safeDetails: { submissionId: ref.id, submissionKind, reviewReason } });
-      return { reviewed: true, decision: "rejected", submissionId: ref.id };
+    if (decision === "reject" || decision === "request_new_document") {
+      const status = decision === "request_new_document" ? "changes_requested" : "rejected";
+      await ref.set({
+        status,
+        reviewReason,
+        reviewedAt: FieldValue.serverTimestamp(),
+        reviewedBy: actor.employeeId,
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+      const cleanup = await cleanupStoredEvidence(ref, submission, status);
+      await audit(actor, decision === "request_new_document" ? "personnel_submission_changes_requested" : "personnel_submission_rejected", {
+        targetEmployeeId,
+        requirementKey: key,
+        safeDetails: { submissionId: ref.id, submissionKind, reviewReason, storageCleanupPending: cleanup.pending },
+      });
+      return { reviewed: true, decision, submissionId: ref.id, storageCleanupPending: cleanup.pending };
     }
+
+    if (!submission.storagePath) throw new HttpsError("failed-precondition", "The submitted evidence is no longer available. Request a new document instead.");
+    const [evidenceExists] = await personnelStorageBucket().file(submission.storagePath).exists();
+    if (!evidenceExists) throw new HttpsError("failed-precondition", "The submitted evidence is missing from secure storage. Request a new document instead.");
 
     const settings = await loadSettings();
     const catalog = await listRequirementCatalog();
@@ -661,11 +752,13 @@ function createPersonnelSubmissionService(options) {
       }, { merge: true });
     });
 
+    let previousEvidenceCleanupPending = false;
     if (previousEvidenceId) {
-      await supersedePreviousSubmission(previousEvidenceId, submissionKind === "booking" ? BOOKING_SUBMISSIONS : CREDENTIAL_SUBMISSIONS, ref.id);
+      const cleanup = await supersedePreviousSubmission(previousEvidenceId, submissionKind === "booking" ? BOOKING_SUBMISSIONS : CREDENTIAL_SUBMISSIONS, ref.id);
+      previousEvidenceCleanupPending = cleanup.pending === true;
     }
-    await audit(actor, "personnel_submission_approved", { targetEmployeeId, requirementKey: key, safeDetails: { submissionId: ref.id, submissionKind } });
-    return { reviewed: true, decision: "approved", submissionId: ref.id };
+    await audit(actor, "personnel_submission_approved", { targetEmployeeId, requirementKey: key, safeDetails: { submissionId: ref.id, submissionKind, previousEvidenceCleanupPending } });
+    return { reviewed: true, decision: "approved", submissionId: ref.id, previousEvidenceCleanupPending };
   }
 
   async function listVerificationSources() {
@@ -704,12 +797,14 @@ function createPersonnelSubmissionService(options) {
       db.collection(BOOKING_SUBMISSIONS).where("employeeId", "==", employeeId).get(),
     ]);
     const docs = [...credentialSnap.docs, ...bookingSnap.docs];
+    // Delete the employee storage prefix first. If secure storage cleanup fails,
+    // keep Firestore metadata so no untracked/orphaned Personnel object is created.
+    await personnelStorageBucket().deleteFiles({ prefix: `${STORAGE_ROOT}/${employeeId}/`, force: true });
     for (let index = 0; index < docs.length; index += 400) {
       const batch = db.batch();
       docs.slice(index, index + 400).forEach((doc) => batch.delete(doc.ref));
       await batch.commit();
     }
-    await personnelStorageBucket().deleteFiles({ prefix: `${STORAGE_ROOT}/${employeeId}/`, force: true }).catch(() => null);
     return { submissionsDeleted: docs.length };
   }
 
@@ -728,6 +823,8 @@ function createPersonnelSubmissionService(options) {
     if (action === "list_verification_sources") return listVerificationSources();
     if (action === "upsert_verification_source") return upsertVerificationSource(payload, actor);
     if (action === "get_submission_file") return getSubmissionFileForControl(payload);
+    if (action === "list_lifecycle_issues") return listLifecycleIssues();
+    if (action === "retry_storage_cleanup") return retryStorageCleanup(payload, actor);
     throw new HttpsError("invalid-argument", "Unsupported Personnel File control action.");
   }
 
@@ -736,6 +833,8 @@ function createPersonnelSubmissionService(options) {
     controlActions,
     handleSelf,
     handleControl,
+    listReviewQueue,
+    listLifecycleIssues,
     purgeEmployee,
   };
 }
