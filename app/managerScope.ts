@@ -1,9 +1,8 @@
-import { collection, getDocs, query, where } from 'firebase/firestore';
-
-import { db } from './firebaseConfig';
+import { cloudFunctions } from './firebaseConfig';
+import { httpsCallable } from './viewAs/guardedFunctions';
 import {
-  createManagedEmployeeScopeCoordinator,
-  type ManagerScopeQueryBoundary,
+  createProjectedManagedEmployeeScopeCoordinator,
+  type ProjectedManagerScopeQueryBoundary,
 } from './managerScopeCore';
 
 export {
@@ -13,15 +12,27 @@ export {
   chunkIds,
 } from './managerScopeCore';
 
-const firestoreManagerScopeQuery: ManagerScopeQueryBoundary = async (field, operator, value) => {
-  const snapshot = await getDocs(query(collection(db, 'employees'), where(field, operator, value)));
-  return snapshot.docs.map((document) => ({
-    id: document.id,
-    data: document.data() as Record<string, any>,
-  }));
+const readEmployeeDirectory = httpsCallable(cloudFunctions, 'readEmployeeDirectory');
+
+const serverProjectedManagerScopeQuery: ProjectedManagerScopeQueryBoundary = async (managerId) => {
+  const response = await readEmployeeDirectory({ action: 'manager_scope', managerId });
+  const payload = (response.data || {}) as any;
+  const records = Array.isArray(payload?.records) ? payload.records : [];
+  return records.map((record: any) => ({
+    id: String(record?.id || record?.employeeId || '').trim(),
+    data: {
+      employeeId: String(record?.employeeId || record?.id || '').trim(),
+      managerIds: Array.isArray(record?.managerIds)
+        ? record.managerIds.map((value: any) => String(value || '').trim()).filter(Boolean)
+        : [],
+      isActive: record?.isActive === true,
+    },
+  })).filter((document: { id: string }) => Boolean(document.id));
 };
 
-const sharedManagerScopeCoordinator = createManagedEmployeeScopeCoordinator(firestoreManagerScopeQuery);
+const sharedManagerScopeCoordinator = createProjectedManagedEmployeeScopeCoordinator(
+  serverProjectedManagerScopeQuery,
+);
 
 export function loadManagedEmployeeIds(user: any, includeSelf = true) {
   return sharedManagerScopeCoordinator.load(user, includeSelf);

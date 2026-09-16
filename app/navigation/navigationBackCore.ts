@@ -5,8 +5,10 @@ export type NavigationFallback = {
 
 export type NavigationLike = {
   canGoBack?: () => boolean;
+  isFocused?: () => boolean;
   goBack?: () => void;
   navigate?: (name: string, params?: Record<string, unknown>) => void;
+  reset?: (state: { index: number; routes: Array<{ name: string; params?: Record<string, unknown> }> }) => void;
   dispatch?: (action: unknown) => void;
   addListener?: (event: string, callback: (...args: any[]) => void) => (() => void) | void;
 };

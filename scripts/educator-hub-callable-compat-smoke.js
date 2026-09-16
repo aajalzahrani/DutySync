@@ -45,7 +45,7 @@ function createFakeDb(employee) {
   };
 }
 
-function createCoverageAwareFakeDb(employee, coverageById, coverageReads) {
+function createCoverageAwareFakeDb(employee, coverageById, coverageReads, operationalLockReads) {
   return {
     collection(name) {
       if (name === 'employees') {
@@ -73,6 +73,25 @@ function createCoverageAwareFakeDb(employee, coverageById, coverageReads) {
                 exists: Object.prototype.hasOwnProperty.call(coverageById, id),
                 data: () => coverageById[id] || {},
               }),
+            };
+          },
+        };
+      }
+      if (name === 'shiftEventOperationalLocks') {
+        return {
+          where(field, op, value) {
+            assert.equal(field, 'date');
+            assert.equal(op, '==');
+            return {
+              limit(count) {
+                assert.equal(count, 321);
+                return {
+                  get: async () => {
+                    operationalLockReads.push(value);
+                    return { size: 0, docs: [] };
+                  },
+                };
+              },
             };
           },
         };
@@ -108,16 +127,38 @@ function createSubmitFakeDb(employee) {
   const collectionRef = (pathValue) => ({
     doc(id) { return documentRef(`${pathValue}/${id}`); },
     where(field, op, value) {
-      assert.equal(pathValue, 'employees');
-      assert.equal(field, 'authUid');
-      assert.equal(op, '==');
-      assert.equal(value, 'owner-submit-uid');
-      return {
-        limit(count) {
-          assert.equal(count, 1);
-          return { get: async () => fakeEmployeeSnapshot(employee) };
-        },
-      };
+      if (pathValue === 'employees') {
+        assert.equal(field, 'authUid');
+        assert.equal(op, '==');
+        assert.equal(value, 'owner-submit-uid');
+        return {
+          limit(count) {
+            assert.equal(count, 1);
+            return { get: async () => fakeEmployeeSnapshot(employee) };
+          },
+        };
+      }
+      if (pathValue === 'shiftEventOperationalLocks') {
+        assert.equal(field, 'date');
+        assert.equal(op, '==');
+        return {
+          limit(count) {
+            assert.equal(count, 321);
+            return { get: async () => ({ size: 0, docs: [] }) };
+          },
+        };
+      }
+      if (pathValue === 'educatorHub/traineeEvents/events') {
+        assert.equal(field, 'affectedDates');
+        assert.equal(op, 'array-contains');
+        return {
+          limit(count) {
+            assert.equal(count, 201);
+            return { get: async () => ({ size: 0, docs: [] }) };
+          },
+        };
+      }
+      throw new Error(`Unexpected query collection: ${pathValue}`);
     },
   });
   return {
@@ -207,6 +248,7 @@ async function main() {
   });
 
   const coverageReads = [];
+  const operationalLockReads = [];
   const educatorHandler = backend.createEducatorHubHandler({
     admin: { firestore: { Timestamp: { fromMillis: (value) => ({ value }) }, FieldValue: { serverTimestamp: () => ({ server: true }) } } },
     db: createCoverageAwareFakeDb(
@@ -218,6 +260,7 @@ async function main() {
         '2026-08-31_admin': { coverageStaff: [] },
       },
       coverageReads,
+      operationalLockReads,
     ),
     HttpsError: FakeHttpsError,
     canonicalEmployeeId: (value) => String(value || '').replace(/^0+/, ''),
@@ -230,13 +273,14 @@ async function main() {
     { action: 'access' },
     { auth: { uid: 'educator-uid' } },
   );
-  check('non-privileged access reads exactly the four date-scoped coverage documents', () => {
+  check('non-privileged access reads four date-scoped coverage documents plus one bounded operational-lock projection', () => {
     assert.deepEqual(coverageReads, [
       '2026-08-31_cc',
       '2026-08-31_gc',
       '2026-08-31_ambulatory',
       '2026-08-31_admin',
     ]);
+    assert.deepEqual(operationalLockReads, ['2026-08-31']);
     assert.deepEqual(educatorResult, { allowed: true, reason: 'education_9d', todayDateKey: '2026-08-31' });
   });
 
@@ -276,7 +320,7 @@ async function main() {
     assert.equal(firstSubmit.duplicate, false);
     assert.equal(duplicateSubmit.duplicate, true);
     assert.equal(firstSubmit.spotCheckId, duplicateSubmit.spotCheckId);
-    const spotCheckPaths = [...submitDb.stored.keys()].filter((key) => key.includes('/spotChecks/'));
+    const spotCheckPaths = [...submitDb.stored.keys()].filter((key) => /\/trainees\/[^/]+\/spotChecks\//.test(key));
     assert.equal(spotCheckPaths.length, 1);
   });
   await assert.rejects(

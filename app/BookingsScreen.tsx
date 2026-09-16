@@ -132,7 +132,7 @@ export default function BookingsScreen({ navigation, route }: any) {
         return;
       }
       const requestPolicyPromise = loadRequestPolicyForBookingPeriods();
-      const ownEmployeeId = String(user?.employeeId || user?.id || '').trim();
+      const ownEmployeeId = String(user?.employeeIdNormalized || user?.employeeId || user?.id || '').trim();
 
       if (currentRole === 'line_manager') {
         const [loadedRequestPolicy, managedEmployeeIds] = await Promise.all([
@@ -146,16 +146,31 @@ export default function BookingsScreen({ navigation, route }: any) {
           setBookings([]);
           return;
         }
-        const [employeeSnaps, bookingSnaps] = await Promise.all([
-          Promise.all(
-            chunkIds(Array.from(allowedIds)).map((ids) => getDocs(query(collection(db, 'employees'), where('employeeId', 'in', ids), limit(40))))
-          ),
+        const [directEmployeeSnap, secondLevelEmployeeSnap, bookingSnaps] = await Promise.all([
+          getDocs(query(
+            collection(db, 'employeeOperationalDirectory'),
+            where('lineManagerId', '==', ownEmployeeId),
+            limit(700),
+          )),
+          getDocs(query(
+            collection(db, 'employeeOperationalDirectory'),
+            where('secondLevelManagerId', '==', ownEmployeeId),
+            limit(700),
+          )),
           Promise.all(
             chunkIds(Array.from(allowedIds)).map((ids) => getDocs(query(collection(db, 'bookings'), where('employeeId', 'in', ids), limit(80))))
           ),
         ]);
-        const scopedEmployees = employeeSnaps
-          .flatMap((snap) => snap.docs.map((d) => normalizeEmployee(d.id, d.data())))
+        const scopedEmployeesById = new Map<string, EmployeeLite>();
+        const selfEmployee = normalizeEmployee(String(user?.employeeDocumentId || user?.id || ownEmployeeId), user);
+        if (selfEmployee.employeeId && allowedIds.has(selfEmployee.employeeId)) {
+          scopedEmployeesById.set(selfEmployee.employeeId, selfEmployee);
+        }
+        [...directEmployeeSnap.docs, ...secondLevelEmployeeSnap.docs]
+          .map((d) => normalizeEmployee(d.id, d.data()))
+          .filter((employee) => allowedIds.has(employee.employeeId))
+          .forEach((employee) => scopedEmployeesById.set(employee.employeeId, employee));
+        const scopedEmployees = Array.from(scopedEmployeesById.values())
           .sort((a, b) => a.fullName.localeCompare(b.fullName));
         setEmployees(scopedEmployees);
         const scopedBookings = bookingSnaps
@@ -169,7 +184,7 @@ export default function BookingsScreen({ navigation, route }: any) {
       if (canManageBookings) {
         const [loadedRequestPolicy, employeeSnap, bookingSnap] = await Promise.all([
           requestPolicyPromise,
-          getDocs(query(collection(db, 'employees'), where('isActive', '==', true), limit(700))),
+          getDocs(query(collection(db, 'employeeOperationalDirectory'), where('isActive', '==', true), limit(700))),
           getDocs(query(collection(db, 'bookings'), limit(120))),
         ]);
         setRequestPolicy(loadedRequestPolicy);
@@ -187,17 +202,16 @@ export default function BookingsScreen({ navigation, route }: any) {
         return;
       }
 
-      const [loadedRequestPolicy, ownBookingSnap, ownEmployeeSnap] = await Promise.all([
+      const [loadedRequestPolicy, ownBookingSnap] = await Promise.all([
         requestPolicyPromise,
         getDocs(query(collection(db, 'bookings'), where('employeeId', '==', ownEmployeeId), limit(40))),
-        getDocs(query(collection(db, 'employees'), where('employeeId', '==', ownEmployeeId), limit(1))),
       ]);
       setRequestPolicy(loadedRequestPolicy);
 
       const ownBookings = ownBookingSnap.docs
         .map((docSnap) => normalizeBooking(docSnap.id, docSnap.data()))
         .sort((a, b) => sortableTime(b.createdAt) - sortableTime(a.createdAt));
-      const ownEmployees = ownEmployeeSnap.docs.map((docSnap) => normalizeEmployee(docSnap.id, docSnap.data()));
+      const ownEmployees = [normalizeEmployee(String(user?.employeeDocumentId || user?.id || ownEmployeeId), user)];
 
       setBookings(ownBookings);
       setEmployees(ownEmployees);

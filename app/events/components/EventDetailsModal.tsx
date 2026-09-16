@@ -30,7 +30,7 @@ import { EventDetailHero, EventDetailSections, EventWorkflowJourney } from './Ev
 import { EventDetailsDiagnosticsPanel } from './EventDetailsDiagnosticsPanel';
 
 const HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 8 };
-type PendingAction = 'approve' | 'reject' | 'cancel' | null;
+type PendingAction = 'approve' | 'reject' | 'cancel' | 'follow_up' | null;
 
 function DiagnosticLayoutContainer({
   enabled,
@@ -55,6 +55,7 @@ export function EventDetailsModal({
   canReview,
   canCancel,
   canAmend,
+  canCompleteFollowUp,
   actionInProgress,
   actionMessage,
   diagnosticsEnabled,
@@ -68,6 +69,7 @@ export function EventDetailsModal({
   onReject,
   onCancel,
   onAmend,
+  onCompleteFollowUp,
   onDiagnosticsEnabledChange,
   onDiagnosticTrace,
   reviewMode,
@@ -77,6 +79,7 @@ export function EventDetailsModal({
   canReview: boolean;
   canCancel: boolean;
   canAmend: boolean;
+  canCompleteFollowUp: boolean;
   actionInProgress: boolean;
   actionMessage: string;
   diagnosticsEnabled: boolean;
@@ -90,6 +93,7 @@ export function EventDetailsModal({
   onReject: (item: ShiftEvent) => Promise<boolean>;
   onCancel: (item: ShiftEvent) => Promise<boolean>;
   onAmend: (item: ShiftEvent) => void;
+  onCompleteFollowUp: (item: ShiftEvent) => Promise<boolean>;
   onDiagnosticsEnabledChange: (enabled: boolean) => void;
   onDiagnosticTrace: EventDiagnosticRecorder;
   reviewMode: 'line_manager' | 'operation';
@@ -111,13 +115,18 @@ export function EventDetailsModal({
   }, [diagnosticsEnabled]);
 
   if (!item) return null;
+  const attendanceClosureAction = canCompleteFollowUp
+    && ['early_leave', 'late_coming'].includes(String(item.eventType || '').trim().toLowerCase())
+    && String(item.status || '').trim().toLowerCase() === 'schedule_updated_pending_line_manager_closure';
   const approveLabel = reviewMode === 'line_manager' ? 'LM Approve' : 'Approve';
   const rejectLabel = reviewMode === 'line_manager' ? 'LM Reject' : 'Reject';
   const pendingLabel = pendingAction === 'approve'
     ? approveLabel
     : pendingAction === 'reject'
       ? rejectLabel
-      : 'Cancel Event';
+      : pendingAction === 'follow_up'
+        ? attendanceClosureAction ? 'Close Event' : 'Complete follow-up'
+        : 'Cancel Event';
 
   function recordLayout(key: string, event: LayoutChangeEvent) {
     const next = event.nativeEvent.layout;
@@ -155,7 +164,9 @@ export function EventDetailsModal({
         ? await onReject(item)
         : action === 'cancel'
           ? await onCancel(item)
-          : false;
+          : action === 'follow_up'
+            ? await onCompleteFollowUp(item)
+            : false;
     if (succeeded) onClose();
   }
 
@@ -236,7 +247,7 @@ export function EventDetailsModal({
                 onTrace={onDiagnosticTrace}
                 onDisable={() => onDiagnosticsEnabledChange(false)}
               />
-              <EventDetailHero item={item} actionRequired={canReview} />
+              <EventDetailHero item={item} actionRequired={canReview || canCompleteFollowUp} />
               <EventWorkflowJourney item={item} />
               <EventDetailSections item={item} />
             </DiagnosticLayoutContainer>
@@ -276,7 +287,7 @@ export function EventDetailsModal({
                     <Text style={styles.secondaryText}>Back</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
-                    style={[styles.primaryButton, pendingAction !== 'approve' && styles.rejectButton]}
+                    style={[styles.primaryButton, (pendingAction === 'reject' || pendingAction === 'cancel') && styles.rejectButton, pendingAction === 'follow_up' && styles.followUpButton]}
                     onPressIn={() => onDiagnosticTrace('confirmation button onPressIn', '', pendingAction)}
                     onPress={confirmPendingAction}
                     onPressOut={() => onDiagnosticTrace('confirmation button onPressOut', '', pendingAction)}
@@ -289,8 +300,8 @@ export function EventDetailsModal({
                     onLayout={(event) => recordLayout('confirmationButton', event)}
                   >
                     {actionInProgress
-                      ? <ActivityIndicator color={pendingAction === 'approve' ? colors.white : colors.red} />
-                      : <Text style={pendingAction === 'approve' ? styles.primaryText : styles.rejectText}>Confirm</Text>}
+                      ? <ActivityIndicator color={(pendingAction === 'approve' || pendingAction === 'follow_up') ? colors.white : colors.red} />
+                      : <Text style={(pendingAction === 'approve' || pendingAction === 'follow_up') ? styles.primaryText : styles.rejectText}>Confirm</Text>}
                   </TouchableOpacity>
                 </View>
               </View>
@@ -329,6 +340,26 @@ export function EventDetailsModal({
                       {actionInProgress ? <ActivityIndicator color={colors.white} /> : <Text style={styles.primaryText}>{approveLabel}</Text>}
                     </TouchableOpacity>
                   </View>
+                )}
+                {canCompleteFollowUp && (
+                  <TouchableOpacity
+                    style={styles.followUpAction}
+                    onPress={() => openPendingAction('follow_up', canCompleteFollowUp)}
+                    disabled={actionInProgress}
+                    activeOpacity={0.86}
+                    hitSlop={HIT_SLOP}
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: actionInProgress }}
+                    accessibilityLabel={attendanceClosureAction ? "Close Event" : "Complete follow-up"}
+                    testID="event-action-follow-up"
+                  >
+                    <View style={styles.followUpIcon}><Ionicons name="checkmark-done-outline" size={18} color={colors.sage} /></View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={styles.followUpTitle}>{attendanceClosureAction ? "Close Event" : "Complete follow-up"}</Text>
+                      <Text style={styles.followUpSub}>{attendanceClosureAction ? "Confirm this attendance Event is complete" : "Confirm the required follow-up is done"}</Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={18} color={colors.sage} />
+                  </TouchableOpacity>
                 )}
                 {canAmend && (
                   <TouchableOpacity
@@ -401,6 +432,11 @@ const styles = StyleSheet.create({
   secondaryText: { color: colors.text, fontSize: 15, fontWeight: '900' },
   rejectButton: { backgroundColor: colors.white, borderColor: 'rgba(228,82,74,0.38)' },
   rejectText: { color: colors.red, fontSize: 15, fontWeight: '900' },
+  followUpButton: { backgroundColor: colors.sage, borderColor: colors.sage },
+  followUpAction: { minHeight: 56, borderRadius: 18, backgroundColor: colors.sageSoft, borderWidth: 1, borderColor: 'rgba(60,155,115,0.28)', paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 7 },
+  followUpIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  followUpTitle: { color: colors.text, fontSize: 13.5, fontWeight: '900' },
+  followUpSub: { color: colors.mutedText, fontSize: 10.5, fontWeight: '800', marginTop: 2 },
   amendButton: { minHeight: 54, borderRadius: 18, backgroundColor: '#F8F6FF', borderWidth: 1, borderColor: 'rgba(102,81,199,0.20)', paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 7 },
   amendIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center' },
   amendTitle: { color: colors.text, fontSize: 13.5, fontWeight: '900' },

@@ -23,9 +23,12 @@ function check(condition, message) {
 
 check(contract.projectId === 'staff-request-app', 'production project is pinned to staff-request-app');
 check(contract.databaseId === '(default)', 'default Firestore database is pinned');
-check(contract.expectedFunctions.length === 135, 'function architecture contract contains 135 reviewed Functions including Broadcast scheduling and Educator Hub');
+check(contract.expectedFunctions.length === 140, 'function architecture contract contains 140 reviewed Functions including Personnel File platform functions, employee authority mutation and employee directory read');
 check(new Set(contract.expectedFunctions.map((item) => item.name)).size === contract.expectedFunctions.length, 'function architecture contract has no duplicate names');
 check(contract.expectedFunctions.some((item) => item.name === 'educatorHubApi' && item.version === 'v2' && item.trigger === 'callable'), 'Educator Hub callable is explicitly contracted');
+check(contract.expectedFunctions.some((item) => item.name === 'educatorSummativeApi' && item.version === 'v2' && item.trigger === 'callable'), 'Educator Summative callable is explicitly contracted');
+check(contract.expectedFunctions.some((item) => item.name === 'mutateEmployeeDirectory' && item.version === 'v2' && item.trigger === 'callable'), 'employee authority mutation callable is explicitly contracted');
+check(contract.expectedFunctions.some((item) => item.name === 'readEmployeeDirectory' && item.version === 'v2' && item.trigger === 'callable'), 'employee directory read callable is explicitly contracted');
 check(!contract.expectedFunctions.some((item) => item.name === 'syncDashboardRequestsSummaryOnRequestWrite'), 'retired Dashboard Request summary trigger is absent from the production topology contract');
 check(!contract.expectedFunctions.some((item) => item.name === 'syncDashboardRequestsSummaryOnSwapWrite'), 'retired Dashboard Swap summary trigger is absent from the production topology contract');
 check(contract.expectedFunctions.some((item) => item.name === 'mutateShiftEventOperational' && item.version === 'v2'), 'operational event mutation remains v2');
@@ -139,6 +142,9 @@ check(rulesHash === contract.protectedFiles['firestore.rules'], 'Firestore Rules
 const typeScriptCheck = contract.requiredSmokeChecks.find((item) => item.label === 'TypeScript');
 check(typeScriptCheck && typeScriptCheck.command === 'node', 'TypeScript regression bypasses npm/cmd shell launching');
 check(Array.isArray(typeScriptCheck.args) && typeScriptCheck.args.join('|') === 'node_modules/typescript/bin/tsc|--noEmit', 'TypeScript regression executes the local compiler directly');
+check(contract.requiredSmokeChecks.some((item) => item.label === 'Educator Trainee Reviews v1.3.1' && item.command === 'node' && item.args?.[0] === 'scripts/educator-trainee-reviews-v130-smoke.js'), 'Trainee Reviews v1.3.1 regression is part of every reviewed Firebase release');
+check(typeof contract.protectedFiles['functions/educatorHub.js'] === 'string', 'Educator Hub backend is release-gate protected');
+check(typeof contract.protectedFiles['functions/traineeReviewProjection.js'] === 'string', 'Trainer review projection backend is release-gate protected');
 check(contract.requiredSmokeChecks.length >= 10, 'release gate includes broad authorization/runtime regression coverage');
 
 console.log(`\nFirebase production release gate smoke passed: ${assertions} assertions.`);

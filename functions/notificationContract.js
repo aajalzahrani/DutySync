@@ -81,7 +81,7 @@ const ALLOWED_ROUTES_BY_TYPE = Object.freeze({
   trainer_updated: ["Alerts"],
   orientee_matching: ["Alerts"],
   orientee_matching_review: ["Alerts"],
-  management: ["EmployeeManagement"],
+  management: ["EmployeeManagement", "Alerts"],
   broadcast: ["Alerts"],
   load_stats_reminder: ["LoadStats"],
   schedule_sync: [],

@@ -8,12 +8,22 @@ type ValidateActingSupervisorWriteInput = Readonly<{
   targetArea: ActingSupervisorArea;
   affectedDates?: readonly string[];
   purpose?: 'load_stats' | 'event';
+  lookupEmployeeId?: string;
+}>;
+
+export type ActingSupervisorEventEmployee = Readonly<{
+  employeeId: string;
+  employeeName: string;
+  employeeEmail?: string;
+  lineManagerId?: string;
+  lineManagerName?: string;
 }>;
 
 type ValidateActingSupervisorResponse = Readonly<{
   ok: boolean;
   access?: ActingSupervisorAccess;
   validatedAt?: string;
+  employee?: ActingSupervisorEventEmployee;
 }>;
 
 const validateAccessCallable = httpsCallable<ValidateActingSupervisorWriteInput, ValidateActingSupervisorResponse>(
@@ -35,6 +45,30 @@ export async function validateActingSupervisorWrite(input: ValidateActingSupervi
     if (code.includes('permission-denied') || code.includes('failed-precondition') || code.includes('invalid-argument')) {
       throw new Error('ACTING_SUPERVISOR_ACCESS_DENIED');
     }
+    throw error;
+  }
+}
+
+export async function lookupActingSupervisorEventEmployee(input: {
+  employeeId: string;
+  targetDate: string;
+  targetShift: ActingSupervisorShift;
+  targetArea: ActingSupervisorArea;
+}): Promise<ActingSupervisorEventEmployee | null> {
+  try {
+    const response = await validateAccessCallable({
+      targetDate: input.targetDate,
+      targetShift: input.targetShift,
+      targetArea: input.targetArea,
+      affectedDates: [input.targetDate],
+      purpose: 'event',
+      lookupEmployeeId: input.employeeId,
+    });
+    const employee = response.data?.employee;
+    return employee?.employeeId ? employee : null;
+  } catch (error) {
+    const code = String((error as any)?.code || '').toLowerCase();
+    if (code.includes('permission-denied') || code.includes('failed-precondition') || code.includes('invalid-argument')) return null;
     throw error;
   }
 }

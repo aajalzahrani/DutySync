@@ -3,7 +3,7 @@ import * as Notifications from 'expo-notifications';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, View } from 'react-native';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
+import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 
 import { auth, db } from '../firebaseConfig';
 import { clearDeletedAccountLocalData } from '../accountDeletionService';
@@ -99,21 +99,14 @@ type AppSessionValue = {
 const AppSessionContext = createContext<AppSessionValue | null>(null);
 
 async function loadEmployeeForSession(cachedUser: any, authUid: string) {
-  if (authUid) {
-    const byUid = await getDocs(query(collection(db, 'employees'), where('authUid', '==', authUid), limit(1)));
-    if (!byUid.empty) {
-      const match = byUid.docs[0];
-      return { id: match.id, ...(match.data() as any) };
-    }
-  }
+  const uid = String(authUid || '').trim();
+  if (!uid) return null;
   const cachedAuthUid = String(cachedUser?.authUid || '').trim();
-  if (cachedAuthUid && cachedAuthUid !== authUid) return null;
-  const directIds = Array.from(new Set([cachedUser?.id, cachedUser?.employeeIdNormalized, cachedUser?.employeeId].map((value) => String(value || '').trim()).filter(Boolean)));
-  for (const id of directIds) {
-    const snap = await getDoc(doc(db, 'employees', id));
-    if (snap.exists()) return { id: snap.id, ...(snap.data() as any) };
-  }
-  return null;
+  if (cachedAuthUid && cachedAuthUid !== uid) return null;
+  const byUid = await getDocs(query(collection(db, 'employees'), where('authUid', '==', uid), limit(2)));
+  if (byUid.size !== 1) return null;
+  const match = byUid.docs[0];
+  return { id: match.id, ...(match.data() as any) };
 }
 
 

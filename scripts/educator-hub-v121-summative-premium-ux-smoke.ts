@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { formatSummativeClinicalPlacement } from '../app/educatorHub/summativeClinicalPlacement';
+
+const root = process.cwd();
+const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
+let passed = 0;
+const check = (name: string, run: () => void) => { run(); passed += 1; console.log(`PASS ${name}`); };
+const form = read('app/EducatorSummativeScreen.tsx');
+const mine = read('app/MyEvaluationDetailsScreen.tsx');
+const details = read('app/EducatorEvaluationDetailsScreen.tsx');
+const backend = read('functions/educatorSummative.js');
+const types = read('app/educatorHub/summativeTypes.ts');
+const service = read('app/educatorHub/summativeService.ts');
+const rules = read('firestore.rules');
+const indexes = read('firestore.indexes.json');
+
+check('OC1 presents as Critical Care GICU without changing matcher', () => assert.equal(formatSummativeClinicalPlacement({ targetArea: 'cc', expectedTrainerCode: 'D1' }), 'Critical Care · GICU'));
+check('clinical placement supports canonical catalog ranges', () => { assert.equal(formatSummativeClinicalPlacement({ targetArea: 'cc', expectedTrainerCode: 'D13' }), 'Critical Care · PICU'); assert.equal(formatSummativeClinicalPlacement({ targetArea: 'cc', expectedTrainerCode: 'D40' }), 'Critical Care · Adult ED / OPD'); });
+check('Summative UI removes Section Category Unit labels', () => { for (const label of ['Section','Category','Unit']) assert.ok(!form.includes(`label="${label}"`), label); assert.match(form,/Clinical Placement/); });
+check('months in training is derived and read-only', () => { assert.match(form,/monthsBetween\(trainee\.startDate, dateKey\)/); assert.match(backend,/monthsBetweenIso\(trainee\.startDate, context\.dateKey\)/); assert.doesNotMatch(form,/NumberField label="Months/); });
+check('rating labels remain canonical and responsive', () => { for (const label of ['Excellent','Above Average','Average','Below Average','Unacceptable']) assert.ok(read('app/educatorHub/summativeTemplateV1.ts').includes(`'${label}'`), label); assert.match(form,/minItemWidth=\{132\}/); });
+check('comments render only for low ratings', () => { assert.match(form,/rating === 'below_average' \|\| rating === 'unacceptable'/); assert.match(form,/\{lowRating \? <View style=\{\[s\.commentField/); assert.match(backend,/MAX_CRITERION_COMMENT = 200/); });
+check('criterion descriptions are available on educator and trainee surfaces', () => { assert.match(form,/criterion\.description/); assert.match(mine,/criterion\.description/); assert.match(details,/criterion\.description/); });
+check('section navigator avoids rendering all criteria in one active evaluation card', () => { assert.match(form,/activeSection\.criteria\.map/); assert.match(form,/Next Section/); assert.match(form,/Previous Section/); });
+check('preceptor and preceptee recommendations persist through submit revise history and orientee DTO', () => { assert.match(types,/precepteeRecommendations: string/); assert.match(service,/precepteeRecommendations/); assert.match(backend,/previousPrecepteeRecommendations/); assert.match(backend,/precepteeRecommendations: canonical\.precepteeRecommendations/); assert.match(mine,/item\.precepteeRecommendations/); });
+check('privacy remains score-free for orientee detail screen', () => assert.doesNotMatch(mine,/ScoreOrb|averageScore|percentageScore|totalPoints|ratedCount|percentile|cohortAverage/));
+check('changed UX adds no Firestore reads listeners or polling', () => { const combined = [form,mine,details,read('app/educatorHub/summativeClinicalPlacement.ts')].join('\n'); assert.doesNotMatch(combined,/firebase\/firestore|onSnapshot|setInterval|setTimeout|AppState\./); });
+check('rules and indexes remain independently protected by installer', () => { assert.ok(rules.length > 100); assert.ok(indexes.length > 100); });
+console.log(`EDUCATOR HUB v1.2.1 SUMMATIVE PREMIUM UX: ${passed} checks passed`);

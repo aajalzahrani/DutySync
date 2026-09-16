@@ -128,6 +128,21 @@ function orienteeMatchesTrainer(trainer, entry, selectedArea, selectedShift) {
   return trainerMatchesShift(trainer, context.targetShift);
 }
 
+function trainerIdentityKey(trainer) {
+  return personKey(trainer?.employeeIdNormalized || trainer?.employeeId || trainer?.employeeName);
+}
+
+function findUniqueTrainerMatch(trainerPool, entry, selectedArea, selectedShift) {
+  const matches = (trainerPool || []).filter((trainer) => orienteeMatchesTrainer(trainer, entry, selectedArea, selectedShift));
+  const identities = new Map();
+  for (const trainer of matches) {
+    const identity = trainerIdentityKey(trainer);
+    if (!identity) continue;
+    if (!identities.has(identity)) identities.set(identity, trainer);
+  }
+  return identities.size === 1 ? Array.from(identities.values())[0] : null;
+}
+
 function personKey(value) {
   return String(value || "").trim().toLowerCase();
 }
@@ -229,7 +244,7 @@ function evaluateEducationMatches({ coverageDocs = [], manualAssignments = [], d
     const context = resolveTargetContext(entry, date, selectedShift, "education");
     const manual = findManualAssignment(entry, context, manualAssignments);
     const manualTrainer = findTrainerForManualAssignment(manual, trainerPool, context.targetShift);
-    const automaticTrainer = manual ? null : trainerPool.find((trainer) => orienteeMatchesTrainer(trainer, entry, context.targetArea, context.targetShift)) || null;
+    const automaticTrainer = manual ? null : findUniqueTrainerMatch(trainerPool, entry, context.targetArea, context.targetShift);
     const resolvedTrainer = manualTrainer || automaticTrainer;
     const hasManualReference = !!String(manual?.trainerEmployeeIdNormalized || manual?.trainerEmployeeId || manual?.trainerName || "").trim();
     const status = manualTrainer
@@ -254,6 +269,7 @@ module.exports = {
   collectEducationOrientees,
   educationReminderDedupeKey,
   evaluateEducationMatches,
+  findUniqueTrainerMatch,
   isEducation9DCode,
   isOrienteeCode,
   normalizeArea,

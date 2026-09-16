@@ -1,0 +1,23 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('fs'),path=require('path');
+const root=process.env.DUTYSYNC_SUMMATIVE_BUILD_ROOT||path.resolve(process.cwd()); const read=r=>fs.readFileSync(path.join(root,r),'utf8'); let n=0; const ok=(v,m)=>{assert.ok(v,m);n++;console.log('PASS '+m)};
+const backend=read('functions/educatorSummative.js'), service=read('app/educatorHub/summativeService.ts'), form=read('app/EducatorSummativeScreen.tsx'), picker=read('app/educatorHub/SummativePreceptorPicker.tsx'), details=read('app/EducatorEvaluationDetailsScreen.tsx'), mine=read('app/MyEvaluationDetailsScreen.tsx'), ui=read('app/educatorHub/SummativeUI.tsx');
+ok(/requestIdRef = useRef/.test(form)&&/clientRequestId: requestIdRef\.current/.test(form),'duplicate-submit prevention keeps one clientRequestId per form');
+ok(/allowNextExit\(\); setDirty\(false\); navigation\.replace/.test(form),'successful submit bypasses stale unsaved-change guard exactly once');
+ok(/localCandidates/.test(picker)&&/LOCAL FILTER/.test(picker)&&/Search Staff/.test(picker),'preceptor picker starts from already-loaded duty candidates');
+ok(/staffSearchTokens', 'array-contains'/.test(backend)&&/limit\(PRECEPTOR_SEARCH_LIMIT\)/.test(backend),'directory fallback is bounded server search');
+ok(/actor\.employeeId === '8994'/.test(backend)&&/canReject: admin/.test(backend)&&/canDelete: admin/.test(backend),'8994 has explicit Owner-level Summative administration');
+ok(/function canFinalizeEvaluation/.test(backend)&&/reviewRound \|\| 0/.test(backend)&&/>= 2/.test(backend)&&/isHubAdmin\(actor\)\) return true/.test(backend)&&/finalizedWithOpenReview/.test(backend),'first objection must be resolved; second objection can be finally approved, with Owner/8994 override and preserved audit');
+ok(/handleMaintain/.test(backend)&&/handleRevise/.test(backend)&&/status: STATUS\.PENDING_TRAINEE/.test(backend),'review can be maintained or revised then returned to trainee');
+ok(/Only Owner or employee 8994 can reject/.test(backend)&&/Only Owner or employee 8994 can delete/.test(backend),'reject/delete are server-authorized admin actions');
+ok(/createNotificationOnce/.test(backend)&&/type: 'management'/.test(backend)&&/targetRoute: 'Alerts'/.test(backend),'workflow events use the existing management notification type with explicit Alerts routing');
+ok(!/ScoreOrb|averageScore|ranking|rank\b/.test(mine),'trainee details never render performance score/ranking');
+ok(/EvaluationTimeline/.test(mine)&&/EvaluationTimeline/.test(details)&&/Submitted/.test(ui)&&/Final Approval/.test(ui),'timeline is visible on trainee and educator details');
+ok(/current\.status !== STATUS\.PENDING_TRAINEE/.test(backend)&&/const nextStatus = decision === 'accept' \? STATUS\.PENDING_FINAL : STATUS\.REVIEW_REQUESTED/.test(backend),'real trainee response accepts only awaiting-trainee evaluations and branches to the correct next state');
+ok(/\['my_summary', 'my_list', 'my_details'\]\.includes\(action\)/.test(backend)&&/Summative View As is read-only/.test(backend)&&/\['my_summary', 'my_list', 'my_details', 'respond'\]\.includes\(action\)/.test(backend),'View As can read trainee evaluation surfaces but only a real trainee can call respond');
+ok(/handleRevise/.test(backend)&&/handleMaintain/.test(backend)&&/status: STATUS\.PENDING_TRAINEE/.test(backend)&&/traineeDecision: ''/.test(backend)&&/traineeReflection: ''/.test(backend),'revise or keep returns the evaluation to a fresh trainee response cycle');
+ok(/responseRequired = item\.status === 'pending_trainee_review'/.test(mine)&&/editable=\{canRespond\}/.test(mine)&&/VIEW AS · READ ONLY/.test(mine),'trainee UI shows the response surface whenever action is due and mirrors it read-only in View As');
+ok(/finalize/.test(service)&&/maintain/.test(service)&&/reject/.test(service)&&/delete/.test(service),'client service exposes complete workflow actions through one callable');
+ok(/:educator`/.test(backend)&&/:trainee`/.test(backend)&&/Promise\.all\(\[/.test(backend),'trainee response notifies both evaluator and trainee with deduplicated event keys');
+console.log(`EDUCATOR SUMMATIVE v1.1 WORKFLOW SMOKE: ${n} checks passed`);
+

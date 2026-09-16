@@ -10,6 +10,8 @@ export type AppControlRuntimeEnvironment = Readonly<{
   buildNumber: number;
   runtimeVersion: string;
   updateId: string;
+  updateCreatedAt: number | null;
+  emergencyLaunch: boolean;
   portalRevision?: number;
 }>;
 
@@ -20,10 +22,13 @@ export type AppControlRuntimeDecision = Readonly<{
     | 'no_active_policy'
     | 'owner_web_recovery'
     | 'offline_grace'
+    | 'emergency_launch_recovery'
     | 'up_to_date'
     | 'recommended_update'
     | 'minimum_release_required'
-    | 'required_ota_missing'
+    | 'blocked_ota'
+    | 'minimum_ota_required'
+    | 'ota_metadata_unavailable'
     | 'runtime_incompatible'
     | 'maintenance';
   message: string;
@@ -61,6 +66,15 @@ function nullableInteger(value: unknown) {
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
 }
 
+function normalizedUpdateId(value: unknown) {
+  return clean(value).toLowerCase();
+}
+
+function normalizeBlockedUpdateIds(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  return Array.from(new Set(value.map((item) => normalizedUpdateId(item)).filter(Boolean))).slice(0, 50);
+}
+
 function normalizeAdvertisementRouting(value: unknown) {
   if (!value || typeof value !== 'object') return undefined;
   const result: Record<string, string[]> = {};
@@ -81,6 +95,8 @@ function normalizeNativePolicy(value: any, platform: 'ios' | 'android'): NativeR
     storeUrl: clean(input.storeUrl) || null,
     requiredRuntimeVersion: clean(input.requiredRuntimeVersion) || null,
     requiredUpdateId: clean(input.requiredUpdateId) || null,
+    minimumOtaCreatedAt: timestampMillis(input.minimumOtaCreatedAt),
+    blockedUpdateIds: normalizeBlockedUpdateIds(input.blockedUpdateIds),
   };
   if (platform === 'ios') {
     result.minimumBuildNumber = nullableInteger(input.minimumBuildNumber);
@@ -107,7 +123,7 @@ export function normalizePublishedAppControlPolicy(value: unknown): AppControlPo
   if (effectiveAt !== null && expiresAt !== null && expiresAt <= effectiveAt) return null;
 
   return {
-    schemaVersion: 1,
+    schemaVersion: Number(input.schemaVersion) === 2 ? 2 : 1,
     status: 'published',
     mode: mode as AppControlPolicy['mode'],
     ios: normalizeNativePolicy(input.ios, 'ios'),
@@ -187,6 +203,13 @@ function allow(policy: AppControlPolicy | null, reason: AppControlRuntimeDecisio
   return { kind: 'allow', policy, reason, message: policy ? policyMessage(policy) : '', storeUrl: '' };
 }
 
+function otaConstraintFor(policy: NativeReleasePolicy) {
+  return {
+    minimumOtaCreatedAt: Number(policy.minimumOtaCreatedAt || 0),
+    blockedUpdateIds: new Set((policy.blockedUpdateIds || []).map((id) => normalizedUpdateId(id)).filter(Boolean)),
+  };
+}
+
 export function evaluateAppControlRuntime(
   policy: AppControlPolicy | null,
   environment: AppControlRuntimeEnvironment,
@@ -227,13 +250,41 @@ export function evaluateAppControlRuntime(
   }
 
   if (policy!.mode === 'mandatory_ota') {
+    // App Control v2 deliberately does not use requiredUpdateId equality as an
+    // admission gate. This prevents every normal OTA publish from invalidating
+    // the currently running app simply because EAS assigned a new UUID.
+    const constraint = otaConstraintFor(native);
+    const hasFloor = constraint.minimumOtaCreatedAt > 0;
+    const hasBlockedIds = constraint.blockedUpdateIds.size > 0;
+
+    if (!hasFloor && !hasBlockedIds) return allow(policy, 'up_to_date');
+
     if (native.requiredRuntimeVersion && native.requiredRuntimeVersion !== environment.runtimeVersion) {
       return native.storeUrl
         ? { kind: 'mandatory_store', policy, reason: 'runtime_incompatible', message: policyMessage(policy!), storeUrl: native.storeUrl }
         : allow(policy, 'up_to_date');
     }
-    if (!native.requiredUpdateId || native.requiredUpdateId.toLowerCase() === environment.updateId.toLowerCase()) return allow(policy, 'up_to_date');
-    return { kind: 'mandatory_ota', policy, reason: 'required_ota_missing', message: policyMessage(policy!), storeUrl: native.storeUrl || '' };
+
+    // Never let a policy lock the app while expo-updates is already running
+    // its native emergency recovery path.
+    if (environment.emergencyLaunch) return allow(policy, 'emergency_launch_recovery');
+
+    const currentUpdateId = normalizedUpdateId(environment.updateId);
+    if (currentUpdateId && constraint.blockedUpdateIds.has(currentUpdateId)) {
+      return { kind: 'mandatory_ota', policy, reason: 'blocked_ota', message: policyMessage(policy!), storeUrl: native.storeUrl || '' };
+    }
+
+    if (hasFloor) {
+      const currentCreatedAt = Number(environment.updateCreatedAt || 0);
+      // Availability wins over unverifiable metadata. An explicit blocklist is
+      // still enforced because it can be evaluated without a timestamp.
+      if (!currentCreatedAt) return allow(policy, 'ota_metadata_unavailable');
+      if (currentCreatedAt < constraint.minimumOtaCreatedAt) {
+        return { kind: 'mandatory_ota', policy, reason: 'minimum_ota_required', message: policyMessage(policy!), storeUrl: native.storeUrl || '' };
+      }
+    }
+
+    return allow(policy, 'up_to_date');
   }
 
   return allow(policy, 'up_to_date');

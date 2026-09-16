@@ -1,4 +1,4 @@
-import { Alert, I18nManager, Platform } from 'react-native';
+import { Alert, BackHandler, I18nManager, Platform } from 'react-native';
 import { useEffect, useMemo, useRef } from 'react';
 import {
   APP_HOME_FALLBACK,
@@ -25,6 +25,50 @@ type BeforeRemoveEvent = {
 
 export function buildRootStackGestureOptions(routeName: string, routeParams?: Record<string, unknown>) {
   return buildStackGestureOptions(Platform.OS, I18nManager.isRTL, routeName, routeParams);
+}
+
+
+export function useAndroidNoHistoryBackFallback(
+  navigation: NavigationLike | null | undefined,
+  fallback: NavigationFallback,
+  enabled = true,
+) {
+  const focusedRef = useRef(false);
+  const fallbackRef = useRef(fallback);
+  fallbackRef.current = fallback;
+
+  useEffect(() => {
+    if (!enabled || Platform.OS !== 'android' || !navigation) return undefined;
+    try { focusedRef.current = navigation.isFocused?.() === true; } catch { focusedRef.current = false; }
+    const removeFocus = navigation.addListener?.('focus', () => { focusedRef.current = true; });
+    const removeBlur = navigation.addListener?.('blur', () => { focusedRef.current = false; });
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!focusedRef.current) return false;
+      try {
+        if (navigation.canGoBack?.() === true) return false;
+      } catch {
+        return false;
+      }
+      if (typeof navigation.reset === 'function') {
+        try {
+          navigation.reset({
+            index: 0,
+            routes: [{ name: fallbackRef.current.name, params: fallbackRef.current.params }],
+          });
+          return true;
+        } catch {
+          // Fall through to the shared safe fallback if a navigator does not accept reset.
+        }
+      }
+      return goBackOrFallback(navigation, fallbackRef.current);
+    });
+    return () => {
+      focusedRef.current = false;
+      subscription.remove();
+      if (typeof removeFocus === 'function') removeFocus();
+      if (typeof removeBlur === 'function') removeBlur();
+    };
+  }, [enabled, navigation]);
 }
 
 export function useUnsavedChangesGuard(

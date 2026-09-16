@@ -1,9 +1,109 @@
 "use strict";
 
 const ACCESS_PRINCIPAL_SCHEMA_VERSION = 1;
+const EMPLOYEE_DIRECTORY_SCHEMA_VERSION = 1;
+const EMPLOYEE_OPERATIONAL_DIRECTORY_SCHEMA_VERSION = 1;
+const EMPLOYEE_STAFF_DIRECTORY_SCHEMA_VERSION = 1;
+const EMPLOYEE_NOTIFICATION_IDENTITY_SCHEMA_VERSION = 1;
 const PRINCIPAL_COLLECTION = "employeeAccessPrincipals";
 const SCOPE_COLLECTION = "employeeAccessScopes";
+const DIRECTORY_COLLECTION = "employeeDirectory";
+const OPERATIONAL_DIRECTORY_COLLECTION = "employeeOperationalDirectory";
+const STAFF_DIRECTORY_COLLECTION = "employeeStaffDirectory";
+const NOTIFICATION_IDENTITY_COLLECTION = "employeeNotificationIdentities";
 const MANAGER_FIELDS = ["lineManagerId", "lineManagerEmployeeId", "lineManager"];
+const EMPLOYEE_DIRECTORY_FIELDS = Object.freeze([
+  "schemaVersion",
+  "employeeId",
+  "employeeIdNormalized",
+  "employeeIdExact",
+  "fullName",
+  "employeeName",
+  "fullNameKey",
+  "role",
+  "department",
+  "lineManagerEmployeeId",
+  "lineManagerId",
+  "lineManagerName",
+  "isActive",
+  "personType",
+  "searchTokens",
+]);
+const EMPLOYEE_OPERATIONAL_DIRECTORY_FIELDS = Object.freeze([
+  "schemaVersion",
+  "employeeId",
+  "employeeIdNormalized",
+  "employeeIdExact",
+  "fullName",
+  "employeeName",
+  "fullNameKey",
+  "email",
+  "role",
+  "lineManagerEmployeeId",
+  "lineManagerId",
+  "lineManagerName",
+  "secondLevelManagerId",
+  "isActive",
+]);
+const STAFF_PROFILE_ALLOWED_FIELDS = Object.freeze([
+  "status",
+  "hhcEmployeeId",
+  "employeeId",
+  "gender",
+  "mobile",
+  "email",
+  "displayName",
+  "staffName",
+  "emailDisplayName",
+  "hiringDate",
+  "position",
+  "jobCategory",
+  "leadershipPosition",
+  "department",
+  "section",
+  "lineManager1",
+  "lineManager2",
+  "workingAreas",
+  "religion",
+  "lastWorkingDate",
+  "schedulingProfile",
+  "skillIds",
+]);
+const EMPLOYEE_STAFF_DIRECTORY_FIELDS = Object.freeze([
+  "schemaVersion",
+  "employeeId",
+  "employeeName",
+  "fullName",
+  "employeeIdNormalized",
+  "employeeIdRaw",
+  "staffActive",
+  "isActive",
+  "staffSearchTokens",
+  "staffProfile",
+  "staffDataSyncedAt",
+  "updatedAt",
+  "projectionUpdatedAt",
+]);
+const EMPLOYEE_NOTIFICATION_IDENTITY_FIELDS = Object.freeze([
+  "schemaVersion",
+  "employeeIdNormalized",
+  "employeeIdExact",
+  "isActive",
+  "accessApproved",
+  "manuallyDisabled",
+  "identitySyncVersion",
+  "staffActive",
+  "staffSourceActive",
+  "orienteeSourceActive",
+  "effectivePersonType",
+  "staffProfile",
+  "orienteeProfileSummary",
+  "manualOverrides",
+  "projectionUpdatedAt",
+]);
+const NOTIFICATION_IDENTITY_STAFF_PROFILE_FIELDS = Object.freeze(["status", "lastWorkingDate"]);
+const NOTIFICATION_IDENTITY_ORIENTEE_PROFILE_FIELDS = Object.freeze(["startDate", "finishDate"]);
+const NOTIFICATION_IDENTITY_OVERRIDE_FIELDS = Object.freeze(["startDate", "finishDate", "lastWorkingDate"]);
 
 function serverTimestamp(admin) {
   const FieldValue = admin?.firestore?.FieldValue || require("firebase-admin/firestore").FieldValue;
@@ -36,6 +136,223 @@ function firstManagerReference(employee) {
     if (value) return value;
   }
   return "";
+}
+
+function directoryText(value) {
+  return clean(value).replace(/\s+/g, " ");
+}
+
+function directorySearchTokens(...values) {
+  const tokens = [];
+  for (const value of values) {
+    const normalized = directoryText(value).toLowerCase();
+    if (!normalized) continue;
+    const pieces = normalized
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .split(/\s+/)
+      .filter((token) => token.length >= 2);
+    tokens.push(...pieces);
+  }
+  return Array.from(new Set(tokens)).slice(0, 50);
+}
+
+function buildEmployeeDirectoryProjection({ employeeDocumentId, employee, canonicalEmployeeId, normalizeRole }) {
+  if (!employee) return null;
+  const employeeId = safeCanonicalId(
+    employee?.employeeIdNormalized || employee?.employeeId || employeeDocumentId,
+    canonicalEmployeeId,
+  );
+  if (!employeeId) return null;
+
+  const employeeIdExact = clean(
+    employee?.employeeIdExact || employee?.employeeIdRaw || employee?.employeeId || employeeDocumentId,
+  );
+  const fullName = directoryText(
+    employee?.fullName
+      || employee?.employeeName
+      || employee?.staffProfile?.displayName
+      || employee?.staffProfile?.staffName,
+  );
+  const employeeName = directoryText(employee?.employeeName || employee?.fullName || fullName);
+  const department = directoryText(
+    employee?.department
+      || employee?.workingArea
+      || employee?.area
+      || employee?.staffProfile?.department
+      || employee?.staffProfile?.workingArea
+      || employee?.staffProfile?.area,
+  );
+  const lineManagerEmployeeId = firstManagerId(employee, canonicalEmployeeId);
+  const lineManagerName = directoryText(employee?.lineManagerName);
+  const role = normalizeRole(employee?.role);
+  const effectivePersonType = directoryText(employee?.effectivePersonType).toLowerCase();
+  const personType = effectivePersonType === "orientee" || role === "orientee" ? "orientee" : "staff";
+  const fullNameKey = directoryText(employee?.fullNameKey || fullName).toLowerCase();
+
+  return {
+    schemaVersion: EMPLOYEE_DIRECTORY_SCHEMA_VERSION,
+    employeeId,
+    employeeIdNormalized: employeeId,
+    employeeIdExact,
+    fullName,
+    employeeName,
+    fullNameKey,
+    role,
+    department: department || null,
+    lineManagerEmployeeId: lineManagerEmployeeId || null,
+    lineManagerId: lineManagerEmployeeId || null,
+    lineManagerName: lineManagerName || null,
+    isActive: employee?.isActive !== false,
+    personType,
+    searchTokens: directorySearchTokens(employeeId, employeeIdExact, fullName, department, lineManagerName),
+  };
+}
+
+function normalizeOperationalEmail(value) {
+  return clean(value).toLowerCase();
+}
+
+function buildEmployeeOperationalDirectoryProjection({ employeeDocumentId, employee, scope, canonicalEmployeeId, normalizeRole }) {
+  if (!employee || employee?.isActive === false) return null;
+  const employeeId = safeCanonicalId(
+    employee?.employeeIdNormalized || employee?.employeeId || employeeDocumentId,
+    canonicalEmployeeId,
+  );
+  if (!employeeId) return null;
+  const employeeIdExact = clean(
+    employee?.employeeIdExact || employee?.employeeIdRaw || employee?.employeeId || employeeDocumentId,
+  );
+  const fullName = directoryText(employee?.fullName || employee?.employeeName || "");
+  const employeeName = directoryText(employee?.employeeName || employee?.fullName || fullName);
+  const fullNameKey = directoryText(employee?.fullNameKey || fullName).toLowerCase();
+  const lineManagerEmployeeId = safeCanonicalId(scope?.directManagerId, canonicalEmployeeId) || firstManagerId(employee, canonicalEmployeeId);
+  const lineManagerName = directoryText(employee?.lineManagerName);
+  const secondLevelManagerId = safeCanonicalId(scope?.secondLevelManagerId, canonicalEmployeeId);
+  return {
+    schemaVersion: EMPLOYEE_OPERATIONAL_DIRECTORY_SCHEMA_VERSION,
+    employeeId,
+    employeeIdNormalized: employeeId,
+    employeeIdExact,
+    fullName,
+    employeeName,
+    fullNameKey,
+    email: normalizeOperationalEmail(employee?.email),
+    role: normalizeRole(employee?.role),
+    lineManagerEmployeeId: lineManagerEmployeeId || null,
+    lineManagerId: lineManagerEmployeeId || null,
+    lineManagerName: lineManagerName || null,
+    secondLevelManagerId: secondLevelManagerId || null,
+    isActive: employee?.isActive === true,
+  };
+}
+
+function projectStaffProfile(profile) {
+  if (!profile || typeof profile !== "object" || Array.isArray(profile)) return null;
+  const projected = {};
+  for (const field of STAFF_PROFILE_ALLOWED_FIELDS) {
+    if (!Object.prototype.hasOwnProperty.call(profile, field)) continue;
+    const value = profile[field];
+    if (value !== undefined) projected[field] = value;
+  }
+  return projected;
+}
+
+function normalizeStaffSearchTokens(value) {
+  if (!Array.isArray(value)) return [];
+  return Array.from(new Set(
+    value
+      .map((token) => directoryText(token).toLowerCase())
+      .filter((token) => token.length >= 2),
+  )).slice(0, 100);
+}
+
+function buildEmployeeStaffDirectoryProjection({ employeeDocumentId, employee, canonicalEmployeeId }) {
+  if (!employee) return null;
+  const staffProfile = projectStaffProfile(employee?.staffProfile);
+  if (!staffProfile) return null;
+  const employeeIdNormalized = safeCanonicalId(
+    employee?.employeeIdNormalized || employee?.employeeId || employeeDocumentId,
+    canonicalEmployeeId,
+  );
+  if (!employeeIdNormalized) return null;
+  const employeeId = clean(employee?.employeeId) || employeeIdNormalized;
+  const employeeIdRaw = clean(
+    employee?.employeeIdRaw || employee?.staffProfile?.employeeId || employee?.employeeId || employeeDocumentId,
+  );
+  const fullName = directoryText(
+    employee?.fullName
+      || employee?.employeeName
+      || employee?.staffProfile?.displayName
+      || employee?.staffProfile?.staffName
+      || employee?.staffProfile?.emailDisplayName,
+  );
+  const employeeName = directoryText(employee?.employeeName || employee?.fullName || fullName);
+  return {
+    schemaVersion: EMPLOYEE_STAFF_DIRECTORY_SCHEMA_VERSION,
+    employeeId,
+    employeeName,
+    fullName,
+    employeeIdNormalized,
+    employeeIdRaw,
+    staffActive: employee?.staffActive !== false,
+    isActive: employee?.isActive !== false,
+    staffSearchTokens: normalizeStaffSearchTokens(employee?.staffSearchTokens),
+    staffProfile,
+    staffDataSyncedAt: employee?.staffDataSyncedAt ?? null,
+    updatedAt: employee?.updatedAt ?? null,
+  };
+}
+
+function pickNotificationIdentityFields(source, fields) {
+  if (!source || typeof source !== "object" || Array.isArray(source)) return null;
+  const projected = {};
+  for (const field of fields) {
+    if (!Object.prototype.hasOwnProperty.call(source, field)) continue;
+    projected[field] = source[field];
+  }
+  return projected;
+}
+
+function buildEmployeeNotificationIdentityProjection({ employeeDocumentId, employee, canonicalEmployeeId }) {
+  if (!employee) return null;
+  const employeeIdNormalized = safeCanonicalId(
+    employee?.employeeIdNormalized || employee?.employeeId || employeeDocumentId,
+    canonicalEmployeeId,
+  );
+  if (!employeeIdNormalized) return null;
+  const projection = {
+    schemaVersion: EMPLOYEE_NOTIFICATION_IDENTITY_SCHEMA_VERSION,
+    employeeIdNormalized,
+    employeeIdExact: clean(
+      employee?.employeeIdExact || employee?.employeeIdRaw || employee?.employeeId || employeeDocumentId,
+    ),
+    isActive: employee?.isActive !== false,
+    accessApproved: employee?.accessApproved !== false,
+    manuallyDisabled: employee?.manuallyDisabled === true,
+    staffActive: employee?.staffActive !== false,
+    staffProfile: pickNotificationIdentityFields(employee?.staffProfile, NOTIFICATION_IDENTITY_STAFF_PROFILE_FIELDS),
+    orienteeProfileSummary: pickNotificationIdentityFields(
+      employee?.orienteeProfileSummary,
+      NOTIFICATION_IDENTITY_ORIENTEE_PROFILE_FIELDS,
+    ),
+    manualOverrides: pickNotificationIdentityFields(
+      employee?.manualOverrides,
+      NOTIFICATION_IDENTITY_OVERRIDE_FIELDS,
+    ) || {},
+  };
+  if (Object.prototype.hasOwnProperty.call(employee || {}, "identitySyncVersion")) {
+    projection.identitySyncVersion = employee.identitySyncVersion;
+  }
+  if (typeof employee?.staffSourceActive === "boolean") {
+    projection.staffSourceActive = employee.staffSourceActive;
+  }
+  if (typeof employee?.orienteeSourceActive === "boolean") {
+    projection.orienteeSourceActive = employee.orienteeSourceActive;
+  }
+  if (Object.prototype.hasOwnProperty.call(employee || {}, "effectivePersonType")) {
+    projection.effectivePersonType = employee.effectivePersonType;
+  }
+  return projection;
 }
 
 function riyadhDateBoundary(admin, dateValue, endExclusive) {
@@ -125,6 +442,7 @@ async function buildEmployeeScope({ db, employeeDocumentId, employee, canonicalE
     secondLevelManagerIdRaw: secondLevelManagerIdRaw || null,
     secondLevelManagerId: secondLevelManagerId || null,
     managerIds: Array.from(new Set([directManagerId, secondLevelManagerId].filter(Boolean))),
+    isActive: employee?.isActive !== false,
   };
 }
 
@@ -142,14 +460,93 @@ async function syncAccessPrincipalForEmployee({ db, admin, employeeDocumentId, e
 
 async function syncEmployeeScope({ db, admin, employeeDocumentId, employee, canonicalEmployeeId }) {
   const employeeId = safeCanonicalId(employee?.employeeIdNormalized || employee?.employeeId || employeeDocumentId, canonicalEmployeeId);
-  if (!employeeId) return;
+  if (!employeeId) return null;
   const ref = db.collection(SCOPE_COLLECTION).doc(employeeId);
   if (!employee) {
     await ref.delete();
-    return;
+    return null;
   }
   const scope = await buildEmployeeScope({ db, employeeDocumentId, employee, canonicalEmployeeId });
-  if (scope) await ref.set({ ...scope, updatedAt: serverTimestamp(admin) }, { merge: false });
+  if (scope) {
+    await ref.set({ ...scope, updatedAt: serverTimestamp(admin) }, { merge: false });
+    return scope;
+  }
+  return null;
+}
+
+async function syncEmployeeDirectoryProjection({ db, admin, employeeDocumentId, employee, canonicalEmployeeId, normalizeRole }) {
+  const documentId = clean(employeeDocumentId);
+  if (!documentId) throw new Error("employee_document_id_required");
+  const ref = db.collection(DIRECTORY_COLLECTION).doc(documentId);
+  if (!employee) {
+    await ref.delete();
+    return false;
+  }
+  const projection = buildEmployeeDirectoryProjection({
+    employeeDocumentId: documentId,
+    employee,
+    canonicalEmployeeId,
+    normalizeRole,
+  });
+  if (!projection) {
+    await ref.delete();
+    return false;
+  }
+  await ref.set({ ...projection, updatedAt: serverTimestamp(admin) }, { merge: false });
+  return true;
+}
+
+async function syncEmployeeOperationalDirectoryProjection({ db, admin, employeeDocumentId, employee, scope, canonicalEmployeeId, normalizeRole }) {
+  const documentId = clean(employeeDocumentId);
+  if (!documentId) throw new Error("employee_document_id_required");
+  const ref = db.collection(OPERATIONAL_DIRECTORY_COLLECTION).doc(documentId);
+  const projection = buildEmployeeOperationalDirectoryProjection({
+    employeeDocumentId: documentId,
+    employee,
+    scope,
+    canonicalEmployeeId,
+    normalizeRole,
+  });
+  if (!projection) {
+    await ref.delete();
+    return false;
+  }
+  await ref.set({ ...projection, updatedAt: serverTimestamp(admin) }, { merge: false });
+  return true;
+}
+
+async function syncEmployeeStaffDirectoryProjection({ db, admin, employeeDocumentId, employee, canonicalEmployeeId }) {
+  const documentId = clean(employeeDocumentId);
+  if (!documentId) throw new Error("employee_document_id_required");
+  const ref = db.collection(STAFF_DIRECTORY_COLLECTION).doc(documentId);
+  const projection = buildEmployeeStaffDirectoryProjection({
+    employeeDocumentId: documentId,
+    employee,
+    canonicalEmployeeId,
+  });
+  if (!projection) {
+    await ref.delete();
+    return false;
+  }
+  await ref.set({ ...projection, projectionUpdatedAt: serverTimestamp(admin) }, { merge: false });
+  return true;
+}
+
+async function syncEmployeeNotificationIdentityProjection({ db, admin, employeeDocumentId, employee, canonicalEmployeeId }) {
+  const documentId = clean(employeeDocumentId);
+  if (!documentId) throw new Error("employee_document_id_required");
+  const ref = db.collection(NOTIFICATION_IDENTITY_COLLECTION).doc(documentId);
+  const projection = buildEmployeeNotificationIdentityProjection({
+    employeeDocumentId: documentId,
+    employee,
+    canonicalEmployeeId,
+  });
+  if (!projection) {
+    await ref.delete();
+    return false;
+  }
+  await ref.set({ ...projection, projectionUpdatedAt: serverTimestamp(admin) }, { merge: false });
+  return true;
 }
 
 async function loadDirectReports(db, employee, employeeDocumentId, canonicalEmployeeId) {
@@ -203,12 +600,53 @@ function createAccessPrincipalHandlers({ functions, admin, db, canonicalEmployee
       canonicalEmployeeId,
       normalizeRole,
     });
-    await syncEmployeeScope({ db, admin, employeeDocumentId, employee: after, canonicalEmployeeId });
+    const scope = await syncEmployeeScope({ db, admin, employeeDocumentId, employee: after, canonicalEmployeeId });
+    await syncEmployeeDirectoryProjection({
+      db,
+      admin,
+      employeeDocumentId,
+      employee: after,
+      canonicalEmployeeId,
+      normalizeRole,
+    });
+    await syncEmployeeOperationalDirectoryProjection({
+      db,
+      admin,
+      employeeDocumentId,
+      employee: after,
+      scope,
+      canonicalEmployeeId,
+      normalizeRole,
+    });
+    await syncEmployeeStaffDirectoryProjection({
+      db,
+      admin,
+      employeeDocumentId,
+      employee: after,
+      canonicalEmployeeId,
+    });
+    await syncEmployeeNotificationIdentityProjection({
+      db,
+      admin,
+      employeeDocumentId,
+      employee: after,
+      canonicalEmployeeId,
+    });
     const source = after || before;
     if (source && managerDependencyChanged(before, after, normalizeRole)) {
       const reports = await loadDirectReports(db, source, employeeDocumentId, canonicalEmployeeId);
       for (const report of reports) {
-        await syncEmployeeScope({ db, admin, employeeDocumentId: report.id, employee: report.data() || {}, canonicalEmployeeId });
+        const reportEmployee = report.data() || {};
+        const reportScope = await syncEmployeeScope({ db, admin, employeeDocumentId: report.id, employee: reportEmployee, canonicalEmployeeId });
+        await syncEmployeeOperationalDirectoryProjection({
+          db,
+          admin,
+          employeeDocumentId: report.id,
+          employee: reportEmployee,
+          scope: reportScope,
+          canonicalEmployeeId,
+          normalizeRole,
+        });
       }
     }
     return null;
@@ -223,18 +661,61 @@ function createAccessPrincipalHandlers({ functions, admin, db, canonicalEmployee
     const snapshot = await query.get();
     let principals = 0;
     let scopes = 0;
+    let directories = 0;
+    let operationalDirectories = 0;
+    let staffDirectories = 0;
+    let notificationIdentities = 0;
     for (const document of snapshot.docs) {
       const employee = document.data() || {};
       await syncAccessPrincipalForEmployee({ db, admin, employeeDocumentId: document.id, employee, canonicalEmployeeId, normalizeRole });
-      await syncEmployeeScope({ db, admin, employeeDocumentId: document.id, employee, canonicalEmployeeId });
+      const scope = await syncEmployeeScope({ db, admin, employeeDocumentId: document.id, employee, canonicalEmployeeId });
+      const directoryWritten = await syncEmployeeDirectoryProjection({
+        db,
+        admin,
+        employeeDocumentId: document.id,
+        employee,
+        canonicalEmployeeId,
+        normalizeRole,
+      });
+      const operationalDirectoryWritten = await syncEmployeeOperationalDirectoryProjection({
+        db,
+        admin,
+        employeeDocumentId: document.id,
+        employee,
+        scope,
+        canonicalEmployeeId,
+        normalizeRole,
+      });
+      const staffDirectoryWritten = await syncEmployeeStaffDirectoryProjection({
+        db,
+        admin,
+        employeeDocumentId: document.id,
+        employee,
+        canonicalEmployeeId,
+      });
+      const notificationIdentityWritten = await syncEmployeeNotificationIdentityProjection({
+        db,
+        admin,
+        employeeDocumentId: document.id,
+        employee,
+        canonicalEmployeeId,
+      });
       if (clean(employee.authUid)) principals += 1;
       scopes += 1;
+      if (directoryWritten) directories += 1;
+      if (operationalDirectoryWritten) operationalDirectories += 1;
+      if (staffDirectoryWritten) staffDirectories += 1;
+      if (notificationIdentityWritten) notificationIdentities += 1;
     }
     return {
       ok: true,
       processed: snapshot.size,
       principals,
       scopes,
+      directories,
+      operationalDirectories,
+      staffDirectories,
+      notificationIdentities,
       nextCursor: snapshot.size === limitValue ? snapshot.docs[snapshot.docs.length - 1].id : null,
       done: snapshot.size < limitValue,
     };
@@ -245,13 +726,34 @@ function createAccessPrincipalHandlers({ functions, admin, db, canonicalEmployee
 
 module.exports = {
   ACCESS_PRINCIPAL_SCHEMA_VERSION,
+  EMPLOYEE_DIRECTORY_SCHEMA_VERSION,
+  EMPLOYEE_OPERATIONAL_DIRECTORY_SCHEMA_VERSION,
+  EMPLOYEE_STAFF_DIRECTORY_SCHEMA_VERSION,
+  EMPLOYEE_NOTIFICATION_IDENTITY_SCHEMA_VERSION,
   PRINCIPAL_COLLECTION,
   SCOPE_COLLECTION,
+  DIRECTORY_COLLECTION,
+  OPERATIONAL_DIRECTORY_COLLECTION,
+  STAFF_DIRECTORY_COLLECTION,
+  NOTIFICATION_IDENTITY_COLLECTION,
+  EMPLOYEE_DIRECTORY_FIELDS,
+  EMPLOYEE_OPERATIONAL_DIRECTORY_FIELDS,
+  STAFF_PROFILE_ALLOWED_FIELDS,
+  EMPLOYEE_STAFF_DIRECTORY_FIELDS,
+  EMPLOYEE_NOTIFICATION_IDENTITY_FIELDS,
   MANAGER_FIELDS,
   buildAccessPrincipal,
   buildEmployeeScope,
+  buildEmployeeDirectoryProjection,
+  buildEmployeeOperationalDirectoryProjection,
+  buildEmployeeStaffDirectoryProjection,
+  buildEmployeeNotificationIdentityProjection,
   managerDependencyChanged,
   syncAccessPrincipalForEmployee,
   syncEmployeeScope,
+  syncEmployeeDirectoryProjection,
+  syncEmployeeOperationalDirectoryProjection,
+  syncEmployeeStaffDirectoryProjection,
+  syncEmployeeNotificationIdentityProjection,
   createAccessPrincipalHandlers,
 };

@@ -35,7 +35,7 @@ const renderStart = home.indexOf('  return (\n    <SafeAreaView', contractStart)
 check(contractStart >= 0 && renderStart > contractStart, 'audited Home data/lifecycle section is present');
 assert.equal(
   sha256(home.slice(contractStart, renderStart)),
-  '5100AD8979C098C08C3BBF38EAD47852E02DB4D02CC2407D6A03CCE3373FBC50',
+  '6750F09CAB591DEDC304D85EBE5D8D08BFA1A58B8635FDC3A346CA5B4BDE05C4',
   'Home data/lifecycle contract changed during Phase 2',
 );
 pass('Home data/lifecycle contract remains byte-for-byte preserved');

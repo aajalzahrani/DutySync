@@ -127,7 +127,7 @@ export function NotificationResponseCoordinator({ navigationRef }: { navigationR
       let responseBelongsToUser = notificationMatchesIdentity(pending, baseIdentity);
       if (!responseBelongsToUser && pending.recipientIdentitySchemaVersion < 2) {
         const possibleOwners = await getDocs(query(
-          collection(db, 'employees'),
+          collection(db, 'employeeNotificationIdentities'),
           where('employeeIdNormalized', '==', employeeId),
           limit(3),
         )).catch(() => null);

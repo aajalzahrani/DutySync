@@ -10,6 +10,7 @@ import { assertExecutiveShowcaseProductionAllowed, isExecutiveShowcaseRuntimeAct
 
 const VIEW_AS_READ_ONLY_CALLABLES = new Set([
   'loadOperationsPulseReadModel',
+  'readEmployeeDirectory',
   'getSwapAutoApprovalSettings',
   'loadAppControl',
   'previewAppControlImpact',
@@ -31,7 +32,13 @@ const VIEW_AS_READ_ONLY_CALLABLES = new Set([
 ]);
 
 const EDUCATOR_HUB_VIEW_AS_READ_ACTIONS = new Set([
-  'access', 'home', 'recent', 'search_orientee', 'duty_context', 'trainee', 'history', 'details',
+  'access', 'home', 'recent', 'search_orientee', 'duty_context', 'trainee', 'history', 'details', 'my_spot_list', 'my_spot_details',
+  'trainer_reviews_home', 'trainer_reviews_list', 'trainer_review_details',
+  'trainee_event_home', 'trainee_event_list', 'trainee_event_day_status', 'trainee_event_form_context', 'trainee_event_report',
+]);
+
+const SUMMATIVE_VIEW_AS_READ_ACTIONS = new Set([
+  'my_summary', 'my_list', 'my_details',
 ]);
 
 function educatorHubAction(data: any) {
@@ -42,6 +49,12 @@ function isEducatorHubViewAsRead(name: string, data: any) {
   return isViewAsEmployeePreview()
     && name === 'educatorHubApi'
     && EDUCATOR_HUB_VIEW_AS_READ_ACTIONS.has(educatorHubAction(data));
+}
+
+function isSummativeViewAsRead(name: string, data: any) {
+  return isViewAsEmployeePreview()
+    && name === 'educatorSummativeApi'
+    && SUMMATIVE_VIEW_AS_READ_ACTIONS.has(educatorHubAction(data));
 }
 
 
@@ -70,12 +83,14 @@ function assertCallableAllowed(name: unknown, data?: any) {
   if (!isViewAsActive()) return;
   if (VIEW_AS_READ_ONLY_CALLABLES.has(callableName)) return;
   if (isEducatorHubViewAsRead(callableName, data)) return;
+  if (isSummativeViewAsRead(callableName, data)) return;
   assertViewAsMutationAllowed(`Cloud Function ${callableName || 'call'}`);
 }
 
 function previewPayload(name: string, data: any) {
   const educatorRead = isEducatorHubViewAsRead(name, data);
-  if (!isViewAsActive() || (!VIEW_AS_CONTEXT_CALLABLES.has(name) && !educatorRead)) return data;
+  const summativeRead = isSummativeViewAsRead(name, data);
+  if (!isViewAsActive() || (!VIEW_AS_CONTEXT_CALLABLES.has(name) && !educatorRead && !summativeRead)) return data;
   const preview = educationalViewAsRequest();
   if (!preview) return data;
   const base = data && typeof data === 'object' && !Array.isArray(data) ? data : {};

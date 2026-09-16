@@ -101,6 +101,11 @@ export type CoverageClaim = {
   seatIndex?: number | null;
   status: string;
   scheduleStatus?: string;
+  linkedEventId?: string;
+  linkedEventRevision?: number | null;
+  scheduleConfirmationSource?: string;
+  scheduledByEmployeeId?: string;
+  scheduledByName?: string;
   createdAt?: string | null;
   decidedAt?: string | null;
   scheduledAt?: string | null;

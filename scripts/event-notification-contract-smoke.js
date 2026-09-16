@@ -75,7 +75,7 @@ test('deterministic event recipient reason dedupe remains SHA1 based', () => {
   );
 });
 
-test('production Function keeps creation-only notification behavior and payload compatibility', () => {
+test('production Function keeps creation plus explicit follow-up notification behavior and payload compatibility', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'functions', 'index.js'), 'utf8');
   assert.match(source, /if \(reason !== "created"\) return \[\]/);
   assert.match(source, /recipientEmployeeId: cleanRecipientId/);
@@ -85,12 +85,15 @@ test('production Function keeps creation-only notification behavior and payload 
   assert.match(source, /pushContentForNotification\(notification, title, body\)/);
   assert.match(source, /actor === recipient/);
   assert.match(source, /isEventTodayOrTomorrow/);
-  assert.match(source, /dailyEventFollowUpReminders disabled for Events workflow/);
+  assert.match(source, /if \(reason === "follow_up"\)/);
+  assert.match(source, /getLineManagerIdForEvent/);
+  assert.match(source, /processDueEventLifecycle/);
+  assert.match(source, /schedule\("10 7,10,19 \* \* \*"\)/);
   assert.match(source, /if \(before\) return null;/);
   assert.match(source, /return null;\s*\}\);[\s\S]*dailyEventFollowUpReminders/);
 });
 
-test('approval, rejection, cancellation, and closure add no Event notification transition', () => {
+test('approval, rejection, cancellation, and closure still add no onWrite Event notification transition', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'functions', 'index.js'), 'utf8');
   const triggerStart = source.indexOf('exports.syncEventNotificationsOnWrite');
   const reminderStart = source.indexOf('exports.dailyEventFollowUpReminders', triggerStart);

@@ -348,7 +348,7 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
     if (loadingEmployees || employeesLoaded) return;
     try {
       setLoadingEmployees(true);
-      const snap = await getDocs(query(collection(db, 'employees'), where('isActive', '==', true), limit(700)));
+      const snap = await getDocs(query(collection(db, 'employeeOperationalDirectory'), where('isActive', '==', true), limit(700)));
       const nextEmployees = snap.docs
         .map((item) => normalizeEmployee(item.id, item.data()))
         .sort((a, b) => a.fullName.localeCompare(b.fullName));

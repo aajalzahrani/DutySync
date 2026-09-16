@@ -7,6 +7,10 @@
  * - A-a gradient: standard alveolar gas equation, PH2O 47 mmHg, RQ 0.8; optional room-air age reference 2.5 + 0.21 x age (Mellemgaard-derived bedside estimate).
  * - Oxygenation Index: PALICC-2 executive summary (Pediatr Crit Care Med / PMC9848214).
  * - Arterial oxygen content: CaO2 = 1.34 x Hb x SaO2 + 0.0031 x PaO2.
+ * - Static compliance: VT / (Pplat - Total PEEP); dynamic compliance: VT / (PIP - Total PEEP).
+ * - P/F ratio: PaO2 / FiO2, with FiO2 expressed as a fraction from 0 to 1.
+ * - Anion gap: Na - (Cl + HCO3), potassium excluded.
+ * - DutySync predicted IS / PEFR contract: Predicted IS (mL) = IBW (kg) x 20; Predicted PEFR (L/min) = (height cm - 80) x 5.
  *
  * These functions are deliberately pure: no Firebase, network, permissions, timers, or persistence.
  */
@@ -33,6 +37,40 @@ export type OxygenContentResult = {
 
 function isFiniteNumber(value: number) {
   return Number.isFinite(value);
+}
+
+export function calculateStaticCompliance(tidalVolumeMl: number, plateauPressure: number, totalPeep: number) {
+  if (![tidalVolumeMl, plateauPressure, totalPeep].every(isFiniteNumber)) return null;
+  if (tidalVolumeMl <= 0 || plateauPressure <= 0 || totalPeep < 0 || plateauPressure <= totalPeep) return null;
+  return tidalVolumeMl / (plateauPressure - totalPeep);
+}
+
+export function calculateDynamicCompliance(tidalVolumeMl: number, peakInspiratoryPressure: number, totalPeep: number) {
+  if (![tidalVolumeMl, peakInspiratoryPressure, totalPeep].every(isFiniteNumber)) return null;
+  if (tidalVolumeMl <= 0 || peakInspiratoryPressure <= 0 || totalPeep < 0 || peakInspiratoryPressure <= totalPeep) return null;
+  return tidalVolumeMl / (peakInspiratoryPressure - totalPeep);
+}
+
+export function calculatePao2Fio2Ratio(pao2: number, fio2: number) {
+  if (![pao2, fio2].every(isFiniteNumber)) return null;
+  if (pao2 <= 0 || fio2 <= 0 || fio2 > 1) return null;
+  return pao2 / fio2;
+}
+
+export function calculateAnionGap(sodium: number, chloride: number, bicarbonate: number) {
+  if (![sodium, chloride, bicarbonate].every(isFiniteNumber)) return null;
+  if (sodium <= 0 || chloride < 0 || bicarbonate < 0) return null;
+  return sodium - (chloride + bicarbonate);
+}
+
+export function calculatePredictedIncentiveSpirometryMl(ibwKg: number) {
+  if (!isFiniteNumber(ibwKg) || ibwKg <= 0) return null;
+  return ibwKg * 20;
+}
+
+export function calculatePredictedPefrLpm(heightCm: number) {
+  if (!isFiniteNumber(heightCm) || heightCm <= 80) return null;
+  return (heightCm - 80) * 5;
 }
 
 export function estimateMeanInspiratoryFlow(tidalVolumeMl: number, inspiratoryTimeSeconds: number) {

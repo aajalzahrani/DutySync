@@ -398,6 +398,31 @@ function usesCoverageStaff(area: string) {
   return isClinicArea(area) || String(area || '').toLowerCase() === 'cctt_bronch';
 }
 
+function eventCodePlacement(code: any, area: string, shift: CoverageShiftKey, rosterType = '') {
+  const normalizedArea = normalizeCoverageEventArea(area);
+  const classified = classifyScheduleCode(code, { rosterType: normalizedArea || String(rosterType || '').trim().toLowerCase() });
+  if (classified.classification === 'supervisor') {
+    const supervisorShift: CoverageShiftKey = classified.shift === 'night' ? 'night' : classified.shift === 'day' ? 'day' : shift;
+    return {
+      usesCoverageStaff: true,
+      category: supervisorShift === 'night' ? 'supervisorNight' : 'supervisorDay',
+      categoryLabel: supervisorShift === 'night' ? 'Supervisor Night' : 'Supervisor Day',
+    };
+  }
+  if (usesCoverageStaff(normalizedArea)) {
+    return {
+      usesCoverageStaff: true,
+      category: normalizedArea,
+      categoryLabel: coverageStaffAreaLabel(normalizedArea),
+    };
+  }
+  return {
+    usesCoverageStaff: false,
+    category: undefined,
+    categoryLabel: undefined,
+  };
+}
+
 function coverageStaffAreaLabel(area: string) {
   return String(area || '').toLowerCase() === 'cctt_bronch' ? 'CCTT + Bronch' : String(area || '').toUpperCase();
 }
@@ -474,22 +499,24 @@ export function selectCoverageDayWithEventImpacts(day: CoverageDay, events: read
       return;
     }
     if (event.eventType === 'code_change') {
+      if (!shift) return;
       const sourceList = shift === 'night' ? nightStaff : dayStaff;
       const member = takeEventEmployee(sourceList, event) || takeEventEmployee(coverageStaff, event);
       if (!member) return;
       const nextCode = event.newShiftCode || event.code || member.shiftCode;
-      const nextArea = normalizeCoverageEventArea(event.area || inferAreaFromShiftCode(nextCode, member.area));
+      const nextArea = inferAreaFromShiftCode(nextCode, event.area || member.area);
+      const placement = eventCodePlacement(nextCode, nextArea, shift, member.rosterType);
       const updated: OnDutyStaffMember = {
         ...member,
         area: nextArea,
         areaLabel: coverageStaffAreaLabel(nextArea),
-        category: usesCoverageStaff(nextArea) ? nextArea : (member.category === 'cctt_bronch' ? undefined : member.category),
-        categoryLabel: usesCoverageStaff(nextArea) ? coverageStaffAreaLabel(nextArea) : (member.category === 'cctt_bronch' ? undefined : member.categoryLabel),
+        category: placement.category,
+        categoryLabel: placement.categoryLabel,
         shift,
         shiftCode: nextCode,
         shiftLabel: `${nextCode} ${event.eventTypeLabel || 'Code Change'}`.trim(),
       };
-      (usesCoverageStaff(nextArea) ? coverageStaff : sourceList).push(updated);
+      (placement.usesCoverageStaff ? coverageStaff : sourceList).push(updated);
       return;
     }
     if (SUPPORT_EVENT_TYPES.has(event.eventType)) {

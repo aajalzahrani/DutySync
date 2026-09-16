@@ -92,6 +92,8 @@ function createHarness(options: {
       platform: 'ios',
       appVersion: '1.28.83',
       buildNumber: '133',
+      runtimeVersion: '1.28.83',
+      updateId: 'update-a',
       ...overrides,
     });
   }
@@ -150,12 +152,34 @@ async function main() {
     assert.equal(harness.counts().callableCount, 1);
   });
 
-  await test('sequential foreground events inside success cooldown do not call again', async () => {
+  await test('same-release foreground events stay cooled down and a new OTA update ID bypasses cooldown once', async () => {
     const harness = createHarness();
     await harness.request();
     await harness.request({ source: 'foreground' });
     await harness.request({ source: 'foreground' });
     assert.equal(harness.counts().callableCount, 1);
+
+    await harness.request({ source: 'foreground', updateId: 'update-b' });
+    await harness.request({ source: 'foreground', updateId: 'update-b' });
+    assert.equal(harness.counts().callableCount, 2);
+    assert.deepEqual(harness.payloads.map((payload) => payload.updateId), ['update-a', 'update-b']);
+  });
+
+  await test('a pre-telemetry persisted success bypasses cooldown once after the P0-B OTA', async () => {
+    const harness = createHarness();
+    await harness.request();
+    const key = storageKey('account-a', 'device-a');
+    const persisted = harness.store.get(key)!;
+    const legacySignature = JSON.parse(persisted.success!.signature);
+    delete legacySignature.runtimeVersion;
+    delete legacySignature.updateId;
+    persisted.success!.signature = JSON.stringify(legacySignature);
+    harness.store.set(key, persisted);
+
+    await harness.request({ source: 'foreground' });
+    await harness.request({ source: 'foreground' });
+    assert.equal(harness.counts().callableCount, 2);
+    assert.equal(JSON.parse(harness.store.get(key)!.success!.signature).updateId, 'update-a');
   });
 
   await test('fresh success skips permission and token acquisition', async () => {
@@ -482,11 +506,17 @@ async function main() {
     assert.match(source, /registrationStorageKey\(context\)/);
   });
 
-  await test('production dependencies force ID token refresh and keep native token out of payload input', () => {
+  await test('production dependencies force ID token refresh, preserve push-token safety, and carry exact release identity', () => {
     const registration = read('app/notifications/deviceRegistration.ts');
     const provider = read('app/notifications/NotificationProvider.tsx');
+    const backend = read('functions/notificationReliability.js');
     assert.match(registration, /await currentUser\.getIdToken\(true\)/);
     assert.match(registration, /getExpoPushToken: getExpoToken/);
+    assert.match(registration, /import \* as Updates from 'expo-updates'/);
+    assert.match(registration, /runtimeVersion:\s*String\(Updates\.runtimeVersion/);
+    assert.match(registration, /updateId:\s*String\(Updates\.updateId/);
+    assert.match(backend, /runtimeVersion:\s*String\(payload\?\.runtimeVersion/);
+    assert.match(backend, /updateId:\s*String\(payload\?\.updateId/);
     assert.match(provider, /notificationTokenChangeKey\(token\?\.data\)/);
     assert.doesNotMatch(provider, /suppliedExpoPushToken:\s*token/);
   });
@@ -530,14 +560,19 @@ async function main() {
     assert.doesNotMatch(read('app/notifications/notificationRegistrationCoordinator.ts'), /createdAt|orderBy|compareNotifications/);
   });
 
-  await test('callable payload contract remains exact and employee ID stays a string', async () => {
+  await test('callable payload contract remains exact, carries release identity, and employee ID stays a string', async () => {
     const harness = createHarness();
     await harness.request();
     assert.deepEqual(Object.keys(harness.payloads[0]).sort(), [
-      'appVersion', 'buildNumber', 'deviceId', 'enabled', 'expoPushToken', 'permissionStatus', 'platform',
+      'appVersion', 'buildNumber', 'deviceId', 'enabled', 'expoPushToken', 'permissionStatus', 'platform', 'runtimeVersion', 'updateId',
     ]);
-    assert.equal(typeof JSON.parse(harness.store.get(storageKey('account-a', 'device-a'))!.success!.signature).employeeId, 'string');
-    assert.equal(JSON.parse(harness.store.get(storageKey('account-a', 'device-a'))!.success!.signature).employeeId, '001306');
+    assert.equal(harness.payloads[0].runtimeVersion, '1.28.83');
+    assert.equal(harness.payloads[0].updateId, 'update-a');
+    const signature = JSON.parse(harness.store.get(storageKey('account-a', 'device-a'))!.success!.signature);
+    assert.equal(typeof signature.employeeId, 'string');
+    assert.equal(signature.employeeId, '001306');
+    assert.equal(signature.runtimeVersion, '1.28.83');
+    assert.equal(signature.updateId, 'update-a');
   });
 
   console.log(`Notification device registration smoke passed: ${passed}/${passed}`);

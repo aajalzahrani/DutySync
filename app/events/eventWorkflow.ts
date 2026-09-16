@@ -67,6 +67,17 @@ export function canAmendEvent(event: ShiftEvent, role: EventRole) {
     && !['cancelled', 'canceled', 'rejected_schedule_pending_update', 'line_manager_rejected', 'rejected_by_operation'].includes(status);
 }
 
+export function canCompleteEventFollowUp(event: ShiftEvent, role: EventRole) {
+  const status = normalizeEventStatus(event.status);
+  const type = normalizeEventType(event.eventType);
+  if (role !== 'line_manager') return false;
+  if (status === 'schedule_updated_pending_line_manager_followup') {
+    return LEAVE_EVENT_TYPES.has(type) || type === 'absence';
+  }
+  return status === 'schedule_updated_pending_line_manager_closure'
+    && (type === 'early_leave' || type === 'late_coming');
+}
+
 export function nextDecisionStatus(event: ShiftEvent, role: EventRole, decision: EventDecision): StoredEventStatus {
   if (decision === 'cancel') return 'cancelled';
   if (!isActionableEvent(event, role)) throw new EventDecisionError('not_allowed');
@@ -89,7 +100,8 @@ export function canViewEvent(event: ShiftEvent, role: EventRole, userEmployeeId:
 export function selectActionableEvents(rows: ShiftEvent[], role: EventRole, userEmployeeId: any, managedEmployeeIds: string[] = []) {
   const seen = new Set<string>();
   return rows.filter((event) => {
-    if (!event.id || seen.has(event.id) || !isActionableEvent(event, role)) return false;
+    const actionable = isActionableEvent(event, role) || canCompleteEventFollowUp(event, role);
+    if (!event.id || seen.has(event.id) || !actionable) return false;
     if (role === 'line_manager' && !canViewEvent(event, role, userEmployeeId, managedEmployeeIds)) return false;
     seen.add(event.id);
     return true;

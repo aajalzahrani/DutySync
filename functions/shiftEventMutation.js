@@ -1,7 +1,7 @@
 "use strict";
 
 const { classifyScheduleCode, normalizeScheduleCode } = require("./shared/domain/scheduleCodes");
-const { resolveActingSupervisorFromRosterDocs, slotAllowed } = require("./actingSupervisorAccess");
+const { resolveActingSupervisorEffectiveAccess, slotAllowed } = require("./actingSupervisorAccess");
 
 const ACTIVE_EVENT_STATUSES = new Set([
   "pending_operation_review",
@@ -43,6 +43,7 @@ const EVENT_TYPE_LABELS = Object.freeze({
 const HR_FOLLOWUP_EVENT_TYPES = new Set([
   "sick_leave", "emergency_leave", "annual_leave", "death_leave", "accompany_leave", "absence",
 ]);
+const ATTENDANCE_CLOSURE_EVENT_TYPES = new Set(["early_leave", "late_coming"]);
 const NON_AMENDABLE_STATUSES = new Set([
   "cancelled", "canceled", "rejected_schedule_pending_update", "line_manager_rejected", "rejected_by_operation",
 ]);
@@ -54,6 +55,14 @@ const CREATE_ROLES = new Set(["owner", "operation", "line_manager", "supervisor"
 const AMEND_ROLES = new Set(["owner", "operation"]);
 const MANAGER_REFERENCE_FIELDS = ["lineManagerId", "lineManagerEmployeeId", "lineManager"];
 const LOCK_COLLECTION = "shiftEventOperationalLocks";
+const COVERAGE_CLAIM_COLLECTION = "coverageClaims";
+const COVERAGE_OPPORTUNITY_COLLECTION = "coverageOpportunities";
+const TIME_BALANCE_COVERAGE_SOURCE = "time_balance_coverage";
+const COVERAGE_LINK_MODE = "atomic_event";
+const COVERAGE_LINK_SCHEDULE_STATUS = "confirmed_event";
+const EVENT_LIFECYCLE_AUTOMATION_VERSION = "events_wave3_v1";
+const SYSTEM_ACTOR_ID = "system";
+const SYSTEM_ACTOR_NAME = "DutySync";
 const MAX_TRANSACTION_WRITES = 450;
 const ROSTER_COVERAGE_TYPES = Object.freeze(["admin", "cc", "gc", "ambulatory"]);
 const APPROVED_BOOKING_STATUSES = new Set(["approved", "confirmed", "accepted", "completed"]);
@@ -186,6 +195,137 @@ function initialWorkflowMetadata(eventType) {
   return { status: "pending_operation_review", requiresOperationApproval: true };
 }
 
+function isoDateTimeAtRiyadhHour(dateKey, hour) {
+  if (!isIsoDate(dateKey)) return "";
+  const hh = String(Math.max(0, Math.min(23, Number(hour) || 0))).padStart(2, "0");
+  const parsed = new Date(`${dateKey}T${hh}:00:00+03:00`);
+  return Number.isNaN(parsed.getTime()) ? "" : parsed.toISOString();
+}
+
+function operationalShiftEndDueAt(event) {
+  const endDate = cleanText(event?.endDate || event?.startDate);
+  const shift = normalizeShift(event?.shift);
+  if (!isIsoDate(endDate) || !shift) return "";
+  if (shift === "night") return isoDateTimeAtRiyadhHour(addDaysIso(endDate, 1), 7);
+  return isoDateTimeAtRiyadhHour(endDate, 19);
+}
+
+function codeChangeLifecycleDueAt(event) {
+  return operationalShiftEndDueAt(event);
+}
+
+function followUpLifecycleDueDate(event) {
+  const endDate = cleanText(event?.endDate || event?.startDate);
+  return isIsoDate(endDate) ? addDaysIso(endDate, 14) : "";
+}
+
+function eventLifecycleSchedule(event) {
+  const type = normalizeEventType(event?.eventType);
+  const status = normalizeStatus(event?.status);
+  if (["cancelled", "canceled", "rejected_schedule_pending_update", "line_manager_rejected", "rejected_by_operation", "operation_closed", "line_manager_closed", "line_manager_followup_completed", "completed", "closed"].includes(status)) {
+    return { lifecycleDueAt: null, lifecycleStage: "complete", followUpDueDate: cleanText(event?.followUpDueDate) };
+  }
+  if (type === "code_change" && status === "approved_schedule_pending_update") {
+    return {
+      lifecycleDueAt: codeChangeLifecycleDueAt(event) || null,
+      lifecycleStage: "auto_close_scheduled",
+      followUpDueDate: "",
+    };
+  }
+  if (ATTENDANCE_CLOSURE_EVENT_TYPES.has(type) && status === "approved_schedule_pending_update") {
+    return {
+      lifecycleDueAt: operationalShiftEndDueAt(event) || null,
+      lifecycleStage: "line_manager_closure_scheduled",
+      followUpDueDate: "",
+    };
+  }
+  if (HR_FOLLOWUP_EVENT_TYPES.has(type) && ["approved_schedule_pending_update", "line_manager_approved"].includes(status)) {
+    const dueDate = followUpLifecycleDueDate(event);
+    return {
+      lifecycleDueAt: dueDate ? isoDateTimeAtRiyadhHour(dueDate, 10) : null,
+      lifecycleStage: "follow_up_scheduled",
+      followUpDueDate: dueDate,
+    };
+  }
+  if (status === "schedule_updated_pending_line_manager_followup") {
+    return { lifecycleDueAt: null, lifecycleStage: "follow_up_due", followUpDueDate: cleanText(event?.followUpDueDate) };
+  }
+  if (ATTENDANCE_CLOSURE_EVENT_TYPES.has(type) && status === "schedule_updated_pending_line_manager_closure") {
+    return { lifecycleDueAt: null, lifecycleStage: "line_manager_closure_due", followUpDueDate: "" };
+  }
+  return { lifecycleDueAt: null, lifecycleStage: "waiting", followUpDueDate: cleanText(event?.followUpDueDate) };
+}
+
+function applyEventLifecycleSchedule(event) {
+  const schedule = eventLifecycleSchedule(event);
+  return {
+    ...event,
+    lifecycleAutomationVersion: EVENT_LIFECYCLE_AUTOMATION_VERSION,
+    lifecycleDueAt: schedule.lifecycleDueAt,
+    lifecycleStage: schedule.lifecycleStage,
+    followUpDueDate: schedule.followUpDueDate,
+  };
+}
+
+function dueLifecycleTransition(event, nowIso) {
+  const dueAt = cleanText(event?.lifecycleDueAt);
+  if (!dueAt || !cleanText(nowIso) || dueAt > nowIso) return null;
+  const type = normalizeEventType(event?.eventType);
+  const status = normalizeStatus(event?.status);
+  if (type === "code_change" && status === "approved_schedule_pending_update") {
+    return {
+      kind: "code_change_closed",
+      patch: {
+        status: "operation_closed",
+        lifecycleDueAt: null,
+        lifecycleStage: "complete",
+        autoClosedAt: nowIso,
+        lastAutomatedAction: "code_change_closed",
+        lastAutomatedAt: nowIso,
+        lastAutomatedBy: SYSTEM_ACTOR_ID,
+        lastAutomatedByName: SYSTEM_ACTOR_NAME,
+        lastAutomatedReason: "Operational shift ended",
+      },
+    };
+  }
+  if (HR_FOLLOWUP_EVENT_TYPES.has(type) && ["approved_schedule_pending_update", "line_manager_approved"].includes(status)) {
+    return {
+      kind: "follow_up_due",
+      patch: {
+        status: "schedule_updated_pending_line_manager_followup",
+        followUpStatus: "due",
+        followUpDueAt: dueAt,
+        lifecycleDueAt: null,
+        lifecycleStage: "follow_up_due",
+        lastAutomatedAction: "follow_up_due",
+        lastAutomatedAt: nowIso,
+        lastAutomatedBy: SYSTEM_ACTOR_ID,
+        lastAutomatedByName: SYSTEM_ACTOR_NAME,
+        lastAutomatedReason: "Follow-up date reached",
+      },
+    };
+  }
+  if (ATTENDANCE_CLOSURE_EVENT_TYPES.has(type) && status === "approved_schedule_pending_update") {
+    return {
+      kind: "line_manager_closure_due",
+      patch: {
+        status: "schedule_updated_pending_line_manager_closure",
+        lifecycleDueAt: null,
+        lifecycleStage: "line_manager_closure_due",
+        lastAutomatedAction: "line_manager_closure_due",
+        lastAutomatedAt: nowIso,
+        lastAutomatedBy: SYSTEM_ACTOR_ID,
+        lastAutomatedByName: SYSTEM_ACTOR_NAME,
+        lastAutomatedReason: "Operational shift ended",
+      },
+    };
+  }
+  return {
+    kind: "stale_due",
+    patch: { lifecycleDueAt: null, lifecycleStage: "waiting" },
+  };
+}
+
 function isActiveEvent(event) {
   return ACTIVE_EVENT_STATUSES.has(normalizeStatus(event?.status)) && cleanText(event?.scheduleImpactStatus || "active").toLowerCase() !== "superseded";
 }
@@ -197,6 +337,189 @@ function readMillis(value) {
   if (value instanceof Date) return value.getTime();
   const parsed = Date.parse(String(value));
   return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function coverageEventTypeForSettlement(value) {
+  const settlement = cleanText(value).toLowerCase();
+  if (settlement === "time_balance") return "time_owing";
+  if (settlement === "overtime") return "overtime";
+  return "";
+}
+
+function riyadhCoverageEventSlot(value) {
+  const numeric = typeof value === "number" ? Number(value) : 0;
+  const ms = Number.isFinite(numeric) && numeric > 0 ? numeric : readMillis(value);
+  if (!ms) return { date: "", shift: "" };
+  const local = new Date(ms + (3 * 60 * 60 * 1000));
+  const date = [
+    local.getUTCFullYear(),
+    String(local.getUTCMonth() + 1).padStart(2, "0"),
+    String(local.getUTCDate()).padStart(2, "0"),
+  ].join("-");
+  const hour = local.getUTCHours();
+  return { date, shift: hour >= 19 || hour < 7 ? "night" : "day" };
+}
+
+function coverageLinkRequested(event) {
+  return cleanText(event?.source).toLowerCase() === TIME_BALANCE_COVERAGE_SOURCE;
+}
+
+function canonicalCoverageEmployeeId(claim, canonicalEmployeeId) {
+  const raw = cleanText(claim?.employeeIdNormalized || claim?.employeeId);
+  return cleanText(canonicalEmployeeId ? canonicalEmployeeId(raw) : raw);
+}
+
+function assertCoverageEventMatchesClaim(event, claim, canonicalEmployeeId) {
+  const expectedType = coverageEventTypeForSettlement(claim?.settlement);
+  if (!expectedType || normalizeEventType(event?.eventType) !== expectedType) {
+    throw new ShiftEventMutationError(
+      "coverage_link_conflict",
+      "This coverage request no longer matches the selected Event type. Reopen it from Time Balance.",
+    );
+  }
+
+  const eventEmployeeId = cleanText(canonicalEmployeeId
+    ? canonicalEmployeeId(event?.employeeIdNormalized || event?.employeeId)
+    : (event?.employeeIdNormalized || event?.employeeId));
+  const claimEmployeeId = canonicalCoverageEmployeeId(claim, canonicalEmployeeId);
+  if (!eventEmployeeId || !claimEmployeeId || eventEmployeeId !== claimEmployeeId) {
+    throw new ShiftEventMutationError(
+      "coverage_link_conflict",
+      "This coverage request belongs to a different employee. Reopen it from Time Balance.",
+    );
+  }
+
+  const startMs = readMillis(claim?.startAt);
+  const endMs = readMillis(claim?.endAt);
+  const minutes = Math.round(Number(claim?.minutes || 0));
+  if (!startMs || !endMs || endMs <= startMs || minutes <= 0) {
+    throw new ShiftEventMutationError(
+      "coverage_link_conflict",
+      "This coverage request has invalid schedule details. Reopen it from Time Balance.",
+    );
+  }
+
+  const slot = riyadhCoverageEventSlot(startMs);
+  if (cleanText(event?.startDate) !== slot.date || normalizeShift(event?.shift) !== slot.shift) {
+    throw new ShiftEventMutationError(
+      "coverage_link_conflict",
+      "The approved coverage period changed. Reopen it from Time Balance.",
+      { date: slot.date, shift: slot.shift },
+    );
+  }
+
+  if (Math.abs((Number(event?.hours) * 60) - minutes) > 0.5) {
+    throw new ShiftEventMutationError(
+      "coverage_link_conflict",
+      "The approved coverage hours changed. Reopen it from Time Balance.",
+    );
+  }
+
+  const eventOpportunityId = cleanText(event?.coverageOpportunityId);
+  const claimOpportunityId = cleanText(claim?.opportunityId);
+  if (eventOpportunityId && claimOpportunityId && eventOpportunityId !== claimOpportunityId) {
+    throw new ShiftEventMutationError(
+      "coverage_link_conflict",
+      "This Event is linked to a different coverage request. Reopen it from Time Balance.",
+    );
+  }
+
+  return { startMs, endMs, minutes, slot };
+}
+
+async function loadCoverageLinkContext({
+  transaction,
+  db,
+  action,
+  mutationType,
+  eventRef,
+  nextEvent,
+  canonicalEmployeeId,
+}) {
+  if (!coverageLinkRequested(nextEvent)) return null;
+
+  const claimId = cleanText(nextEvent?.coverageClaimId);
+  if (!claimId) {
+    throw new ShiftEventMutationError(
+      "coverage_link_conflict",
+      "This coverage Event is missing its approved request. Reopen it from Time Balance.",
+    );
+  }
+
+  const claimRef = db.collection(COVERAGE_CLAIM_COLLECTION).doc(claimId);
+  const claimSnap = await transaction.get(claimRef);
+  if (!claimSnap.exists) {
+    throw new ShiftEventMutationError(
+      "coverage_link_conflict",
+      "The approved coverage request is no longer available. Reopen it from Time Balance.",
+    );
+  }
+  const claim = claimSnap.data() || {};
+  const claimStatus = cleanText(claim.status).toLowerCase();
+  const scheduleStatus = cleanText(claim.scheduleStatus).toLowerCase();
+  const linkedEventId = cleanText(claim.linkedEventId);
+  const mode = action === "create" ? "create"
+    : action === "amend" ? "amend"
+      : mutationType === "cancel" ? "cancel"
+        : "decision";
+
+  if (mode === "create") {
+    if (claimStatus !== "approved" || scheduleStatus !== "pending_event" || linkedEventId) {
+      throw new ShiftEventMutationError(
+        "coverage_link_conflict",
+        "This coverage request was already changed or scheduled. Reopen it from Time Balance.",
+      );
+    }
+  } else {
+    if (claimStatus === "completed") {
+      throw new ShiftEventMutationError(
+        "coverage_link_conflict",
+        "Completed coverage cannot be changed through the linked Shift Event.",
+      );
+    }
+    if (claimStatus !== "confirmed" || scheduleStatus !== COVERAGE_LINK_SCHEDULE_STATUS || linkedEventId !== eventRef.id) {
+      throw new ShiftEventMutationError(
+        "coverage_link_conflict",
+        "This Event is no longer linked to the active coverage request. Reopen Time Balance before changing it.",
+      );
+    }
+  }
+
+  const matching = mode === "cancel"
+    ? {
+      startMs: readMillis(claim.startAt),
+      endMs: readMillis(claim.endAt),
+      minutes: Math.round(Number(claim.minutes || 0)),
+      slot: riyadhCoverageEventSlot(claim.startAt),
+    }
+    : assertCoverageEventMatchesClaim(nextEvent, claim, canonicalEmployeeId);
+
+  const opportunityId = cleanText(claim.opportunityId);
+  if (!opportunityId) {
+    throw new ShiftEventMutationError(
+      "coverage_link_conflict",
+      "The coverage opportunity is no longer available. Reopen it from Time Balance.",
+    );
+  }
+  const opportunityRef = db.collection(COVERAGE_OPPORTUNITY_COLLECTION).doc(opportunityId);
+  const opportunitySnap = await transaction.get(opportunityRef);
+  const opportunityStatus = opportunitySnap.exists ? cleanText(opportunitySnap.data()?.status).toLowerCase() : "";
+  if (!opportunitySnap.exists || ["cancelled", "canceled", "completed"].includes(opportunityStatus)) {
+    throw new ShiftEventMutationError(
+      "coverage_link_conflict",
+      "This coverage opportunity is already closed. Reopen Time Balance before changing the Event.",
+    );
+  }
+
+  return {
+    mode,
+    claimId,
+    claimRef,
+    claim,
+    opportunityId,
+    opportunityRef,
+    ...matching,
+  };
 }
 
 function eventSortTime(event) {
@@ -505,7 +828,8 @@ function changedEventFields(before, after) {
     "requiresHrEntry", "hrEntryStatus", "closurePath", "followUpStatus", "scheduleImpactStatus",
     "startDate", "endDate", "affectedDates", "durationDays", "shift", "area", "originalArea",
     "originalShiftCode", "newShiftCode", "code", "hours", "reason", "notes", "scheduleAssignment",
-    "codeChangeSequence",
+    "codeChangeSequence", "source", "coverageClaimId", "coverageOpportunityId", "coverageLinkMode",
+    "approvalSource", "scheduleLinkedAt", "scheduleLinkedBy", "scheduleLinkedByName",
   ];
   return fields.filter((field) => fieldChanged(before, after, field));
 }
@@ -520,6 +844,12 @@ function sanitizeCreateEvent(raw, actor, serverTimestamp, canonicalEmployeeId) {
     "rejectedAt", "rejectedBy", "rejectedByName",
     "cancelledAt", "cancelledBy", "cancelledByName",
     "lastAmendedAt", "lastAmendedBy", "lastAmendedByName",
+    "coverageLinkMode", "approvalSource",
+    "scheduleLinkedAt", "scheduleLinkedBy", "scheduleLinkedByName",
+    "lifecycleAutomationVersion", "lifecycleDueAt", "lifecycleStage", "followUpDueDate", "followUpDueAt",
+    "followUpCompletedAt", "followUpCompletedBy", "followUpCompletedByName",
+    "autoClosedAt", "lastAutomatedAction", "lastAutomatedAt", "lastAutomatedBy", "lastAutomatedByName", "lastAutomatedReason",
+    "lineManagerClosedAt", "lineManagerClosedBy", "lineManagerClosedByName",
   ].forEach((field) => delete event[field]);
   const eventType = normalizeEventType(event.eventType);
   const employeeId = cleanText(event.employeeId);
@@ -849,7 +1179,7 @@ async function assertActorCanCreate({ db, actor, role, event, actingSupervisor, 
         throw new ShiftEventMutationError("scope_denied", "This employee is outside your managed employee scope.");
       }
     }
-    return;
+    return null;
   }
   if (role !== "employee" || !actingSupervisor) {
     throw new ShiftEventMutationError("not_allowed", "You do not have permission to create this Event.");
@@ -858,7 +1188,8 @@ async function assertActorCanCreate({ db, actor, role, event, actingSupervisor, 
     .where("employeeIdNormalized", "==", actor.employeeIdNormalized || actor.employeeId)
     .limit(60)
     .get();
-  const access = resolveActingSupervisorFromRosterDocs({
+  const access = await resolveActingSupervisorEffectiveAccess({
+    db,
     employeeId: actor.employeeIdNormalized || actor.employeeId,
     employeeName: actor.name,
     docs: rosterSnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) })),
@@ -877,6 +1208,31 @@ async function assertActorCanCreate({ db, actor, role, event, actingSupervisor, 
     targetArea: normalizeGroup(event.area),
   }))) {
     throw new ShiftEventMutationError("scope_denied", "This Event extends outside the Acting Supervisor access window.");
+  }
+  return access;
+}
+
+function assertActingSupervisorTargetEmployeeScope({ access, event, existingEvents, rosterDocs, employeeIdNormalized }) {
+  if (!access) return;
+  const expectedArea = normalizeGroup(access.area);
+  const shift = normalizeShift(event?.shift);
+  const dates = eventAffectedDates(event);
+  if (!expectedArea || !shift || !dates.length || !employeeIdNormalized) {
+    throw new ShiftEventMutationError("scope_denied", "The Acting Supervisor target scope could not be verified.");
+  }
+  for (const date of dates) {
+    const baseAssignment = baseAssignmentForOperationalSlot(rosterDocs, date, shift);
+    const state = buildEmployeeSlotState(existingEvents, employeeIdNormalized, date, shift, baseAssignment);
+    const effectiveArea = normalizeGroup(state.effectiveReservedGroup);
+    if (!state.effectiveReservedCode || effectiveArea !== expectedArea) {
+      throw new ShiftEventMutationError("scope_denied", "This employee is outside the Acting Supervisor operational staff scope.", {
+        employeeId: employeeIdNormalized,
+        date,
+        shift,
+        expectedArea,
+        effectiveArea,
+      });
+    }
   }
 }
 
@@ -1344,6 +1700,63 @@ function applyEmployeeSlotLockPlan({ transaction, db, plan, actor, serverTimesta
   }, { merge: true });
 }
 
+async function processDueEventLifecycle({ admin, db, now = new Date(), limit = 200 }) {
+  const nowIso = now instanceof Date ? now.toISOString() : new Date(now).toISOString();
+  const snapshot = await db.collection("shiftEvents")
+    .where("lifecycleDueAt", "<=", nowIso)
+    .limit(Math.max(1, Math.min(Number(limit) || 200, 500)))
+    .get();
+  const transitions = [];
+  for (const candidate of snapshot.docs) {
+    const result = await db.runTransaction(async (transaction) => {
+      const latest = await transaction.get(candidate.ref);
+      if (!latest.exists) return null;
+      const current = { id: latest.id, ...(latest.data() || {}) };
+      const transition = dueLifecycleTransition(current, nowIso);
+      if (!transition) return null;
+      if (transition.kind === "stale_due") {
+        transaction.update(candidate.ref, transition.patch);
+        return { eventId: latest.id, kind: transition.kind, event: { ...current, ...transition.patch } };
+      }
+      const revision = Math.max(1, Number(current.operationalRevision) || 1) + 1;
+      const serverTimestamp = admin.firestore.FieldValue.serverTimestamp();
+      const patch = {
+        ...transition.patch,
+        operationalRevision: revision,
+        updatedAt: serverTimestamp,
+        updatedBy: SYSTEM_ACTOR_ID,
+        updatedByName: SYSTEM_ACTOR_NAME,
+      };
+      transaction.update(candidate.ref, patch);
+      const revisionRef = candidate.ref.collection("revisions").doc(revisionDocId(revision));
+      transaction.set(revisionRef, {
+        revision,
+        mutationType: `system_${transition.kind}`,
+        eventId: latest.id,
+        changedFields: Object.keys(transition.patch),
+        before: {
+          status: cleanText(current.status),
+          followUpStatus: cleanText(current.followUpStatus),
+          lifecycleStage: cleanText(current.lifecycleStage),
+          lifecycleDueAt: cleanText(current.lifecycleDueAt),
+        },
+        after: {
+          status: cleanText(patch.status || current.status),
+          followUpStatus: cleanText(patch.followUpStatus || current.followUpStatus),
+          lifecycleStage: cleanText(patch.lifecycleStage),
+          lifecycleDueAt: cleanText(patch.lifecycleDueAt),
+        },
+        actorEmployeeId: SYSTEM_ACTOR_ID,
+        actorName: SYSTEM_ACTOR_NAME,
+        createdAt: serverTimestamp,
+      }, { merge: false });
+      return { eventId: latest.id, kind: transition.kind, event: { ...current, ...patch } };
+    });
+    if (result) transitions.push(result);
+  }
+  return transitions;
+}
+
 function mapMutationError(functions, error) {
   if (error instanceof ShiftEventMutationError) {
     const failedPreconditionCodes = new Set([
@@ -1376,7 +1789,7 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
         name: cleanText(employee?.data?.fullName || employee?.data?.employeeName || employee?.data?.name || actorEmployeeIdRaw),
       };
       const action = cleanText(payload.action).toLowerCase();
-      if (!["create", "amend", "decision"].includes(action)) {
+      if (!["create", "amend", "decision", "follow_up_complete"].includes(action)) {
         throw new ShiftEventMutationError("invalid_action", "Unsupported Shift Event mutation action.");
       }
       const managerScope = role === "line_manager"
@@ -1387,17 +1800,18 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
       const eventRef = action === "create" ? db.collection("shiftEvents").doc() : db.collection("shiftEvents").doc(eventId);
       if (action !== "create" && !eventId) throw new ShiftEventMutationError("invalid_event", "Event ID is required.");
 
-      if (action === "create") {
-        await assertActorCanCreate({
-          db,
-          actor,
-          role,
-          event: payload.event || {},
-          actingSupervisor: payload.actingSupervisor === true,
-          canonicalEmployeeId,
-          managerScope,
-        });
-      } else if (action === "amend" && !AMEND_ROLES.has(role)) {
+      const actingCreateAccess = action === "create"
+        ? await assertActorCanCreate({
+            db,
+            actor,
+            role,
+            event: payload.event || {},
+            actingSupervisor: payload.actingSupervisor === true,
+            canonicalEmployeeId,
+            managerScope,
+          })
+        : null;
+      if (action === "amend" && !AMEND_ROLES.has(role)) {
         throw new ShiftEventMutationError("not_allowed", "Only Owner or Operation can amend an applied Event.");
       }
 
@@ -1432,13 +1846,48 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
             });
           }
 
-          if (action === "amend") {
+          if (action === "follow_up_complete") {
+            const currentType = normalizeEventType(current.eventType);
+            const currentStatus = normalizeStatus(current.status);
+            const completingHrFollowUp = HR_FOLLOWUP_EVENT_TYPES.has(currentType)
+              && currentStatus === "schedule_updated_pending_line_manager_followup";
+            const completingAttendanceClosure = ATTENDANCE_CLOSURE_EVENT_TYPES.has(currentType)
+              && currentStatus === "schedule_updated_pending_line_manager_closure";
+            if (role !== "line_manager" || (!completingHrFollowUp && !completingAttendanceClosure)) {
+              throw new ShiftEventMutationError("not_allowed", "This Event action is no longer available for your role.");
+            }
+            revision = currentRevision + 1;
+            nextEvent = applyEventLifecycleSchedule(completingAttendanceClosure ? {
+              ...current,
+              status: "line_manager_closed",
+              lineManagerClosedAt: serverTimestamp,
+              lineManagerClosedBy: actor.employeeId,
+              lineManagerClosedByName: actor.name,
+              operationalRevision: revision,
+              updatedAt: serverTimestamp,
+              updatedBy: actor.employeeId,
+              updatedByName: actor.name,
+            } : {
+              ...current,
+              status: "line_manager_followup_completed",
+              followUpStatus: "completed",
+              hrEntryStatus: "completed",
+              followUpCompletedAt: serverTimestamp,
+              followUpCompletedBy: actor.employeeId,
+              followUpCompletedByName: actor.name,
+              operationalRevision: revision,
+              updatedAt: serverTimestamp,
+              updatedBy: actor.employeeId,
+              updatedByName: actor.name,
+            });
+            mutationType = completingAttendanceClosure ? "complete_line_manager_closure" : "complete_follow_up";
+          } else if (action === "amend") {
             if (NON_AMENDABLE_STATUSES.has(normalizeStatus(current.status))) {
               throw new ShiftEventMutationError("not_allowed", "Cancelled or rejected Events cannot be amended.");
             }
             nextEvent = sanitizeAmendEvent(current, payload.event || {}, actor, serverTimestamp, canonicalEmployeeId);
             revision = nextEvent.operationalRevision;
-          } else {
+          } else if (action === "decision") {
             const decision = cleanText(payload.decision).toLowerCase();
             if (!["approve", "reject", "cancel"].includes(decision)) {
               throw new ShiftEventMutationError("invalid_decision", "Select a valid Event decision.");
@@ -1460,6 +1909,77 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
 
         const employeeIdNormalized = cleanText(canonicalEmployeeId ? canonicalEmployeeId(nextEvent.employeeId) : (nextEvent.employeeIdNormalized || nextEvent.employeeId));
         nextEvent = { ...nextEvent, employeeIdNormalized };
+        const coverageLinkContext = await loadCoverageLinkContext({
+          transaction,
+          db,
+          action,
+          mutationType,
+          eventRef,
+          nextEvent,
+          canonicalEmployeeId,
+        });
+        if (coverageLinkContext?.mode === "create") {
+          const claim = coverageLinkContext.claim;
+          nextEvent = {
+            ...nextEvent,
+            status: "schedule_updated_pending_operation_closure",
+            requiresOperationApproval: false,
+            approvedAt: claim.decidedAt || serverTimestamp,
+            approvedBy: cleanText(claim.decidedByEmployeeId) || actor.employeeId,
+            approvedByName: cleanText(claim.decidedByName) || actor.name,
+            approvalSource: "coverage_claim",
+            source: TIME_BALANCE_COVERAGE_SOURCE,
+            coverageClaimId: coverageLinkContext.claimId,
+            coverageOpportunityId: coverageLinkContext.opportunityId,
+            coverageStartAt: new Date(coverageLinkContext.startMs).toISOString(),
+            coverageEndAt: new Date(coverageLinkContext.endMs).toISOString(),
+            timeBalanceCoverageType: cleanText(claim.coverageType || nextEvent.timeBalanceCoverageType || "shift").toLowerCase(),
+            coverageLinkMode: COVERAGE_LINK_MODE,
+            scheduleLinkedAt: serverTimestamp,
+            scheduleLinkedBy: "system",
+            scheduleLinkedByName: "DutySync",
+          };
+        }
+        nextEvent = applyEventLifecycleSchedule(nextEvent);
+
+        if (action === "follow_up_complete") {
+          const attendanceClosure = ATTENDANCE_CLOSURE_EVENT_TYPES.has(normalizeEventType(current.eventType));
+          transaction.update(eventRef, nextEvent);
+          const revisionRef = eventRef.collection("revisions").doc(revisionDocId(revision));
+          transaction.set(revisionRef, {
+            revision,
+            mutationType,
+            eventId: eventRef.id,
+            changedFields: attendanceClosure
+              ? ["status", "lineManagerClosedAt", "lineManagerClosedBy", "lineManagerClosedByName"]
+              : ["status", "followUpStatus", "hrEntryStatus", "followUpCompletedAt"],
+            before: attendanceClosure ? {
+              status: cleanText(current.status),
+              lineManagerClosedAt: current.lineManagerClosedAt || null,
+              lineManagerClosedBy: cleanText(current.lineManagerClosedBy),
+              lineManagerClosedByName: cleanText(current.lineManagerClosedByName),
+            } : {
+              status: cleanText(current.status),
+              followUpStatus: cleanText(current.followUpStatus),
+              hrEntryStatus: cleanText(current.hrEntryStatus),
+            },
+            after: attendanceClosure ? {
+              status: cleanText(nextEvent.status),
+              lineManagerClosedAt: nextEvent.lineManagerClosedAt || null,
+              lineManagerClosedBy: cleanText(nextEvent.lineManagerClosedBy),
+              lineManagerClosedByName: cleanText(nextEvent.lineManagerClosedByName),
+            } : {
+              status: cleanText(nextEvent.status),
+              followUpStatus: cleanText(nextEvent.followUpStatus),
+              hrEntryStatus: cleanText(nextEvent.hrEntryStatus),
+            },
+            actorEmployeeId: actor.employeeId,
+            actorName: actor.name,
+            createdAt: serverTimestamp,
+          }, { merge: false });
+          return { eventId: eventRef.id, event: nextEvent, revision, mutationType };
+        }
+
         const nextDates = eventAffectedDates(nextEvent);
         const previousDates = current ? eventAffectedDates(current) : [];
         const affectedDates = Array.from(new Set([...previousDates, ...nextDates]));
@@ -1476,10 +1996,20 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
 
         let currentKind = current ? eventKind(current.eventType) : "neutral";
         let nextKind = eventKind(nextEvent.eventType);
-        const needsBaseAssignment = currentKind !== "neutral" || nextKind !== "neutral";
+        const needsBaseAssignment = currentKind !== "neutral" || nextKind !== "neutral" || !!actingCreateAccess;
         const rosterDocs = needsBaseAssignment
           ? await loadEmployeeRosterDocsForMutation(transaction, db, cleanText(nextEvent.employeeId || current?.employeeId), employeeIdNormalized)
           : [];
+
+        if (action === "create" && actingCreateAccess) {
+          assertActingSupervisorTargetEmployeeScope({
+            access: actingCreateAccess,
+            event: nextEvent,
+            existingEvents: withoutCurrent,
+            rosterDocs,
+            employeeIdNormalized,
+          });
+        }
 
         if (action === "amend" && currentKind === "move") {
           assertCodeChangeAmendmentIsLatest(current, nextEvent, activeEvents, employeeIdNormalized);
@@ -1532,7 +2062,7 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
           }
         }
 
-        const plannedTransactionWrites = lockPlans.reduce((total, plan) => total + estimatedLockPlanWrites(plan), 0) + 6;
+        const plannedTransactionWrites = lockPlans.reduce((total, plan) => total + estimatedLockPlanWrites(plan), 0) + 6 + (coverageLinkContext ? 1 : 0);
         if (plannedTransactionWrites > MAX_TRANSACTION_WRITES) {
           throw new ShiftEventMutationError(
             "mutation_too_large",
@@ -1564,6 +2094,41 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
           transaction.update(eventRef, patch);
         }
 
+        if (coverageLinkContext?.mode === "create") {
+          transaction.update(coverageLinkContext.claimRef, {
+            status: "confirmed",
+            scheduleStatus: COVERAGE_LINK_SCHEDULE_STATUS,
+            linkedEventId: eventRef.id,
+            linkedEventRevision: revision,
+            scheduleConfirmationSource: "shift_event",
+            scheduledAt: serverTimestamp,
+            scheduledByEmployeeId: actor.employeeId,
+            scheduledByName: actor.name,
+            updatedAt: serverTimestamp,
+          });
+        } else if (coverageLinkContext?.mode === "amend") {
+          transaction.update(coverageLinkContext.claimRef, {
+            linkedEventRevision: revision,
+            linkedEventUpdatedAt: serverTimestamp,
+            updatedAt: serverTimestamp,
+          });
+        } else if (coverageLinkContext?.mode === "cancel") {
+          transaction.update(coverageLinkContext.claimRef, {
+            status: "approved",
+            scheduleStatus: "pending_event",
+            linkedEventId: "",
+            linkedEventRevision: null,
+            scheduleConfirmationSource: "",
+            scheduledAt: null,
+            scheduledByEmployeeId: "",
+            scheduledByName: "",
+            scheduleUnlinkedAt: serverTimestamp,
+            scheduleUnlinkedByEmployeeId: actor.employeeId,
+            scheduleUnlinkedByName: actor.name,
+            updatedAt: serverTimestamp,
+          });
+        }
+
         const revisionRef = eventRef.collection("revisions").doc(revisionDocId(revision));
         transaction.set(revisionRef, {
           revision,
@@ -1587,6 +2152,14 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
             notes: cleanText(current.notes),
             status: cleanText(current.status),
             codeChangeSequence: codeChangeSequenceValue(current),
+            source: cleanText(current.source),
+            coverageClaimId: cleanText(current.coverageClaimId),
+            coverageOpportunityId: cleanText(current.coverageOpportunityId),
+            coverageLinkMode: cleanText(current.coverageLinkMode),
+            approvalSource: cleanText(current.approvalSource),
+            scheduleLinkedAt: current.scheduleLinkedAt || null,
+            scheduleLinkedBy: cleanText(current.scheduleLinkedBy),
+            scheduleLinkedByName: cleanText(current.scheduleLinkedByName),
           } : null,
           after: {
             eventType: normalizeEventType(nextEvent.eventType),
@@ -1605,6 +2178,14 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
             notes: cleanText(nextEvent.notes),
             status: cleanText(nextEvent.status),
             codeChangeSequence: codeChangeSequenceValue(nextEvent),
+            source: cleanText(nextEvent.source),
+            coverageClaimId: cleanText(nextEvent.coverageClaimId),
+            coverageOpportunityId: cleanText(nextEvent.coverageOpportunityId),
+            coverageLinkMode: cleanText(nextEvent.coverageLinkMode),
+            approvalSource: cleanText(nextEvent.approvalSource),
+            scheduleLinkedAt: nextEvent.scheduleLinkedAt || null,
+            scheduleLinkedBy: cleanText(nextEvent.scheduleLinkedBy),
+            scheduleLinkedByName: cleanText(nextEvent.scheduleLinkedByName),
           },
           actorEmployeeId: actor.employeeId,
           actorName: actor.name,
@@ -1634,8 +2215,12 @@ module.exports = {
   LOCK_COLLECTION,
   ShiftEventMutationError,
   buildEmployeeSlotState,
+  assertActingSupervisorTargetEmployeeScope,
   codeLockId,
   createShiftEventMutationHandler,
+  dueLifecycleTransition,
+  eventLifecycleSchedule,
+  processDueEventLifecycle,
   employeeLockId,
   eventAffectedDates,
   eventKind,

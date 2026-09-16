@@ -23,12 +23,12 @@ import { colors, shadow } from './theme';
 import { useAppSession } from './session/AppSessionContext';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import DateTimePicker from './components/SemanticDateTimePicker';
+import { consumeCoverageEventLinkResult } from './timeBalance/coverageEventLinkSession';
 import {
   adjustTimeBalance,
   cancelTimeBackRequest,
   completeCoverageClaim,
   completeTimeBackRequest,
-  confirmCoverageSchedulePlacement,
   commitLegacyTimeBalanceMigration,
   createCoverageOpportunity,
   decideCoverageClaim,
@@ -231,6 +231,14 @@ function coverageClaimRange(startAt?: string, endAt?: string) {
 
 function cleanStatus(value?: string) {
   return String(value || '').replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase());
+}
+
+function coverageScheduleLabel(claim: CoverageClaim) {
+  if (claim.status === 'approved') {
+    return `${claim.settlement === 'time_balance' ? 'Time Owing' : 'Overtime'} Event required`;
+  }
+  if (claim.linkedEventId && claim.scheduleConfirmationSource === 'shift_event') return 'Scheduled · Event linked';
+  return 'Scheduled';
 }
 
 function riyadhEventPrefillParts(value?: string) {
@@ -604,6 +612,34 @@ export default function TimeBalanceScreen({ navigation }: any) {
     mountedRef.current = true;
     void requestBalanceSnapshot().catch(() => undefined);
     const unsubscribe = navigation?.addListener?.('focus', () => {
+      const linked = consumeCoverageEventLinkResult();
+      if (linked) {
+        const scheduledAt = new Date().toISOString();
+        setManagement((current) => current ? {
+          ...current,
+          coverageClaims: current.coverageClaims.map((claim) => claim.id === linked.claimId ? {
+            ...claim,
+            status: 'confirmed',
+            scheduleStatus: 'confirmed_event',
+            linkedEventId: linked.eventId,
+            linkedEventRevision: linked.eventRevision,
+            scheduleConfirmationSource: 'shift_event',
+            scheduledAt,
+          } : claim),
+        } : current);
+        setSnapshot((current) => current ? {
+          ...current,
+          myCoverageClaims: (current.myCoverageClaims || []).map((claim) => claim.id === linked.claimId ? {
+            ...claim,
+            status: 'confirmed',
+            scheduleStatus: 'confirmed_event',
+            linkedEventId: linked.eventId,
+            linkedEventRevision: linked.eventRevision,
+            scheduleConfirmationSource: 'shift_event',
+            scheduledAt,
+          } : claim),
+        } : current);
+      }
       if (!mountedRef.current || Date.now() - lastBalanceLoadAtRef.current < 15_000) return;
       void requestBalanceSnapshot().catch(() => undefined);
     });
@@ -807,19 +843,6 @@ export default function TimeBalanceScreen({ navigation }: any) {
       if (decision === 'approve' && result?.claim) openCoverageEvent(result.claim);
     } catch (e: any) { Alert.alert('Coverage request', String(e?.message || 'Request could not be updated.')); }
     finally { setBusyKey(''); }
-  };
-
-  const markCoverageScheduled = (claim: CoverageClaim) => {
-    if (readOnly) return;
-    Alert.alert('Confirm schedule placement', 'Confirm after this coverage has been added to the schedule.', [
-      { text: 'Not yet', style: 'cancel' },
-      { text: 'Mark Scheduled', onPress: () => void (async () => {
-        setBusyKey(`schedule-claim-${claim.id}`);
-        try { await confirmCoverageSchedulePlacement(claim.id); setManagement(await requestManagementSnapshot()); await loadBalance(false); }
-        catch (e: any) { Alert.alert('Coverage schedule', String(e?.message || 'Could not confirm schedule placement.')); }
-        finally { setBusyKey(''); }
-      })() },
-    ]);
   };
 
   const completeClaim = (claim: CoverageClaim) => {
@@ -1205,7 +1228,7 @@ export default function TimeBalanceScreen({ navigation }: any) {
                   <View key={claim.id} style={[s.approvalRow, index < rows.length - 1 && s.rowDivider]}><View style={s.avatar}><Text style={s.avatarText}>{claim.employeeName?.trim()?.charAt(0)?.toUpperCase() || '?'}</Text></View><View style={{ flex: 1 }}><Text style={s.requestTitle}>{claim.employeeName}</Text><Text style={s.requestMeta}>{coverageTypeLabel(claim.coverageType)} · {hours(claim.minutes)} · {claim.settlement === 'time_balance' ? `${signedHours(claim.expectedBalanceMinutes)} Time Balance` : 'Overtime'}</Text><Text style={s.requestMeta}>{coverageClaimRange(claim.startAt, claim.endAt)}</Text><Text style={s.requestMeta}>Requested {requestTimestampLabel(claim.createdAt)}</Text></View><TouchableOpacity style={s.compactAction} onPress={() => setClaimReview(claim)} disabled={readOnly || !!busyKey} accessibilityRole="button" accessibilityLabel="Review coverage request"><Text style={s.compactActionText}>Review</Text></TouchableOpacity></View>
                 ))}</View> : <EmptyState icon="checkmark-circle-outline" title="No pending coverage approvals" subtitle="" />}
 
-                {!!activeCoverage.length && <><SectionHeader title="Approved Coverage" /><View style={s.listCard}>{activeCoverage.map((claim, index, rows) => <View key={claim.id} style={[s.requestRow, index < rows.length - 1 && s.rowDivider]}><View style={s.requestIconBlue}><Ionicons name="checkmark-done-outline" size={18} color="#3C6799" /></View><View style={{ flex: 1 }}><Text style={s.requestTitle}>{claim.employeeName} · {coverageTypeLabel(claim.coverageType)} · {hours(claim.minutes)}</Text><Text style={s.requestMeta}>{coverageClaimRange(claim.startAt, claim.endAt)}</Text><Text style={s.requestMeta}>{claim.status === 'approved' ? `${claim.settlement === 'time_balance' ? 'Time Owing' : 'Overtime'} Event required` : 'Scheduled'} · {claim.settlement === 'time_balance' ? `Expected ${signedHours(claim.expectedBalanceMinutes)}` : 'Overtime'}</Text></View>{claim.status === 'approved' ? <View style={s.rowActionStack}><TouchableOpacity style={s.compactAction} onPress={() => openCoverageEvent(claim)} disabled={readOnly || !!busyKey}><Text style={s.compactActionText}>Open Events</Text></TouchableOpacity><TouchableOpacity style={s.compactActionQuiet} onPress={() => markCoverageScheduled(claim)} disabled={readOnly || !!busyKey}><Text style={s.compactActionQuietText}>Scheduled</Text></TouchableOpacity></View> : <TouchableOpacity style={s.compactAction} onPress={() => completeClaim(claim)} disabled={readOnly || !!busyKey}><Text style={s.compactActionText}>Complete</Text></TouchableOpacity>}</View>)}</View></>}
+                {!!activeCoverage.length && <><SectionHeader title="Approved Coverage" /><View style={s.listCard}>{activeCoverage.map((claim, index, rows) => <View key={claim.id} style={[s.requestRow, index < rows.length - 1 && s.rowDivider]}><View style={s.requestIconBlue}><Ionicons name="checkmark-done-outline" size={18} color="#3C6799" /></View><View style={{ flex: 1 }}><Text style={s.requestTitle}>{claim.employeeName} · {coverageTypeLabel(claim.coverageType)} · {hours(claim.minutes)}</Text><Text style={s.requestMeta}>{coverageClaimRange(claim.startAt, claim.endAt)}</Text><Text style={s.requestMeta}>{coverageScheduleLabel(claim)} · {claim.settlement === 'time_balance' ? `Expected ${signedHours(claim.expectedBalanceMinutes)}` : 'Overtime'}</Text></View>{claim.status === 'approved' ? <TouchableOpacity style={s.compactAction} onPress={() => openCoverageEvent(claim)} disabled={readOnly || !!busyKey}><Text style={s.compactActionText}>Open Events</Text></TouchableOpacity> : <TouchableOpacity style={s.compactAction} onPress={() => completeClaim(claim)} disabled={readOnly || !!busyKey}><Text style={s.compactActionText}>Complete</Text></TouchableOpacity>}</View>)}</View></>}
 
                 </>}
 

@@ -9,11 +9,25 @@ export type NativeReleasePolicy = {
   latestVersionCode?: number | null;
   storeUrl: string | null;
   requiredRuntimeVersion: string | null;
+  /**
+   * Legacy v1 compatibility field. App Control v2 never gates a running OTA
+   * by exact Update ID equality.
+   */
   requiredUpdateId: string | null;
+  /**
+   * App Control v2 OTA floor. A running compatible OTA older than this
+   * timestamp can be required to update.
+   */
+  minimumOtaCreatedAt: number | null;
+  /**
+   * Explicitly blocked EAS Update IDs. This is intended for known-bad OTAs,
+   * not normal release selection.
+   */
+  blockedUpdateIds: string[];
 };
 
 export type AppControlPolicy = {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   status: 'draft' | 'published' | 'archived';
   mode: AppControlMode;
   ios: NativeReleasePolicy;

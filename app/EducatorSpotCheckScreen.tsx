@@ -17,35 +17,34 @@ import { EmptyBox, PremiumCard, ui } from './DutySyncUI';
 import { colors } from './theme';
 import { useAppSession } from './session/AppSessionContext';
 import { isViewAsEmployeePreview } from './viewAs/viewAsRuntime';
-import { APP_HOME_FALLBACK, goBackOrFallback, useUnsavedChangesGuard } from './navigation/navigationBackPolicy';
+import { APP_HOME_FALLBACK, goBackOrFallback, useUnsavedChangesGuard, useAndroidNoHistoryBackFallback } from './navigation/navigationBackPolicy';
 import { keyboardAwareScrollProps } from './layout/keyboardAwareScroll';
 import AdaptiveGrid from './components/AdaptiveGrid';
 import { buildDashboardTimeContext } from './dashboard/dashboardContext';
 import { EducatorHubHero, SectionHeading } from './educatorHub/EducatorHubUI';
+import { TraineeEventBadge } from './educatorHub/TraineeEventBadge';
 import { loadEducatorDutyContext, submitEducatorSpotCheck } from './educatorHub/educatorHubService';
-import {
-  SPOT_CHECK_ITEM_COUNT,
-  SPOT_CHECK_TEMPLATE_V1,
-  SPOT_CHECK_TEMPLATE_VERSION,
-} from './educatorHub/spotCheckTemplateV1';
+import { formatSummativeClinicalPlacement } from './educatorHub/summativeClinicalPlacement';
+import { SPOT_CHECK_TEMPLATE_VERSION } from './educatorHub/spotCheckTemplateV1';
 import type {
   EducatorDutyContext,
   EducatorDutyStaffOption,
   OrienteeHubRecord,
-  SpotCheckDecision,
-  SpotCheckResponse,
-  SpotCheckResponseState,
   SubmitSpotCheckInput,
 } from './educatorHub/educatorHubTypes';
 
-const STEPS = ['Duty', 'Assessment', 'Notes', 'Review'] as const;
+const STEPS = ['Context', 'Comments', 'Review'] as const;
+const LEVELS = [
+  { key: 'beginner', label: 'Beginner' },
+  { key: 'intermediate', label: 'Intermediate' },
+  { key: 'advanced', label: 'Advanced' },
+] as const;
+type SpotCheckLevel = typeof LEVELS[number]['key'];
 
 function isValidIsoDate(value: string) {
   const match = String(value || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) return false;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
+  const year = Number(match[1]); const month = Number(match[2]); const day = Number(match[3]);
   const date = new Date(Date.UTC(year, month - 1, day));
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
@@ -55,15 +54,24 @@ function numberValue(value: string) {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
 }
 
+function monthsBetween(startIso: string, endIso: string) {
+  const start = /^\d{4}-\d{2}-\d{2}$/.test(String(startIso || '')) ? startIso.split('-').map(Number) : [];
+  const end = /^\d{4}-\d{2}-\d{2}$/.test(String(endIso || '')) ? endIso.split('-').map(Number) : [];
+  if (start.length !== 3 || end.length !== 3) return '';
+  let months = ((end[0] - start[0]) * 12) + (end[1] - start[1]);
+  if (end[2] < start[2]) months -= 1;
+  return String(Math.max(0, Math.min(240, months)));
+}
+
 export default function EducatorSpotCheckScreen({ navigation, route }: any) {
   const session = useAppSession();
   const insets = useSafeAreaInsets();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const trainee = route?.params?.trainee as OrienteeHubRecord | undefined;
+  useAndroidNoHistoryBackFallback(navigation, { name: 'EducatorHub', params: { user } });
   const routeDutyContext = (route?.params?.dutyContext || trainee?.dutyContext) as EducatorDutyContext | undefined;
   const viewAsPreview = session.isViewAsActive && isViewAsEmployeePreview();
-  const blocked = (session.isViewAsActive && !viewAsPreview)
-    || (session as any).isShowcaseActive === true;
+  const blocked = (session.isViewAsActive && !viewAsPreview) || (session as any).isShowcaseActive === true;
   const educationToday = buildDashboardTimeContext(new Date()).riyadhCalendarDateKey;
   const initialDutyContext = routeDutyContext?.dateKey === educationToday ? routeDutyContext : undefined;
 
@@ -78,21 +86,18 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
   const [preceptorEmployeeId, setPreceptorEmployeeId] = useState(initialDutyContext?.preceptorEmployeeId || '');
   const [contextEdited, setContextEdited] = useState(false);
   const [preceptorQuery, setPreceptorQuery] = useState('');
-  const [openChoice, setOpenChoice] = useState<'shift' | 'section' | 'category' | 'unit' | 'preceptor' | null>(null);
+  const [openChoice, setOpenChoice] = useState<'preceptor' | null>(null);
   const [workloadHandled, setWorkloadHandled] = useState('');
   const [workloadTotal, setWorkloadTotal] = useState('');
-  const [responses, setResponses] = useState<Record<string, SpotCheckResponse>>({});
-  const [openDomain, setOpenDomain] = useState<string>('general');
-  const [additionalObservedActivity, setAdditionalObservedActivity] = useState('');
+  const [totalMonths, setTotalMonths] = useState(() => monthsBetween(trainee?.startDate || '', initialDutyContext?.dateKey || educationToday));
+  const [level, setLevel] = useState<SpotCheckLevel | ''>('');
   const [educatorComments, setEducatorComments] = useState('');
-  const [assignments, setAssignments] = useState('');
   const [preceptorRecommendations, setPreceptorRecommendations] = useState('');
-  const [precepteeReflectionStatus, setPrecepteeReflectionStatus] = useState('');
-  const [decision, setDecision] = useState<SpotCheckDecision | null>(null);
+  const [precepteeRecommendations, setPrecepteeRecommendations] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const clientRequestIdRef = useRef('');
-
 
   useEffect(() => {
     if (blocked || !trainee?.directoryId || initialDutyContext) return;
@@ -104,12 +109,11 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
         const context = result?.context || null;
         setDutyContext(context);
         if (context) {
-          setDateKey(context.dateKey || educationToday);
-          setShift(context.shift || '');
-          setSection(context.section || '');
-          setCategory(context.category || '');
-          setUnit(context.unit || '');
+          const resolvedDateKey = context.dateKey || educationToday;
+          setDateKey(resolvedDateKey);
+          setShift(context.shift || ''); setSection(context.section || ''); setCategory(context.category || ''); setUnit(context.unit || '');
           setPreceptorEmployeeId(context.preceptorEmployeeId || '');
+          setTotalMonths(monthsBetween(trainee?.startDate || '', resolvedDateKey));
         }
       })
       .catch((loadError: any) => {
@@ -123,307 +127,128 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
 
   const selectedPreceptor = useMemo(() => (dutyContext?.preceptorCandidates || []).find((item) => item.employeeId === preceptorEmployeeId) || null, [dutyContext?.preceptorCandidates, preceptorEmployeeId]);
   const visiblePreceptors = useMemo(() => {
-    const query = preceptorQuery.trim().toLowerCase();
-    const candidates = dutyContext?.preceptorCandidates || [];
+    const query = preceptorQuery.trim().toLowerCase(); const candidates = dutyContext?.preceptorCandidates || [];
     if (!query) return candidates.slice(0, 12);
     return candidates.filter((item) => [item.displayName, item.employeeId, item.email].some((value) => String(value || '').toLowerCase().includes(query))).slice(0, 12);
   }, [dutyContext?.preceptorCandidates, preceptorQuery]);
+  const clinicalPlacement = useMemo(() => formatSummativeClinicalPlacement({
+    targetArea: dutyContext?.targetArea, expectedTrainerCode: dutyContext?.expectedTrainerCode,
+    fallbackUnit: unit, fallbackSection: section, fallbackCategory: category,
+  }), [category, dutyContext?.expectedTrainerCode, dutyContext?.targetArea, section, unit]);
 
-  const dirty = useMemo(() => Boolean(
-    step > 0
-      || contextEdited || workloadHandled || workloadTotal
-      || Object.keys(responses).length
-      || additionalObservedActivity || educatorComments || assignments || preceptorRecommendations || precepteeReflectionStatus
-      || decision,
-  ), [additionalObservedActivity, assignments, contextEdited, decision, educatorComments, precepteeReflectionStatus, preceptorRecommendations, responses, step, workloadHandled, workloadTotal]);
+  const dirty = useMemo(() => Boolean(step > 0 || contextEdited || workloadHandled || workloadTotal || level || educatorComments || preceptorRecommendations || precepteeRecommendations), [contextEdited, educatorComments, level, precepteeRecommendations, preceptorRecommendations, step, workloadHandled, workloadTotal]);
   useUnsavedChangesGuard(navigation, dirty && !submitting);
-
-  const counts = useMemo(() => {
-    const values = Object.values(responses);
-    const done = values.filter((item) => item.state === 'done').length;
-    const review = values.filter((item) => item.state === 'review').length;
-    return { done, review, remaining: SPOT_CHECK_ITEM_COUNT - done - review };
-  }, [responses]);
-
-  const handled = numberValue(workloadHandled);
-  const total = numberValue(workloadTotal);
-  const workloadPercent = total > 0 ? Math.min(100, Math.round((handled / total) * 100)) : 0;
+  const handled = numberValue(workloadHandled); const total = numberValue(workloadTotal); const months = numberValue(totalMonths);
+  const workloadPercent = total > 0 ? Math.min(100, Math.round((handled / total) * 100)) : null;
   const workloadInvalid = handled > total && total >= 0;
+  const hasFeedback = [educatorComments, preceptorRecommendations, precepteeRecommendations].some((value) => value.trim().length >= 10);
 
-  function setResponse(itemId: string, state: SpotCheckResponseState) {
-    setResponses((current) => {
-      if (current[itemId]?.state === state) {
-        const next = { ...current };
-        delete next[itemId];
-        return next;
-      }
-      return { ...current, [itemId]: { state, note: current[itemId]?.note || '' } };
-    });
-  }
-
-  function setResponseNote(itemId: string, note: string) {
-    setResponses((current) => current[itemId] ? { ...current, [itemId]: { ...current[itemId], note } } : current);
-  }
-
-  function validateStep(nextStep: number) {
-    if (!trainee?.directoryId) return 'Trainee identity is required.';
-    if (loadingDutyContext) return "Wait for today's duty context to finish loading.";
-    if (!isValidIsoDate(dateKey)) return "Today's Riyadh date could not be resolved.";
-    if (workloadInvalid) return 'Patients handled cannot be greater than total assignment.';
-    if (nextStep > 1 && Object.keys(responses).length === 0) return 'Assess at least one checklist item before continuing.';
-    return '';
+  function validationErrors(nextStep: number) {
+    const nextErrors: Record<string, string> = {};
+    if (!trainee?.directoryId) nextErrors.trainee = 'Trainee identity is required.';
+    if (workloadInvalid) nextErrors.workloadHandled = 'Patients handled cannot exceed total assignment.';
+    if (nextStep > 0 && !selectedPreceptor) nextErrors.preceptor = "Select the trainee's on-duty preceptor.";
+    if (nextStep > 0 && !level) nextErrors.level = 'Select the trainee level.';
+    if (nextStep > 1 && !hasFeedback) nextErrors.feedback = 'Add at least one comment or recommendation with at least 10 characters.';
+    return nextErrors;
   }
 
   function next() {
-    const message = validateStep(step + 1);
-    if (message) { setError(message); return; }
-    setError('');
-    setStep((current) => Math.min(3, current + 1));
+    if (loadingDutyContext) { setError("Wait for today's duty context to finish loading."); return; }
+    if (!isValidIsoDate(dateKey)) { setError("Today's Riyadh date could not be resolved."); return; }
+    const nextErrors = validationErrors(step + 1); setFieldErrors(nextErrors); setError('');
+    if (Object.keys(nextErrors).length) return;
+    setStep((current) => Math.min(2, current + 1));
   }
-
-  function back() {
-    if (step > 0) { setError(''); setStep((current) => Math.max(0, current - 1)); return; }
-    goBackOrFallback(navigation, APP_HOME_FALLBACK);
-  }
+  function back() { if (step > 0) { setError(''); setStep((current) => Math.max(0, current - 1)); return; } goBackOrFallback(navigation, { name: 'EducatorHub', params: { user } }); }
 
   async function submit() {
-    if (viewAsPreview) {
-      setError('View As is read-only. Exit preview mode to submit this Spot Check.');
-      return;
-    }
-    const validation = validateStep(4);
-    if (validation) { setError(validation); return; }
-    if (!decision) { setError('Choose Approve or Reject before submitting.'); return; }
-    if (!trainee?.directoryId || submitting) return;
-    if (!clientRequestIdRef.current) {
-      clientRequestIdRef.current = `spot-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
-    }
+    if (viewAsPreview) { setError('View As is read-only. Exit preview mode to submit this Spot Check.'); return; }
+    if (loadingDutyContext) { setError("Wait for today's duty context to finish loading."); return; }
+    const submitErrors = validationErrors(3); setFieldErrors(submitErrors); setError(''); if (Object.keys(submitErrors).length) return;
+    if (!trainee?.directoryId || submitting || !selectedPreceptor || !level) return;
+    if (!clientRequestIdRef.current) clientRequestIdRef.current = `spot-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
     const payload: SubmitSpotCheckInput = {
-      dutyContextVersion: 1,
-      clientRequestId: clientRequestIdRef.current,
-      directoryId: trainee.directoryId,
-      dateKey,
-      shift: shift.trim(),
-      section: section.trim(),
-      category: category.trim(),
-      unit: unit.trim(),
-      preceptorEmployeeId: selectedPreceptor?.employeeId || '',
-      preceptorName: selectedPreceptor?.displayName || '',
-      preceptorEmail: selectedPreceptor?.email || '',
-      workloadHandled: handled,
-      workloadTotal: total,
-      responses,
-      additionalObservedActivity: additionalObservedActivity.trim(),
-      educatorComments: educatorComments.trim(),
-      assignments: assignments.trim(),
-      preceptorRecommendations: preceptorRecommendations.trim(),
-      precepteeReflectionStatus: precepteeReflectionStatus.trim(),
-      decision,
+      dutyContextVersion: 1, clientRequestId: clientRequestIdRef.current, directoryId: trainee.directoryId, dateKey,
+      shift: shift.trim(), section: section.trim(), category: category.trim(), unit: unit.trim(),
+      preceptorEmployeeId: selectedPreceptor.employeeId || '', preceptorName: selectedPreceptor.displayName || '', preceptorEmail: selectedPreceptor.email || '',
+      workflowVersion: 2, workloadHandled: handled, workloadTotal: total, totalMonths: months, level, responses: {}, additionalObservedActivity: '',
+      educatorComments: educatorComments.trim(), assignments: '', preceptorRecommendations: preceptorRecommendations.trim(), precepteeReflectionStatus: precepteeRecommendations.trim(), decision: 'approved',
       templateVersion: SPOT_CHECK_TEMPLATE_VERSION,
     };
+    setSubmitting(true); setError('');
     try {
-      setSubmitting(true);
-      setError('');
       const result = await submitEducatorSpotCheck(payload);
-      navigation.replace('EducatorSpotCheckDetails', {
-        user,
-        directoryId: trainee.directoryId,
-        spotCheckId: result.spotCheckId,
-        trainee,
-        justSubmitted: true,
-      });
+      navigation.replace('EducatorSpotCheckDetails', { user, trainee, directoryId: trainee.directoryId, spotCheckId: result.spotCheckId });
     } catch (submitError: any) {
       console.log('Spot Check submit error:', submitError);
       setError(submitError?.message || 'Could not submit Spot Check.');
-    } finally {
-      setSubmitting(false);
-    }
+    } finally { setSubmitting(false); }
   }
 
-  if (blocked) {
-    return (
-      <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
-        <ScrollView contentContainerStyle={s.scroll}>
-          <EducatorHubHero eyebrow="CLINICAL SPOT CHECK" title="New Spot Check" subtitle="Clinical submissions are unavailable in preview sessions." onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} />
-          <EmptyBox title="Unavailable in preview" subtitle="Exit View As or Executive Showcase before creating a Spot Check." />
-        </ScrollView>
-      </SafeAreaView>
-    );
-  }
+  if (blocked) return <SafeAreaView style={ui.screen} edges={['top', 'bottom']}><ScrollView contentContainerStyle={s.scroll}><EducatorHubHero eyebrow="CLINICAL SPOT CHECK" title="New Spot Check" subtitle="Unavailable in preview mode." onBack={() => goBackOrFallback(navigation, { name: 'EducatorHub', params: { user } })} /><EmptyBox title="Unavailable in preview" subtitle="Return to your account to continue." /></ScrollView></SafeAreaView>;
 
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView
-          {...keyboardAwareScrollProps}
-          contentContainerStyle={[s.scroll, { paddingBottom: 132 }]}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="interactive"
-          showsVerticalScrollIndicator={false}
-        >
+        <ScrollView {...keyboardAwareScrollProps} contentContainerStyle={[s.scroll, { paddingBottom: Math.max(insets.bottom, 16) + 132 }]}>
           <View style={s.shell}>
-            <EducatorHubHero
-              eyebrow="CLINICAL SPOT CHECK"
-              title="New Spot Check"
-              subtitle={trainee?.displayName ? `${trainee.displayName}${trainee.orienteeId ? ` · ID ${trainee.orienteeId}` : ''}` : 'Select a trainee from Educator Hub'}
-              onBack={back}
-            />
+            <EducatorHubHero eyebrow="CLINICAL SPOT CHECK" title="New Spot Check" subtitle={trainee?.displayName || "Clinical feedback"} onBack={back} />
             <StepRail step={step} />
             {!!error && <View style={s.errorCard}><Ionicons name="alert-circle-outline" size={20} color="#B85247" /><Text style={s.errorText}>{error}</Text></View>}
 
-            {step === 0 && (
-              <>
-                <SectionHeading title="Duty context" subtitle="Clinical context for this observation" icon="calendar-outline" />
-                <PremiumCard style={s.surfaceCard}>
-                  <IdentityRow label="Preceptee" value={trainee?.displayName || 'Unavailable'} meta={trainee?.orienteeId ? `ID ${trainee.orienteeId}` : trainee?.kfmcEmail || ''} icon="person-outline" />
-                  <View style={s.contextSignal}>
-                    <View style={s.contextSignalIcon}><Ionicons name={dutyContext?.matched ? 'sparkles-outline' : 'information-circle-outline'} size={18} color={dutyContext?.matched ? '#2B7655' : '#6651C7'} /></View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.contextSignalTitle}>{loadingDutyContext ? "Loading today's roster..." : dutyContext?.matched ? "Auto-filled from today's roster" : "No same-day roster match"}</Text>
-                      <Text style={s.contextSignalText}>{loadingDutyContext ? "DutySync is resolving the trainee's clinical context." : dutyContext?.matched ? "Values below come from the same Riyadh-day roster. Change them only among roster-backed options." : "The trainee was not identified in today's roster. Duty fields stay blank unless the roster provides an allowed option."}</Text>
-                    </View>
-                    {loadingDutyContext && <ActivityIndicator size="small" color={colors.coral} />}
-                  </View>
-                  <ReadOnlyContextField label="Date" value={dateKey} icon="calendar-outline" helper="Riyadh today" />
-                  <AdaptiveGrid minItemWidth={136} maxColumns={2} gap={9} style={s.twoCol}>
-                    <ChoiceField label="Shift" value={shift} options={dutyContext?.shiftOptions || []} open={openChoice === 'shift'} onToggle={() => setOpenChoice(openChoice === 'shift' ? null : 'shift')} onSelect={(value) => { setShift(value); setContextEdited(true); setOpenChoice(null); }} />
-                    <ChoiceField label="Section" value={section} options={dutyContext?.sectionOptions || []} open={openChoice === 'section'} onToggle={() => setOpenChoice(openChoice === 'section' ? null : 'section')} onSelect={(value) => { setSection(value); setContextEdited(true); setOpenChoice(null); }} />
-                  </AdaptiveGrid>
-                  <AdaptiveGrid minItemWidth={136} maxColumns={2} gap={9} style={s.twoCol}>
-                    <ChoiceField label="Category" value={category} options={dutyContext?.categoryOptions || []} open={openChoice === 'category'} onToggle={() => setOpenChoice(openChoice === 'category' ? null : 'category')} onSelect={(value) => { setCategory(value); setContextEdited(true); setOpenChoice(null); }} />
-                    <ChoiceField label="Unit" value={unit} options={dutyContext?.unitOptions || []} open={openChoice === 'unit'} onToggle={() => setOpenChoice(openChoice === 'unit' ? null : 'unit')} onSelect={(value) => { setUnit(value); setContextEdited(true); setOpenChoice(null); }} />
-                  </AdaptiveGrid>
-                  <PreceptorField selected={selectedPreceptor} candidates={visiblePreceptors} query={preceptorQuery} open={openChoice === 'preceptor'} onToggle={() => setOpenChoice(openChoice === 'preceptor' ? null : 'preceptor')} onQuery={setPreceptorQuery} onSelect={(item) => { setPreceptorEmployeeId(item.employeeId); setContextEdited(true); setOpenChoice(null); setPreceptorQuery(''); }} onClear={() => { setPreceptorEmployeeId(''); setContextEdited(true); setPreceptorQuery(''); }} />
-                </PremiumCard>
+            {step === 0 && <>
+              <SectionHeading title="Clinical context" subtitle="Trainee, placement and preceptor" icon="navigate-outline" />
+              <PremiumCard style={s.surfaceCard}>
+                <IdentityRow label="Trainee" value={trainee?.displayName || 'Trainee'} meta={[trainee?.orienteeId, trainee?.level].filter(Boolean).join(' · ')} icon="person-outline" />{trainee?.activeEvent ? <TraineeEventBadge event={trainee.activeEvent} /> : null}{fieldErrors.trainee ? <Text style={s.inlineError}>{fieldErrors.trainee}</Text> : null}
+                <View style={s.contextSignal}><View style={s.contextSignalIcon}><Ionicons name={loadingDutyContext ? 'sync-outline' : dutyContext?.matched ? 'shield-checkmark-outline' : 'alert-circle-outline'} size={20} color={dutyContext?.matched ? '#2B7655' : '#6651C7'} /></View><View style={{ flex: 1 }}><Text style={s.contextSignalTitle}>{loadingDutyContext ? 'Loading clinical context' : dutyContext?.matched ? 'Clinical context ready' : 'Check clinical context'}</Text></View></View>
+                <AdaptiveGrid minItemWidth={136} maxColumns={2} gap={9} style={s.twoCol}>
+                  <ReadOnlyContextField label="Date" value={dateKey} icon="calendar-outline" />
+                  <ReadOnlyContextField label="Shift" value={shift || 'Not available'} icon="time-outline" />
+                </AdaptiveGrid>
+                <ReadOnlyContextField label="Clinical Placement" value={clinicalPlacement} icon="medical-outline" helper={[section, unit].filter(Boolean).join(' · ')} />
+                <PreceptorField selected={selectedPreceptor} candidates={visiblePreceptors} query={preceptorQuery} open={openChoice === 'preceptor'} onToggle={() => setOpenChoice(openChoice === 'preceptor' ? null : 'preceptor')} onQuery={setPreceptorQuery} onSelect={(item) => { setPreceptorEmployeeId(item.employeeId); setFieldErrors((current) => ({ ...current, preceptor: '' })); setContextEdited(true); setOpenChoice(null); setPreceptorQuery(''); }} onClear={() => { setPreceptorEmployeeId(''); setContextEdited(true); setPreceptorQuery(''); }} />{fieldErrors.preceptor ? <Text style={s.inlineError}>{fieldErrors.preceptor}</Text> : null}
+              </PremiumCard>
+              <SectionHeading title="Training Context" subtitle="Current stage of training" icon="school-outline" />
+              <PremiumCard style={s.workloadCard}>
+                <ReadOnlyContextField label="Months in Training" value={totalMonths || '0'} icon="time-outline" />
+                <Text style={s.levelLabel}>LEVEL</Text>
+                <AdaptiveGrid minItemWidth={88} maxColumns={3} gap={7}>{LEVELS.map((item) => <TouchableOpacity key={item.key} onPress={() => { setLevel(item.key); setFieldErrors((current) => ({ ...current, level: '' })); }} style={[s.levelTile, level === item.key && s.levelTileOn]} activeOpacity={0.84} accessibilityRole="button" accessibilityState={{ selected: level === item.key }}><Text style={[s.levelText, level === item.key && s.levelTextOn]}>{item.label}</Text></TouchableOpacity>)}</AdaptiveGrid>{fieldErrors.level ? <Text style={s.inlineError}>{fieldErrors.level}</Text> : null}
+              </PremiumCard>
 
-                <SectionHeading title="Workload handled" subtitle="Enter handled and total patients; DutySync calculates the percentage" icon="speedometer-outline" />
-                <PremiumCard style={s.workloadCard}>
-                  <View style={s.workloadHero}>
-                    <View><Text style={s.cardEyebrow}>WORKLOAD</Text><Text style={s.workloadPercent}>{workloadPercent}%</Text><Text style={s.workloadCaption}>of assignment handled</Text></View>
-                    <View style={s.workloadGraphic}><Ionicons name="pulse-outline" size={28} color="#6651C7" /></View>
-                  </View>
-                  <View style={s.track}><View style={[s.trackFill, { width: `${workloadPercent}%` as any }]} /></View>
-                  <AdaptiveGrid minItemWidth={136} maxColumns={2} gap={9} style={s.twoCol}>
-                    <Field label="Patients handled" value={workloadHandled} onChangeText={setWorkloadHandled} placeholder="0" keyboardType="number-pad" />
-                    <Field label="Total assignment" value={workloadTotal} onChangeText={setWorkloadTotal} placeholder="0" keyboardType="number-pad" />
-                  </AdaptiveGrid>
-                  {workloadInvalid && <Text style={s.inlineError}>Patients handled cannot exceed total assignment.</Text>}
-                </PremiumCard>
-              </>
-            )}
+              <SectionHeading title="Clinical Activity" subtitle="Assignment activity for this Spot Check" icon="pulse-outline" />
+              <PremiumCard style={s.workloadCard}>
+                <View style={s.workloadHero}><View><Text style={s.cardEyebrow}>ACTIVITY</Text><Text style={s.workloadActivityTitle}>{handled} of {total}</Text><Text style={s.workloadCaption}>Handled · Total</Text></View><View style={s.workloadGraphic}><Ionicons name="pulse-outline" size={28} color="#6651C7" /></View></View>
+                <AdaptiveGrid minItemWidth={125} maxColumns={2} gap={8} style={s.activityFields}><Field label="Handled" value={workloadHandled} onChangeText={(value: string) => { setWorkloadHandled(value); setFieldErrors((current) => ({ ...current, workloadHandled: '' })); }} error={fieldErrors.workloadHandled} placeholder="0" keyboardType="number-pad" /><Field label="Total" value={workloadTotal} onChangeText={setWorkloadTotal} placeholder="0" keyboardType="number-pad" /></AdaptiveGrid>
+                {workloadPercent !== null ? <View style={s.activityProgress}><View style={s.track}><View style={[s.trackFill, { width: `${workloadPercent}%` as any }]} /></View><Text style={s.activityPercent}>{workloadPercent}%</Text></View> : null}
+                
+              </PremiumCard>
+            </>}
 
-            {step === 1 && (
-              <>
-                <SectionHeading title="Assessment" subtitle="Tap Done or Review. Unselected items remain Not Assessed." icon="checkbox-outline" />
-                <PremiumCard style={s.countCard}>
-                  <MiniCount value={counts.done} label="Done" tone="sage" />
-                  <MiniCount value={counts.review} label="Review" tone="coral" />
-                  <MiniCount value={counts.remaining} label="Remaining" tone="neutral" />
-                </PremiumCard>
-                {SPOT_CHECK_TEMPLATE_V1.map((domain) => {
-                  const open = openDomain === domain.id;
-                  const domainValues = domain.items.map((item) => responses[item.id]).filter(Boolean);
-                  const done = domainValues.filter((item) => item?.state === 'done').length;
-                  const review = domainValues.filter((item) => item?.state === 'review').length;
-                  return (
-                    <PremiumCard key={domain.id} style={s.domainCard}>
-                      <TouchableOpacity style={s.domainHeader} onPress={() => setOpenDomain(open ? '' : domain.id)} activeOpacity={0.86} accessibilityRole="button">
-                        <View style={s.domainIcon}><Ionicons name="medical-outline" size={18} color="#6651C7" /></View>
-                        <View style={s.domainCopy}>
-                          <Text style={s.domainTitle}>{domain.label}</Text>
-                          <Text style={s.domainMeta}>{domain.items.length} items · {done} Done · {review} Review</Text>
-                        </View>
-                        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={19} color={colors.mutedText} />
-                      </TouchableOpacity>
-                      {open && (
-                        <View style={s.domainBody}>
-                          {domain.items.map((item, index) => {
-                            const value = responses[item.id];
-                            return (
-                              <View key={item.id} style={[s.itemRow, index < domain.items.length - 1 && s.itemDivider]}>
-                                <Text style={s.itemLabel}>{item.label}</Text>
-                                <View style={s.assessmentActions}>
-                                  <AssessmentButton selected={value?.state === 'done'} state="done" onPress={() => setResponse(item.id, 'done')} />
-                                  <AssessmentButton selected={value?.state === 'review'} state="review" onPress={() => setResponse(item.id, 'review')} />
-                                </View>
-                                {value?.state === 'review' && (
-                                  <TextInput
-                                    style={s.reviewNoteInput}
-                                    value={value.note || ''}
-                                    onChangeText={(text) => setResponseNote(item.id, text)}
-                                    placeholder="Optional review note"
-                                    placeholderTextColor={colors.mutedText}
-                                    multiline
-                                    maxLength={500}
-                                  />
-                                )}
-                              </View>
-                            );
-                          })}
-                        </View>
-                      )}
-                    </PremiumCard>
-                  );
-                })}
-              </>
-            )}
+            {step === 1 && <>
+              <SectionHeading title="Comments" subtitle="Clinical feedback" icon="chatbox-ellipses-outline" />
+              <NoteCard label="Assignment & Notes" value={educatorComments} onChangeText={(value: string) => { setEducatorComments(value); if (value.trim().length >= 10) setFieldErrors((current) => ({ ...current, feedback: '' })); }} error={fieldErrors.feedback} />
+              <NoteCard label="Preceptor Recommendations" value={preceptorRecommendations} onChangeText={(value: string) => { setPreceptorRecommendations(value); if (value.trim().length >= 10) setFieldErrors((current) => ({ ...current, feedback: '' })); }} />
+              <NoteCard label="Preceptee Recommendations" value={precepteeRecommendations} onChangeText={(value: string) => { setPrecepteeRecommendations(value); if (value.trim().length >= 10) setFieldErrors((current) => ({ ...current, feedback: '' })); }} />
+            </>}
 
-            {step === 2 && (
-              <>
-                <SectionHeading title="Notes & follow-up" subtitle="Add notes and next steps" icon="document-text-outline" />
-                <NoteCard label="Additional observed activity" helper="Mention anything performed that is not included in the checklist." value={additionalObservedActivity} onChangeText={setAdditionalObservedActivity} />
-                <NoteCard label="Educator comments" value={educatorComments} onChangeText={setEducatorComments} />
-                <NoteCard label="Assignments" value={assignments} onChangeText={setAssignments} />
-                <NoteCard label="Preceptor's Recommendations" value={preceptorRecommendations} onChangeText={setPreceptorRecommendations} />
-                <NoteCard label="Preceptee reflection and status" value={precepteeReflectionStatus} onChangeText={setPrecepteeReflectionStatus} />
-              </>
-            )}
-
-            {step === 3 && (
-              <>
-                <SectionHeading title="Review & submit" subtitle="Confirm the clinical record before final submission" icon="shield-checkmark-outline" />
-                <PremiumCard style={s.reviewSummaryCard}>
-                  <View style={s.reviewSummaryTop}>
-                    <View><Text style={s.cardEyebrow}>READY TO SUBMIT</Text><Text style={s.reviewSummaryName}>{trainee?.displayName || 'Trainee'}</Text><Text style={s.reviewSummaryMeta}>{dateKey}{shift ? ` · ${shift}` : ''}{section ? ` · ${section}` : ''}</Text></View>
-                    <View style={s.reviewSignal}><Ionicons name="shield-checkmark-outline" size={25} color="#2B7655" /></View>
-                  </View>
-                  <View style={s.reviewNumberRow}>
-                    <SummaryNumber value={counts.done} label="DONE" color="#2B7655" />
-                    <SummaryNumber value={counts.review} label="REVIEW" color="#B85247" />
-                    <SummaryNumber value={counts.remaining} label="NOT ASSESSED" color={colors.mutedText} />
-                  </View>
-                  <View style={s.reviewInfoRow}><Text style={s.reviewInfoLabel}>Workload</Text><Text style={s.reviewInfoValue}>{handled} / {total} · {workloadPercent}%</Text></View>
-                  <View style={s.reviewInfoRow}><Text style={s.reviewInfoLabel}>Unit</Text><Text style={s.reviewInfoValue}>{unit || 'Not entered'}</Text></View>
-                  <View style={s.reviewInfoRow}><Text style={s.reviewInfoLabel}>Preceptor</Text><Text style={s.reviewInfoValue}>{selectedPreceptor ? `${selectedPreceptor.displayName}${selectedPreceptor.employeeId ? ` · ${selectedPreceptor.employeeId}` : ''}` : 'Not selected'}</Text></View>
-                </PremiumCard>
-
-                <PremiumCard style={s.decisionCard}>
-                  <Text style={s.cardEyebrow}>FINAL DECISION</Text>
-                  <Text style={s.decisionTitle}>Approve or Reject</Text>
-                  <Text style={s.decisionHelper}>Review your choice before submitting.</Text>
-                  <View style={s.decisionRow}>
-                    <DecisionButton value="approved" selected={decision === 'approved'} onPress={() => setDecision('approved')} />
-                    <DecisionButton value="rejected" selected={decision === 'rejected'} onPress={() => setDecision('rejected')} />
-                  </View>
-                </PremiumCard>
-              </>
-            )}
+            {step === 2 && <>
+              <SectionHeading title="Review & submit" subtitle="Confirm before submit" icon="shield-checkmark-outline" />
+              <PremiumCard style={s.reviewSummaryCard}>
+                <View style={s.reviewSummaryTop}><View style={{ flex: 1, minWidth: 0 }}><Text style={s.cardEyebrow}>READY TO SUBMIT</Text><Text style={s.reviewSummaryName}>{trainee?.displayName || 'Trainee'}</Text><Text style={s.reviewSummaryMeta}>{dateKey}{shift ? ` · ${shift}` : ''} · {clinicalPlacement}</Text></View><View style={s.reviewSignal}><Ionicons name="chatbox-ellipses-outline" size={25} color="#2B7655" /></View></View>
+                <View style={s.reviewInfoRow}><Text style={s.reviewInfoLabel}>Preceptor</Text><Text style={s.reviewInfoValue}>{selectedPreceptor?.displayName || 'Not selected'}</Text></View>
+                <View style={s.reviewInfoRow}><Text style={s.reviewInfoLabel}>Training Context</Text><Text style={s.reviewInfoValue}>{months} months · {LEVELS.find((item) => item.key === level)?.label || level}</Text></View>
+                <View style={s.reviewInfoRow}><Text style={s.reviewInfoLabel}>Clinical Activity</Text><Text style={s.reviewInfoValue}>{handled} handled · {total} total{workloadPercent !== null ? ` · ${workloadPercent}%` : ''}</Text></View>
+                <View style={s.reviewInfoRow}><Text style={s.reviewInfoLabel}>Assignment & Notes</Text><Text style={s.reviewInfoValue} numberOfLines={4}>{educatorComments.trim() || 'No entry'}</Text></View>
+                <View style={s.reviewInfoRow}><Text style={s.reviewInfoLabel}>Preceptor Recommendations</Text><Text style={s.reviewInfoValue} numberOfLines={4}>{preceptorRecommendations.trim() || 'No entry'}</Text></View>
+                <View style={s.reviewInfoRow}><Text style={s.reviewInfoLabel}>Preceptee Recommendations</Text><Text style={s.reviewInfoValue} numberOfLines={4}>{precepteeRecommendations.trim() || 'No entry'}</Text></View>
+              </PremiumCard>
+            </>}
           </View>
         </ScrollView>
-
         <View style={[s.sticky, { paddingBottom: Math.max(insets.bottom, 10) }]}>
-          <View style={s.stickyCounts}>
-            <Text style={s.stickyText}><Text style={s.doneText}>{counts.done}</Text> Done</Text>
-            <Text style={s.stickyText}><Text style={s.reviewText}>{counts.review}</Text> Review</Text>
-            <Text style={s.stickyText}>{counts.remaining} Remaining</Text>
-          </View>
-          <View style={s.stickyActions}>
-            {step > 0 && <TouchableOpacity style={s.backAction} onPress={back} activeOpacity={0.86}><Ionicons name="chevron-back" size={18} color={colors.navy} /><Text style={s.backActionText}>Back</Text></TouchableOpacity>}
-            <TouchableOpacity style={[s.continueAction, (submitting || (step === 3 && (!decision || viewAsPreview))) && s.actionDisabled]} onPress={() => step === 3 ? void submit() : next()} disabled={submitting || (step === 3 && (!decision || viewAsPreview))} activeOpacity={0.86} accessibilityRole="button">
-              {submitting ? <ActivityIndicator color="#FFFFFF" /> : <Text style={s.continueText}>{step === 3 ? (viewAsPreview ? 'Preview only' : 'Submit Spot Check') : 'Continue'}</Text>}
-              {!submitting && <Ionicons name={step === 3 ? 'checkmark-circle-outline' : 'arrow-forward'} size={18} color="#FFFFFF" />}
-            </TouchableOpacity>
-          </View>
+          <View style={s.stickyCounts}><Text style={s.stickyText}>Step <Text style={s.doneText}>{step + 1}</Text> of {STEPS.length}</Text><Text style={s.stickyText}>{STEPS[step]}</Text></View>
+          <View style={s.stickyActions}>{step > 0 && <TouchableOpacity style={s.backAction} onPress={back} activeOpacity={0.86}><Ionicons name="chevron-back" size={18} color={colors.navy} /><Text style={s.backActionText}>Back</Text></TouchableOpacity>}<TouchableOpacity style={[s.continueAction, (submitting || (step === 2 && viewAsPreview)) && s.actionDisabled]} onPress={() => step === 2 ? void submit() : next()} disabled={submitting || (step === 2 && viewAsPreview)} activeOpacity={0.86} accessibilityRole="button">{submitting ? <ActivityIndicator color="#FFFFFF" /> : <Text style={s.continueText}>{step === 2 ? (viewAsPreview ? 'Preview only' : 'Submit Spot Check') : 'Continue'}</Text>}{!submitting && <Ionicons name={step === 2 ? 'checkmark-circle-outline' : 'arrow-forward'} size={18} color="#FFFFFF" />}</TouchableOpacity></View>
         </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -517,7 +342,7 @@ function PreceptorField({ selected, candidates, query, open, onToggle, onQuery, 
           </View>
           {selected && <TouchableOpacity style={s.preceptorClear} onPress={onClear}><Text style={s.preceptorClearText}>Clear selection</Text></TouchableOpacity>}
           {candidates.length ? candidates.map((item) => {
-            const context = [item.shift, item.section || item.unit].filter(Boolean).join(' Â· ');
+            const context = [item.shift, item.section || item.unit].filter(Boolean).join(' · ');
             return (
               <TouchableOpacity key={`${item.employeeId}-${item.shift}-${item.unit}`} style={[s.preceptorRow, selected?.employeeId === item.employeeId && s.choiceOptionOn]} onPress={() => onSelect(item)} activeOpacity={0.84} accessibilityRole="button" accessibilityState={{ selected: selected?.employeeId === item.employeeId }}>
                 <View style={s.preceptorAvatar}><Ionicons name="person-outline" size={17} color="#6651C7" /></View>
@@ -537,12 +362,12 @@ function PreceptorField({ selected, candidates, query, open, onToggle, onQuery, 
     </View>
   );
 }
-function Field({ label, value, onChangeText, placeholder, keyboardType, autoCapitalize }: any) {
+function Field({ label, value, onChangeText, placeholder, keyboardType, autoCapitalize, error }: any) {
   return (
     <View style={s.fieldWrap}>
       <Text style={s.fieldLabel}>{label}</Text>
       <TextInput
-        style={s.textInput}
+        style={[s.textInput, !!error && s.fieldInputError]}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
@@ -551,39 +376,18 @@ function Field({ label, value, onChangeText, placeholder, keyboardType, autoCapi
         autoCapitalize={autoCapitalize}
         maxLength={200}
       />
+      {error ? <Text style={s.inlineError}>{error}</Text> : null}
     </View>
   );
 }
 
-function MiniCount({ value, label, tone }: { value: number; label: string; tone: 'sage' | 'coral' | 'neutral' }) {
-  const background = tone === 'sage' ? '#EEF8F1' : tone === 'coral' ? '#FFF1EC' : '#F5F2EE';
-  const foreground = tone === 'sage' ? '#2B7655' : tone === 'coral' ? '#B85247' : colors.mutedText;
-  return <View style={[s.countCell, { backgroundColor: background }]}><Text style={[s.countValue, { color: foreground }]}>{value}</Text><Text style={s.countLabel}>{label}</Text></View>;
-}
-
-function AssessmentButton({ selected, state, onPress }: { selected: boolean; state: SpotCheckResponseState; onPress: () => void }) {
-  const done = state === 'done';
-  return (
-    <TouchableOpacity
-      style={[s.assessmentBtn, selected && (done ? s.doneBtnOn : s.reviewBtnOn)]}
-      onPress={onPress}
-      activeOpacity={0.84}
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-    >
-      <Ionicons name={done ? 'checkmark-circle-outline' : 'alert-circle-outline'} size={17} color={selected ? (done ? '#2B7655' : '#B85247') : colors.mutedText} />
-      <Text style={[s.assessmentBtnText, selected && { color: done ? '#2B7655' : '#B85247' }]}>{done ? 'Done' : 'Review'}</Text>
-    </TouchableOpacity>
-  );
-}
-
-function NoteCard({ label, helper, value, onChangeText }: { label: string; helper?: string; value: string; onChangeText: (text: string) => void }) {
+function NoteCard({ label, helper, value, onChangeText, error }: { label: string; helper?: string; value: string; onChangeText: (text: string) => void; error?: string }) {
   return (
     <PremiumCard style={s.noteCard}>
       <Text style={s.noteLabel}>{label}</Text>
       {!!helper && <Text style={s.noteHelper}>{helper}</Text>}
       <TextInput
-        style={s.noteInput}
+        style={[s.noteInput, !!error && s.fieldInputError]}
         value={value}
         onChangeText={onChangeText}
         placeholder="Add note"
@@ -592,27 +396,9 @@ function NoteCard({ label, helper, value, onChangeText }: { label: string; helpe
         textAlignVertical="top"
         maxLength={4000}
       />
+      {error ? <Text style={s.inlineError}>{error}</Text> : null}
+      <Text style={s.charCount}>{value.length}/4000</Text>
     </PremiumCard>
-  );
-}
-
-function SummaryNumber({ value, label, color }: { value: number; label: string; color: string }) {
-  return <View style={s.summaryNumber}><Text style={[s.summaryNumberValue, { color }]}>{value}</Text><Text style={s.summaryNumberLabel}>{label}</Text></View>;
-}
-
-function DecisionButton({ value, selected, onPress }: { value: SpotCheckDecision; selected: boolean; onPress: () => void }) {
-  const approved = value === 'approved';
-  return (
-    <TouchableOpacity
-      style={[s.decisionBtn, selected && (approved ? s.approveBtnOn : s.rejectBtnOn)]}
-      onPress={onPress}
-      activeOpacity={0.86}
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-    >
-      <Ionicons name={approved ? 'checkmark-circle-outline' : 'close-circle-outline'} size={21} color={selected ? (approved ? '#2B7655' : '#B43F38') : colors.mutedText} />
-      <Text style={[s.decisionBtnText, selected && { color: approved ? '#2B7655' : '#B43F38' }]}>{approved ? 'Approve' : 'Reject'}</Text>
-    </TouchableOpacity>
   );
 }
 
@@ -670,6 +456,11 @@ const s = StyleSheet.create({
   preceptorContext: { color: colors.mutedText, fontSize: 10.5, lineHeight: 14, fontWeight: '700', marginTop: 3 },
   noChoiceText: { color: colors.mutedText, fontSize: 11.5, fontWeight: '700', textAlign: 'center', paddingVertical: 14 },
   fieldLabel: { color: colors.mutedText, fontSize: 10.5, fontWeight: '900', letterSpacing: 0.4 },
+  levelLabel: { color: colors.mutedText, fontSize: 10.5, fontWeight: '900', letterSpacing: 0.4, marginTop: 4, marginBottom: 7 },
+  levelTile: { minHeight: 46, borderRadius: 15, backgroundColor: '#FBF8F4', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
+  levelTileOn: { backgroundColor: '#F0EDFF', borderColor: '#CFC6F4' },
+  levelText: { color: colors.mutedText, fontSize: 11.5, fontWeight: '900', textAlign: 'center' },
+  levelTextOn: { color: '#6651C7' },
   fieldValue: { color: colors.text, fontSize: 14, fontWeight: '900', marginTop: 3 },
   twoCol: { flexDirection: 'row', gap: 9 },
   fieldWrap: { flex: 1, marginBottom: 11 },
@@ -677,11 +468,16 @@ const s = StyleSheet.create({
   workloadCard: { marginBottom: 16 },
   workloadHero: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   cardEyebrow: { color: '#6651C7', fontSize: 10.5, fontWeight: '900', letterSpacing: 1.0 },
-  workloadPercent: { color: colors.text, fontSize: 34, lineHeight: 39, fontWeight: '900', letterSpacing: 0, marginTop: 2 },
+  workloadActivityTitle: { color: colors.text, fontSize: 28, lineHeight: 33, fontWeight: '900', letterSpacing: 0, marginTop: 3 },
   workloadCaption: { color: colors.mutedText, fontSize: 11.5, fontWeight: '700' },
   workloadGraphic: { width: 57, height: 57, borderRadius: 20, backgroundColor: '#F0EDFF', alignItems: 'center', justifyContent: 'center' },
-  track: { height: 9, borderRadius: 99, backgroundColor: '#EEE9E2', overflow: 'hidden', marginVertical: 15 },
+  activityFields: { marginTop: 14 },
+  activityProgress: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 2, marginBottom: 9 },
+  track: { flex: 1, height: 9, borderRadius: 99, backgroundColor: '#EEE9E2', overflow: 'hidden' },
+  activityPercent: { color: '#6651C7', fontSize: 11.5, fontWeight: '900' },
   trackFill: { height: '100%', borderRadius: 99, backgroundColor: '#6651C7' },
+  fieldInputError: { borderColor: '#D88C84', backgroundColor: '#FFF8F7' },
+  charCount: { color: colors.mutedText, fontSize: 10, fontWeight: '800', textAlign: 'right', marginTop: 5 },
   inlineError: { color: '#B85247', fontSize: 11.5, fontWeight: '800', marginTop: -3, marginBottom: 5 },
   countCard: { flexDirection: 'row', gap: 8, marginBottom: 10 },
   countCell: { flex: 1, minHeight: 64, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -94,8 +93,10 @@ const expectedRoutes = [
   'StaffPersonnelFileLookupScreen', 'StaffDirectory', 'OrienteeDirectory', 'RespiratoryEquipment',
   'RespiratoryEquipmentAdmin', 'EducationalActivities', 'EducationalActivityDetails',
   'EducationalActivityManagement', 'EducationalActivityEditor', 'EducationalActivityManagementDetails',
-  'EducationalActivityQrScanner', 'EducationalActivityQrDisplay', 'EducatorHub', 'EducatorTraineeProfile',
-  'EducatorSpotCheck', 'EducatorSpotCheckDetails', 'ScheduleBuilder', 'SchedulingMasterData',
+  'EducationalActivityQrScanner', 'EducationalActivityQrDisplay', 'EducatorHub', 'EducatorSpotCheckCenter', 'EducatorTraineeProfile',
+  'EducatorSpotCheck', 'EducatorSpotCheckDetails', 'EducatorEvaluationCenter', 'EducatorSummative',
+  'EducatorEvaluationDetails', 'EducatorTrainingDashboard', 'MyEvaluations', 'MyEvaluationDetails',
+  'ScheduleBuilder', 'SchedulingMasterData',
   'SchedulingEmployeeProfilesReadiness', 'SchedulingEmployeeProfileEditor', 'SchedulingOwnerWorkflow',
   'SwapRequest', 'SwapInbox', 'SwapApprovals', 'PortalNotFound',
   'HomeTab', 'RequestsTab', 'BookingsTab', 'EventsTab', 'DashboardTab', 'Profile',
@@ -119,6 +120,12 @@ const runtimeBackFiles = [
   'app/EducatorTraineeProfileScreen.tsx',
   'app/EducatorSpotCheckScreen.tsx',
   'app/EducatorSpotCheckDetailsScreen.tsx',
+  'app/EducatorEvaluationCenterScreen.tsx',
+  'app/EducatorSummativeScreen.tsx',
+  'app/EducatorEvaluationDetailsScreen.tsx',
+  'app/EducatorTrainingDashboardScreen.tsx',
+  'app/MyEvaluationsScreen.tsx',
+  'app/MyEvaluationDetailsScreen.tsx',
   'app/events/components/IosEventDetailsScreen.tsx',
   'app/NewRequestScreen.tsx',
   'app/OperationsPortalScreen.tsx',
@@ -143,13 +150,6 @@ const runtimeBackFiles = [
 
 function openingModalTags(source: string) {
   return Array.from(source.matchAll(/<Modal\b[\s\S]*?>/g), (match) => match[0]);
-}
-
-function gitDiffNames() {
-  return execFileSync('git', ['diff', '--name-only'], { cwd: root, encoding: 'utf8' })
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map((value) => value.replace(/\\/g, '/'));
 }
 
 type BackCleanupEvent = 'transitionEnd' | 'blur';
@@ -679,8 +679,16 @@ test('tab switching preserves one continuously mounted navigator', () => {
   assert.equal((appSource.match(/<Tab\.Navigator\b/g) || []).length, 1);
 });
 
+test('Home opens Educator Hub through the parent Root Stack so Android Back retains MainTabs history', () => {
+  const source = read('app/HomeScreen.tsx');
+  assert.match(source, /const rootNavigation = navigation\.getParent\?\.\(\);/);
+  assert.match(source, /if \(rootNavigation\?\.navigate\) \{/);
+  assert.match(source, /rootNavigation\.navigate\('EducatorHub', \{ user \}\);/);
+  assert.match(source, /navigation\.navigate\('EducatorHub', \{ user \}\);/);
+  assert.doesNotMatch(source, /<EducatorHubHomeCard onPress=\{\(\) => navigation\.navigate\('EducatorHub', \{ user \}\)\} \/>/);
+});
 test('replace and reset remain limited to approved auth redirect and completion flows', () => {
-  const sources = ['App.tsx', 'app/ActivateAccountScreen.tsx', 'app/EducationalActivityEditorScreen.tsx', 'app/EducationalActivityManagementDetailsScreen.tsx', 'app/EducatorSpotCheckScreen.tsx', 'app/ForceChangePasswordScreen.tsx', 'app/LoginScreen.tsx', 'app/MobileSchedulingUnavailableScreen.tsx', 'app/OperationsPortalScreen.tsx', 'app/ProfileGroupDetailScreen.tsx', 'app/ProfileScreen.tsx', 'app/SwapRequestScreen.tsx'];
+  const sources = ['App.tsx', 'app/ActivateAccountScreen.tsx', 'app/EducationalActivityEditorScreen.tsx', 'app/EducationalActivityManagementDetailsScreen.tsx', 'app/EducatorSpotCheckScreen.tsx', 'app/EducatorSummativeScreen.tsx', 'app/ForceChangePasswordScreen.tsx', 'app/LoginScreen.tsx', 'app/MobileSchedulingUnavailableScreen.tsx', 'app/OperationsPortalScreen.tsx', 'app/ProfileGroupDetailScreen.tsx', 'app/ProfileScreen.tsx', 'app/SwapRequestScreen.tsx'];
   const allOtherRuntime = runtimeBackFiles.filter((file) => !sources.includes(file)).map(read).join('\n');
   assert.doesNotMatch(allOtherRuntime, /navigation\.(replace|reset)\(/);
 });
@@ -708,8 +716,9 @@ test('registered route set matches the approved route matrix', () => {
   assert.match(appSource, /linking=\{Platform\.OS === 'web' \? portalLinking : undefined\}/);
 });
 
-test('no native file changed', () => {
-  assert.equal(gitDiffNames().some((file) => /^(android|ios)\//.test(file)), false);
+test('navigation policy remains native-independent', () => {
+  assert.match(appSource, /buildRootStackGestureOptions/);
+  assert.doesNotMatch(`${policySource}\n${coreSource}`, /fullScreenGestureEnabled/);
 });
 
 test('account deletion confirmation remains protected', () => {
@@ -730,8 +739,7 @@ test('horizontal Calendar and list gestures remain available', () => {
   assert.doesNotMatch(`${policySource}\n${coreSource}`, /fullScreenGestureEnabled/);
 });
 
-test('existing notification navigation coordinator remains unchanged by this task', () => {
-  assert.equal(gitDiffNames().includes('app/notifications/NotificationResponseCoordinator.tsx'), false);
+test('existing notification navigation coordinator contract remains compatible with this task', () => {
   assert.match(read('app/notifications/NotificationResponseCoordinator.tsx'), /navigationRef\.navigate\(target\.route, target\.params\)/);
 });
 

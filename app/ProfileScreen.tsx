@@ -1,8 +1,10 @@
 import * as Application from 'expo-application';
+import * as Updates from 'expo-updates';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -54,6 +56,17 @@ function formatRoleLabel(role?: string) {
     .join(' ');
 }
 
+function formatRunningUpdateDate(value: Date | null) {
+  if (!(value instanceof Date) || Number.isNaN(value.getTime())) return 'Not available';
+  return value.toLocaleString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 const TILE_TONES: Record<TileTone, { bg: string; border: string; iconBg: string; fg: string }> = {
   blue: { bg: '#F1F7FF', border: '#D7E5F8', iconBg: '#E3EEFF', fg: '#345EA8' },
   sage: { bg: '#F1F8F3', border: '#D8E9DC', iconBg: '#E2F1E5', fg: '#3C835D' },
@@ -68,6 +81,7 @@ export default function ProfileScreen({ navigation, route }: any) {
   const { signOutSafely, verificationStatus } = session;
   const demoMode = useDemoMode();
   const [viewAsOpen, setViewAsOpen] = useState(false);
+  const [releaseInfoOpen, setReleaseInfoOpen] = useState(false);
   const [profileView, setProfileView] = useState<'profile' | 'pulse'>('profile');
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const demo = isDemoUser(user);
@@ -87,6 +101,17 @@ export default function ProfileScreen({ navigation, route }: any) {
     ownerOrOperation
     || canViewStaffPersonnelFiles(user?.role)
   );
+
+  const runningUpdateId = String(Updates.updateId || '').trim();
+  const runningUpdateShort = runningUpdateId ? runningUpdateId.slice(0, 8) : (Updates.isEmbeddedLaunch ? 'Built-in' : 'Unavailable');
+  const runningRuntimeVersion = String(Updates.runtimeVersion || '').trim();
+  const runningChannel = String(Updates.channel || '').trim();
+  const runningUpdateCreatedAt = formatRunningUpdateDate(Updates.createdAt instanceof Date ? Updates.createdAt : null);
+  const runningUpdateSource = Updates.isEmergencyLaunch
+    ? 'Recovery version'
+    : Updates.isEmbeddedLaunch
+      ? 'Built-in version'
+      : 'Downloaded update';
 
   const groups = useMemo<GroupRow[]>(
     () => [
@@ -185,12 +210,12 @@ export default function ProfileScreen({ navigation, route }: any) {
       {
         key: 'about',
         title: 'About DutySync',
-        subtitle: `App ${Application.nativeApplicationVersion || 'App'} · Build ${Application.nativeBuildVersion || 'Build'}`,
+        subtitle: `App ${Application.nativeApplicationVersion || 'App'} · Update ${runningUpdateShort}`,
         icon: 'information-circle-outline',
         visible: true,
       },
     ],
-    [canViewEducationManagement, canViewManagement, demo, ownerOnly, ownerOrOperation, session.canUseViewAs, session.isViewAsActive, showcase, showSchedulingEngine],
+    [canViewEducationManagement, canViewManagement, demo, ownerOnly, ownerOrOperation, runningUpdateShort, session.canUseViewAs, session.isViewAsActive, showcase, showSchedulingEngine],
   );
 
   const groupByKey = useMemo(
@@ -289,6 +314,10 @@ export default function ProfileScreen({ navigation, route }: any) {
   }
 
   function openGroup(group: GroupRow) {
+    if (group.key === 'about') {
+      setReleaseInfoOpen(true);
+      return;
+    }
     if (group.key === 'viewAs') {
       setViewAsOpen(true);
       return;
@@ -627,6 +656,72 @@ export default function ProfileScreen({ navigation, route }: any) {
           </TouchableOpacity>
         </View>
       </ScrollView>
+      <Modal
+        visible={releaseInfoOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setReleaseInfoOpen(false)}
+      >
+        <View style={s.releaseModalBackdrop}>
+          <View style={[s.releaseModalCard, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+            <View style={s.releaseModalHeader}>
+              <View style={s.releaseModalIcon}>
+                <Ionicons name="cloud-done-outline" size={22} color={colors.navy} />
+              </View>
+              <View style={s.releaseModalHeaderCopy}>
+                <Text style={s.releaseModalTitle}>App Information</Text>
+                <Text style={s.releaseModalSubtitle}>The exact DutySync release running on this device.</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setReleaseInfoOpen(false)}
+                style={s.releaseModalClose}
+                accessibilityRole="button"
+                accessibilityLabel="Close App Information"
+              >
+                <Ionicons name="close" size={20} color={colors.navy} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={s.releaseFacts}>
+              <View style={s.releaseFactRow}><Text style={s.releaseFactLabel}>App version</Text><Text style={s.releaseFactValue}>{Application.nativeApplicationVersion || 'Not available'}</Text></View>
+              <View style={s.releaseFactRow}><Text style={s.releaseFactLabel}>Build</Text><Text style={s.releaseFactValue}>{Application.nativeBuildVersion || 'Not available'}</Text></View>
+              <View style={s.releaseFactRow}><Text style={s.releaseFactLabel}>Update source</Text><Text style={s.releaseFactValue}>{runningUpdateSource}</Text></View>
+              <View style={s.releaseFactRow}><Text style={s.releaseFactLabel}>Channel</Text><Text style={s.releaseFactValue}>{runningChannel || 'Not available'}</Text></View>
+              <View style={s.releaseFactRow}><Text style={s.releaseFactLabel}>Runtime</Text><Text style={s.releaseFactValue}>{runningRuntimeVersion || 'Not available'}</Text></View>
+              <View style={[s.releaseFactRow, s.releaseFactRowLast]}><Text style={s.releaseFactLabel}>Updated</Text><Text style={s.releaseFactValue}>{runningUpdateCreatedAt}</Text></View>
+            </View>
+
+            <View style={s.releaseIdBox}>
+              <Text style={s.releaseIdLabel}>Current Update ID</Text>
+              <Text selectable testID="profile-current-update-id" style={s.releaseIdValue}>
+                {runningUpdateId || 'Not available'}
+              </Text>
+              <Text style={s.releaseIdHint}>Press and hold the ID to copy it.</Text>
+            </View>
+
+            {Updates.isEmergencyLaunch ? (
+              <View style={s.releaseWarning}>
+                <Ionicons name="warning-outline" size={17} color={colors.coral} />
+                <Text style={s.releaseWarningText}>DutySync started in recovery mode. The update shown above may be a fallback release.</Text>
+              </View>
+            ) : null}
+
+            <TouchableOpacity
+              style={s.releaseSupportButton}
+              activeOpacity={0.86}
+              onPress={() => {
+                setReleaseInfoOpen(false);
+                navigation.navigate('ResourceTable', { user, documentId: 'about' });
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Open DutySync support and product details"
+            >
+              <Text style={s.releaseSupportButtonText}>Support & product details</Text>
+              <Ionicons name="arrow-forward" size={17} color={colors.navy} />
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
       <ViewAsSheet visible={viewAsOpen} onClose={() => setViewAsOpen(false)} />
     </SafeAreaView>
   );
@@ -946,6 +1041,28 @@ const s = StyleSheet.create({
     marginTop: 2,
   },
   logoutText: { color: colors.red, fontSize: 15.5, fontWeight: '900' },
+
+  releaseModalBackdrop: { flex: 1, backgroundColor: 'rgba(5,18,38,0.52)', paddingHorizontal: 18, justifyContent: 'center' },
+  releaseModalCard: { width: '100%', maxWidth: 560, alignSelf: 'center', borderRadius: 28, backgroundColor: '#FFFDFC', paddingTop: 18, paddingHorizontal: 18, ...shadow.soft },
+  releaseModalHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 11 },
+  releaseModalIcon: { width: 44, height: 44, borderRadius: 15, backgroundColor: '#EEF5FF', alignItems: 'center', justifyContent: 'center' },
+  releaseModalHeaderCopy: { flex: 1, minWidth: 0, paddingTop: 1 },
+  releaseModalTitle: { color: colors.navy, fontSize: 18, lineHeight: 22, fontWeight: '900' },
+  releaseModalSubtitle: { color: colors.mutedText, fontSize: 12, lineHeight: 17, fontWeight: '600', marginTop: 3 },
+  releaseModalClose: { width: 40, height: 40, borderRadius: 14, backgroundColor: '#F1F4F8', alignItems: 'center', justifyContent: 'center' },
+  releaseFacts: { marginTop: 16, borderRadius: 20, borderWidth: 1, borderColor: '#E2E7ED', backgroundColor: '#F8FAFC', overflow: 'hidden' },
+  releaseFactRow: { minHeight: 48, paddingHorizontal: 13, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E3E7EC' },
+  releaseFactRowLast: { borderBottomWidth: 0 },
+  releaseFactLabel: { color: colors.mutedText, fontSize: 11.5, fontWeight: '800' },
+  releaseFactValue: { flex: 1, color: colors.text, fontSize: 12.5, lineHeight: 17, fontWeight: '800', textAlign: 'right' },
+  releaseIdBox: { marginTop: 13, borderRadius: 20, backgroundColor: '#EEF5FF', padding: 14, borderWidth: 1, borderColor: '#D7E5F8' },
+  releaseIdLabel: { color: colors.navy, fontSize: 11.5, fontWeight: '900' },
+  releaseIdValue: { color: colors.navy, fontSize: 12.5, lineHeight: 19, fontWeight: '800', marginTop: 7 },
+  releaseIdHint: { color: colors.mutedText, fontSize: 10.8, lineHeight: 15, fontWeight: '600', marginTop: 7 },
+  releaseWarning: { marginTop: 12, borderRadius: 17, padding: 11, backgroundColor: '#FFF3EF', flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  releaseWarningText: { flex: 1, color: '#8D4A42', fontSize: 11.5, lineHeight: 17, fontWeight: '700' },
+  releaseSupportButton: { minHeight: 50, marginTop: 14, borderRadius: 17, backgroundColor: '#F1F4F8', paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  releaseSupportButtonText: { color: colors.navy, fontSize: 13, fontWeight: '900' },
 
   pulseHeaderWrap: { paddingHorizontal: 18, paddingTop: 14 },
   pulseBody: { flex: 1 },

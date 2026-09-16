@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Application from 'expo-application';
+import * as Updates from 'expo-updates';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import Constants from 'expo-constants';
@@ -224,6 +225,8 @@ export async function registerCurrentNotificationDevice(
     platform: Platform.OS === 'ios' ? 'ios' : 'android',
     appVersion: String(Application.nativeApplicationVersion || Constants.expoConfig?.version || ''),
     buildNumber: String(Application.nativeBuildVersion || ''),
+    runtimeVersion: String(Updates.runtimeVersion || '').trim(),
+    updateId: String(Updates.updateId || '').trim(),
   });
 }
 

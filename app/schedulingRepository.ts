@@ -72,7 +72,7 @@ export type SchedulingRepositoryData = {
 export async function loadSchedulingRepositoryData(startDate: string, endDate: string): Promise<SchedulingRepositoryData> {
   const periodId = `period_${startDate}_${endDate}`;
   const [employees, profileRows, bookingRows, catalogRows, demandRows, overrideRows, availabilityRows, employeeExceptions, codeExceptions, periodSettingsSnap] = await Promise.all([
-    readCollection('employees'),
+    readCollection('employeeStaffDirectory'),
     readCollection('employeeSchedulingProfiles'),
     readCollection('bookings'),
     readCollection('schedulingCodeCatalog'),

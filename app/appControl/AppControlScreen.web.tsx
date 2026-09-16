@@ -203,7 +203,9 @@ export default function AppControlScreen({ navigation }: any) {
                     <PortalField label={platform === 'ios' ? 'Latest Build Number' : 'Latest Version Code'} value={String((value as any)[latestBuildKey] ?? '')} onChangeText={(next) => updateNative(platform, { [latestBuildKey]: numberOrNull(next) })} inputMode="numeric" semanticType="number" minimum={0} step={1} />
                     <PortalField label="Store URL" value={value.storeUrl || ''} onChangeText={(next) => updateNative(platform, { storeUrl: next || null })} inputMode="url" semanticType="url" />
                     <PortalField label="Required Runtime Version" value={value.requiredRuntimeVersion || ''} onChangeText={(next) => updateNative(platform, { requiredRuntimeVersion: next || null })} />
-                    <PortalField label="Required Update ID" value={value.requiredUpdateId || ''} onChangeText={(next) => updateNative(platform, { requiredUpdateId: next || null })} />
+                    <PortalField label="Minimum OTA Created At" value={dateInput(value.minimumOtaCreatedAt)} onChangeText={(next) => updateNative(platform, { minimumOtaCreatedAt: millisOrNull(next) })} semanticType="datetime-local" />
+                    <PortalField label="Blocked Update IDs" value={blockedIdsInput(value.blockedUpdateIds)} onChangeText={(next) => updateNative(platform, { blockedUpdateIds: parseBlockedIds(next) })} />
+                    <Text style={styles.body}>Normal OTA publishes are never pinned by exact Update ID. Use the date floor or blocklist only when an OTA must be forced or blocked.</Text>
                   </View>
                 </PortalCard>
               );
@@ -389,6 +391,8 @@ function ToggleRow({ label, value, onValueChange }: { label: string; value: bool
 function emptyAdvertisement(): Partial<AppControlAdvertisement> { return { type: 'announcement', titleEn: '', titleAr: '', bodyEn: '', bodyAr: '', platforms: ['ios', 'android', 'web'], placements: ['dashboard'], allowedRoles: [], priority: 0, startsAt: null, endsAt: null, dismissible: true, maximumImpressions: null, destinationUrl: null, imageUrl: null, revision: 0 }; }
 function numberOrNull(value: string) { const clean = value.trim(); if (!clean) return null; const parsed = Number(clean); return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null; }
 function millisOrNull(value: string) { const clean = value.trim(); if (!clean) return null; const parsed = Date.parse(clean); return Number.isFinite(parsed) ? parsed : null; }
+function blockedIdsInput(value: unknown) { return Array.isArray(value) ? value.map((item) => String(item || '').trim()).filter(Boolean).join(', ') : ''; }
+function parseBlockedIds(value: string) { return Array.from(new Set(value.split(/[\s,]+/g).map((item) => item.trim().toLowerCase()).filter(Boolean))).slice(0, 50); }
 function dateInput(value: unknown) { if (!value) return ''; const millis = typeof (value as any)?.toMillis === 'function' ? (value as any).toMillis() : Number(value); if (!Number.isFinite(millis)) return ''; const date = new Date(millis); const pad = (part: number) => String(part).padStart(2, '0'); return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`; }
 function list(value: string, lower = false) { return value.split(',').map((item) => lower ? item.trim().toLowerCase() : item.trim()).filter(Boolean); }
 function errorMessage(error: any) {

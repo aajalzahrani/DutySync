@@ -26,6 +26,8 @@ const control = read('app/showcase/ExecutiveShowcaseControlScreen.tsx');
 const profile = read('app/ProfileScreen.tsx');
 const guardedFirestore = read('app/viewAs/guardedFirestore.ts');
 const guardedFunctions = read('app/viewAs/guardedFunctions.ts');
+const authorityService = read('app/employeeAuthorityService.ts');
+const authorityBackend = read('functions/employeeAuthorityMutation.js');
 
 pass('Employee Management owns the user-assignment control', employee.includes('Save Access Experience') && employee.includes('saveExecutiveShowcaseAccess'));
 pass('Assignment is stored separately from role', employee.includes("accessExperience: showcaseEnabled ? EXECUTIVE_SHOWCASE_ACCESS_EXPERIENCE : 'standard'") && employee.includes('executiveShowcase: assignment'));
@@ -34,7 +36,9 @@ const assignmentSaveStart = employee.indexOf('async function saveExecutiveShowca
 const assignmentSaveEnd = employee.indexOf('async function deleteSelectedEmployee()', assignmentSaveStart);
 const assignmentSave = employee.slice(assignmentSaveStart, assignmentSaveEnd);
 pass('Executive Showcase assignment never writes a role field', assignmentSaveStart > -1 && assignmentSaveEnd > assignmentSaveStart && !/\brole\s*:/.test(assignmentSave));
-pass('Executive Showcase assignment writes only the selected employee document', assignmentSave.includes("doc(db, 'employees', selected._docId)") && !assignmentSave.includes("doc(db, 'employees', user."));
+pass('Executive Showcase assignment uses the trusted selected-employee callable', assignmentSave.includes('setEmployeeShowcaseAuthority({') && assignmentSave.includes('targetDocumentId: selected._docId') && !assignmentSave.includes("doc(db, 'employees'"));
+pass('Executive Showcase service uses the narrow authority endpoint', authorityService.includes("httpsCallable(cloudFunctions, 'mutateEmployeeDirectory')") && authorityService.includes("action: 'set_showcase'"));
+pass('Executive Showcase backend resolves only the validated target document', authorityBackend.includes('safeDocumentId(payload?.targetDocumentId') && authorityBackend.includes('db.collection("employees").doc(documentId)'));
 pass('Only Primary Owner can save Showcase assignment', assignmentSave.includes('if (!selected || !isPrimaryOwner)'));
 pass('Primary Owner target is explicitly blocked', assignmentSave.includes('selectedIsPrimaryOwner'));
 pass('Currently managing account is explicitly blocked', assignmentSave.includes('selectedIsCurrentAccount'));

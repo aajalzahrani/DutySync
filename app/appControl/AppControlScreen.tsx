@@ -43,6 +43,14 @@ function millisOrNull(value: string) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+function blockedIdsInput(value: unknown) {
+  return Array.isArray(value) ? value.map((item) => String(item || '').trim()).filter(Boolean).join(', ') : '';
+}
+
+function parseBlockedIds(value: string) {
+  return Array.from(new Set(value.split(/[\s,]+/g).map((item) => item.trim().toLowerCase()).filter(Boolean))).slice(0, 50);
+}
+
 function dateInput(value: unknown) {
   if (!value) return '';
   const millis = typeof (value as any)?.toMillis === 'function' ? (value as any).toMillis() : Number(value);
@@ -258,7 +266,9 @@ export default function AppControlScreen({ navigation }: any) {
                   <Field label={platform === 'ios' ? 'Minimum Build Number' : 'Minimum Version Code'} value={String((value as any)[buildKey] ?? '')} onChangeText={(next) => updateNative(platform, { [buildKey]: numberOrNull(next) })} keyboardType="numeric" />
                   <Field label="Store URL" value={value.storeUrl || ''} onChangeText={(next) => updateNative(platform, { storeUrl: next || null })} keyboardType="url" />
                   <Field label="Required Runtime Version" value={value.requiredRuntimeVersion || ''} onChangeText={(next) => updateNative(platform, { requiredRuntimeVersion: next || null })} />
-                  <Field label="Required Update ID" value={value.requiredUpdateId || ''} onChangeText={(next) => updateNative(platform, { requiredUpdateId: next || null })} />
+                  <Field label="Minimum OTA Created At" value={dateInput(value.minimumOtaCreatedAt)} onChangeText={(next) => updateNative(platform, { minimumOtaCreatedAt: millisOrNull(next) })} placeholder="2026-09-09T09:00" />
+                  <Field label="Blocked Update IDs" value={blockedIdsInput(value.blockedUpdateIds)} onChangeText={(next) => updateNative(platform, { blockedUpdateIds: parseBlockedIds(next) })} placeholder="Comma-separated known-bad EAS Update IDs" />
+                  <Text style={styles.policyHint}>Normal OTA publishes are never pinned by exact Update ID. Use the date floor or blocklist only when an OTA must be forced or blocked.</Text>
                 </View>
               );
             })}
@@ -397,6 +407,7 @@ const styles = StyleSheet.create({
   statusValue: { color: colors.text, fontSize: 16, fontWeight: '900', marginTop: 6 },
   panel: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 22, padding: 17, gap: 13 },
   panelTitle: { color: colors.text, fontSize: 15, fontWeight: '900' },
+  policyHint: { color: colors.mutedText, fontSize: 10.5, lineHeight: 16 },
   segmented: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
   segment: { minHeight: 42, justifyContent: 'center', backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 14, paddingHorizontal: 13 },
   segmentActive: { backgroundColor: colors.coralSoft, borderColor: colors.coral },

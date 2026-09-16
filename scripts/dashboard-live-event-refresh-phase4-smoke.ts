@@ -8,6 +8,7 @@ import {
   selectCoverageDayForSelectedTile,
 } from '../app/dashboard/liveEventCoverageRefresh';
 import type { DashboardEventImpact, SelectedCoverageTile } from '../app/dashboard/coverage/coverageTypes';
+import { selectOnDutySupervisors } from '../app/dashboard/supervisors/supervisorSelectors';
 import { buildAssignableShiftCodeTargets } from '../app/events/shiftCodeAvailability';
 
 let assertions = 0;
@@ -120,6 +121,163 @@ const selectedRestored = refreshSelectedCoverageTileFromDay(selected, selectedRe
 ok(!!selectedRestored, 'open Coverage modal can be patched without closing');
 equal(selectedRestored?.staff[0]?.shiftCode, 'N12', 'open Coverage modal reflects Event cancellation/restoration');
 equal(selectedRestored?.value, 1, 'open Coverage modal count is recalculated from refreshed staff');
+
+
+const dayContext: any = { currentSlot: { dateKey: DATE, shift: 'DAY' } };
+const emptyDay = { ...otherDay, date: DATE, activeShift: 'day' };
+const daySummary = {
+  todayCoverage: emptyDay,
+  nextCoverage: otherDay,
+  weeklyCoverage: [emptyDay, otherDay],
+  scheduleStatus: { rosterUploadId: 'roster-supervisor-event-test' },
+};
+const adminCoverageDocs = [{
+  rosterType: 'admin',
+  coverageStaff: [{
+    employeeId: '10902',
+    employeeIdNormalized: '10902',
+    employeeName: 'SUPERVISOR EVENT TEST',
+    rosterType: 'admin',
+    area: 'admin',
+    areaLabel: 'ADMIN',
+    category: 'adminDay',
+    categoryLabel: 'Admin Day',
+    shift: 'admin',
+    shiftCode: '9AD',
+    date: DATE,
+  }],
+}];
+
+for (const target of [
+  { code: 'AD', area: 'cc', group: 'cc' as const },
+  { code: 'PD', area: 'cc', group: 'cc' as const },
+  { code: 'DS', area: 'cc', group: 'cc' as const },
+  { code: 'GDS', area: 'gc', group: 'gc' as const },
+]) {
+  const impact: DashboardEventImpact = {
+    id: `admin-to-${target.code}`,
+    employeeId: '10902',
+    employeeIdNormalized: '10902',
+    employeeName: 'SUPERVISOR EVENT TEST',
+    eventType: 'code_change',
+    eventTypeLabel: 'Code Change',
+    status: 'operation_closed',
+    startDate: DATE,
+    endDate: DATE,
+    affectedDates: [DATE],
+    shift: 'day',
+    area: target.area,
+    originalShiftCode: '9AD',
+    newShiftCode: target.code,
+  };
+  const effective = patchDashboardCoverageDate({
+    summary: daySummary,
+    context: dayContext,
+    date: DATE,
+    docs: adminCoverageDocs,
+    impacts: [impact],
+  });
+  const projectedMember = effective.todayCoverage.coverageStaff.find((item: any) => item.employeeIdNormalized === '10902');
+  equal(projectedMember?.shiftCode, target.code, `Code Change 9AD -> ${target.code} stays in coverageStaff`);
+  equal(projectedMember?.category, 'supervisorDay', `Code Change 9AD -> ${target.code} receives Supervisor Day category`);
+  equal(effective.todayCoverage.onDutyStaffDay.some((item: any) => item.employeeIdNormalized === '10902'), false, `Code Change 9AD -> ${target.code} is not counted as regular Day staff`);
+  const supervisors = selectOnDutySupervisors({ coverageDay: effective.todayCoverage, shift: 'DAY' });
+  equal(supervisors[target.group].rows.find((row) => row.code === target.code)?.employees.some((item) => item.employeeId === '10902'), true, `Code Change 9AD -> ${target.code} appears in On-Duty Supervisors`);
+}
+
+const adminToGds: DashboardEventImpact = {
+  id: 'admin-to-gds-counting',
+  employeeId: '10902',
+  employeeIdNormalized: '10902',
+  employeeName: 'SUPERVISOR EVENT TEST',
+  eventType: 'code_change',
+  eventTypeLabel: 'Code Change',
+  status: 'operation_closed',
+  startDate: DATE,
+  endDate: DATE,
+  affectedDates: [DATE],
+  shift: 'day',
+  area: 'gc',
+  originalShiftCode: '9AD',
+  newShiftCode: 'GDS',
+};
+const gdsEffective = patchDashboardCoverageDate({ summary: daySummary, context: dayContext, date: DATE, docs: adminCoverageDocs, impacts: [adminToGds] });
+equal(gdsEffective.todayCoverage.gcDay, 0, '9AD -> GDS does not inflate regular GC Day coverage');
+equal(gdsEffective.todayCoverage.gcStaff, 0, '9AD -> GDS does not inflate the active GC Staff tile');
+
+const nightSupervisorDocs = [{
+  rosterType: 'gc',
+  onDutyStaffNight: [{
+    employeeId: '22001',
+    employeeIdNormalized: '22001',
+    employeeName: 'GC NIGHT MOVE TEST',
+    rosterType: 'gc',
+    area: 'gc',
+    shift: 'night',
+    shiftCode: 'N12',
+    date: DATE,
+  }],
+}];
+const nightToGns: DashboardEventImpact = {
+  id: 'night-to-gns',
+  employeeId: '22001',
+  employeeIdNormalized: '22001',
+  employeeName: 'GC NIGHT MOVE TEST',
+  eventType: 'code_change',
+  eventTypeLabel: 'Code Change',
+  status: 'operation_closed',
+  startDate: DATE,
+  endDate: DATE,
+  affectedDates: [DATE],
+  shift: 'night',
+  area: 'gc',
+  originalShiftCode: 'N12',
+  newShiftCode: 'GNS',
+};
+const gnsEffective = patchDashboardCoverageDate({ summary, context, date: DATE, docs: nightSupervisorDocs, impacts: [nightToGns] });
+equal(gnsEffective.todayCoverage.onDutyStaffNight.some((item: any) => item.employeeIdNormalized === '22001'), false, 'N12 -> GNS leaves regular GC Night staff');
+equal(gnsEffective.todayCoverage.coverageStaff.find((item: any) => item.employeeIdNormalized === '22001')?.category, 'supervisorNight', 'N12 -> GNS enters coverageStaff as Supervisor Night');
+equal(selectOnDutySupervisors({ coverageDay: gnsEffective.todayCoverage, shift: 'NIGHT' }).gc.rows.find((row) => row.code === 'GNS')?.employees.some((item) => item.employeeId === '22001'), true, 'N12 -> GNS appears in GC Night supervisors');
+equal(gnsEffective.todayCoverage.gcNight, 0, 'N12 -> GNS does not remain counted as regular GC Night coverage');
+
+const supervisorBaseDocs = [{
+  rosterType: 'gc',
+  coverageStaff: [{
+    employeeId: '33001',
+    employeeIdNormalized: '33001',
+    employeeName: 'SUPERVISOR TO DUTY TEST',
+    rosterType: 'gc',
+    area: 'gc',
+    areaLabel: 'GC',
+    category: 'supervisorDay',
+    categoryLabel: 'Supervisor Day',
+    shift: 'supervisor',
+    shiftCode: 'GDS',
+    date: DATE,
+  }],
+}];
+const gdsToDuty: DashboardEventImpact = {
+  id: 'gds-to-duty',
+  employeeId: '33001',
+  employeeIdNormalized: '33001',
+  employeeName: 'SUPERVISOR TO DUTY TEST',
+  eventType: 'code_change',
+  eventTypeLabel: 'Code Change',
+  status: 'operation_closed',
+  startDate: DATE,
+  endDate: DATE,
+  affectedDates: [DATE],
+  shift: 'day',
+  area: 'gc',
+  originalShiftCode: 'GDS',
+  newShiftCode: 'D12',
+};
+const dutyEffective = patchDashboardCoverageDate({ summary: daySummary, context: dayContext, date: DATE, docs: supervisorBaseDocs, impacts: [gdsToDuty] });
+equal(dutyEffective.todayCoverage.coverageStaff.some((item: any) => item.employeeIdNormalized === '33001'), false, 'GDS -> D12 leaves coverageStaff');
+equal(dutyEffective.todayCoverage.onDutyStaffDay.find((item: any) => item.employeeIdNormalized === '33001')?.shiftCode, 'D12', 'GDS -> D12 enters regular GC Day staff');
+equal(dutyEffective.todayCoverage.onDutyStaffDay.find((item: any) => item.employeeIdNormalized === '33001')?.category, undefined, 'GDS -> D12 clears stale supervisor category metadata');
+equal(dutyEffective.todayCoverage.gcDay, 1, 'GDS -> D12 increments regular GC Day coverage exactly once');
+equal(selectOnDutySupervisors({ coverageDay: dutyEffective.todayCoverage, shift: 'DAY' }).gc.rows.find((row) => row.code === 'GDS')?.employees.length, 0, 'GDS -> D12 disappears from On-Duty Supervisors');
 
 const daySupervisorTargets = buildAssignableShiftCodeTargets('day', { includeSupervisor: true }).filter((item) => item.kind === 'supervisor');
 const nightSupervisorTargets = buildAssignableShiftCodeTargets('night', { includeSupervisor: true }).filter((item) => item.kind === 'supervisor');

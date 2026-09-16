@@ -70,16 +70,16 @@ check(!center.includes("firebase/firestore"), "Control Center adds no direct Fir
 check(!center.match(/\b(getDocs|getDoc|collection|query|where|onSnapshot)\s*\(/), "Control Center adds no direct Firestore read/listener sites");
 
 check(service.includes("httpsCallable(cloudFunctions, 'personnelFileControlApi')"), "Control Center service reuses the existing callable topology");
-check(service.includes("expo-file-system/legacy"), "Evidence preview reuses existing FileSystem capability");
-check(service.includes("expo-print"), "iOS PDF review reuses existing Expo Print capability");
-check(service.includes("getContentUriAsync"), "Android PDF review uses a content URI instead of a new native dependency");
+check(service.includes("fileContentBase64") && !service.includes("expo-file-system/legacy"), "Evidence preview uses the reviewed submission payload directly without extra storage plumbing");
+check(service.includes("expo-print") && service.includes("Print.printAsync({ uri })"), "PDF review reuses existing Expo Print capability on iOS and Android");
+check(service.includes("data:application/pdf;base64") && !service.includes("getContentUriAsync") && !service.includes("expo-intent-launcher"), "PDF review uses in-memory base64 preview without a new native dependency");
 check(!service.includes("expo-camera"), "Patch 3 does not reintroduce Camera/KFMC capture");
 check(!service.includes("firebase/firestore"), "Control Center service adds no direct Firestore path");
 
 check(personnel.includes("reviewFeedbackByKey"), "Employee Personnel File surfaces review feedback");
 check(personnel.includes("New document requested"), "Employee sees a clear Request New Document outcome");
 check(personnel.includes("Personnel File Control Center"), "Employee Personnel File contains an authorized-reviewer Control Center entry point");
-check(personnel.includes("today’s effective 9Q duty") || personnel.includes("today's effective 9Q duty"), "Reviewer entry explains effective 9Q server verification");
+check(personnel.includes("Open the review tools available to your role and current duty assignment."), "Reviewer entry explains access in user-facing role and duty language");
 
 const lifecycleStart = personnel.indexOf('  useEffect(() => {\n    let mounted = true;\n    async function load() {');
 const lifecycleEnd = personnel.indexOf('\n\n  const items = useMemo', lifecycleStart);

@@ -16,16 +16,23 @@ import { EmptyBox, PremiumCard, ui } from './DutySyncUI';
 import { colors } from './theme';
 import { useAppSession } from './session/AppSessionContext';
 import { isViewAsEmployeePreview } from './viewAs/viewAsRuntime';
-import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { APP_HOME_FALLBACK, goBackOrFallback, useAndroidNoHistoryBackFallback } from './navigation/navigationBackPolicy';
 import { keyboardAwareScrollProps } from './layout/keyboardAwareScroll';
-import { EducatorHubHero, SectionHeading, TraineeCard } from './educatorHub/EducatorHubUI';
-import { EducatorHubEducationWorkspace } from './OperationsDashboardScreen';
+import { EducatorHubHero, SectionHeading, SpotProgressCard, TraineeCard } from './educatorHub/EducatorHubUI';
+import { EducatorHubEducationWorkspace } from './educatorHub/EducatorHubEducationWorkspace';
+import EducatorHubToolCards from './educatorHub/EducatorHubToolCards';
+import TraineeReviewsWorkspace from './educatorHub/TraineeReviewsWorkspace';
+import TraineeEventsWorkspace from './educatorHub/TraineeEventsWorkspace';
 import {
+  loadEducatorHubHistory,
   loadEducatorHubHome,
+  loadSpotCheckProgress,
+  peekEducatorHubHomeCache,
   searchEducatorHubOrientees,
   verifyEducatorHubAccess,
 } from './educatorHub/educatorHubService';
-import type { EducatorOnDutyTraineeOption, OrienteeHubRecord, TraineeSpotCheckSummary } from './educatorHub/educatorHubTypes';
+import type { EducatorOnDutyTraineeOption, OrienteeHubRecord, SpotCheckHistoryItem, TraineeSpotCheckSummary } from './educatorHub/educatorHubTypes';
+import type { SelectedCoverageTile } from './dashboard/coverage/coverageTypes';
 
 function traineeFromSummary(summary: TraineeSpotCheckSummary): OrienteeHubRecord {
   return {
@@ -40,7 +47,21 @@ function traineeFromSummary(summary: TraineeSpotCheckSummary): OrienteeHubRecord
   };
 }
 
-export default function EducatorHubScreen({ navigation, route }: any) {
+export default function EducatorHubScreen(props: any) {
+  const routeMode = props?.route?.params?.mode;
+  const user = props?.route?.params?.user || {};
+  useAndroidNoHistoryBackFallback(
+    props?.navigation,
+    routeMode === 'spotCheck' || routeMode === 'traineeEvents' || routeMode === 'traineeReviews'
+      ? { name: 'EducatorHub', params: { user } }
+      : APP_HOME_FALLBACK,
+  );
+  if (routeMode === 'traineeReviews') return <TraineeReviewsWorkspace {...props} />;
+  if (routeMode === 'traineeEvents') return <TraineeEventsWorkspace {...props} />;
+  return <EducatorHubWorkspace {...props} />;
+}
+
+function EducatorHubWorkspace({ navigation, route }: any) {
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const viewAsPreview = session.isViewAsActive && isViewAsEmployeePreview();
@@ -49,7 +70,16 @@ export default function EducatorHubScreen({ navigation, route }: any) {
   const homeCacheIdentity = String(
     session.viewAsKey || session.viewerEmployeeId || user?.employeeIdNormalized || user?.employeeId || user?.id || '',
   ).trim();
-  const [activeTool, setActiveTool] = useState<'landing' | 'spotCheck'>('landing');
+  const spotCenterRoute = route?.params?.mode === 'spotCheck';
+  const [activeTool, setActiveTool] = useState<'landing' | 'spotCheck'>(spotCenterRoute ? 'spotCheck' : 'landing');
+  const [operationsOpen, setOperationsOpen] = useState(false);
+  const [spotView, setSpotView] = useState<'new' | 'progress'>('new');
+  const [progressLoading, setProgressLoading] = useState(false);
+  const [progressError, setProgressError] = useState('');
+  const [progressTrainees, setProgressTrainees] = useState<TraineeSpotCheckSummary[]>([]);
+  const [expandedDirectoryId, setExpandedDirectoryId] = useState('');
+  const [historyByDirectory, setHistoryByDirectory] = useState<Record<string, SpotCheckHistoryItem[]>>({});
+  const [historyLoadingDirectoryId, setHistoryLoadingDirectoryId] = useState('');
   const [accessLoading, setAccessLoading] = useState(!blocked);
   const [accessError, setAccessError] = useState('');
   const [accessAttempt, setAccessAttempt] = useState(0);
@@ -65,14 +95,16 @@ export default function EducatorHubScreen({ navigation, route }: any) {
   const [searching, setSearching] = useState(false);
   const [searched, setSearched] = useState(false);
   const [results, setResults] = useState<OrienteeHubRecord[]>([]);
+  const [todayCoverageTile, setTodayCoverageTile] = useState<SelectedCoverageTile | null>(null);
   const requestRef = useRef(0);
+  const educatorHomeContextKey = `${homeCacheIdentity}:${todayDateKey}`;
 
   useEffect(() => {
     if (blocked) {
       setAccessLoading(false);
       setAccessError('');
       setVerifiedAccessKey('');
-      setActiveTool('landing');
+      setActiveTool(spotCenterRoute ? 'spotCheck' : 'landing');
       return;
     }
 
@@ -81,7 +113,7 @@ export default function EducatorHubScreen({ navigation, route }: any) {
     setAccessLoading(true);
     setAccessError('');
     setVerifiedAccessKey('');
-    setActiveTool('landing');
+    setActiveTool(spotCenterRoute ? 'spotCheck' : 'landing');
     setOnDuty([]);
     setRecent([]);
     setResults([]);
@@ -111,7 +143,7 @@ export default function EducatorHubScreen({ navigation, route }: any) {
       active = false;
       requestRef.current += 1;
     };
-  }, [blocked, accessIdentityKey, accessAttempt]);
+  }, [blocked, accessIdentityKey, accessAttempt, spotCenterRoute]);
 
   useEffect(() => {
     if (
@@ -119,14 +151,22 @@ export default function EducatorHubScreen({ navigation, route }: any) {
       || accessLoading
       || !!accessError
       || verifiedAccessKey !== accessIdentityKey
+      || !todayDateKey
       || activeTool !== 'spotCheck'
     ) {
       setLoading(false);
       return;
     }
     let active = true;
-    setLoading(true);
-    loadEducatorHubHome(homeCacheIdentity)
+    const cached = peekEducatorHubHomeCache(educatorHomeContextKey);
+    if (cached) {
+      setTodayDateKey(String(cached.value?.todayDateKey || ''));
+      setOnDuty(Array.isArray(cached.value?.onDutyTrainees) ? cached.value.onDutyTrainees : []);
+      setRecent(Array.isArray(cached.value?.recent) ? cached.value.recent : []);
+      setError('');
+    }
+    setLoading(!cached);
+    loadEducatorHubHome(educatorHomeContextKey, cached?.stale === true)
       .then((result) => {
         if (!active) return;
         setTodayDateKey(String(result?.todayDateKey || ''));
@@ -141,9 +181,44 @@ export default function EducatorHubScreen({ navigation, route }: any) {
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; requestRef.current += 1; };
-  }, [blocked, homeCacheIdentity, accessLoading, accessError, verifiedAccessKey, accessIdentityKey, activeTool]);
+  }, [blocked, educatorHomeContextKey, accessLoading, accessError, verifiedAccessKey, accessIdentityKey, activeTool]);
 
   const summaryByDirectory = useMemo(() => new Map(recent.map((item) => [item.directoryId, item])), [recent]);
+
+  useEffect(() => {
+    if (blocked || activeTool !== 'spotCheck' || spotView !== 'progress' || accessLoading || !!accessError || verifiedAccessKey !== accessIdentityKey) return;
+    let active = true;
+    setProgressLoading(true);
+    setProgressError('');
+    loadSpotCheckProgress()
+      .then((response) => {
+        if (!active) return;
+        setProgressTrainees(Array.isArray(response?.trainees) ? response.trainees : []);
+      })
+      .catch((loadError: any) => {
+        if (!active) return;
+        setProgressError(loadError?.message || 'Could not load Spot Check progress.');
+      })
+      .finally(() => { if (active) setProgressLoading(false); });
+    return () => { active = false; };
+  }, [blocked, activeTool, spotView, accessLoading, accessError, verifiedAccessKey, accessIdentityKey]);
+
+  async function toggleProgressTrainee(summary: TraineeSpotCheckSummary) {
+    const directoryId = String(summary.directoryId || '').trim();
+    if (!directoryId) return;
+    if (expandedDirectoryId === directoryId) { setExpandedDirectoryId(''); return; }
+    setExpandedDirectoryId(directoryId);
+    if (historyByDirectory[directoryId]) return;
+    setHistoryLoadingDirectoryId(directoryId);
+    try {
+      const response = await loadEducatorHubHistory(directoryId);
+      setHistoryByDirectory((current) => ({ ...current, [directoryId]: Array.isArray(response?.items) ? response.items : [] }));
+    } catch (loadError: any) {
+      setProgressError(loadError?.message || 'Could not load recent Spot Checks.');
+    } finally {
+      setHistoryLoadingDirectoryId((current) => current === directoryId ? '' : current);
+    }
+  }
 
   async function runSearch() {
     const search = queryText.trim();
@@ -213,21 +288,21 @@ export default function EducatorHubScreen({ navigation, route }: any) {
       >
         <View style={s.shell}>
           <EducatorHubHero
-            eyebrow="CLINICAL DEVELOPMENT"
-            title="Educator Hub"
-            subtitle="Operational education, trainer alignment and clinical development tools in one focused workspace."
-            onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+            eyebrow={spotCenterRoute ? 'CLINICAL ASSESSMENTS' : 'CLINICAL DEVELOPMENT'}
+            title={spotCenterRoute ? 'Spot Check Center' : 'Educator Hub'}
+            subtitle={spotCenterRoute ? 'Create and follow clinical Spot Checks.' : 'Clinical education and trainee development.'}
+            onBack={() => goBackOrFallback(navigation, spotCenterRoute ? { name: 'EducatorHub', params: { user } } : APP_HOME_FALLBACK)}
           />
 
           {blocked ? (
-            <EmptyBox title="Unavailable in preview" subtitle="Exit View As or Executive Showcase before opening clinical Spot Check records." />
+            <EmptyBox title="Unavailable in preview" subtitle="This workspace is unavailable in preview mode." />
           ) : accessError ? (
             <PremiumCard style={s.accessStateCard}>
               <View style={s.accessStateGraphic}>
                 <Ionicons name="shield-outline" size={24} color={colors.coral} />
               </View>
               <Text style={s.accessStateTitle}>Access verification failed</Text>
-              <Text style={s.accessStateText}>Educator Hub could not verify this session. No Education workspace data was opened.</Text>
+              <Text style={s.accessStateText}>Unable to verify Educator access.</Text>
               <TouchableOpacity
                 style={s.accessRetry}
                 onPress={() => setAccessAttempt((value) => value + 1)}
@@ -244,53 +319,34 @@ export default function EducatorHubScreen({ navigation, route }: any) {
                 <ActivityIndicator color={colors.purple} />
                 <View style={s.accessStateCopy}>
                   <Text style={s.accessStateTitle}>Verifying Educator access</Text>
-                  <Text style={s.accessStateText}>Securing the operational Education workspace...</Text>
+                  <Text style={s.accessStateText}>Checking access...</Text>
                 </View>
               </View>
             </PremiumCard>
           ) : activeTool === 'landing' ? (
             <>
-              <EducatorHubEducationWorkspace
-                user={user}
-                navigation={navigation}
-                cacheIdentity={`${accessIdentityKey}:${todayDateKey || 'riyadh-today'}`}
-              />
+              <View style={s.toolSection}>
+                <SectionHeading title="Clinical Assessments" subtitle="Create and follow trainee evaluations" icon="medical-outline" />
+                <EducatorHubToolCards
+                  onSpotCheck={() => navigation.navigate('EducatorSpotCheckCenter', { user, mode: 'spotCheck' })}
+                  onSummative={() => navigation.navigate('EducatorEvaluationCenter', { user, todayCoverageTile })}
+                  onTraineeEvents={() => navigation.navigate('EducatorHub', { user, mode: 'traineeEvents' })}
+                />
+              </View>
 
               <View style={s.toolSection}>
-                <SectionHeading
-                  title="Clinical tools"
-                  subtitle="Focused trainee observation workflows"
-                  icon="medical-outline"
-                />
-                <TouchableOpacity
-                  testID="educator-hub-spot-check-tool"
-                  style={s.spotToolCard}
-                  onPress={() => setActiveTool('spotCheck')}
-                  activeOpacity={0.88}
-                  accessibilityRole="button"
-                  accessibilityLabel="Open Spot Check tool"
-                >
-                  <View pointerEvents="none" style={s.spotToolOrbA} />
-                  <View pointerEvents="none" style={s.spotToolOrbB} />
-                  <View style={s.spotToolIcon}>
-                    <Ionicons name="clipboard-outline" size={27} color="#FFFFFF" />
-                  </View>
-                  <View style={s.spotToolCopy}>
-                    <View style={s.spotToolBadge}>
-                      <Text style={s.spotToolBadgeText}>CLINICAL OBSERVATION</Text>
-                    </View>
-                    <Text style={s.spotToolTitle}>Spot Check</Text>
-                    <Text style={s.spotToolSub}>Open the focused trainee workflow for observations, review, history, and immutable records.</Text>
-                  </View>
-                  <View style={s.spotToolArrow}>
-                    <Ionicons name="arrow-forward" size={20} color={colors.navy} />
-                  </View>
+                <SectionHeading title="Education Operations" subtitle="9D coverage and trainer assignment" icon="briefcase-outline" />
+                <TouchableOpacity style={s.operationsToggle} onPress={() => setOperationsOpen((value) => !value)} activeOpacity={0.86} accessibilityRole="button" accessibilityState={{ expanded: operationsOpen }}>
+                  <View style={s.operationsIcon}><Ionicons name="people-outline" size={20} color="#6651C7" /></View>
+                  <View style={s.operationsCopy}><Text style={s.operationsTitle}>Education Operations</Text><Text style={s.operationsMeta}>9D coverage · Trainer Assignment</Text></View>
+                  <Ionicons name={operationsOpen ? 'chevron-up' : 'chevron-down'} size={20} color={colors.mutedText} />
                 </TouchableOpacity>
+                {operationsOpen ? <EducatorHubEducationWorkspace user={user} navigation={navigation} cacheIdentity={`${accessIdentityKey}:${todayDateKey || 'riyadh-today'}`} onTodayCoverageReady={setTodayCoverageTile} /> : null}
               </View>
             </>
           ) : (
             <>
-              <TouchableOpacity
+              {spotCenterRoute ? null : <TouchableOpacity
                 style={s.toolBack}
                 onPress={() => {
                   requestRef.current += 1;
@@ -301,21 +357,30 @@ export default function EducatorHubScreen({ navigation, route }: any) {
                 }}
                 activeOpacity={0.84}
                 accessibilityRole="button"
-                accessibilityLabel="Back to Education workspace"
+                accessibilityLabel="Back to Educator Hub"
               >
-                <View style={s.toolBackIcon}>
-                  <Ionicons name="arrow-back" size={18} color={colors.navy} />
-                </View>
-                <View style={s.toolBackCopy}>
-                  <Text style={s.toolBackKicker}>EDUCATOR HUB</Text>
-                  <Text style={s.toolBackTitle}>Education workspace</Text>
-                </View>
-              </TouchableOpacity>
+                <View style={s.toolBackIcon}><Ionicons name="arrow-back" size={18} color={colors.navy} /></View>
+                <View style={s.toolBackCopy}><Text style={s.toolBackKicker}>EDUCATOR HUB</Text><Text style={s.toolBackTitle}>Clinical Assessments</Text></View>
+              </TouchableOpacity>}
 
+              <View style={s.spotCenterHead}>
+                <View style={s.spotCenterIcon}><Ionicons name="clipboard-outline" size={24} color="#FFFFFF" /></View>
+                <View style={{ flex: 1, minWidth: 0 }}><Text style={s.spotCenterKicker}>SPOT CHECK CENTER</Text><Text style={s.spotCenterTitle}>Clinical feedback</Text><Text style={s.spotCenterSub}>Create a Spot Check or follow each trainee's workflow.</Text></View>
+              </View>
+              <View style={s.segment}>
+                <TouchableOpacity style={[s.segmentBtn, spotView === 'new' && s.segmentBtnOn]} onPress={() => setSpotView('new')} accessibilityRole="button" accessibilityState={{ selected: spotView === 'new' }}><Ionicons name="add-circle-outline" size={17} color={spotView === 'new' ? '#FFFFFF' : colors.navy} /><Text style={[s.segmentText, spotView === 'new' && s.segmentTextOn]}>New Spot Check</Text></TouchableOpacity>
+                {!viewAsPreview && <TouchableOpacity style={[s.segmentBtn, spotView === 'progress' && s.segmentBtnOn]} onPress={() => setSpotView('progress')} accessibilityRole="button" accessibilityState={{ selected: spotView === 'progress' }}><Ionicons name="analytics-outline" size={17} color={spotView === 'progress' ? '#FFFFFF' : colors.navy} /><Text style={[s.segmentText, spotView === 'progress' && s.segmentTextOn]}>Progress</Text></TouchableOpacity>}
+              </View>
+
+              {spotView === 'progress' ? <View style={s.section}>
+                <SectionHeading title="Spot Check Progress" subtitle="Workflow by trainee" icon="analytics-outline" />
+                {!!progressError && <View style={s.errorCard}><Ionicons name="alert-circle-outline" size={20} color="#B85247" /><Text style={s.errorText}>{progressError}</Text></View>}
+                {progressLoading && !progressTrainees.length ? <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading progress...</Text></View> : progressTrainees.length ? progressTrainees.map((summary) => <SpotProgressCard key={summary.stableKey || summary.directoryId} summary={summary} expanded={expandedDirectoryId === summary.directoryId} history={historyByDirectory[summary.directoryId] || []} loadingHistory={historyLoadingDirectoryId === summary.directoryId} onToggle={() => void toggleProgressTrainee(summary)} onOpenRecord={(item) => navigation.navigate('EducatorSpotCheckDetails', { user, trainee: traineeFromSummary(summary), directoryId: summary.directoryId, spotCheckId: item.id })} />) : <EmptyBox title="No Spot Checks yet" subtitle="New workflow activity will appear here." />}
+              </View> : <>
               <View style={s.section}>
                 <SectionHeading
                   title="On Duty Today"
-                  subtitle={todayDateKey ? `${todayDateKey} · roster-based suggestions` : 'Roster-based suggestions'}
+                  subtitle={todayDateKey || 'Today'}
                   icon="today-outline"
                 />
                 {loading ? (
@@ -329,19 +394,20 @@ export default function EducatorHubScreen({ navigation, route }: any) {
                           <View style={s.onDutyIcon}><Ionicons name="person-outline" size={19} color="#6651C7" /></View>
                           <View style={s.onDutyCopy}>
                             <Text style={s.onDutyName}>{option.displayName || option.rosterIdentity}</Text>
-                            <Text style={s.onDutyMeta}>{[option.rosterIdentity, option.dutyContext.shift, option.dutyContext.section || option.dutyContext.unit].filter(Boolean).join(' · ')}</Text>
+                            <Text style={s.onDutyMeta}>{[option.rosterIdentity, option.activeEvent?.impactKind === 'code_change' ? option.activeEvent.newShiftCode : option.shiftCode, option.dutyContext.shift, option.dutyContext.section || option.dutyContext.unit].filter(Boolean).join(' · ')}</Text>
+                            {!!option.activeEvent && <View style={[s.traineeEventPill, option.activeEvent.impactKind === 'unavailable' ? s.traineeEventPillDanger : s.traineeEventPillInfo]}><Ionicons name="calendar-outline" size={12} color={option.activeEvent.impactKind === 'unavailable' ? '#B54539' : '#6651C7'} /><Text style={[s.traineeEventPillText, option.activeEvent.impactKind === 'unavailable' ? s.traineeEventPillTextDanger : s.traineeEventPillTextInfo]}>{option.activeEvent.eventTypeLabel}</Text></View>}
                           </View>
                           {resolving ? <ActivityIndicator size="small" color={colors.coral} /> : <Ionicons name="chevron-forward" size={18} color={colors.mutedText} />}
                         </TouchableOpacity>
-                        <TouchableOpacity style={s.onDutySpot} onPress={() => void resolveOnDutyTrainee(option, 'spot')} activeOpacity={0.86} disabled={!!resolvingRosterIdentity} accessibilityRole="button" accessibilityLabel={`Start Spot Check for ${option.displayName || option.rosterIdentity}`}>
-                          <Ionicons name="clipboard-outline" size={16} color="#FFFFFF" />
-                          <Text style={s.onDutySpotText}>Spot Check</Text>
+                        <TouchableOpacity style={[s.onDutySpot, option.activeEvent?.impactKind === 'unavailable' && s.onDutySpotDisabled]} onPress={() => void resolveOnDutyTrainee(option, 'spot')} activeOpacity={0.86} disabled={!!resolvingRosterIdentity || option.activeEvent?.impactKind === 'unavailable'} accessibilityRole="button" accessibilityLabel={option.activeEvent?.impactKind === 'unavailable' ? `${option.activeEvent.eventTypeLabel} active for ${option.displayName || option.rosterIdentity}` : `Start Spot Check for ${option.displayName || option.rosterIdentity}`}>
+                          <Ionicons name={option.activeEvent?.impactKind === 'unavailable' ? 'calendar-outline' : 'clipboard-outline'} size={16} color="#FFFFFF" />
+                          <Text style={s.onDutySpotText}>{option.activeEvent?.impactKind === 'unavailable' ? option.activeEvent.eventTypeLabel : 'Spot Check'}</Text>
                         </TouchableOpacity>
                       </View>
                     );
                   })
                 ) : (
-                  <EmptyBox title="No on-duty trainees found" subtitle="Use the bounded Orientee Directory search below when the roster does not identify the trainee." />
+                  <EmptyBox title="No on-duty trainees found" subtitle="Search for a trainee below." />
                 )}
               </View>
 
@@ -396,7 +462,7 @@ export default function EducatorHubScreen({ navigation, route }: any) {
               ) : null}
 
               <View style={s.section}>
-                <SectionHeading title="Recent trainees" subtitle="Trainees with previous Spot Check records" icon="people-outline" />
+                <SectionHeading title="Recent trainees" subtitle="Previous Spot Checks" icon="people-outline" />
                 {loading ? (
                   <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading recent trainee records...</Text></View>
                 ) : recent.length ? (
@@ -416,6 +482,7 @@ export default function EducatorHubScreen({ navigation, route }: any) {
                   <EmptyBox title="No Spot Checks yet" subtitle="Search for an active trainee above to create the first Spot Check." />
                 )}
               </View>
+              </>}
             </>
           )}
         </View>
@@ -451,6 +518,13 @@ const s = StyleSheet.create({
   toolBackCopy: { flex: 1, minWidth: 0 },
   toolBackKicker: { color: colors.purple, fontSize: 9.5, lineHeight: 12, fontWeight: '900', letterSpacing: 0.75 },
   toolBackTitle: { color: colors.navy, fontSize: 14, lineHeight: 18, fontWeight: '900', marginTop: 1 },
+  operationsToggle: { minHeight: 72, borderRadius: 22, backgroundColor: '#FFFDFC', borderWidth: 1, borderColor: colors.lightBorder, flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 13, marginBottom: 11 },
+  operationsIcon: { width: 46, height: 46, borderRadius: 16, backgroundColor: '#F0EDFF', alignItems: 'center', justifyContent: 'center' },
+  operationsCopy: { flex: 1, minWidth: 0 }, operationsTitle: { color: colors.text, fontSize: 15, fontWeight: '900' }, operationsMeta: { color: colors.mutedText, fontSize: 11.5, lineHeight: 16, fontWeight: '700', marginTop: 2 },
+  spotCenterHead: { minHeight: 116, borderRadius: 26, backgroundColor: colors.navy, padding: 15, marginBottom: 11, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  spotCenterIcon: { width: 56, height: 56, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.11)', alignItems: 'center', justifyContent: 'center' },
+  spotCenterKicker: { color: '#BFDFF1', fontSize: 9.5, fontWeight: '900', letterSpacing: 0.8 }, spotCenterTitle: { color: '#FFFFFF', fontSize: 20, lineHeight: 24, fontWeight: '900', marginTop: 3 }, spotCenterSub: { color: 'rgba(255,255,255,0.68)', fontSize: 11.5, lineHeight: 16, fontWeight: '700', marginTop: 3 },
+  segment: { minHeight: 54, borderRadius: 19, backgroundColor: '#F2EFEA', padding: 5, flexDirection: 'row', gap: 5, marginBottom: 14 }, segmentBtn: { flex: 1, minHeight: 44, borderRadius: 15, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 8 }, segmentBtnOn: { backgroundColor: colors.navy }, segmentText: { color: colors.navy, fontSize: 11.5, fontWeight: '900' }, segmentTextOn: { color: '#FFFFFF' },
   searchCard: { marginBottom: 12 },
   searchHeading: { flexDirection: 'row', alignItems: 'center', gap: 11 },
   searchIcon: { width: 43, height: 43, borderRadius: 16, backgroundColor: '#F0EDFF', alignItems: 'center', justifyContent: 'center' },
@@ -473,4 +547,8 @@ const s = StyleSheet.create({
   onDutyMeta: { color: colors.mutedText, fontSize: 11.5, lineHeight: 16, fontWeight: '700', marginTop: 3 },
   onDutySpot: { minHeight: 44, backgroundColor: colors.navy, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.08)' },
   onDutySpotText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '900' },
+  onDutySpotDisabled: { backgroundColor: '#A85B54' },
+  traineeEventPill: { alignSelf: 'flex-start', minHeight: 24, borderRadius: 999, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, marginTop: 5 },
+  traineeEventPillDanger: { backgroundColor: '#FFF0EE' }, traineeEventPillInfo: { backgroundColor: '#F0EDFF' },
+  traineeEventPillText: { fontSize: 9.5, fontWeight: '900' }, traineeEventPillTextDanger: { color: '#B54539' }, traineeEventPillTextInfo: { color: '#6651C7' },
 });

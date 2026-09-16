@@ -5,6 +5,8 @@ const { classifyScheduleCode, normalizeScheduleCode } = require("./shared/domain
 const ACTING_SUPERVISOR_BUFFER_MINUTES = 30;
 const ACTING_SUPERVISOR_CODES = new Set(["DS", "NS", "GDS", "GNS"]);
 const PHASE_PRIORITY = Object.freeze({ active: 3, pre_shift: 2, handover: 1 });
+const OPERATIONAL_LOCK_COLLECTION = "shiftEventOperationalLocks";
+const OPERATIONAL_DIRECTORY_COLLECTION = "employeeOperationalDirectory";
 
 function normalizeEmployeeId(value) {
   return String(value || "").trim();
@@ -116,6 +118,167 @@ function resolveActingSupervisorFromRosterDocs({ employeeId, employeeName, docs,
   return candidates[0] || null;
 }
 
+function normalizeOperationalShift(value) {
+  const text = String(value || "").trim().toLowerCase();
+  if (text === "day" || text === "d") return "DAY";
+  if (text === "night" || text === "n") return "NIGHT";
+  return "";
+}
+
+function operationalEmployeeLockId(employeeId, dateKey, shift) {
+  return `employee__${normalizeEmployeeId(employeeId)}__${dateKey}__${String(shift || "").trim().toLowerCase()}`;
+}
+
+function riyadhDateKey(now = new Date()) {
+  const shifted = new Date(now.getTime() + (3 * 60 * 60 * 1000));
+  return shifted.toISOString().slice(0, 10);
+}
+
+function activeWindowSlots(now = new Date()) {
+  if (!(now instanceof Date) || Number.isNaN(now.getTime())) return [];
+  const today = riyadhDateKey(now);
+  const dates = [addIsoDateDays(today, -1), today];
+  const result = [];
+  for (const dateKey of dates) {
+    if (!dateKey) continue;
+    for (const shift of ["DAY", "NIGHT"]) {
+      const window = assignmentWindow(dateKey, shift);
+      if (phaseForWindow(now.getTime(), window)) result.push({ dateKey, shift });
+    }
+  }
+  return result;
+}
+
+function rosterShiftForCode(code, rosterType, sourceRosterType) {
+  const classification = classifyScheduleCode(normalizeScheduleCode(code), {
+    rosterType: String(rosterType || sourceRosterType || "").trim().toLowerCase(),
+    sourceRosterType: String(sourceRosterType || rosterType || "").trim().toLowerCase(),
+  });
+  if (classification.shift === "night") return "NIGHT";
+  if (classification.shift === "day") return "DAY";
+  return "";
+}
+
+function applyOperationalAssignmentLocksToRosterDocs(docs, locks) {
+  const sourceDocs = Array.isArray(docs) ? docs : [];
+  const sourceLocks = Array.isArray(locks) ? locks : [];
+  if (!sourceLocks.length) return sourceDocs;
+
+  const lockBySlot = new Map();
+  for (const raw of sourceLocks) {
+    const lock = raw && typeof raw === "object" ? raw : {};
+    const dateKey = normalizeDateKey(lock.date || lock.dateKey);
+    const shift = normalizeOperationalShift(lock.shift);
+    if (!dateKey || !shift) continue;
+    lockBySlot.set(`${dateKey}|${shift}`, lock);
+  }
+  if (!lockBySlot.size) return sourceDocs;
+
+  const matchedSlots = new Set();
+  const effectiveDocs = sourceDocs.map((rawDoc) => {
+    const data = rawDoc && typeof rawDoc === "object" ? rawDoc : {};
+    const sourceShifts = data.shifts && typeof data.shifts === "object" ? data.shifts : {};
+    let changed = false;
+    const shifts = { ...sourceShifts };
+
+    for (const [dateKey, rawShift] of Object.entries(sourceShifts)) {
+      const shiftData = rawShift && typeof rawShift === "object" ? rawShift : {};
+      const currentShift = rosterShiftForCode(
+        shiftData.code || shiftData.shiftCode || "",
+        shiftData.rosterType || data.rosterType || "",
+        shiftData.sourceRosterType || data.sourceRosterType || data.rosterType || "",
+      );
+      if (!currentShift) continue;
+
+      const slotKey = `${dateKey}|${currentShift}`;
+      const lock = lockBySlot.get(slotKey);
+      if (!lock) continue;
+
+      matchedSlots.add(slotKey);
+      changed = true;
+      const reservedCode = lock.conflicted === true ? "" : normalizeScheduleCode(lock.reservedCode);
+      const reservedGroup = String(
+        lock.reservedGroup
+        || shiftData.rosterType
+        || data.rosterType
+        || "",
+      ).trim().toLowerCase();
+
+      shifts[dateKey] = {
+        ...shiftData,
+        code: reservedCode,
+        shiftCode: reservedCode,
+        rosterType: reservedGroup || shiftData.rosterType || data.rosterType || "",
+        sourceRosterType: reservedGroup || shiftData.sourceRosterType || data.sourceRosterType || data.rosterType || "",
+        operationalAssignmentSource: "shiftEventOperationalLocks",
+      };
+    }
+
+    return changed ? { ...data, shifts } : data;
+  });
+
+  for (const [slotKey, lock] of lockBySlot.entries()) {
+    if (matchedSlots.has(slotKey)) continue;
+    const reservedCode = lock.conflicted === true ? "" : normalizeScheduleCode(lock.reservedCode);
+    const reservedGroup = String(lock.reservedGroup || "").trim().toLowerCase();
+    if (!reservedCode || !reservedGroup) continue;
+    const [dateKey] = slotKey.split("|");
+    effectiveDocs.push({
+      id: `acting_operational_lock_${slotKey}`,
+      rosterType: reservedGroup,
+      sourceRosterType: reservedGroup,
+      shifts: {
+        [dateKey]: {
+          code: reservedCode,
+          shiftCode: reservedCode,
+          rosterType: reservedGroup,
+          sourceRosterType: reservedGroup,
+          operationalAssignmentSource: "shiftEventOperationalLocks",
+        },
+      },
+    });
+  }
+
+  return effectiveDocs;
+}
+
+async function loadOperationalAssignmentLocks(db, employeeId, now = new Date()) {
+  const normalized = normalizeEmployeeId(employeeId);
+  if (!normalized || !db) return [];
+  const slots = activeWindowSlots(now);
+  const snapshots = await Promise.all(slots.map(async (slot) => {
+    const id = operationalEmployeeLockId(normalized, slot.dateKey, slot.shift);
+    const snap = await db.collection(OPERATIONAL_LOCK_COLLECTION).doc(id).get();
+    if (!snap.exists) return null;
+    const data = snap.data() || {};
+    return {
+      id: snap.id,
+      ...data,
+      date: normalizeDateKey(data.date) || slot.dateKey,
+      shift: normalizeOperationalShift(data.shift) || slot.shift,
+    };
+  }));
+  return snapshots.filter(Boolean);
+}
+
+async function resolveActingSupervisorEffectiveAccess({
+  db,
+  employeeId,
+  employeeName,
+  docs,
+  now = new Date(),
+}) {
+  const rosterDocs = Array.isArray(docs) ? docs : await loadRosterDocs(db, employeeId);
+  const locks = await loadOperationalAssignmentLocks(db, employeeId, now);
+  const effectiveDocs = applyOperationalAssignmentLocksToRosterDocs(rosterDocs, locks);
+  return resolveActingSupervisorFromRosterDocs({
+    employeeId,
+    employeeName,
+    docs: effectiveDocs,
+    now,
+  });
+}
+
 function slotAllowed(access, { targetDate, targetShift, targetArea }) {
   if (!access) return false;
   const area = String(targetArea || "").trim().toLowerCase();
@@ -133,6 +296,69 @@ async function loadRosterDocs(db, employeeId) {
     .limit(60)
     .get();
   return snap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) }));
+}
+
+function memberShiftForActingScope(member, fallbackRosterType) {
+  const explicit = String(member?.shift || member?.sourceShift || member?.shiftType || "").trim().toUpperCase();
+  if (explicit === "DAY" || explicit === "D") return "DAY";
+  if (explicit === "NIGHT" || explicit === "N") return "NIGHT";
+  const rosterType = String(member?.sourceRosterType || member?.rosterType || fallbackRosterType || "").trim().toLowerCase();
+  const classified = classifyScheduleCode(member?.shiftCode || member?.code || "", { rosterType, sourceRosterType: rosterType });
+  if (classified.shift === "day") return "DAY";
+  if (classified.shift === "night") return "NIGHT";
+  return "";
+}
+
+function coverageContainsEmployeeForActingScope(coverage, employeeId, targetShift, targetArea) {
+  const normalized = normalizeEmployeeId(employeeId);
+  const shift = normalizeOperationalShift(targetShift);
+  const area = String(targetArea || "").trim().toLowerCase();
+  if (!normalized || !shift || (area !== "cc" && area !== "gc")) return false;
+  const primary = shift === "NIGHT" ? coverage?.onDutyStaffNight : coverage?.onDutyStaffDay;
+  const support = Array.isArray(coverage?.coverageStaff) ? coverage.coverageStaff : [];
+  const rosterType = String(coverage?.rosterType || area).trim().toLowerCase();
+  return [...(Array.isArray(primary) ? primary : []), ...support].some((member) => {
+    const memberId = normalizeEmployeeId(member?.employeeIdNormalized || member?.employeeId);
+    return memberId === normalized && memberShiftForActingScope(member, rosterType) === shift;
+  });
+}
+
+async function resolveActingSupervisorTargetEmployee({ db, employeeId, targetDate, targetShift, targetArea }) {
+  const normalized = normalizeEmployeeId(employeeId);
+  const dateKey = normalizeDateKey(targetDate);
+  const shift = normalizeOperationalShift(targetShift);
+  const area = String(targetArea || "").trim().toLowerCase();
+  if (!normalized || !dateKey || !shift || (area !== "cc" && area !== "gc")) return null;
+
+  const lockId = operationalEmployeeLockId(normalized, dateKey, shift);
+  const lockSnap = await db.collection(OPERATIONAL_LOCK_COLLECTION).doc(lockId).get();
+  if (lockSnap.exists) {
+    const lock = lockSnap.data() || {};
+    if (lock.conflicted === true || normalizeEmployeeId(lock.removeEventId)) return null;
+    const reservedCode = normalizeScheduleCode(lock.reservedCode);
+    const reservedGroup = String(lock.reservedGroup || "").trim().toLowerCase();
+    const classified = classifyScheduleCode(reservedCode, { rosterType: reservedGroup, sourceRosterType: reservedGroup });
+    const effectiveArea = String(classified.area || reservedGroup).trim().toLowerCase();
+    const effectiveShift = classified.shift === "night" ? "NIGHT" : classified.shift === "day" ? "DAY" : shift;
+    if (!reservedCode || effectiveArea !== area || effectiveShift !== shift) return null;
+  } else {
+    const coverageSnap = await db.collection("rosterDailyCoverage").doc(`${dateKey}_${area}`).get();
+    if (!coverageSnap.exists || !coverageContainsEmployeeForActingScope(coverageSnap.data() || {}, normalized, shift, area)) return null;
+  }
+
+  const directorySnap = await db.collection(OPERATIONAL_DIRECTORY_COLLECTION)
+    .where("employeeIdNormalized", "==", normalized)
+    .limit(2)
+    .get();
+  if (directorySnap.size !== 1) return null;
+  const data = directorySnap.docs[0].data() || {};
+  return {
+    employeeId: normalizeEmployeeId(data.employeeId || data.employeeIdNormalized || normalized),
+    employeeName: String(data.employeeName || data.fullName || normalized).trim(),
+    employeeEmail: String(data.email || "").trim(),
+    lineManagerId: normalizeEmployeeId(data.lineManagerId || data.lineManagerEmployeeId),
+    lineManagerName: String(data.lineManagerName || "").trim(),
+  };
 }
 
 function createActingSupervisorAccessHandler({
@@ -161,7 +387,8 @@ function createActingSupervisorAccessHandler({
     }
 
     const rosterDocs = await loadRosterDocs(db, employeeId);
-    const access = resolveActingSupervisorFromRosterDocs({
+    const access = await resolveActingSupervisorEffectiveAccess({
+      db,
       employeeId,
       employeeName: employee?.data?.fullName || employee?.data?.employeeName || employee?.data?.name || "",
       docs: rosterDocs,
@@ -194,10 +421,29 @@ function createActingSupervisorAccessHandler({
       }
     }
 
+    let scopedEmployee = null;
+    const lookupEmployeeId = normalizeEmployeeId(payload.lookupEmployeeId);
+    if (lookupEmployeeId) {
+      if (String(payload.purpose || "").trim().toLowerCase() !== "event") {
+        throw new functions.https.HttpsError("invalid-argument", "Acting Supervisor employee lookup is only available for Event workflows.");
+      }
+      scopedEmployee = await resolveActingSupervisorTargetEmployee({
+        db,
+        employeeId: lookupEmployeeId,
+        targetDate,
+        targetShift,
+        targetArea,
+      });
+      if (!scopedEmployee) {
+        throw new functions.https.HttpsError("permission-denied", "The requested employee is outside the Acting Supervisor operational scope.");
+      }
+    }
+
     return {
       ok: true,
       permanentRole,
       access,
+      ...(scopedEmployee ? { employee: scopedEmployee } : {}),
       validatedAt: new Date().toISOString(),
     };
   };
@@ -206,11 +452,18 @@ function createActingSupervisorAccessHandler({
 module.exports = {
   ACTING_SUPERVISOR_BUFFER_MINUTES,
   ACTING_SUPERVISOR_CODES,
+  OPERATIONAL_LOCK_COLLECTION,
+  OPERATIONAL_DIRECTORY_COLLECTION,
+  activeWindowSlots,
+  applyOperationalAssignmentLocksToRosterDocs,
   assignmentWindow,
   createActingSupervisorAccessHandler,
   nextSlot,
   phaseForWindow,
+  resolveActingSupervisorEffectiveAccess,
   resolveActingSupervisorFromRosterDocs,
+  resolveActingSupervisorTargetEmployee,
+  coverageContainsEmployeeForActingScope,
   slotAllowed,
   supervisorCandidate,
 };

@@ -52,10 +52,10 @@ export function eventWorkflowStatusLabel(value: any, actionRequired = false) {
     rejected_schedule_pending_update: 'Rejected · Schedule Pending',
     rejected_by_operation: 'Rejected by Operation',
     line_manager_rejected: 'Rejected by Line Manager',
-    schedule_updated_pending_line_manager_followup: 'Schedule Updated · Follow-up Pending',
+    schedule_updated_pending_line_manager_followup: 'Follow-up due',
     schedule_updated_pending_operation_closure: 'Schedule Updated · Operation Closure Pending',
     schedule_updated_pending_line_manager_closure: 'Schedule Updated · Line Manager Closure Pending',
-    line_manager_followup_completed: 'Follow-up Completed',
+    line_manager_followup_completed: 'Follow-up complete',
     operation_closed: 'Closed by Operation',
     line_manager_closed: 'Closed by Line Manager',
     completed: 'Closed',
@@ -77,10 +77,21 @@ export function eventWorkflowStatusLabelForType(eventType: unknown, value: any, 
 }
 
 export function eventWorkflowStatusLabelForEvent(
-  event: Pick<ShiftEvent, 'eventType' | 'status'>,
+  event: Pick<ShiftEvent, 'eventType' | 'status' | 'source' | 'coverageLinkMode' | 'lastAutomatedAction'>,
   actionRequired = false,
 ) {
-  return eventWorkflowStatusLabelForType(event.eventType, event.status, actionRequired);
+  const type = String(event.eventType || '').trim().toLowerCase();
+  const status = normalizeEventStatus(event.status);
+  if (status === 'schedule_updated_pending_line_manager_followup') return 'Follow-up due';
+  if ((type === 'early_leave' || type === 'late_coming') && status === 'approved_schedule_pending_update') return 'Approved · Awaiting shift end';
+  if ((type === 'early_leave' || type === 'late_coming') && status === 'schedule_updated_pending_line_manager_closure') return 'Ready for Line Manager Closure';
+  if (type === 'code_change' && status === 'operation_closed' && String(event.lastAutomatedAction || '').trim() === 'code_change_closed') return 'Completed · DutySync';
+  if (actionRequired) return 'Needs Your Review';
+  const linkedCoverage = (type === 'overtime' || type === 'time_owing')
+    && String(event.source || '').trim().toLowerCase() === 'time_balance_coverage'
+    && String(event.coverageLinkMode || '').trim().toLowerCase() === 'atomic_event';
+  if (linkedCoverage && status === 'schedule_updated_pending_operation_closure') return 'Scheduled · Event linked';
+  return eventWorkflowStatusLabelForType(event.eventType, event.status, false);
 }
 
 export function isTerminalEvent(event: Pick<ShiftEvent, 'status'>) {

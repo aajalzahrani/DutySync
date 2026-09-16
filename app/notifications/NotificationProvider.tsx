@@ -188,7 +188,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     setNotificationIdentity(null);
     const performance = startPerformancePhase('notifications', 'identity-safety-check');
     void getDocs(query(
-      collection(db, 'employees'),
+      collection(db, 'employeeNotificationIdentities'),
       where('employeeIdNormalized', '==', notificationEmployeeId),
       limit(3),
     )).then((snapshot) => {

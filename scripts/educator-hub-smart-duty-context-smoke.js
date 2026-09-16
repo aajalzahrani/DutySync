@@ -30,15 +30,36 @@ check('Hub is roster-first and keeps bounded manual search', () => {
   assert.match(source, /resolveOnDutyTrainee/);
 });
 
-check('Duty context has no free-text Shift Section Category Unit or Preceptor Email', () => {
+check('Duty context is roster-derived and read-only except bounded preceptor selection', () => {
   const source = read('app/EducatorSpotCheckScreen.tsx');
+
+  // v2 intentionally mirrors the Summative context presentation:
+  // date + shift are read-only, and section/category/unit collapse into one
+  // canonical Clinical Placement surface. There is no free-text escape hatch.
+  assert.match(source, /ReadOnlyContextField label=\"Date\"/);
+  assert.match(source, /ReadOnlyContextField label=\"Shift\"/);
+  assert.match(source, /ReadOnlyContextField label=\"Clinical Placement\"/);
+  assert.match(source, /formatSummativeClinicalPlacement/);
+
   for (const label of ['Shift', 'Section', 'Category', 'Unit']) {
-    assert.match(source, new RegExp(`ChoiceField label=\\"${label}\\"`));
     assert.doesNotMatch(source, new RegExp(`<Field label=\\"${label}\\"`));
   }
+  for (const label of ['Shift', 'Section', 'Category', 'Unit']) {
+    assert.doesNotMatch(source, new RegExp(`<ChoiceField label=\\"${label}\\"`));
+  }
+
   assert.match(source, /<PreceptorField/);
+  assert.match(source, /dutyContext\?\.preceptorCandidates/);
   assert.doesNotMatch(source, /Field label=\"Preceptor Email\"/);
-  assert.match(source, /ReadOnlyContextField label=\"Date\"/);
+});
+
+check('read-only v2 context still submits the roster-resolved canonical fields', () => {
+  const source = read('app/EducatorSpotCheckScreen.tsx');
+  assert.match(source, /shift:\s*shift\.trim\(\)/);
+  assert.match(source, /section:\s*section\.trim\(\)/);
+  assert.match(source, /category:\s*category\.trim\(\)/);
+  assert.match(source, /unit:\s*unit\.trim\(\)/);
+  assert.match(source, /dutyContextVersion:\s*1/);
 });
 
 check('Preceptor filtering is local over returned candidates', () => {
@@ -48,16 +69,21 @@ check('Preceptor filtering is local over returned candidates', () => {
   assert.doesNotMatch(source, /onChangeText=.*httpsCallable|onChangeText=.*getDoc/);
 });
 
-check('coverage source remains exactly four same-day direct documents', () => {
+check('duty source remains four same-day roster documents plus one bounded atomic operational-lock projection', () => {
   const source = read('functions/educatorHub.js');
   assert.match(source, /\['cc', 'gc', 'ambulatory', 'admin'\]/);
   assert.match(source, /db\.collection\('rosterDailyCoverage'\)\.doc\(id\)\.get\(\)/);
+  assert.match(source, /db\.collection\('shiftEventOperationalLocks'\)/);
+  assert.match(source, /\.where\('date', '==', dateKey\)/);
+  assert.match(source, /\.limit\(DUTY_OPERATIONAL_LOCK_LIMIT \+ 1\)/);
 });
 
-check('9D authorization coverage is reused by downstream actions', () => {
+check('9D authorization reuses the same lock-backed duty snapshot downstream', () => {
   const source = read('functions/educatorHub.js');
-  assert.match(source, /return \{ \.\.\.actor, accessReason: decision\.reason, coverageDocs \}/);
+  assert.match(source, /return \{ \.\.\.actor, accessReason: decision\.reason, coverageDocs, operationalLocks \}/);
   assert.match(source, /if \(Array\.isArray\(actor\.coverageDocs\)\) return actor\.coverageDocs/);
+  assert.match(source, /dateKey === actor\.todayDateKey && Array\.isArray\(actor\.operationalLocks\)/);
+  assert.match(source, /applyOperationalLocksToDutySnapshot/);
 });
 
 check('On Duty Today reads only authoritative orienteeStaff arrays', () => {
@@ -82,11 +108,11 @@ check('Hub home has no Orientee Directory N+1 hydration', () => {
   assert.doesNotMatch(block, /orienteeDirectory|where\(/);
 });
 
-check('exact Orientee Directory lookup returns before fallback query', () => {
+check('exact Orientee Directory lookup still avoids fallback search when exact active trainee is found', () => {
   const source = read('functions/educatorHub.js');
-  assert.match(source, /if \(value\.orienteeActive\) return \{ items: \[value\] \}/);
+  assert.match(source, /if \(exact\.exists\)[\s\S]*rows\.set\(value\.directoryId, value\)/);
+  assert.match(source, /if \(!rows\.size\) \{[\s\S]*searchTokens/);
 });
-
 check('authoritative orienteeStaff produces one on-duty trainee with same-day staff preceptors', () => {
   const snapshot = backend.buildDutyRosterSnapshot([{
     id: '2026-08-31_ambulatory',
@@ -203,3 +229,5 @@ check('no listener polling or autosave is introduced', () => {
 });
 
 console.log(`EDUCATOR HUB SMART DUTY CONTEXT SMOKE: ${passed} checks passed`);
+
+

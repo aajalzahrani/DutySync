@@ -45,6 +45,8 @@ export type NotificationRegistrationRequest = NotificationRegistrationContext & 
   platform: 'ios' | 'android';
   appVersion: string;
   buildNumber: string;
+  runtimeVersion: string;
+  updateId: string;
 };
 
 export type NotificationRegistrationPayload = {
@@ -55,6 +57,8 @@ export type NotificationRegistrationPayload = {
   enabled: boolean;
   appVersion: string;
   buildNumber: string;
+  runtimeVersion: string;
+  updateId: string;
 };
 
 type PersistedSuccess = {
@@ -115,6 +119,28 @@ function normalizeToken(value: unknown) {
   return String(value || '').trim();
 }
 
+function requestReleaseIdentity(request: NotificationRegistrationRequest) {
+  return JSON.stringify({
+    appVersion: normalizeToken(request.appVersion),
+    buildNumber: normalizeToken(request.buildNumber),
+    runtimeVersion: normalizeToken(request.runtimeVersion),
+    updateId: normalizeToken(request.updateId).toLowerCase(),
+  });
+}
+
+function successMatchesReleaseIdentity(success: PersistedSuccess | undefined, request: NotificationRegistrationRequest) {
+  if (!success) return false;
+  try {
+    const signature = JSON.parse(String(success.signature || '{}')) as Record<string, unknown>;
+    return normalizeToken(signature.appVersion) === normalizeToken(request.appVersion)
+      && normalizeToken(signature.buildNumber) === normalizeToken(request.buildNumber)
+      && normalizeToken(signature.runtimeVersion) === normalizeToken(request.runtimeVersion)
+      && normalizeToken(signature.updateId).toLowerCase() === normalizeToken(request.updateId).toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 function contextKey(context: NotificationRegistrationContext) {
   return `${context.accountId}\u0000${context.deviceId}`;
 }
@@ -125,7 +151,11 @@ function requestPreparationKey(request: NotificationRegistrationRequest) {
     : request.tokenChangeKey
       ? `change:${request.tokenChangeKey}`
       : 'ordinary';
-  return JSON.stringify({ tokenInput, desiredEnabled: request.desiredEnabled });
+  return JSON.stringify({
+    tokenInput,
+    desiredEnabled: request.desiredEnabled,
+    releaseIdentity: requestReleaseIdentity(request),
+  });
 }
 
 function requestIdentity(request: NotificationRegistrationRequest) {
@@ -195,12 +225,13 @@ function mayReturnSuccessBeforePermission(
 ) {
   if (!success || request.force || success.desiredEnabled !== request.desiredEnabled) return false;
   if (now - success.syncedAt >= NOTIFICATION_REGISTRATION_SUCCESS_COOLDOWN_MS) return false;
+  if (!request.desiredEnabled && success.state.enabled === false) return true;
+  if (!successMatchesReleaseIdentity(success, request)) return false;
 
   if (request.suppliedExpoPushToken !== undefined) {
     return success.expoPushToken === normalizeToken(request.suppliedExpoPushToken);
   }
   if (request.tokenChangeKey) return success.tokenChangeKey === request.tokenChangeKey;
-  if (!request.desiredEnabled && success.state.enabled === false) return true;
   return now - success.permissionCheckedAt < NOTIFICATION_PERMISSION_RECHECK_MS;
 }
 
@@ -311,6 +342,7 @@ export function createNotificationRegistrationCoordinator(
       success
       && !request.force
       && success.desiredEnabled === request.desiredEnabled
+      && successMatchesReleaseIdentity(success, request)
       && !request.suppliedExpoPushToken
       && !request.tokenChangeKey
       && permissionStatus === success.permissionStatus
@@ -340,6 +372,8 @@ export function createNotificationRegistrationCoordinator(
       enabled,
       appVersion: request.appVersion,
       buildNumber: request.buildNumber,
+      runtimeVersion: request.runtimeVersion,
+      updateId: request.updateId,
     };
     const signature = payloadSignature(request, payload);
     if (
@@ -459,6 +493,10 @@ export function createNotificationRegistrationCoordinator(
       accountId,
       deviceId: normalizeToken(rawRequest.deviceId),
       employeeId: normalizeToken(rawRequest.employeeId),
+      appVersion: normalizeToken(rawRequest.appVersion),
+      buildNumber: normalizeToken(rawRequest.buildNumber),
+      runtimeVersion: normalizeToken(rawRequest.runtimeVersion),
+      updateId: normalizeToken(rawRequest.updateId),
       suppliedExpoPushToken: rawRequest.suppliedExpoPushToken === undefined ? undefined : normalizeToken(rawRequest.suppliedExpoPushToken),
       tokenChangeKey: normalizeToken(rawRequest.tokenChangeKey),
       generation: generationFor(accountId),

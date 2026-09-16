@@ -35,10 +35,12 @@ async function waitForAuthSessionReady(timeoutMs = 4000) {
   });
 }
 
-async function loadEmployeeByEmail(workEmail: string) {
-  const employeeQuery = query(collection(db, 'employees'), where('email', '==', workEmail.trim().toLowerCase()), limit(1));
+async function loadAuthenticatedEmployee(authUid: string) {
+  const uid = String(authUid || '').trim();
+  if (!uid) return null;
+  const employeeQuery = query(collection(db, 'employees'), where('authUid', '==', uid), limit(2));
   const snap = await getDocs(employeeQuery);
-  if (snap.empty) return null;
+  if (snap.size !== 1) return null;
   const employeeDoc = snap.docs[0];
   return { id: employeeDoc.id, ...employeeDoc.data() } as any;
 }
@@ -59,9 +61,10 @@ export function useLoginController(navigation: any) {
 
     try {
       setLoading(true);
-      await signInWithEmailAndPassword(auth, workEmail, password.trim());
-      if (Platform.OS === 'web') await waitForAuthSessionReady();
-      const user = await loadEmployeeByEmail(workEmail);
+      const credential = await signInWithEmailAndPassword(auth, workEmail, password.trim());
+      const firebaseUser = Platform.OS === 'web' ? await waitForAuthSessionReady() : credential.user;
+      const authUid = String(firebaseUser?.uid || auth.currentUser?.uid || '').trim();
+      const user = await loadAuthenticatedEmployee(authUid);
 
       if (!user) {
         await signOutSafely();

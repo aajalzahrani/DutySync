@@ -1,172 +1,109 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useState } from 'react';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useIsFocused } from '@react-navigation/native';
 
 import Ionicons from './icons/DutySyncIonicons';
 import { EmptyBox, PremiumCard, ui } from './DutySyncUI';
 import { colors } from './theme';
 import { useAppSession } from './session/AppSessionContext';
 import { isViewAsEmployeePreview } from './viewAs/viewAsRuntime';
-import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
-import { DecisionBadge, EducatorHubHero, SectionHeading } from './educatorHub/EducatorHubUI';
-import { loadEducatorSpotCheckDetails } from './educatorHub/educatorHubService';
-import { SPOT_CHECK_TEMPLATE_V1 } from './educatorHub/spotCheckTemplateV1';
-import type { OrienteeHubRecord, SpotCheckDetails } from './educatorHub/educatorHubTypes';
+import { APP_HOME_FALLBACK, goBackOrFallback, useAndroidNoHistoryBackFallback } from './navigation/navigationBackPolicy';
+import { EducatorHubHero, SectionHeading, SpotCheckStatusPill } from './educatorHub/EducatorHubUI';
+import { deleteEducatorSpotCheck, finalizeEducatorSpotCheck, loadEducatorSpotCheckDetails, loadTraineeEventDayStatus } from './educatorHub/educatorHubService';
+import { matchTraineeEvent, TraineeEventBadge } from './educatorHub/TraineeEventBadge';
+import { riyadhDateKey } from './events/eventDateRange';
+import { formatSummativeClinicalPlacement } from './educatorHub/summativeClinicalPlacement';
+import type { OrienteeHubRecord, SpotCheckDetails, TraineeEventItem } from './educatorHub/educatorHubTypes';
 
 export default function EducatorSpotCheckDetailsScreen({ navigation, route }: any) {
-  const session = useAppSession();
+  const session = useAppSession(); const focused = useIsFocused();
   const trainee = route?.params?.trainee as OrienteeHubRecord | undefined;
   const directoryId = String(route?.params?.directoryId || trainee?.directoryId || '').trim();
+  useAndroidNoHistoryBackFallback(navigation, { name: 'EducatorTraineeProfile', params: { user: session.viewerUser || session.currentUser || route?.params?.user || {}, directoryId } });
   const spotCheckId = String(route?.params?.spotCheckId || '').trim();
   const viewAsPreview = session.isViewAsActive && isViewAsEmployeePreview();
-  const blocked = (session.isViewAsActive && !viewAsPreview)
-    || (session as any).isShowcaseActive === true;
-  const [item, setItem] = useState<SpotCheckDetails | null>(null);
-  const [loading, setLoading] = useState(!blocked && !!directoryId && !!spotCheckId);
-  const [error, setError] = useState('');
+  const blocked = (session.isViewAsActive && !viewAsPreview) || (session as any).isShowcaseActive === true;
+  const [item, setItem] = useState<SpotCheckDetails | null>(null); const [activeEvent, setActiveEvent] = useState<TraineeEventItem | null>(trainee?.activeEvent || null); const [canFinalize, setCanFinalize] = useState(false); const [canDelete, setCanDelete] = useState(false);
+  const [loading, setLoading] = useState(!blocked && !!directoryId && !!spotCheckId); const [finalizing, setFinalizing] = useState(false); const [deleting, setDeleting] = useState(false); const [deleteReason, setDeleteReason] = useState(''); const [deleteReasonError, setDeleteReasonError] = useState(''); const [error, setError] = useState('');
 
-  useEffect(() => {
+  const load = useCallback(async () => {
     if (blocked || !directoryId || !spotCheckId) return;
-    let active = true;
     setLoading(true);
-    loadEducatorSpotCheckDetails(directoryId, spotCheckId)
-      .then((result) => { if (active) { setItem(result.item); setError(''); } })
-      .catch((loadError: any) => {
-        if (!active) return;
-        console.log('Spot Check details load error:', loadError);
-        setError(loadError?.message || 'Could not load this Spot Check.');
-      })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+    try { const [result, eventStatus] = await Promise.all([loadEducatorSpotCheckDetails(directoryId, spotCheckId), loadTraineeEventDayStatus(riyadhDateKey())]); setItem(result.item); setActiveEvent(matchTraineeEvent(eventStatus?.items, { directoryId, orienteeId: trainee?.orienteeId })); setCanFinalize(result.canFinalize === true); setCanDelete(result.canDelete === true); setError(''); }
+    catch (loadError: any) { console.log('Spot Check details load error:', loadError); setError(loadError?.message || 'Could not load this Spot Check.'); }
+    finally { setLoading(false); }
   }, [blocked, directoryId, spotCheckId]);
+  React.useEffect(() => { if (focused) void load(); }, [focused, load]);
 
-  const assessedByDomain = useMemo(() => SPOT_CHECK_TEMPLATE_V1.map((domain) => ({
-    ...domain,
-    assessed: domain.items.filter((definition) => item?.responses?.[definition.id]),
-  })).filter((domain) => domain.assessed.length), [item]);
+  async function finalize() {
+    if (!canFinalize || finalizing) return;
+    setFinalizing(true); setError('');
+    try { await finalizeEducatorSpotCheck(directoryId, spotCheckId); await load(); }
+    catch (finalizeError: any) { setError(finalizeError?.message || 'Could not give final approval.'); }
+    finally { setFinalizing(false); }
+  }
 
-  return (
-    <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
-      <ScrollView
-        contentContainerStyle={[s.scroll, { paddingBottom: 40 }]}
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={s.shell}>
-          <EducatorHubHero
-            eyebrow="SUBMITTED SPOT CHECK"
-            title={trainee?.displayName || 'Spot Check'}
-            subtitle={item ? `${item.dateKey}${item.shift ? ` · ${item.shift}` : ''}${item.section ? ` · ${item.section}` : ''}` : 'Read-only clinical record'}
-            onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
-          />
 
-          {blocked ? <EmptyBox title="Unavailable in preview" subtitle="Exit View As or Executive Showcase before opening clinical Spot Check records." /> : loading ? (
-            <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading submitted Spot Check...</Text></View>
-          ) : error ? (
-            <EmptyBox title="Could not load Spot Check" subtitle={error} />
-          ) : !item ? (
-            <EmptyBox title="Spot Check unavailable" subtitle="This submitted record could not be resolved." />
-          ) : (
-            <>
-              <PremiumCard style={s.summaryCard}>
-                <View style={s.summaryTop}>
-                  <View><Text style={s.eyebrow}>READ-ONLY RECORD</Text><Text style={s.title}>Clinical Spot Check</Text><Text style={s.meta}>Submitted {formatSubmitted(item.submittedAtMs)}</Text></View>
-                  <DecisionBadge decision={item.decision} />
-                </View>
-                <View style={s.stats}>
-                  <Stat value={item.doneCount} label="Done" color="#2B7655" />
-                  <Stat value={item.reviewCount} label="Review" color="#B85247" />
-                  <Stat value={`${item.workloadPercent}%`} label="Workload" color="#3D6FA8" />
-                </View>
-                <Info label="Date" value={item.dateKey} />
-                <Info label="Shift" value={item.shift || 'Not entered'} />
-                <Info label="Section" value={item.section || 'Not entered'} />
-                <Info label="Category" value={item.category || 'Not entered'} />
-                <Info label="Unit" value={item.unit || 'Not entered'} />
-                <Info label="Preceptor" value={item.preceptorName ? `${item.preceptorName}${item.preceptorEmployeeId ? ` · ${item.preceptorEmployeeId}` : ''}` : item.preceptorEmail || 'Not selected'} />
-                <Info label="Educator" value={item.educatorName || item.educatorEmail || 'Recorded educator'} />
-                <Info label="Template" value={`Version ${item.templateVersion}`} last />
-              </PremiumCard>
+  async function performDelete() {
+    if (!canDelete || deleting) return;
+    const reason = deleteReason.trim();
+    if (reason.length < 10) { setDeleteReasonError('Enter at least 10 characters.'); return; }
+    setDeleting(true); setDeleteReasonError(''); setError('');
+    try {
+      await deleteEducatorSpotCheck(directoryId, spotCheckId, reason);
+      setItem(null);
+      goBackOrFallback(navigation, { name: 'EducatorTraineeProfile', params: { user: session.viewerUser || session.currentUser || route?.params?.user || {}, directoryId } });
+    } catch (deleteError: any) {
+      setError(deleteError?.message || 'Could not delete this Spot Check.');
+    } finally { setDeleting(false); }
+  }
 
-              <SectionHeading title="Assessment" subtitle="Assessed checklist items" icon="checkbox-outline" />
-              {assessedByDomain.map((domain) => (
-                <PremiumCard key={domain.id} style={s.domainCard}>
-                  <View style={s.domainHeader}><View style={s.domainIcon}><Ionicons name="medical-outline" size={18} color="#6651C7" /></View><View style={{ flex: 1 }}><Text style={s.domainTitle}>{domain.label}</Text><Text style={s.domainMeta}>{domain.assessed.length} assessed item{domain.assessed.length === 1 ? '' : 's'}</Text></View></View>
-                  {domain.assessed.map((definition, index) => {
-                    const response = item.responses[definition.id];
-                    const done = response.state === 'done';
-                    return (
-                      <View key={definition.id} style={[s.assessedRow, index < domain.assessed.length - 1 && s.divider]}>
-                        <View style={[s.stateIcon, done ? s.doneIcon : s.reviewIcon]}><Ionicons name={done ? 'checkmark' : 'alert-outline'} size={16} color={done ? '#2B7655' : '#B85247'} /></View>
-                        <View style={{ flex: 1, minWidth: 0 }}><Text style={s.assessedLabel}>{definition.label}</Text><Text style={[s.stateText, { color: done ? '#2B7655' : '#B85247' }]}>{done ? 'Done' : 'To Be Reviewed'}</Text>{!!response.note && <Text style={s.noteText}>{response.note}</Text>}</View>
-                      </View>
-                    );
-                  })}
-                </PremiumCard>
-              ))}
+  function confirmDelete() {
+    if (!canDelete || deleting) return;
+    const reason = deleteReason.trim();
+    if (reason.length < 10) { setDeleteReasonError('Enter at least 10 characters.'); return; }
+    Alert.alert(
+      'Delete Spot Check?',
+      'This removes the Spot Check from active history and linked trainer views. An audit tombstone is retained.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: () => void performDelete() },
+      ],
+    );
+  }
 
-              <SectionHeading title="Notes & follow-up" subtitle="Submitted notes and next steps" icon="document-text-outline" />
-              <ReadOnlyNote label="Additional observed activity" value={item.additionalObservedActivity} />
-              <ReadOnlyNote label="Educator comments" value={item.educatorComments} />
-              <ReadOnlyNote label="Assignments" value={item.assignments} />
-              <ReadOnlyNote label="Preceptor's Recommendations" value={item.preceptorRecommendations} />
-              <ReadOnlyNote label="Preceptee reflection and status" value={item.precepteeReflectionStatus} />
-            </>
-          )}
-        </View>
-      </ScrollView>
-    </SafeAreaView>
-  );
+  const placement = item ? formatSummativeClinicalPlacement({ fallbackUnit: item.unit, fallbackSection: item.section, fallbackCategory: item.category }) : '';
+  return <SafeAreaView style={ui.screen} edges={['top', 'bottom']}><ScrollView contentContainerStyle={[s.scroll, { paddingBottom: 48 }]} showsVerticalScrollIndicator={false}><View style={s.shell}>
+    <EducatorHubHero eyebrow="CLINICAL SPOT CHECK" title={trainee?.displayName || 'Spot Check'} subtitle={item ? `${item.dateKey}${item.shift ? ` · ${item.shift}` : ''} · ${placement}` : 'Clinical feedback'} onBack={() => goBackOrFallback(navigation, { name: 'EducatorTraineeProfile', params: { user: session.viewerUser || session.currentUser || route?.params?.user || {}, directoryId } })} />
+    {activeEvent ? <View style={s.eventRow}><TraineeEventBadge event={activeEvent} /></View> : null}
+    {blocked ? <EmptyBox title="Unavailable in preview" subtitle="This screen is unavailable in preview mode." /> : loading && !item ? <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading submitted Spot Check...</Text></View> : error && !item ? <EmptyBox title="Could not load Spot Check" subtitle={error} /> : !item ? <EmptyBox title="Spot Check unavailable" subtitle="This submitted record could not be resolved." /> : <>
+      {!!error && <View style={s.error}><Ionicons name="alert-circle-outline" size={18} color="#B4483E" /><Text style={s.errorText}>{error}</Text></View>}
+      <PremiumCard style={s.summaryCard}><View style={s.summaryTop}><View style={{ flex: 1, minWidth: 0 }}><Text style={s.eyebrow}>SPOT CHECK</Text><Text style={s.title}>Clinical Spot Check</Text><Text style={s.meta}>Submitted {formatSubmitted(item.submittedAtMs)}</Text></View><SpotCheckStatusPill status={item.status} legacyDecision={item.decision} /></View>
+        <Info label="Date" value={item.dateKey} /><Info label="Shift" value={item.shift || 'Not entered'} /><Info label="Clinical Placement" value={placement} /><Info label="Preceptor" value={item.preceptorName ? `${item.preceptorName}${item.preceptorEmployeeId ? ` · ${item.preceptorEmployeeId}` : ''}` : item.preceptorEmail || 'Not selected'} /><Info label="Level" value={item.level ? item.level.replace(/^./, (value) => value.toUpperCase()) : 'Not recorded'} /><Info label="Months in Training" value={String(item.totalMonths || 0)} /><Info label="Educator" value={item.educatorName || item.educatorEmail || 'Recorded educator'} last />
+      </PremiumCard>
+      <SectionHeading title="Comments & follow-up" subtitle="Clinical feedback" icon="chatbox-ellipses-outline" />
+      <ReadOnlyNote label="Assignment & Notes" value={item.educatorComments} prominent />
+      <ReadOnlyNote label="Preceptor Recommendations" value={item.preceptorRecommendations} />
+      <ReadOnlyNote label="Preceptee Recommendations" value={item.precepteeReflectionStatus} />
+      <SectionHeading title="Trainee response" subtitle={item.status === 'pending_trainee_review' ? 'Waiting for trainee acknowledgement' : 'Acknowledgement recorded'} icon="person-outline" />
+      <ReadOnlyNote label="Trainee comment" value={item.traineeComment} prominent={!!item.traineeComment} />
+      {item.traineeAcknowledgedAtMs > 0 && <PremiumCard style={s.ackCard}><View style={s.ackIcon}><Ionicons name="checkmark" size={18} color="#2B7655" /></View><View style={{ flex: 1 }}><Text style={s.ackTitle}>Acknowledged by trainee</Text><Text style={s.ackText}>{formatSubmitted(item.traineeAcknowledgedAtMs)}</Text></View></PremiumCard>}
+      {canFinalize && !viewAsPreview && <PremiumCard style={s.finalCard}><View style={s.finalHead}><View style={s.finalIcon}><Ionicons name="shield-checkmark-outline" size={22} color="#2B7655" /></View><View style={{ flex: 1 }}><Text style={s.eyebrow}>FINAL APPROVAL</Text><Text style={s.finalTitle}>Trainee response is ready</Text><Text style={s.finalCopy}>Approve the completed Spot Check.</Text></View></View><TouchableOpacity style={[s.finalButton, finalizing && s.finalButtonOff]} disabled={finalizing} onPress={() => void finalize()} activeOpacity={0.86}>{finalizing ? <ActivityIndicator color="#FFFFFF" /> : <><Text style={s.finalButtonText}>Give Final Approval</Text><Ionicons name="checkmark-circle-outline" size={18} color="#FFFFFF" /></>}</TouchableOpacity></PremiumCard>}
+      {item.status === 'finalized' && <PremiumCard style={s.approvedCard}><Ionicons name="shield-checkmark" size={22} color="#2B7655" /><View style={{ flex: 1 }}><Text style={s.approvedTitle}>Final approval complete</Text><Text style={s.approvedText}>{item.finalizedByName ? `Approved by ${item.finalizedByName}` : 'Spot Check finalized'}{item.finalizedAtMs ? ` · ${formatSubmitted(item.finalizedAtMs)}` : ''}</Text></View></PremiumCard>}
+      {canDelete && !viewAsPreview && <PremiumCard style={s.deleteCard}>
+        <View style={s.deleteHead}><View style={s.deleteIcon}><Ionicons name="trash-outline" size={20} color="#A8433B" /></View><View style={{ flex: 1, minWidth: 0 }}><Text style={s.deleteEyebrow}>ADMINISTRATIVE DELETE</Text><Text style={s.deleteTitle}>Delete Spot Check</Text><Text style={s.deleteCopy}>Available only to Owner and employee 8994. The deletion is audited.</Text></View></View>
+        <TextInput value={deleteReason} onChangeText={(value) => { setDeleteReason(value); if (value.trim().length >= 10) setDeleteReasonError(''); }} placeholder="Reason for deletion" placeholderTextColor={colors.mutedText} multiline maxLength={4000} textAlignVertical="top" style={[s.deleteReasonInput, !!deleteReasonError && s.deleteReasonInputError]} editable={!deleting} />
+        <View style={s.deleteReasonMeta}>{deleteReasonError ? <Text style={s.deleteReasonError}>{deleteReasonError}</Text> : <Text style={s.deleteReasonHint}>Minimum 10 characters</Text>}<Text style={s.deleteReasonCount}>{deleteReason.length}/4000</Text></View>
+        <TouchableOpacity style={[s.deleteButton, deleting && s.deleteButtonOff]} disabled={deleting} onPress={confirmDelete} activeOpacity={0.86}>{deleting ? <ActivityIndicator color="#FFFFFF" /> : <><Text style={s.deleteButtonText}>Delete Spot Check</Text><Ionicons name="trash-outline" size={18} color="#FFFFFF" /></>}</TouchableOpacity>
+      </PremiumCard>}
+    </>}
+  </View></ScrollView></SafeAreaView>;
 }
 
-function Stat({ value, label, color }: { value: number | string; label: string; color: string }) {
-  return <View style={s.stat}><Text style={[s.statValue, { color }]}>{value}</Text><Text style={s.statLabel}>{label}</Text></View>;
-}
-
-function Info({ label, value, last }: { label: string; value: string; last?: boolean }) {
-  return <View style={[s.info, !last && s.divider]}><Text style={s.infoLabel}>{label}</Text><Text style={s.infoValue}>{value}</Text></View>;
-}
-
-function ReadOnlyNote({ label, value }: { label: string; value: string }) {
-  return <PremiumCard style={s.noteCard}><Text style={s.noteLabel}>{label}</Text><Text style={value ? s.noteValue : s.noteEmpty}>{value || 'No entry'}</Text></PremiumCard>;
-}
-
-function formatSubmitted(value: number) {
-  if (!value) return 'time unavailable';
-  return new Date(value).toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-}
-
+function Info({ label, value, last }: { label: string; value: string; last?: boolean }) { return <View style={[s.info, !last && s.divider]}><Text style={s.infoLabel}>{label}</Text><Text style={s.infoValue}>{value}</Text></View>; }
+function ReadOnlyNote({ label, value, prominent }: { label: string; value: string; prominent?: boolean }) { return <PremiumCard style={prominent ? { ...s.noteCard, ...s.noteCardProminent } : s.noteCard}><Text style={s.noteLabel}>{label}</Text><Text style={value ? s.noteValue : s.noteEmpty}>{value || 'No entry'}</Text></PremiumCard>; }
+function formatSubmitted(value: number) { if (!value) return 'time unavailable'; return new Date(value).toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }); }
 const s = StyleSheet.create({
-  scroll: { paddingHorizontal: 16, paddingTop: 8 },
-  shell: { width: '100%', maxWidth: 980, alignSelf: 'center' },
-  loading: { minHeight: 140, alignItems: 'center', justifyContent: 'center', gap: 10 },
-  loadingText: { color: colors.mutedText, fontSize: 12.5, fontWeight: '700' },
-  summaryCard: { marginBottom: 16 },
-  summaryTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 },
-  eyebrow: { color: '#6651C7', fontSize: 10.5, fontWeight: '900', letterSpacing: 1.0 },
-  title: { color: colors.text, fontSize: 20, fontWeight: '900', marginTop: 3 },
-  meta: { color: colors.mutedText, fontSize: 11.5, fontWeight: '700', marginTop: 3 },
-  stats: { flexDirection: 'row', gap: 8, marginTop: 15, marginBottom: 7 },
-  stat: { flex: 1, minHeight: 64, borderRadius: 17, backgroundColor: '#FBF8F4', alignItems: 'center', justifyContent: 'center' },
-  statValue: { fontSize: 20, fontWeight: '900' },
-  statLabel: { color: colors.mutedText, fontSize: 9.5, fontWeight: '800', marginTop: 2 },
-  info: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingVertical: 8 },
-  divider: { borderBottomWidth: 1, borderBottomColor: '#F0ECE7' },
-  infoLabel: { color: colors.mutedText, fontSize: 11.5, fontWeight: '800' },
-  infoValue: { color: colors.text, fontSize: 12, fontWeight: '900', textAlign: 'right', maxWidth: '62%' },
-  domainCard: { marginBottom: 10 },
-  domainHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 50, marginBottom: 4 },
-  domainIcon: { width: 39, height: 39, borderRadius: 14, backgroundColor: '#F0EDFF', alignItems: 'center', justifyContent: 'center' },
-  domainTitle: { color: colors.text, fontSize: 14, fontWeight: '900' },
-  domainMeta: { color: colors.mutedText, fontSize: 10.5, fontWeight: '700', marginTop: 2 },
-  assessedRow: { flexDirection: 'row', gap: 10, paddingVertical: 12 },
-  stateIcon: { width: 34, height: 34, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
-  doneIcon: { backgroundColor: '#EEF8F1' },
-  reviewIcon: { backgroundColor: '#FFF1EC' },
-  assessedLabel: { color: colors.text, fontSize: 12.5, lineHeight: 18, fontWeight: '800' },
-  stateText: { fontSize: 10.5, fontWeight: '900', marginTop: 4 },
-  noteText: { color: colors.mutedText, fontSize: 11, lineHeight: 16, fontWeight: '700', marginTop: 4 },
-  noteCard: { marginBottom: 10 },
-  noteLabel: { color: colors.text, fontSize: 13.5, fontWeight: '900' },
-  noteValue: { color: colors.text, fontSize: 12.5, lineHeight: 18, fontWeight: '700', marginTop: 7 },
-  noteEmpty: { color: colors.mutedText, fontSize: 12, fontStyle: 'italic', fontWeight: '700', marginTop: 7 },
+  eventRow:{marginTop:-2,marginBottom:10,paddingHorizontal:2},scroll:{paddingHorizontal:16,paddingTop:8},shell:{width:'100%',maxWidth:900,alignSelf:'center'},loading:{minHeight:150,alignItems:'center',justifyContent:'center',gap:10},loadingText:{color:colors.mutedText,fontSize:12.5,fontWeight:'700'},error:{minHeight:44,borderRadius:15,backgroundColor:'#FFF0EE',flexDirection:'row',alignItems:'center',gap:7,paddingHorizontal:11,marginBottom:10},errorText:{flex:1,color:'#A8433B',fontSize:11.5,fontWeight:'800'},summaryCard:{marginBottom:16},summaryTop:{flexDirection:'row',alignItems:'flex-start',justifyContent:'space-between',gap:10,marginBottom:9},eyebrow:{color:'#6651C7',fontSize:10,fontWeight:'900',letterSpacing:1},title:{color:colors.text,fontSize:20,fontWeight:'900',marginTop:3},meta:{color:colors.mutedText,fontSize:11.5,fontWeight:'700',marginTop:3},info:{minHeight:46,flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:12,paddingVertical:8},divider:{borderBottomWidth:1,borderBottomColor:'#F0ECE7'},infoLabel:{color:colors.mutedText,fontSize:11.5,fontWeight:'800'},infoValue:{color:colors.text,fontSize:12,fontWeight:'900',textAlign:'right',maxWidth:'64%'},noteCard:{marginBottom:10},noteCardProminent:{borderColor:'#DDD6FF',backgroundColor:'#FFFEFF'},noteLabel:{color:colors.text,fontSize:13.5,fontWeight:'900'},noteValue:{color:colors.text,fontSize:13,lineHeight:19,fontWeight:'700',marginTop:7},noteEmpty:{color:colors.mutedText,fontSize:12,fontStyle:'italic',fontWeight:'700',marginTop:7},ackCard:{marginBottom:12,flexDirection:'row',alignItems:'center',gap:10},ackIcon:{width:40,height:40,borderRadius:14,backgroundColor:'#EEF8F1',alignItems:'center',justifyContent:'center'},ackTitle:{color:colors.text,fontSize:13,fontWeight:'900'},ackText:{color:colors.mutedText,fontSize:11,fontWeight:'700',marginTop:2},finalCard:{marginTop:4,marginBottom:12,borderColor:'#CFE8D8',backgroundColor:'#FBFFFC'},finalHead:{flexDirection:'row',gap:11,alignItems:'flex-start'},finalIcon:{width:45,height:45,borderRadius:16,backgroundColor:'#EEF8F1',alignItems:'center',justifyContent:'center'},finalTitle:{color:colors.text,fontSize:16,fontWeight:'900',marginTop:2},finalCopy:{color:colors.mutedText,fontSize:11.5,lineHeight:16,fontWeight:'700',marginTop:4},finalButton:{minHeight:54,borderRadius:18,backgroundColor:colors.navy,marginTop:14,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:7},finalButtonOff:{opacity:.55},finalButtonText:{color:'#FFFFFF',fontSize:12.5,fontWeight:'900'},deleteCard:{marginTop:4,marginBottom:12,borderColor:'#F0CEC9',backgroundColor:'#FFF9F8'},deleteHead:{flexDirection:'row',alignItems:'flex-start',gap:10},deleteIcon:{width:42,height:42,borderRadius:14,backgroundColor:'#FFF0EE',alignItems:'center',justifyContent:'center'},deleteEyebrow:{color:'#A8433B',fontSize:9,fontWeight:'900',letterSpacing:.9},deleteTitle:{color:colors.text,fontSize:15.5,fontWeight:'900',marginTop:2},deleteCopy:{color:colors.mutedText,fontSize:10.8,lineHeight:15,fontWeight:'700',marginTop:4},deleteReasonInput:{minHeight:96,borderRadius:16,borderWidth:1,borderColor:'#E2D7D3',backgroundColor:'#FFFFFF',color:colors.text,fontSize:12.5,lineHeight:18,fontWeight:'700',padding:12,marginTop:12},deleteReasonInputError:{borderColor:'#D88C84',backgroundColor:'#FFF8F7'},deleteReasonMeta:{minHeight:24,flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8,marginTop:4},deleteReasonError:{flex:1,color:'#A8433B',fontSize:10.5,fontWeight:'800'},deleteReasonHint:{flex:1,color:colors.mutedText,fontSize:10,fontWeight:'700'},deleteReasonCount:{color:colors.mutedText,fontSize:10,fontWeight:'800'},deleteButton:{minHeight:52,borderRadius:17,backgroundColor:'#A8433B',marginTop:8,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:7},deleteButtonOff:{opacity:.55},deleteButtonText:{color:'#FFFFFF',fontSize:12.5,fontWeight:'900'},approvedCard:{marginTop:2,marginBottom:12,backgroundColor:'#F6FCF8',borderColor:'#CFE8D8',flexDirection:'row',alignItems:'center',gap:10},approvedTitle:{color:'#215D43',fontSize:13.5,fontWeight:'900'},approvedText:{color:'#4E7562',fontSize:11,lineHeight:15,fontWeight:'700',marginTop:2}
 });

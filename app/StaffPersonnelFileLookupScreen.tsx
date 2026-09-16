@@ -2,9 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   Image,
+  KeyboardAvoidingView,
   Linking,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Switch,
@@ -35,6 +38,7 @@ import {
   personnelCallableDateLabel,
   personnelEvidenceDataUri,
   removePersonnelRequirement,
+  recheckPersonnelSubmissionVerification,
   retryPersonnelStorageCleanup,
   reviewPersonnelSubmission,
   savePersonnelRequirement,
@@ -75,22 +79,111 @@ function errorMessage(error: any, fallback: string) {
 
 function verificationStatusCopy(status: any) {
   const value = lower(status);
-  if (value === 'officially_verified') return { title: 'Officially verified', detail: 'The official Saudi Heart Association result matched the submitted certificate.', tone: 'ok' as const };
+  if (value === 'officially_verified') return { title: 'Officially verified', detail: 'The official provider result matched the submitted certificate.', tone: 'ok' as const };
   if (value === 'official_invalid') return { title: 'Official verification failed', detail: 'The official source reported this certificate ID as invalid.', tone: 'bad' as const };
   if (value === 'official_mismatch') return { title: 'Official result needs attention', detail: 'The official record was found, but one or more certificate details did not match.', tone: 'bad' as const };
-  if (value === 'source_unavailable') return { title: 'Official source unavailable', detail: 'DutySync could not complete the automatic check. Use the official source below.', tone: 'warn' as const };
-  if (value === 'assisted') return { title: 'Official check ready', detail: 'Open the official source below to complete verification.', tone: 'purple' as const };
-  return { title: 'Under review', detail: 'Review the document and official source before applying the update.', tone: 'purple' as const };
+  if (value === 'preliminary_match') return { title: 'Preliminary check passed', detail: 'The certificate details and verification link matched. Complete the official check before approval if needed.', tone: 'ok' as const };
+  if (value === 'preliminary_mismatch') return { title: 'Preliminary check needs attention', detail: 'One or more certificate details did not match.', tone: 'bad' as const };
+  if (value === 'source_unavailable') return { title: 'Provider unavailable', detail: 'The automatic check could not be completed. Use the official verification page below.', tone: 'warn' as const };
+  if (value === 'assisted') return { title: 'Official check ready', detail: 'Open the official verification page below to complete verification.', tone: 'purple' as const };
+  return { title: 'Under review', detail: 'Review the document and verification result before applying the update.', tone: 'purple' as const };
 }
 
-function openOfficialUrl(url: any) {
+const HEART_VERIFICATION_KEYS = new Set(['bls_certificate', 'acls_certificate', 'pals_certificate', 'nrp_certificate']);
+
+function compactReviewDigits(value: any, length: number) {
+  const digits = clean(value).replace(/\D/g, '');
+  return digits.length === length ? digits : '';
+}
+
+function reviewerVerificationReference(submission: PersonnelControlSubmission, verification: PersonnelControlSubmission['verification']) {
+  const provider = lower(verification?.provider);
+  const explicit = clean(verification?.lookupValue);
+  const explicitIsValid = provider !== 'aha' || (/\d/.test(explicit) && !['international', 'myecards', 'student', 'employer', 'verify', 'ecard', 'ecards'].includes(lower(explicit)));
+  if (explicit && explicitIsValid) return { label: clean(verification?.lookupLabel) || 'Certificate number', value: explicit };
+
+  const signal = `${clean(submission.ocrText)} ${clean(verification?.barcodeValue)} ${clean(verification?.directUrl)}`;
+  if (provider === 'sha' || /saudi\s+heart\s+association|shacpr\.org\.sa|e\s*certificate/i.test(signal)) {
+    const match = signal.match(/\be\s*certificate\s*(?:id|number|no\.?)\s*[:#]?\s*((?:\d[\s-]*){8,18})/i)
+      || signal.match(/\becertificate\s*(?:id|number|no\.?)\s*[:#]?\s*((?:\d[\s-]*){8,18})/i);
+    const value = clean(match?.[1]).replace(/\D/g, '');
+    if (value.length >= 8 && value.length <= 18) return { label: 'eCertificate ID', value };
+  }
+
+  if (provider === 'aha' || /american\s+heart\s+association|ecards\.heart\.org|\becard\b|\baha\b/i.test(signal)) {
+    const urlMatch = signal.match(/[?&](?:ecard|ecardcode|ecard_code|code|card|cardid|card_id|certificate|certificateid|certificate_id|id)=([A-Za-z0-9-]{6,40})/i);
+    if (urlMatch?.[1]) {
+      try {
+        const value = clean(decodeURIComponent(urlMatch[1]));
+        if (value) return { label: 'eCard Code', value };
+      } catch {}
+    }
+    const labeled = signal.match(/\becard\s*(?:code|id)?\s*[:#]?\s*([A-Za-z0-9-]{6,40})\b/i)
+      || signal.match(/\b(?:card|certificate)\s*(?:code|id)\s*[:#]?\s*([A-Za-z0-9-]{6,40})\b/i);
+    if (labeled?.[1]) return { label: 'eCard Code', value: clean(labeled[1]) };
+
+    const numeric: string[] = [];
+    const numericPattern = /(?:^|[^\d])((?:\d[\s-]*){12})(?!\d)/g;
+    let numericMatch: RegExpExecArray | null;
+    while ((numericMatch = numericPattern.exec(signal)) !== null) {
+      const value = compactReviewDigits(numericMatch[1], 12);
+      if (value) numeric.push(value);
+    }
+    const unique = Array.from(new Set(numeric));
+    if (unique.length === 1) return { label: 'eCard Code', value: unique[0] };
+  }
+  return null;
+}
+
+async function openOfficialUrl(url: any) {
   const value = clean(url);
-  if (!/^https:\/\//i.test(value)) return;
-  void Linking.openURL(value);
+  if (!/^https:\/\//i.test(value)) {
+    Alert.alert('Official page unavailable', 'DutySync did not receive a valid HTTPS verification link.');
+    return;
+  }
+  try {
+    await Linking.openURL(value);
+  } catch {
+    Alert.alert('Could not open official page', 'The verification website could not be opened on this device. Try again or use the displayed certificate number on the provider website.');
+  }
+}
+
+function useAndroidNoHistoryFallback(navigation: any) {
+  useEffect(() => {
+    if (Platform.OS !== 'android') return undefined;
+    let backSubscription: { remove?: () => void } | null = null;
+
+    const removeBackHandler = () => {
+      backSubscription?.remove?.();
+      backSubscription = null;
+    };
+    const installBackHandler = () => {
+      removeBackHandler();
+      backSubscription = BackHandler.addEventListener('hardwareBackPress', () => {
+        if (navigation?.canGoBack?.() === true) return false;
+        if (typeof navigation?.reset === 'function') {
+          navigation.reset({ index: 0, routes: [{ name: 'MainTabs', params: { screen: 'HomeTab' } }] });
+        } else {
+          goBackOrFallback(navigation, APP_HOME_FALLBACK);
+        }
+        return true;
+      });
+    };
+
+    if (navigation?.isFocused?.() === true) installBackHandler();
+    const focusUnsubscribe = navigation?.addListener?.('focus', installBackHandler);
+    const blurUnsubscribe = navigation?.addListener?.('blur', removeBackHandler);
+    return () => {
+      removeBackHandler();
+      focusUnsubscribe?.();
+      blurUnsubscribe?.();
+    };
+  }, [navigation]);
 }
 
 export default function StaffPersonnelFileLookupScreen({ navigation }: any) {
   const session = useAppSession();
+  useAndroidNoHistoryFallback(navigation);
   const [home, setHome] = useState<PersonnelControlHome | null>(null);
   const [tab, setTab] = useState<TabKey>('review');
   const [loading, setLoading] = useState(true);
@@ -227,7 +320,7 @@ export default function StaffPersonnelFileLookupScreen({ navigation }: any) {
       await refreshHome();
       if (tab === 'audit') await ensureAudit(true);
     } catch (cleanupError) {
-      Alert.alert('Cleanup still pending', errorMessage(cleanupError, 'Secure evidence cleanup could not be completed yet.'));
+      Alert.alert('Follow-up still pending', errorMessage(cleanupError, 'The submitted file could not be cleaned up yet.'));
     } finally {
       setCleanupBusyId('');
     }
@@ -258,14 +351,14 @@ export default function StaffPersonnelFileLookupScreen({ navigation }: any) {
   }, [complianceFilter, report?.employees, staffSearch]);
 
   const access = home?.access;
-  const roleLabel = access?.reason === 'duty_9q' ? 'Effective 9Q' : pretty(access?.role || access?.reason || 'Reviewer');
+  const roleLabel = access?.reason === 'duty_9q' ? '9Q Reviewer' : pretty(access?.role || access?.reason || 'Reviewer');
 
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
-      <ScrollView contentContainerStyle={[ui.scroll, s.scroll]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={[ui.scroll, s.scroll]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
         <ProfileJourneyHero
           title="Personnel File Control Center"
-          subtitle="Review evidence, monitor compliance, manage requirements, and keep Personnel records audit-ready."
+          subtitle="Review documents, monitor expiry, manage requirements, and track decisions."
           eyebrow="PERSONNEL CONTROL"
           kind="personnel"
           tone="sage"
@@ -274,7 +367,7 @@ export default function StaffPersonnelFileLookupScreen({ navigation }: any) {
         />
 
         {loading ? (
-          <StatePanel icon="sync-outline" title="Verifying control access" text="DutySync is checking your current Personnel File authority." loading />
+          <StatePanel icon="sync-outline" title="Verifying control access" text="Checking your access." loading />
         ) : error ? (
           <EmptyBox title="Access restricted" subtitle={error} />
         ) : !home || !access?.allowed ? (
@@ -283,14 +376,14 @@ export default function StaffPersonnelFileLookupScreen({ navigation }: any) {
           <>
             <View style={s.accessRow}>
               <View style={s.accessBadge}><Ionicons name="shield-checkmark-outline" size={17} color="#2B7655" /><Text style={s.accessBadgeText}>{roleLabel}</Text></View>
-              <Text style={s.accessDate}>Operational date {access.todayDateKey || '—'}</Text>
+              <Text style={s.accessDate}>Today · {access.todayDateKey || '—'}</Text>
             </View>
 
             <AdaptiveGrid minItemWidth={100} maxColumns={4} gap={10}>
               <Metric label="Needs Review" value={home.reviewSummary.total} tone="warn" icon="hourglass-outline" />
               <Metric label="Credentials" value={home.reviewSummary.credentials} tone="info" icon="document-text-outline" />
               <Metric label="Bookings" value={home.reviewSummary.bookings} tone="purple" icon="ticket-outline" />
-              <Metric label="Cleanup" value={home.lifecycleIssues.length} tone={home.lifecycleIssues.length ? 'bad' : 'ok'} icon="sparkles-outline" />
+              <Metric label="Follow-up" value={home.lifecycleIssues.length} tone={home.lifecycleIssues.length ? 'bad' : 'ok'} icon="sparkles-outline" />
             </AdaptiveGrid>
 
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.tabs}>
@@ -298,7 +391,7 @@ export default function StaffPersonnelFileLookupScreen({ navigation }: any) {
                 ['review', 'Review', 'checkmark-done-outline'],
                 ['compliance', 'Compliance', 'analytics-outline'],
                 ['requirements', 'Requirements', 'options-outline'],
-                ['audit', 'Audit', 'time-outline'],
+                ['audit', 'Activity', 'time-outline'],
               ] as Array<[TabKey, string, any]>).map(([key, label, icon]) => (
                 <TouchableOpacity key={key} style={[s.tab, tab === key && s.tabActive]} onPress={() => selectTab(key)} accessibilityRole="button" accessibilityState={{ selected: tab === key }}>
                   <Ionicons name={icon} size={16} color={tab === key ? '#fff' : colors.navy} />
@@ -357,6 +450,7 @@ export default function StaffPersonnelFileLookupScreen({ navigation }: any) {
       <ReviewModal
         submission={selectedSubmission}
         onClose={() => setSelectedSubmission(null)}
+        onVerificationChanged={async () => { await refreshHome(); }}
         onReviewed={async () => { setSelectedSubmission(null); await refreshHome(); if (report) { setReport(null); await ensureCompliance(); } }}
       />
 
@@ -385,9 +479,9 @@ export default function StaffPersonnelFileLookupScreen({ navigation }: any) {
 function ReviewTab({ home, rows, filter, setFilter, onOpen, onRefresh }: any) {
   return (
     <View style={s.sectionGap}>
-      <SectionHeader eyebrow="REVIEW WORKSPACE" title="Evidence waiting for a decision" subtitle="The current approved Personnel record stays active until a replacement is approved." action="Refresh" onAction={onRefresh} />
+      <SectionHeader eyebrow="REVIEW WORKSPACE" title="Documents waiting for a decision" subtitle="The current approved Personnel record stays active until a replacement is approved." action="Refresh" onAction={onRefresh} />
       <View style={s.chipRow}>
-        {([['all', 'All'], ['credential', 'Credentials'], ['booking', 'Bookings'], ['precheck', 'Pre-check supported']] as Array<[QueueFilter, string]>).map(([key, label]) => (
+        {([['all', 'All'], ['credential', 'Credentials'], ['booking', 'Bookings'], ['precheck', 'Checked']] as Array<[QueueFilter, string]>).map(([key, label]) => (
           <Chip key={key} label={label} active={filter === key} onPress={() => setFilter(key)} />
         ))}
       </View>
@@ -399,7 +493,7 @@ function ReviewTab({ home, rows, filter, setFilter, onOpen, onRefresh }: any) {
         </View>
       )}
       {!!home.lifecycleIssues?.length && (
-        <View style={s.lifecycleNotice}><Ionicons name="information-circle-outline" size={18} color="#8F5A00" /><Text style={s.lifecycleNoticeText}>{home.lifecycleIssues.length} secure-storage cleanup item{home.lifecycleIssues.length === 1 ? '' : 's'} need attention. Open Audit to retry cleanup without losing the metadata trail.</Text></View>
+        <View style={s.lifecycleNotice}><Ionicons name="information-circle-outline" size={18} color="#8F5A00" /><Text style={s.lifecycleNoticeText}>{home.lifecycleIssues.length} submitted file item{home.lifecycleIssues.length === 1 ? '' : 's'} need attention. Open Activity to retry.</Text></View>
       )}
     </View>
   );
@@ -411,7 +505,7 @@ function ReviewQueueRow({ item, onPress }: { item: PersonnelControlSubmission; o
     <TouchableOpacity style={s.reviewRow} onPress={onPress} activeOpacity={0.86} accessibilityRole="button" accessibilityLabel={`Review ${item.requirementName} for ${item.employeeName}`}>
       <View style={[s.reviewIcon, item.submissionKind === 'booking' ? s.reviewIconPurple : s.reviewIconBlue]}><Ionicons name={item.submissionKind === 'booking' ? 'ticket-outline' : 'document-text-outline'} size={20} color={item.submissionKind === 'booking' ? '#5C4DAF' : '#35679F'} /></View>
       <View style={s.flex}>
-        <Text style={s.rowKicker}>{item.submissionKind === 'booking' ? 'BOOKING EVIDENCE' : 'CREDENTIAL REPLACEMENT'}</Text>
+        <Text style={s.rowKicker}>{item.submissionKind === 'booking' ? 'BOOKING DATE' : 'CREDENTIAL REPLACEMENT'}</Text>
         <Text style={s.rowTitle}>{item.requirementName || pretty(item.requirementKey)}</Text>
         <Text style={s.rowMeta}>{item.employeeName || 'Employee'} · {item.employeeId || 'No ID'}</Text>
         <Text style={s.rowSub}>{personnelCallableDateLabel(item.submittedAt)} · {bytesLabel(item.byteSize)}</Text>
@@ -425,9 +519,9 @@ function ReviewQueueRow({ item, onPress }: { item: PersonnelControlSubmission; o
 }
 
 function ComplianceTab({ report, loading, error, rows, search, setSearch, filter, setFilter, onOpen, onRefresh }: any) {
-  if (loading && !report) return <StatePanel icon="analytics-outline" title="Building compliance report" text="Reading the bounded Personnel File summary set." loading />;
+  if (loading && !report) return <StatePanel icon="analytics-outline" title="Preparing compliance report" text="Loading the current Personnel File summary." loading />;
   if (error && !report) return <StatePanel icon="alert-circle-outline" title="Report unavailable" text={error} action="Retry" onAction={onRefresh} />;
-  if (!report) return <StatePanel icon="analytics-outline" title="Compliance report" text="Open this tab to load the current Personnel summary." action="Load" onAction={onRefresh} />;
+  if (!report) return <StatePanel icon="analytics-outline" title="Compliance report" text="Load the current Personnel File summary." action="Load" onAction={onRefresh} />;
   const m = report.metrics || {};
   return (
     <View style={s.sectionGap}>
@@ -466,7 +560,7 @@ function ComplianceRow({ row, onPress }: { row: PersonnelComplianceRow; onPress:
 }
 
 function RequirementsTab({ access, requirements, sources, loading, error, onEdit, onAdd, onRefresh }: any) {
-  if (loading && !requirements.length) return <StatePanel icon="options-outline" title="Loading requirements" text="Reading the server-authoritative Personnel requirement catalog." loading />;
+  if (loading && !requirements.length) return <StatePanel icon="options-outline" title="Loading requirements" text="Loading Personnel requirements." loading />;
   if (error && !requirements.length) return <StatePanel icon="alert-circle-outline" title="Requirements unavailable" text={error} action="Retry" onAction={onRefresh} />;
   const canConfigure = access?.capabilities?.canConfigureRequirements === true;
   const sourceMap = new Map<string, PersonnelVerificationSource>();
@@ -475,14 +569,14 @@ function RequirementsTab({ access, requirements, sources, loading, error, onEdit
   });
   return (
     <View style={s.sectionGap}>
-      <SectionHeader eyebrow="REQUIREMENT CATALOG" title="Personnel requirements" subtitle={canConfigure ? 'Owner and Operation can update the catalog. Reviewers see the same authoritative configuration.' : 'Read-only requirement catalog for your current reviewer access.'} action={canConfigure ? 'Add' : 'Refresh'} onAction={canConfigure ? onAdd : onRefresh} />
+      <SectionHeader eyebrow="REQUIREMENT CATALOG" title="Personnel requirements" subtitle={canConfigure ? 'Owner and Operation can update requirements. Reviewers can view the current settings.' : 'View the current Personnel requirements.'} action={canConfigure ? 'Add' : 'Refresh'} onAction={canConfigure ? onAdd : onRefresh} />
       <View style={s.stack}>
         {requirements.map((item: PersonnelRequirement) => {
           const source = sourceMap.get(item.key);
           return (
             <TouchableOpacity key={item.key} style={s.requirementRow} onPress={() => onEdit(item)} activeOpacity={0.86}>
               <View style={[s.requirementIcon, { backgroundColor: item.enabled === false ? '#F1F2F4' : '#EEF8F1' }]}><Ionicons name={item.bookable ? 'ticket-outline' : 'document-text-outline'} size={19} color={item.enabled === false ? '#7C838C' : '#2B7655'} /></View>
-              <View style={s.flex}><Text style={s.rowTitle}>{item.displayName}</Text><Text style={s.rowMeta}>{item.key}</Text><Text style={s.rowSub}>{pretty(item.documentType)} · {num(item.warningDays)} day warning · {item.bookable ? 'Bookable' : 'Not bookable'}{source?.officialUrl ? ' · Verification source' : ''}</Text></View>
+              <View style={s.flex}><Text style={s.rowTitle}>{item.displayName}</Text><Text style={s.rowSub}>{pretty(item.documentType)} · {num(item.warningDays)} day warning · {item.bookable ? 'Bookable' : 'Not bookable'}{source?.officialUrl ? ' · Online verification' : ''}</Text></View>
               <View style={[s.statusBadge, item.enabled === false ? s.statusBadgeNeutral : s.statusBadgeOk]}><Text style={[s.statusBadgeText, { color: item.enabled === false ? '#6C747E' : '#2B7655' }]}>{item.enabled === false ? 'Off' : 'Active'}</Text></View>
             </TouchableOpacity>
           );
@@ -495,21 +589,21 @@ function RequirementsTab({ access, requirements, sources, loading, error, onEdit
 function AuditTab({ events, loading, error, lifecycle, cleanupBusyId, onRetryCleanup, onRefresh }: any) {
   return (
     <View style={s.sectionGap}>
-      <SectionHeader eyebrow="AUDIT & LIFECYCLE" title="Recent Personnel activity" subtitle="Server-authored events and secure-storage cleanup remain separate from employee-editable data." action="Refresh" onAction={onRefresh} />
+      <SectionHeader eyebrow="ACTIVITY" title="Recent Personnel activity" subtitle="Review recent Personnel actions and any follow-up items." action="Refresh" onAction={onRefresh} />
       {!!lifecycle.length && (
         <PremiumCard style={s.lifecycleCard}>
-          <Text style={s.cardTitle}>Storage cleanup attention</Text>
-          <Text style={s.cardSubtitle}>These submissions remain referenced until secure evidence deletion succeeds.</Text>
+          <Text style={s.cardTitle}>File cleanup needed</Text>
+          <Text style={s.cardSubtitle}>Some submitted files still need cleanup. Retrying will not affect approved records.</Text>
           {lifecycle.map((item: PersonnelControlSubmission) => (
             <View key={`${item.submissionKind}:${item.id}`} style={s.lifecycleRow}>
-              <View style={s.flex}><Text style={s.rowTitle}>{item.requirementName || pretty(item.requirementKey)}</Text><Text style={s.rowMeta}>{item.employeeName || item.employeeId} · {pretty(item.storageDeletionReason || 'cleanup pending')}</Text></View>
+              <View style={s.flex}><Text style={s.rowTitle}>{item.requirementName || pretty(item.requirementKey)}</Text><Text style={s.rowMeta}>{item.employeeName || item.employeeId} · File cleanup pending</Text></View>
               <TouchableOpacity style={s.retryBtn} onPress={() => onRetryCleanup(item)} disabled={cleanupBusyId === item.id}>{cleanupBusyId === item.id ? <ActivityIndicator size="small" color="#8F5A00" /> : <Text style={s.retryBtnText}>Retry</Text>}</TouchableOpacity>
             </View>
           ))}
         </PremiumCard>
       )}
-      {loading && !events.length ? <StatePanel icon="time-outline" title="Loading audit" text="Reading the latest server-authored Personnel events." loading /> : error && !events.length ? <StatePanel icon="alert-circle-outline" title="Audit unavailable" text={error} /> : (
-        <View style={s.stack}>{events.map((event: PersonnelAuditEvent) => <AuditRow key={event.id} event={event} />)}{!events.length && <StatePanel icon="time-outline" title="No recent audit events" text="Personnel actions will appear here after they occur." />}</View>
+      {loading && !events.length ? <StatePanel icon="time-outline" title="Loading activity" text="Loading recent Personnel activity." loading /> : error && !events.length ? <StatePanel icon="alert-circle-outline" title="Activity unavailable" text={error} /> : (
+        <View style={s.stack}>{events.map((event: PersonnelAuditEvent) => <AuditRow key={event.id} event={event} />)}{!events.length && <StatePanel icon="time-outline" title="No recent activity" text="Personnel actions will appear here after they occur." />}</View>
       )}
     </View>
   );
@@ -520,18 +614,20 @@ function AuditRow({ event }: { event: PersonnelAuditEvent }) {
   return (
     <View style={s.auditRow}>
       <View style={s.auditDot} />
-      <View style={s.flex}><Text style={s.rowTitle}>{pretty(event.action)}</Text><Text style={s.rowMeta}>{actor.employeeId || 'System'} · {pretty(actor.accessReason || actor.role || 'system')}</Text><Text style={s.rowSub}>{event.targetEmployeeId ? `Employee ${event.targetEmployeeId} · ` : ''}{event.requirementKey ? `${pretty(event.requirementKey)} · ` : ''}{personnelCallableDateLabel(event.createdAt)}</Text></View>
+      <View style={s.flex}><Text style={s.rowTitle}>{pretty(event.action)}</Text><Text style={s.rowMeta}>{actor.employeeId ? `By ${actor.employeeId}` : 'DutySync'}</Text><Text style={s.rowSub}>{event.targetEmployeeId ? `Employee ${event.targetEmployeeId} · ` : ''}{personnelCallableDateLabel(event.createdAt)}</Text></View>
     </View>
   );
 }
 
-function ReviewModal({ submission, onClose, onReviewed }: { submission: PersonnelControlSubmission | null; onClose: () => void; onReviewed: () => Promise<void> | void }) {
+function ReviewModal({ submission, onClose, onReviewed, onVerificationChanged }: { submission: PersonnelControlSubmission | null; onClose: () => void; onReviewed: () => Promise<void> | void; onVerificationChanged: () => Promise<void> | void }) {
   const [reason, setReason] = useState('');
   const [evidence, setEvidence] = useState<PersonnelSubmissionEvidence | null>(null);
   const [loadingEvidence, setLoadingEvidence] = useState(false);
+  const [verificationOverride, setVerificationOverride] = useState<PersonnelControlSubmission['verification'] | undefined>(undefined);
+  const [verificationRefreshing, setVerificationRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => { setReason(''); setEvidence(null); setLoadingEvidence(false); setBusy(false); }, [submission?.id]);
+  useEffect(() => { setReason(''); setEvidence(null); setLoadingEvidence(false); setVerificationOverride(undefined); setVerificationRefreshing(false); setBusy(false); }, [submission?.id]);
   if (!submission) return null;
 
   async function loadEvidence(openPdf = false) {
@@ -545,14 +641,40 @@ function ReviewModal({ submission, onClose, onReviewed }: { submission: Personne
     } finally { setLoadingEvidence(false); }
   }
 
+  async function refreshVerification() {
+    if (verificationRefreshing || busy) return;
+    try {
+      setVerificationRefreshing(true);
+      const updated = await recheckPersonnelSubmissionVerification({
+        submissionId: submission.id,
+        submissionKind: submission.submissionKind,
+      });
+      setVerificationOverride(updated?.verification || null);
+      await onVerificationChanged();
+    } catch (refreshError) {
+      Alert.alert('Verification not refreshed', errorMessage(refreshError, 'The official verification could not be refreshed. Review the document and try again.'));
+    } finally {
+      setVerificationRefreshing(false);
+    }
+  }
+
   function confirmDecision(decision: 'approve' | 'reject' | 'request_new_document') {
     if (decision !== 'approve' && reason.trim().length < 3) { Alert.alert('Add a review reason', 'A short reason is required before returning or rejecting a document.'); return; }
-    const title = decision === 'approve' ? 'Approve Personnel evidence?' : decision === 'request_new_document' ? 'Request a new document?' : 'Reject Personnel evidence?';
-    const message = decision === 'approve'
-      ? 'The approved data will replace the matching canonical Personnel record. The previous approved evidence will be superseded after the transaction succeeds.'
-      : decision === 'request_new_document'
-        ? 'The current approved Personnel record stays unchanged. The employee can submit a new document using your review reason.'
-        : 'The current approved Personnel record stays unchanged. This submitted evidence will be rejected.';
+    const booking = submission.submissionKind === 'booking';
+    const title = booking
+      ? decision === 'approve' ? 'Approve booking date?' : decision === 'request_new_document' ? 'Request a corrected booking date?' : 'Reject booking date?'
+      : decision === 'approve' ? 'Approve Personnel evidence?' : decision === 'request_new_document' ? 'Request a new document?' : 'Reject Personnel evidence?';
+    const message = booking
+      ? decision === 'approve'
+        ? 'This will record the confirmed booking date in the employee’s Personnel File.'
+        : decision === 'request_new_document'
+          ? 'The employee can submit a corrected booking date using your review reason.'
+          : 'This booking date will be rejected and the current Personnel record will stay unchanged.'
+      : decision === 'approve'
+        ? 'This will update the employee’s Personnel File with the approved information and replace the previous approved document.'
+        : decision === 'request_new_document'
+          ? 'The current approved Personnel record stays unchanged. The employee can submit a new document using your review reason.'
+          : 'The current approved Personnel record stays unchanged. This submitted evidence will be rejected.';
     Alert.alert(title, message, [{ text: 'Cancel', style: 'cancel' }, { text: decision === 'approve' ? 'Approve' : decision === 'request_new_document' ? 'Request New' : 'Reject', style: decision === 'approve' ? 'default' : 'destructive', onPress: () => { void submitDecision(decision); } }]);
   }
 
@@ -568,53 +690,64 @@ function ReviewModal({ submission, onClose, onReviewed }: { submission: Personne
 
   const imageEvidence = evidence && evidence.contentType.startsWith('image/') ? personnelEvidenceDataUri(evidence) : '';
   const p = submission.precheck || {};
-  const verification = submission.verification || null;
+  const verification = verificationOverride === undefined ? (submission.verification || null) : verificationOverride;
   const verificationCopy = verificationStatusCopy(verification?.status);
   const verificationTone = verificationCopy.tone === 'ok' ? '#2B7655' : verificationCopy.tone === 'bad' ? '#B9443A' : verificationCopy.tone === 'warn' ? '#8F5A00' : '#5C4DAF';
+  const reference = reviewerVerificationReference(submission, verification);
+  const providerKey = lower(verification?.provider);
+  const heartSubmission = HEART_VERIFICATION_KEYS.has(lower(submission.requirementKey));
+  const assistedStatus = ['assisted', 'source_unavailable', 'needs_review', 'preliminary_match', 'preliminary_mismatch'].includes(String(verification?.status || ''));
+  const canOpenPreparedOfficial = !verification?.directUrl && !!verification?.officialUrl && (!!reference?.value || !heartSubmission) && assistedStatus;
+  const officialActionLabel = providerKey === 'aha' ? 'Verify eCard with AHA' : providerKey === 'sha' ? 'Open SHA verification' : 'Open official page';
   return (
     <Modal visible transparent animationType="slide" onRequestClose={busy ? undefined : onClose}>
-      <View style={s.modalBackdrop}><View style={s.modalSheet}>
+      <KeyboardAvoidingView style={s.modalBackdrop} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}><View style={s.modalSheet}>
         <View style={s.modalHandle} />
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.modalScroll}>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.modalScroll} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
           <View style={s.modalHeader}><View style={s.modalHeaderIcon}><Ionicons name="shield-checkmark-outline" size={22} color={colors.navy} /></View><View style={s.flex}><Text style={s.modalKicker}>PERSONNEL REVIEW</Text><Text style={s.modalTitle}>{submission.requirementName || pretty(submission.requirementKey)}</Text><Text style={s.modalSubtitle}>{submission.employeeName || 'Employee'} · {submission.employeeId}</Text></View><TouchableOpacity style={s.closeBtn} onPress={onClose} disabled={busy}><Ionicons name="close" size={20} color={colors.navy} /></TouchableOpacity></View>
 
           <AdaptiveGrid minItemWidth={112} maxColumns={2} gap={9}>
-            <InfoTile label="Submission" value={submission.submissionKind === 'booking' ? 'Booking evidence' : 'Credential replacement'} />
+            <InfoTile label="Submission" value={submission.submissionKind === 'booking' ? 'Booking date' : 'Credential replacement'} />
             <InfoTile label="Submitted" value={personnelCallableDateLabel(submission.submittedAt)} />
             <InfoTile label={submission.submissionKind === 'booking' ? 'Booking date' : 'Expiry date'} value={submission.bookingDate || submission.expiryDate || 'Not provided'} />
-            <InfoTile label="File" value={`${submission.fileName || 'Document'} · ${bytesLabel(submission.byteSize)}`} />
+            {submission.submissionKind !== 'booking' && <InfoTile label="File" value={`${submission.fileName || 'Document'} · ${bytesLabel(submission.byteSize)}`} />}
           </AdaptiveGrid>
 
           {submission.submissionKind !== 'booking' && (
             <View style={s.precheckPanel}>
               <View style={s.evidenceHeader}><View style={s.flex}><Text style={s.cardTitle}>Verification</Text><Text style={[s.cardSubtitle, { color: verificationTone }]}>{verificationCopy.title}</Text></View><Ionicons name={verificationCopy.tone === 'ok' ? 'checkmark-circle' : verificationCopy.tone === 'bad' ? 'alert-circle' : 'shield-checkmark-outline'} size={24} color={verificationTone} /></View>
-              <Text style={s.cardSubtitle}>{verificationCopy.detail}</Text>
-              {!!verification?.providerName && <View style={s.precheckWrap}><Signal label="Official source" ok={verification?.status === 'officially_verified'} neutral={verification?.status !== 'officially_verified'} text={verification.providerName} /><Signal label="Course" ok={verification?.courseMatched === true} neutral={verification?.courseMatched == null} text={verification?.courseName || (verification?.courseMatched == null ? 'Checked during review' : verification?.courseMatched ? 'Matched' : 'Mismatch')} />{verification?.holderName ? <Signal label="Certificate holder" ok={verification?.nameMatched === true} neutral={verification?.nameMatched == null} text={verification.holderName} /> : null}{verification?.expiryDate ? <Signal label="Official expiry" ok={verification?.expiryMatched === true} neutral={verification?.expiryMatched == null} text={verification.expiryDate} /> : null}</View>}
-              {!!verification?.lookupValue && <Text style={s.cardSubtitle}>{verification.lookupLabel || 'Reference'}: {verification.lookupValue}</Text>}
-              {!!(verification?.directUrl || verification?.officialUrl) && <TouchableOpacity style={[s.linkBtn, { marginTop: 10 }]} onPress={() => openOfficialUrl(verification?.directUrl || verification?.officialUrl)}><Ionicons name="open-outline" size={17} color="#5C4DAF" /><Text style={s.linkBtnText}>{verification?.status === 'officially_verified' ? 'Open official result' : 'Verify with official source'}</Text></TouchableOpacity>}
-              {(verification?.alternatives || []).map((item, index) => item?.officialUrl ? <TouchableOpacity key={`${item.provider || index}`} style={[s.linkBtn, { marginTop: 8 }]} onPress={() => openOfficialUrl(item.officialUrl)}><Ionicons name="open-outline" size={17} color="#5C4DAF" /><Text style={s.linkBtnText}>Check {item.providerName || 'official source'}</Text></TouchableOpacity> : null)}
-              {!verification && p.verificationSourceMatched === true && !!submission.verificationUrl && <TouchableOpacity style={[s.linkBtn, { marginTop: 10 }]} onPress={() => openOfficialUrl(submission.verificationUrl)}><Ionicons name="open-outline" size={17} color="#5C4DAF" /><Text style={s.linkBtnText}>Open trusted verification link</Text></TouchableOpacity>}
+              <Text style={s.cardSubtitle}>{verification?.summary || verificationCopy.detail}</Text>
+              {!!verification?.providerName && <View style={s.precheckWrap}><Signal label="Provider" ok={verification?.status === 'officially_verified'} neutral={verification?.status !== 'officially_verified'} text={verification.providerName} /><Signal label="Course" ok={verification?.courseMatched === true} neutral={verification?.courseMatched == null} text={verification?.courseName || (verification?.courseMatched == null ? 'Checked during review' : verification?.courseMatched ? 'Matched' : 'Mismatch')} />{verification?.holderName ? <Signal label="Certificate holder" ok={verification?.nameMatched === true} neutral={verification?.nameMatched == null} text={verification.holderName} /> : null}{verification?.expiryDate ? <Signal label="Expiry" ok={verification?.expiryMatched === true} neutral={verification?.expiryMatched == null} text={verification.expiryDate} /> : null}</View>}
+              {!!reference?.value && <View style={s.copyRefBox}><Text style={s.copyRefLabel}>{reference.label}</Text><Text selectable style={s.copyRefValue}>{reference.value}</Text><Text style={s.copyRefHint}>{providerKey === 'aha' ? 'DutySync read this eCard Code automatically · press and hold to copy' : providerKey === 'sha' ? 'DutySync uses this ID for the SHA official check · press and hold to copy' : 'Press and hold the number to copy'}</Text></View>}
+              {verification?.barcodeDetected ? <Signal label="Official source" ok={verification?.barcodeTrusted === true} neutral={verification?.barcodeTrusted == null} text={verification?.barcodeTrusted === true ? 'Recognized official source' : verification?.barcodeTrusted === false ? 'Source needs review' : 'Detected'} /> : null}
+              {heartSubmission && submission.status === 'needs_review' && <TouchableOpacity style={[s.linkBtn, { marginTop: 10 }]} onPress={() => { void refreshVerification(); }} disabled={verificationRefreshing || busy}>{verificationRefreshing ? <ActivityIndicator size="small" color="#5C4DAF" /> : <Ionicons name="refresh-outline" size={17} color="#5C4DAF" />}<Text style={s.linkBtnText}>{providerKey === 'sha' ? 'Run SHA verification again' : 'Refresh certificate check'}</Text></TouchableOpacity>}
+              {!!verification?.directUrl && <TouchableOpacity style={[s.linkBtn, { marginTop: 8 }]} onPress={() => openOfficialUrl(verification.directUrl)}><Ionicons name="open-outline" size={17} color="#5C4DAF" /><Text style={s.linkBtnText}>{providerKey === 'aha' ? 'View official AHA eCard' : 'Open official result'}</Text></TouchableOpacity>}
+              {canOpenPreparedOfficial && <TouchableOpacity style={[s.linkBtn, { marginTop: 8 }]} onPress={() => openOfficialUrl(verification?.officialUrl)}><Ionicons name="open-outline" size={17} color="#5C4DAF" /><Text style={s.linkBtnText}>{officialActionLabel}</Text></TouchableOpacity>}
+              {heartSubmission && !verification?.directUrl && !reference?.value && <Text style={s.copyRefHint}>Certificate ID / eCard Code was not detected. Review the submitted document or request a clearer image before using the official site.</Text>}
+              {!verification && p.verificationSourceMatched === true && !!submission.verificationUrl && <TouchableOpacity style={[s.linkBtn, { marginTop: 10 }]} onPress={() => openOfficialUrl(submission.verificationUrl)}><Ionicons name="open-outline" size={17} color="#5C4DAF" /><Text style={s.linkBtnText}>Open verification link</Text></TouchableOpacity>}
             </View>
           )}
 
-          <View style={s.precheckPanel}><Text style={s.cardTitle}>Document checks</Text><View style={s.precheckWrap}>
+          {submission.submissionKind !== 'booking' && !heartSubmission && <View style={s.precheckPanel}><Text style={s.cardTitle}>Document checks</Text><View style={s.precheckWrap}>
             <Signal label="Certificate type" ok={p.keywordMatched === true} neutral={p.keywordMatched == null} text={p.keywordMatched == null ? 'Review document' : p.keywordMatched ? 'Matched' : 'Needs review'} />
             <Signal label="Employee reference" ok={p.employeeIdMatched === true} neutral={p.employeeIdMatched == null} text={p.employeeIdMatched == null ? 'Review document' : p.employeeIdMatched ? 'Matched' : 'Needs review'} />
-          </View></View>
+          </View></View>}
 
-          <View style={s.evidenceCard}>
-            <View style={s.evidenceHeader}><View style={s.flex}><Text style={s.cardTitle}>Submitted evidence</Text><Text style={s.cardSubtitle}>{submission.contentType || 'File'} · server signature verified at upload</Text></View><TouchableOpacity style={s.secondarySmall} onPress={() => { void loadEvidence(submission.contentType === 'application/pdf'); }} disabled={loadingEvidence || busy}>{loadingEvidence ? <ActivityIndicator size="small" color={colors.navy} /> : <Text style={s.secondarySmallText}>{submission.contentType === 'application/pdf' ? 'Open PDF' : evidence ? 'Reload' : 'Load'}</Text>}</TouchableOpacity></View>
-            {!!imageEvidence && <Image source={{ uri: imageEvidence }} resizeMode="contain" style={s.evidenceImage} />}
-            {!!submission.ocrText && <View style={s.ocrBox}><Text style={s.ocrLabel}>EXTRACTED DOCUMENT TEXT</Text><Text style={s.ocrText}>{submission.ocrText}</Text></View>}
-          </View>
+          {submission.submissionKind !== 'booking' && (
+            <View style={s.evidenceCard}>
+              <View style={s.evidenceHeader}><View style={s.flex}><Text style={s.cardTitle}>Submitted document</Text><Text style={s.cardSubtitle}>{submission.fileName || 'Uploaded document'}</Text></View><TouchableOpacity style={s.secondarySmall} onPress={() => { void loadEvidence(submission.contentType === 'application/pdf'); }} disabled={loadingEvidence || busy}>{loadingEvidence ? <ActivityIndicator size="small" color={colors.navy} /> : <Text style={s.secondarySmallText}>{submission.contentType === 'application/pdf' ? 'Open PDF' : evidence ? 'Reload' : 'Load'}</Text>}</TouchableOpacity></View>
+              {!!imageEvidence && <Image source={{ uri: imageEvidence }} resizeMode="contain" style={s.evidenceImage} />}
+              {!!submission.ocrText && <View style={s.ocrBox}><Text style={s.ocrLabel}>READ FROM DOCUMENT</Text><Text style={s.ocrText}>{submission.ocrText}</Text></View>}
+            </View>
+          )}
 
           <Text style={s.fieldLabel}>Review note {submission.status === 'needs_review' ? '' : '(optional)'}</Text>
           <TextInput value={reason} onChangeText={setReason} placeholder="Add the decision reason or reviewer note" placeholderTextColor={colors.mutedText} multiline maxLength={500} style={[s.searchInput, s.reasonInput]} editable={!busy} />
 
-          <TouchableOpacity style={[s.approveBtn, busy && s.disabled]} onPress={() => confirmDecision('approve')} disabled={busy}><Ionicons name="checkmark-circle-outline" size={18} color="#fff" /><Text style={s.approveText}>Approve & Apply</Text></TouchableOpacity>
-          <View style={s.decisionRow}><TouchableOpacity style={[s.requestBtn, busy && s.disabled]} onPress={() => confirmDecision('request_new_document')} disabled={busy}><Ionicons name="return-down-back-outline" size={17} color="#8F5A00" /><Text style={s.requestText}>Request New Document</Text></TouchableOpacity><TouchableOpacity style={[s.rejectBtn, busy && s.disabled]} onPress={() => confirmDecision('reject')} disabled={busy}><Ionicons name="close-circle-outline" size={17} color="#B9443A" /><Text style={s.rejectText}>Reject</Text></TouchableOpacity></View>
+          <TouchableOpacity style={[s.approveBtn, busy && s.disabled]} onPress={() => confirmDecision('approve')} disabled={busy}><Ionicons name="checkmark-circle-outline" size={18} color="#fff" /><Text style={s.approveText}>{submission.submissionKind === 'booking' ? 'Approve Booking' : 'Approve & Apply'}</Text></TouchableOpacity>
+          <View style={s.decisionRow}><TouchableOpacity style={[s.requestBtn, busy && s.disabled]} onPress={() => confirmDecision('request_new_document')} disabled={busy}><Ionicons name="return-down-back-outline" size={17} color="#8F5A00" /><Text style={s.requestText}>{submission.submissionKind === 'booking' ? 'Request Correction' : 'Request New Document'}</Text></TouchableOpacity><TouchableOpacity style={[s.rejectBtn, busy && s.disabled]} onPress={() => confirmDecision('reject')} disabled={busy}><Ionicons name="close-circle-outline" size={17} color="#B9443A" /><Text style={s.rejectText}>Reject</Text></TouchableOpacity></View>
         </ScrollView>
-      </View></View>
+      </View></KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -623,24 +756,25 @@ function EmployeeModal({ row, state, requirements, loading, canAssign, onClose, 
   if (!row) return null;
   const items = Array.isArray(state?.file?.items) ? state.file.items : [];
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}><View style={s.modalBackdrop}><View style={s.modalSheet}><View style={s.modalHandle} /><ScrollView contentContainerStyle={s.modalScroll} showsVerticalScrollIndicator={false}>
+    <Modal visible transparent animationType="slide" onRequestClose={onClose}><KeyboardAvoidingView style={s.modalBackdrop} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}><View style={s.modalSheet}><View style={s.modalHandle} /><ScrollView contentContainerStyle={s.modalScroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
       <View style={s.modalHeader}><View style={s.modalHeaderIcon}><Ionicons name="person-outline" size={22} color={colors.navy} /></View><View style={s.flex}><Text style={s.modalKicker}>EMPLOYEE PERSONNEL FILE</Text><Text style={s.modalTitle}>{row.employeeName}</Text><Text style={s.modalSubtitle}>KFMC ID {row.employeeId}</Text></View><TouchableOpacity style={s.closeBtn} onPress={onClose}><Ionicons name="close" size={20} color={colors.navy} /></TouchableOpacity></View>
-      {loading && !state ? <ActivityIndicator color={colors.coral} style={{ marginVertical: 30 }} /> : !state?.file ? <EmptyBox title="No Personnel File" subtitle="No canonical Personnel File exists for this employee yet." /> : <>
+      {loading && !state ? <ActivityIndicator color={colors.coral} style={{ marginVertical: 30 }} /> : !state?.file ? <EmptyBox title="No Personnel File" subtitle="No Personnel File is available for this employee yet." /> : <>
         <AdaptiveGrid minItemWidth={96} maxColumns={3} gap={9}><Metric label="Active" value={state.file.summary?.active} tone="ok" icon="checkmark-circle-outline" /><Metric label="Expired" value={state.file.summary?.expired} tone="bad" icon="alert-circle-outline" /><Metric label="Missing" value={state.file.summary?.missingRequired} tone="bad" icon="help-circle-outline" /><Metric label="Expiring" value={state.file.summary?.nearlyExpired} tone="warn" icon="time-outline" /><Metric label="Booked" value={state.file.summary?.booked} tone="purple" icon="ticket-outline" /><Metric label="Blocking" value={state.file.summary?.blockingIssues} tone="bad" icon="lock-closed-outline" /></AdaptiveGrid>
-        <Text style={s.subheading}>Current canonical records</Text>
+        <Text style={s.subheading}>Current records</Text>
         <View style={s.stack}>{items.map((item: any, index: number) => <View key={`${item.certificateKey || index}`} style={s.itemRow}><View style={s.flex}><Text style={s.rowTitle}>{item.certificateName || item.displayName || pretty(item.certificateKey)}</Text><Text style={s.rowMeta}>{item.itemType || 'Record'} · {item.expiryDate ? `Expires ${formatHumanDate(item.expiryDate)}` : 'No expiry on file'}</Text>{item.bookingDate ? <Text style={s.rowSub}>Booked {formatHumanDate(item.bookingDate)}</Text> : null}</View><Text style={[s.itemStatus, lower(item.status).includes('expir') || lower(item.status).includes('miss') ? s.itemStatusBad : s.itemStatusGood]}>{clean(item.employeeVisibleStatus || item.status || 'Unknown')}</Text></View>)}</View>
-        <Text style={s.subheading}>Dynamic requirements</Text>
+        <Text style={s.subheading}>Assigned requirements</Text>
         <Text style={s.cardSubtitle}>{canAssign ? 'Tap a requirement to assign or remove it for this employee.' : 'Requirement assignments are read-only for your access.'}</Text>
         <View style={s.assignmentWrap}>{requirements.filter((item: PersonnelRequirement) => item.enabled !== false).map((item: PersonnelRequirement) => { const assigned = state.requirements?.[item.key]?.assigned === true; return <TouchableOpacity key={item.key} style={[s.assignmentChip, assigned && s.assignmentChipActive]} disabled={!canAssign || loading} onPress={() => onToggleAssignment(item, assigned)}><Ionicons name={assigned ? 'checkmark-circle' : 'add-circle-outline'} size={15} color={assigned ? '#fff' : colors.navy} /><Text style={[s.assignmentText, assigned && s.assignmentTextActive]}>{item.displayName}</Text></TouchableOpacity>; })}</View>
       </>}
-    </ScrollView></View></View></Modal>
+    </ScrollView></View></KeyboardAvoidingView></Modal>
   );
 }
 
 function RequirementEditor({ value, sources, canConfigure, canConfigureSources, onClose, onSaved }: any) {
   const open = !!value;
   const existing = value && value !== 'new' ? value as PersonnelRequirement : null;
-  const source = existing ? (sources || []).find((item: PersonnelVerificationSource) => (item.requirementKey || item.id) === existing.key) : null;
+  const onlineVerificationDisabled = existing?.key === 'scfhs_license';
+  const source = existing && !onlineVerificationDisabled ? (sources || []).find((item: PersonnelVerificationSource) => (item.requirementKey || item.id) === existing.key) : null;
   const [key, setKey] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [warningDays, setWarningDays] = useState('30');
@@ -674,25 +808,29 @@ function RequirementEditor({ value, sources, canConfigure, canConfigureSources, 
     try {
       setBusy(true);
       const saved = await savePersonnelRequirement({ key, displayName, warningDays: Number(warningDays || 30), enabled, expiryRequired, documentRequired: documentType !== 'none' && documentType !== 'date_only', documentType, bookingPolicy, bookable: bookingPolicy === 'bookable', verificationMode: existing?.verificationMode || 'internal', officialVerificationEligible: existing?.officialVerificationEligible === true, blockingBehavior } as any);
-      if (canConfigureSources && (officialUrl.trim() || allowedHosts.trim() || source)) {
+      if (canConfigureSources && !onlineVerificationDisabled && (officialUrl.trim() || allowedHosts.trim() || source)) {
         await savePersonnelVerificationSource({ requirementKey: saved.key, displayName: saved.displayName, officialUrl: officialUrl.trim(), allowedHosts: allowedHosts.split(',').map((item) => item.trim()).filter(Boolean), enabled: true });
       }
       await onSaved();
     } catch (saveError) { Alert.alert('Could not save requirement', errorMessage(saveError, String(saveError?.message || 'The requirement could not be saved.'))); }
     finally { setBusy(false); }
   }
-  return <Modal visible={open} transparent animationType="slide" onRequestClose={busy ? undefined : onClose}><View style={s.modalBackdrop}><View style={s.modalSheet}><View style={s.modalHandle} /><ScrollView contentContainerStyle={s.modalScroll} showsVerticalScrollIndicator={false}>
-    <View style={s.modalHeader}><View style={s.modalHeaderIcon}><Ionicons name="options-outline" size={22} color={colors.navy} /></View><View style={s.flex}><Text style={s.modalKicker}>REQUIREMENT CONFIGURATION</Text><Text style={s.modalTitle}>{existing ? existing.displayName : 'New Personnel requirement'}</Text><Text style={s.modalSubtitle}>{canConfigure ? 'Server-authoritative configuration' : 'Read-only configuration'}</Text></View><TouchableOpacity style={s.closeBtn} onPress={onClose} disabled={busy}><Ionicons name="close" size={20} color={colors.navy} /></TouchableOpacity></View>
-    <Text style={s.fieldLabel}>Requirement key</Text><TextInput value={key} onChangeText={setKey} editable={!existing && canConfigure && !busy} placeholder="example_certificate" placeholderTextColor={colors.mutedText} style={s.searchInput} autoCapitalize="none" />
+  return <Modal visible={open} transparent animationType="slide" onRequestClose={busy ? undefined : onClose}><KeyboardAvoidingView style={s.modalBackdrop} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}><View style={s.modalSheet}><View style={s.modalHandle} /><ScrollView contentContainerStyle={s.modalScroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
+    <View style={s.modalHeader}><View style={s.modalHeaderIcon}><Ionicons name="options-outline" size={22} color={colors.navy} /></View><View style={s.flex}><Text style={s.modalKicker}>REQUIREMENT SETTINGS</Text><Text style={s.modalTitle}>{existing ? existing.displayName : 'New Personnel requirement'}</Text><Text style={s.modalSubtitle}>{canConfigure ? 'Manage requirement settings' : 'View requirement settings'}</Text></View><TouchableOpacity style={s.closeBtn} onPress={onClose} disabled={busy}><Ionicons name="close" size={20} color={colors.navy} /></TouchableOpacity></View>
+    <Text style={s.fieldLabel}>Reference code</Text><TextInput value={key} onChangeText={setKey} editable={!existing && canConfigure && !busy} placeholder="example_certificate" placeholderTextColor={colors.mutedText} style={s.searchInput} autoCapitalize="none" />
     <Text style={s.fieldLabel}>Display name</Text><TextInput value={displayName} onChangeText={setDisplayName} editable={canConfigure && !busy} style={s.searchInput} />
     <Text style={s.fieldLabel}>Warning days</Text><TextInput value={warningDays} onChangeText={setWarningDays} editable={canConfigure && !busy} keyboardType="number-pad" style={s.searchInput} />
     <ToggleRow label="Requirement enabled" value={enabled} onChange={setEnabled} disabled={!canConfigure || busy} /><ToggleRow label="Expiry date required" value={expiryRequired} onChange={setExpiryRequired} disabled={!canConfigure || busy} />
     <Text style={s.fieldLabel}>Document type</Text><View style={s.chipRow}>{['pdf', 'image_or_pdf', 'date_only', 'none'].map((item) => <Chip key={item} label={pretty(item)} active={documentType === item} disabled={!canConfigure || busy} onPress={() => setDocumentType(item)} />)}</View>
     <Text style={s.fieldLabel}>Booking policy</Text><View style={s.chipRow}>{['bookable', 'not_bookable', 'unconfigured'].map((item) => <Chip key={item} label={pretty(item)} active={bookingPolicy === item} disabled={!canConfigure || busy} onPress={() => setBookingPolicy(item)} />)}</View>
     <Text style={s.fieldLabel}>Blocking behavior</Text><View style={s.chipRow}>{['blocking', 'non_blocking', 'inherit'].map((item) => <Chip key={item} label={pretty(item)} active={blockingBehavior === item} disabled={!canConfigure || busy} onPress={() => setBlockingBehavior(item)} />)}</View>
-    <Text style={s.subheading}>Verification source</Text><Text style={s.fieldLabel}>Official HTTPS URL</Text><TextInput value={officialUrl} onChangeText={setOfficialUrl} editable={canConfigureSources && !busy} autoCapitalize="none" keyboardType="url" placeholder="https://..." placeholderTextColor={colors.mutedText} style={s.searchInput} /><Text style={s.fieldLabel}>Allowed hosts</Text><TextInput value={allowedHosts} onChangeText={setAllowedHosts} editable={canConfigureSources && !busy} autoCapitalize="none" placeholder="example.org, verify.example.org" placeholderTextColor={colors.mutedText} style={s.searchInput} />
+    {onlineVerificationDisabled ? (
+      <View style={s.precheckPanel}><Text style={s.cardTitle}>Document review only</Text><Text style={s.cardSubtitle}>SCFHS is reviewed from the submitted document. DutySync does not perform an online SCFHS verification.</Text></View>
+    ) : (
+      <><Text style={s.subheading}>Verification source</Text><Text style={s.fieldLabel}>Official verification page</Text><TextInput value={officialUrl} onChangeText={setOfficialUrl} editable={canConfigureSources && !busy} autoCapitalize="none" keyboardType="url" placeholder="https://..." placeholderTextColor={colors.mutedText} style={s.searchInput} /><Text style={s.fieldLabel}>Approved website domains</Text><TextInput value={allowedHosts} onChangeText={setAllowedHosts} editable={canConfigureSources && !busy} autoCapitalize="none" placeholder="example.org, verify.example.org" placeholderTextColor={colors.mutedText} style={s.searchInput} /></>
+    )}
     {canConfigure ? <TouchableOpacity style={[s.approveBtn, busy && s.disabled]} onPress={() => { void save(); }} disabled={busy || !key.trim() || !displayName.trim()}>{busy ? <ActivityIndicator color="#fff" /> : <Ionicons name="save-outline" size={18} color="#fff" />}<Text style={s.approveText}>Save Requirement</Text></TouchableOpacity> : <StatePanel icon="lock-closed-outline" title="Read-only" text="Owner or Operation access is required to change requirement configuration." />}
-  </ScrollView></View></View></Modal>;
+  </ScrollView></View></KeyboardAvoidingView></Modal>;
 }
 
 function SectionHeader({ eyebrow, title, subtitle, action, onAction }: any) { return <View style={s.sectionHeader}><View style={s.flex}><Text style={s.sectionEyebrow}>{eyebrow}</Text><Text style={s.sectionTitle}>{title}</Text><Text style={s.sectionSubtitle}>{subtitle}</Text></View>{action && <TouchableOpacity style={s.headerAction} onPress={onAction}><Text style={s.headerActionText}>{action}</Text></TouchableOpacity>}</View>; }
@@ -724,6 +862,7 @@ const s = StyleSheet.create({
   modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(4,14,30,0.48)' }, modalSheet: { maxHeight: '94%', borderTopLeftRadius: 30, borderTopRightRadius: 30, backgroundColor: '#FFFDFC', paddingTop: 9, ...shadow.soft }, modalHandle: { width: 42, height: 5, borderRadius: 3, alignSelf: 'center', backgroundColor: '#D8DCE3', marginBottom: 8 }, modalScroll: { paddingHorizontal: 17, paddingBottom: 34, gap: 12 }, modalHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 }, modalHeaderIcon: { width: 46, height: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EAF0F7' }, modalKicker: { color: '#5C4DAF', fontSize: 10, fontWeight: '900', letterSpacing: 0.8 }, modalTitle: { color: colors.text, fontSize: 19, lineHeight: 23, fontWeight: '900', marginTop: 2 }, modalSubtitle: { color: colors.mutedText, fontSize: 11.5, fontWeight: '800', marginTop: 3 }, closeBtn: { width: 42, height: 42, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1F3F6' },
   infoTile: { minHeight: 76, borderRadius: 18, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E7ED', padding: 11 }, infoLabel: { color: colors.mutedText, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.5 }, infoValue: { color: colors.text, fontSize: 12, lineHeight: 17, fontWeight: '900', marginTop: 5 },
   precheckPanel: { borderRadius: 20, padding: 12, backgroundColor: '#F7F4FE', borderWidth: 1, borderColor: '#E3DDF8' }, precheckWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }, signal: { width: '48%', minHeight: 54, borderRadius: 15, backgroundColor: '#fff', padding: 9, flexDirection: 'row', alignItems: 'flex-start', gap: 7 }, signalLabel: { color: colors.mutedText, fontSize: 9.5, fontWeight: '800' }, signalValue: { fontSize: 10.5, fontWeight: '900', marginTop: 2 },
+  copyRefBox: { marginTop: 10, borderRadius: 14, padding: 10, backgroundColor: '#F8F7FC', borderWidth: 1, borderColor: '#E4E0F1' }, copyRefLabel: { color: '#746B98', fontSize: 9.5, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 0.45 }, copyRefValue: { color: colors.navy, fontSize: 13, lineHeight: 19, fontWeight: '900', marginTop: 3 }, copyRefHint: { color: colors.mutedText, fontSize: 9.5, lineHeight: 14, fontWeight: '700', marginTop: 2 },
   linkBtn: { minHeight: 48, borderRadius: 16, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#F7F4FE', borderWidth: 1, borderColor: '#E3DDF8' }, linkBtnText: { color: '#5C4DAF', fontSize: 12, fontWeight: '900' }, evidenceCard: { borderRadius: 20, padding: 12, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder }, evidenceHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 }, secondarySmall: { minHeight: 40, borderRadius: 14, paddingHorizontal: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F3F7FB', borderWidth: 1, borderColor: '#DDE6EF' }, secondarySmallText: { color: colors.navy, fontSize: 10.5, fontWeight: '900' }, evidenceImage: { width: '100%', height: 300, borderRadius: 16, backgroundColor: '#F4F5F7', marginTop: 12 }, ocrBox: { borderRadius: 16, padding: 10, backgroundColor: '#F7F4FE', marginTop: 10 }, ocrLabel: { color: '#5C4DAF', fontSize: 9.5, fontWeight: '900', letterSpacing: 0.6 }, ocrText: { color: '#514E63', fontSize: 10.5, lineHeight: 16, fontWeight: '600', marginTop: 5 },
   fieldLabel: { color: colors.navy, fontSize: 11.5, fontWeight: '900', marginBottom: -5, marginTop: 3 }, approveBtn: { minHeight: 52, borderRadius: 18, backgroundColor: '#2B7655', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 }, approveText: { color: '#fff', fontSize: 13, fontWeight: '900' }, decisionRow: { flexDirection: 'row', gap: 8 }, requestBtn: { flex: 1, minHeight: 50, borderRadius: 17, backgroundColor: '#FFF8EA', borderWidth: 1, borderColor: '#F0DFB9', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 8 }, requestText: { color: '#8F5A00', fontSize: 11, fontWeight: '900', textAlign: 'center' }, rejectBtn: { minWidth: 100, minHeight: 50, borderRadius: 17, backgroundColor: '#FFF2EF', borderWidth: 1, borderColor: '#F0D0CA', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 10 }, rejectText: { color: '#B9443A', fontSize: 11, fontWeight: '900' },
   subheading: { color: colors.text, fontSize: 16, fontWeight: '900', marginTop: 6 }, itemRow: { minHeight: 68, borderRadius: 17, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, padding: 10, flexDirection: 'row', gap: 8, alignItems: 'center' }, itemStatus: { maxWidth: 100, fontSize: 10.5, fontWeight: '900', textAlign: 'right' }, itemStatusGood: { color: '#2B7655' }, itemStatusBad: { color: '#B9443A' }, assignmentWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 }, assignmentChip: { minHeight: 40, borderRadius: 15, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#fff', borderWidth: 1, borderColor: '#DDE3EA' }, assignmentChipActive: { backgroundColor: colors.navy, borderColor: colors.navy }, assignmentText: { color: colors.navy, fontSize: 10.5, fontWeight: '900' }, assignmentTextActive: { color: '#fff' }, toggleRow: { minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: 'rgba(16,33,61,0.08)' }, toggleLabel: { flex: 1, color: colors.text, fontSize: 12.5, fontWeight: '800' },

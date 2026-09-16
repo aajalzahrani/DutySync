@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   ScrollView,
@@ -14,27 +14,28 @@ import { EmptyBox, PremiumCard, ui } from './DutySyncUI';
 import { colors } from './theme';
 import { useAppSession } from './session/AppSessionContext';
 import { isViewAsEmployeePreview } from './viewAs/viewAsRuntime';
-import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { APP_HOME_FALLBACK, goBackOrFallback, useAndroidNoHistoryBackFallback } from './navigation/navigationBackPolicy';
 import {
-  CoverageCard,
+  SpotWorkflowSummaryCard,
   EducatorHubHero,
   HistoryCard,
   MetricStrip,
   SectionHeading,
 } from './educatorHub/EducatorHubUI';
-import { loadEducatorHubHistory, loadEducatorHubTrainee } from './educatorHub/educatorHubService';
+import { loadEducatorHubHistory, loadEducatorHubTrainee, loadTraineeEvents } from './educatorHub/educatorHubService';
 import type {
   EducatorHubTraineeBundle,
   OrienteeHubRecord,
   SpotCheckHistoryItem,
+  TraineeEventItem,
 } from './educatorHub/educatorHubTypes';
-import { spotCheckItemLabel } from './educatorHub/spotCheckTemplateV1';
 
 export default function EducatorTraineeProfileScreen({ navigation, route }: any) {
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const seed = route?.params?.trainee as OrienteeHubRecord | undefined;
   const directoryId = String(seed?.directoryId || route?.params?.directoryId || '').trim();
+  useAndroidNoHistoryBackFallback(navigation, { name: 'EducatorHub', params: { user } });
   const viewAsPreview = session.isViewAsActive && isViewAsEmployeePreview();
   const blocked = (session.isViewAsActive && !viewAsPreview)
     || (session as any).isShowcaseActive === true;
@@ -43,8 +44,11 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [eventsLoaded, setEventsLoaded] = useState(false);
+  const [loadingEvents, setLoadingEvents] = useState(false);
+  const [eventItems, setEventItems] = useState<TraineeEventItem[]>([]);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState<'overview' | 'history'>('overview');
+  const [tab, setTab] = useState<'overview' | 'history' | 'events'>('overview');
   const activeRef = useRef(true);
 
   useEffect(() => () => { activeRef.current = false; }, []);
@@ -55,6 +59,9 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
     setLoading(true);
     setHistoryLoaded(false);
     setLoadingHistory(false);
+    setEventsLoaded(false);
+    setLoadingEvents(false);
+    setEventItems([]);
     loadEducatorHubTrainee(directoryId)
       .then((result) => { if (active) { setBundle(result); setError(''); } })
       .catch((loadError: any) => {
@@ -68,14 +75,37 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
 
   const trainee = bundle?.trainee || seed;
   const summary = bundle?.summary || null;
-  const needsReview = useMemo(() => Object.entries(summary?.latestItemStates || {})
-    .filter(([, value]) => value.state === 'review')
-    .sort((a, b) => Number(b[1].observedAtMs || 0) - Number(a[1].observedAtMs || 0)), [summary]);
-
   useEffect(() => {
     if (blocked || loading || tab !== 'history' || historyLoaded || loadingHistory || !bundle || !directoryId) return;
     void loadInitialHistory();
   }, [blocked, loading, tab, historyLoaded, loadingHistory, bundle, directoryId]);
+
+  useEffect(() => {
+    if (blocked || loading || tab !== 'events' || eventsLoaded || loadingEvents || !trainee || !directoryId) return;
+    void loadInitialEvents();
+  }, [blocked, loading, tab, eventsLoaded, loadingEvents, trainee, directoryId]);
+
+  async function loadInitialEvents() {
+    if (blocked || loadingEvents || eventsLoaded || !directoryId) return;
+    try {
+      setLoadingEvents(true);
+      const response = await loadTraineeEvents({ directoryId });
+      if (!activeRef.current) return;
+      setEventItems(response.items || []);
+      setEventsLoaded(true);
+      setError('');
+    } catch (loadError: any) {
+      console.log('Educator trainee events load error:', loadError);
+      if (activeRef.current) setError(loadError?.message || 'Could not load Trainee Events.');
+    } finally {
+      if (activeRef.current) setLoadingEvents(false);
+    }
+  }
+
+  function openTraineeEvents() {
+    if (!trainee) return;
+    navigation.navigate('EducatorHub', { user, mode: 'traineeEvents', directoryId, trainee });
+  }
 
   async function loadInitialHistory() {
     if (blocked || loadingHistory || historyLoaded || !directoryId) return;
@@ -130,7 +160,7 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
     return (
       <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
         <ScrollView contentContainerStyle={s.scroll}>
-          <EducatorHubHero eyebrow="TRAINEE DEVELOPMENT" title="Educator Hub" subtitle="Clinical records are unavailable in preview sessions." onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} />
+          <EducatorHubHero eyebrow="TRAINEE DEVELOPMENT" title="Educator Hub" subtitle="Clinical records are unavailable in preview sessions." onBack={() => goBackOrFallback(navigation, { name: 'EducatorHub', params: { user } })} />
           <EmptyBox title="Unavailable in preview" subtitle="Exit View As or Executive Showcase before opening Spot Check records." />
         </ScrollView>
       </SafeAreaView>
@@ -151,7 +181,7 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
               trainee?.orienteeId ? `Orientee ID ${trainee.orienteeId}` : '',
               trainee?.level || '',
             ].filter(Boolean).join(' · ') || 'Clinical Spot Check history and development'}
-            onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+            onBack={() => goBackOrFallback(navigation, { name: 'EducatorHub', params: { user } })}
             actionLabel="Start Spot Check"
             onAction={startSpotCheck}
           />
@@ -165,6 +195,10 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
               <Ionicons name="time-outline" size={17} color={tab === 'history' ? '#FFFFFF' : colors.navy} />
               <Text style={[s.tabText, tab === 'history' && s.tabTextOn]}>History</Text>
             </TouchableOpacity>
+            <TouchableOpacity style={[s.tab, tab === 'events' && s.tabOn]} onPress={() => setTab('events')} activeOpacity={0.86} accessibilityRole="tab" accessibilityState={{ selected: tab === 'events' }}>
+              <Ionicons name="calendar-outline" size={17} color={tab === 'events' ? '#FFFFFF' : colors.navy} />
+              <Text style={[s.tabText, tab === 'events' && s.tabTextOn]}>Events</Text>
+            </TouchableOpacity>
           </View>
 
           {!!error && <View style={s.errorCard}><Ionicons name="alert-circle-outline" size={20} color="#B85247" /><Text style={s.errorText}>{error}</Text></View>}
@@ -176,39 +210,16 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
           ) : tab === 'overview' ? (
             <>
               <View style={s.section}>
-                <SectionHeading title="Clinical snapshot" subtitle="Progress across completed Spot Checks" icon="analytics-outline" />
+                <SectionHeading title="Spot Check progress" subtitle="Current workflow status" icon="analytics-outline" />
+                <SpotWorkflowSummaryCard summary={summary} />
+              </View>
+
+              <View style={s.section}>
+                <SectionHeading title="Recent activity" subtitle="Open History for full Spot Check records" icon="time-outline" />
                 <PremiumCard><MetricStrip summary={summary} /></PremiumCard>
               </View>
-
-              <View style={s.section}><CoverageCard summary={summary} /></View>
-
-              <View style={s.section}>
-                <SectionHeading title="Needs Review" subtitle="Current learning focus areas" icon="flag-outline" />
-                <PremiumCard style={s.reviewCard}>
-                  {needsReview.length ? needsReview.slice(0, 8).map(([itemId, state], index) => (
-                    <View key={itemId} style={[s.reviewRow, index < Math.min(needsReview.length, 8) - 1 && s.reviewDivider]}>
-                      <View style={s.reviewIcon}><Ionicons name="alert-circle-outline" size={18} color="#B85247" /></View>
-                      <View style={s.reviewCopy}>
-                        <Text style={s.reviewTitle}>{spotCheckItemLabel(itemId)}</Text>
-                        <Text style={s.reviewMeta}>{state.dateKey}{state.note ? ` · ${state.note}` : ''}</Text>
-                      </View>
-                    </View>
-                  )) : (
-                    <View style={s.clearState}><View style={s.clearIcon}><Ionicons name="checkmark" size={21} color="#2B7655" /></View><View><Text style={s.clearTitle}>No open review items</Text><Text style={s.clearText}>All reviewed items are up to date.</Text></View></View>
-                  )}
-                </PremiumCard>
-              </View>
-
-              <View style={s.section}>
-                <SectionHeading title="Development trend" subtitle="Recent review load and handled workload" icon="trending-up-outline" />
-                <PremiumCard>
-                  <TrendRail label="Needs Review" values={(summary?.recentNeedsReviewTrend || []).map((item) => item.value)} suffix="" />
-                  <View style={s.trendDivider} />
-                  <TrendRail label="Workload handled" values={(summary?.recentWorkloadTrend || []).map((item) => item.value)} suffix="%" />
-                </PremiumCard>
-              </View>
             </>
-          ) : (
+          ) : tab === 'history' ? (
             <View style={s.section}>
               <SectionHeading title="Spot Check history" subtitle="Submitted records are read-only" icon="time-outline" />
               {loadingHistory ? (
@@ -221,6 +232,21 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
                 </TouchableOpacity>
               )}
             </View>
+          ) : (
+            <View style={s.section}>
+              <View style={s.eventsHeadingRow}>
+                <View style={{ flex: 1, minWidth: 0 }}><SectionHeading title="Trainee Events" subtitle="Schedule-impact timeline and operational history" icon="calendar-outline" /></View>
+                <TouchableOpacity style={s.manageEvents} onPress={openTraineeEvents} activeOpacity={0.86} accessibilityRole="button">
+                  <Ionicons name="options-outline" size={16} color="#FFFFFF" />
+                  <Text style={s.manageEventsText}>{viewAsPreview ? 'View' : 'Manage'}</Text>
+                </TouchableOpacity>
+              </View>
+              {loadingEvents ? (
+                <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading Trainee Events...</Text></View>
+              ) : eventItems.length ? eventItems.map((item) => <TraineeEventTimelineCard key={item.id} item={item} />) : (
+                <EmptyBox title="No Trainee Events" subtitle="No schedule-impact events have been recorded for this trainee." />
+              )}
+            </View>
           )}
         </View>
       </ScrollView>
@@ -228,20 +254,22 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
   );
 }
 
-function TrendRail({ label, values, suffix }: { label: string; values: number[]; suffix: string }) {
-  const visible = values.slice(-8);
+
+function TraineeEventTimelineCard({ item }: { item: TraineeEventItem }) {
+  const cancelled = item.status === 'cancelled';
+  const range = item.startDate === item.endDate ? item.startDate : `${item.startDate} → ${item.endDate}`;
+  const schedule = item.impactKind === 'code_change' && item.newShiftCode
+    ? `${item.originalShiftCode || 'Schedule'} → ${item.newShiftCode}`
+    : item.hours > 0 ? `${item.hours} hours` : `${item.durationDays} ${item.durationDays === 1 ? 'day' : 'days'}`;
   return (
-    <View>
-      <View style={s.trendHead}><Text style={s.trendLabel}>{label}</Text><Text style={s.trendSummary}>{visible.length ? visible.map((value) => `${value}${suffix}`).join(' → ') : 'No trend yet'}</Text></View>
-      <View style={s.trendTrack}>
-        {visible.map((value, index) => {
-          const max = Math.max(...visible, 1);
-          const height = 12 + Math.round((Math.max(0, value) / max) * 34);
-          return <View key={`${index}-${value}`} style={s.trendCell}><View style={[s.trendBar, { height }]} /><Text style={s.trendValue}>{value}{suffix}</Text></View>;
-        })}
-        {!visible.length && <View style={s.noTrend}><Text style={s.noTrendText}>Trend appears after submitted Spot Checks.</Text></View>}
+    <PremiumCard>
+      <View style={s.eventCardTop}>
+        <View style={[s.eventIcon, item.impactKind === 'unavailable' && s.eventIconWarn]}><Ionicons name={item.impactKind === 'code_change' ? 'swap-horizontal-outline' : item.impactKind === 'support' ? 'add-circle-outline' : 'calendar-outline'} size={19} color={item.impactKind === 'unavailable' ? colors.coral : colors.navy} /></View>
+        <View style={{ flex: 1, minWidth: 0 }}><Text style={s.eventTitle}>{item.eventTypeLabel}</Text><Text style={s.eventMeta}>{range} · {schedule}</Text></View>
+        <View style={[s.eventStatus, cancelled && s.eventStatusOff]}><Text style={[s.eventStatusText, cancelled && s.eventStatusTextOff]}>{cancelled ? 'Cancelled' : 'Active'}</Text></View>
       </View>
-    </View>
+      {!!item.reason && <Text style={s.eventReason} numberOfLines={3}>{item.reason}</Text>}
+    </PremiumCard>
   );
 }
 
@@ -281,4 +309,17 @@ const s = StyleSheet.create({
   trendDivider: { height: 1, backgroundColor: '#F0ECE7', marginVertical: 17 },
   loadMore: { minHeight: 48, borderRadius: 17, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: '#FFFDFC', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, marginTop: 8 },
   loadMoreText: { color: colors.navy, fontSize: 13, fontWeight: '900' },
+  eventsHeadingRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  manageEvents: { minHeight: 42, borderRadius: 14, backgroundColor: colors.navy, paddingHorizontal: 13, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center' },
+  manageEventsText: { color: '#FFFFFF', fontSize: 11.5, lineHeight: 15, fontWeight: '900' },
+  eventCardTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  eventIcon: { width: 38, height: 38, borderRadius: 14, backgroundColor: '#EDF3F8', alignItems: 'center', justifyContent: 'center' },
+  eventIconWarn: { backgroundColor: '#FFF0EB' },
+  eventTitle: { color: colors.text, fontSize: 13.5, lineHeight: 18, fontWeight: '900' },
+  eventMeta: { color: colors.mutedText, fontSize: 10.5, lineHeight: 15, fontWeight: '700', marginTop: 2 },
+  eventStatus: { borderRadius: 999, backgroundColor: '#E6F4E8', paddingHorizontal: 9, paddingVertical: 5 },
+  eventStatusOff: { backgroundColor: '#F0ECE6' },
+  eventStatusText: { color: '#3F7B4A', fontSize: 9.5, lineHeight: 12, fontWeight: '900' },
+  eventStatusTextOff: { color: colors.mutedText },
+  eventReason: { color: colors.text, fontSize: 11.5, lineHeight: 17, fontWeight: '700', marginTop: 10 },
 });

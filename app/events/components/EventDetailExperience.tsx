@@ -85,6 +85,18 @@ function workflowDefinition(item: ShiftEvent): WorkflowStage[] {
     ];
   }
 
+  if (
+    (type === 'overtime' || type === 'time_owing')
+    && String(item.source || '').trim().toLowerCase() === 'time_balance_coverage'
+    && String(item.coverageLinkMode || '').trim().toLowerCase() === 'atomic_event'
+  ) {
+    return [
+      { key: 'created', label: 'Created' },
+      { key: 'applied', label: 'Coverage Approved' },
+      { key: 'schedule_update', label: 'Schedule Linked' },
+    ];
+  }
+
   if (type === 'code_change') {
     const usedApprovalWorkflow = item.requiresOperationApproval !== false
       || status === 'pending_operation_review'
@@ -128,7 +140,7 @@ function workflowDefinition(item: ShiftEvent): WorkflowStage[] {
     return [
       { key: 'created', label: 'Created' },
       { key: 'operation_review', label: 'Operation Review' },
-      { key: 'schedule_update', label: 'Schedule Update' },
+      { key: 'schedule_update', label: 'Shift End' },
       { key: 'line_manager_closure', label: 'Line Manager Closure' },
       { key: 'closed', label: 'Closed' },
     ];
@@ -147,6 +159,10 @@ function currentWorkflowStage(item: ShiftEvent, stages: WorkflowStage[]): { inde
   const status = String(item.status || '').trim().toLowerCase();
   const presentation = presentationStatusFor(status);
   if (presentation === 'cancelled' || presentation === 'rejected') return { index: stages.length - 1, complete: false };
+  const linkedCoverage = (type === 'overtime' || type === 'time_owing')
+    && String(item.source || '').trim().toLowerCase() === 'time_balance_coverage'
+    && String(item.coverageLinkMode || '').trim().toLowerCase() === 'atomic_event';
+  if (linkedCoverage && status === 'schedule_updated_pending_operation_closure') return { index: stages.length, complete: true };
   if (['operation_closed', 'line_manager_closed', 'completed', 'closed'].includes(status)) {
     return { index: stages.length, complete: true };
   }
@@ -291,12 +307,15 @@ export function EventWorkflowJourney({ item }: { item: ShiftEvent }) {
 }
 
 export function EventDetailSections({ item }: { item: ShiftEvent }) {
+  const linkedCoverage = String(item.source || '').trim().toLowerCase() === 'time_balance_coverage'
+    && String(item.coverageLinkMode || '').trim().toLowerCase() === 'atomic_event';
   const rows = [
     { icon: 'id-card-outline', label: 'Employee ID', value: item.employeeId || 'Not available' },
     { icon: 'calendar-outline', label: 'Dates', value: `${formatHumanDate(item.startDate)} – ${formatHumanDate(resolveEventEndDate(item))}` },
     ...(String(item.eventType || '').toLowerCase() === 'code_change' ? [] : [{ icon: 'time-outline', label: 'Duration', value: `${resolveEventDurationDays(item)} day${resolveEventDurationDays(item) === 1 ? '' : 's'}` }]),
     { icon: String(item.shift || '').toLowerCase() === 'night' ? 'moon-outline' : 'sunny-outline', label: 'Shift', value: item.shift ? capitalize(item.shift) : 'Not required' },
     { icon: 'business-outline', label: 'Area', value: formatArea(item.area) },
+    ...(linkedCoverage ? [{ icon: 'link-outline', label: 'Coverage', value: 'Time Balance · Linked' }] : []),
     ...(item.originalShiftCode ? [{ icon: 'return-down-back-outline', label: 'Current Code', value: item.originalShiftCode }] : []),
     ...(item.newShiftCode ? [{ icon: 'arrow-forward-circle-outline', label: 'New Code', value: item.newShiftCode }] : []),
     ...(item.hours ? [{ icon: 'hourglass-outline', label: 'Hours', value: String(item.hours) }] : []),
@@ -324,8 +343,14 @@ export function EventDetailSections({ item }: { item: ShiftEvent }) {
         <Text style={styles.sectionTitle}>Activity</Text>
         <TimelineRow label="Created" value={`${formatDateTime(item.createdAt)}${item.createdByName ? ` by ${item.createdByName}` : ''}`} />
         {!!item.updatedAt && <TimelineRow label="Last updated" value={`${formatDateTime(item.updatedAt)}${item.updatedByName ? ` by ${item.updatedByName}` : ''}`} />}
-        {!!item.approvedAt && <TimelineRow label="Approved" value={`${formatDateTime(item.approvedAt)}${item.approvedByName ? ` by ${item.approvedByName}` : ''}`} />}
+        {!!item.approvedAt && <TimelineRow label={item.approvalSource === 'coverage_claim' ? 'Coverage approved' : 'Approved'} value={`${formatDateTime(item.approvedAt)}${item.approvedByName ? ` by ${item.approvedByName}` : ''}`} />}
+        {!!item.scheduleLinkedAt && <TimelineRow label="Schedule linked" value={`${formatDateTime(item.scheduleLinkedAt)} · ${item.scheduleLinkedByName || 'DutySync'}`} />}
         {!!item.lineManagerApprovedAt && <TimelineRow label="Line Manager approved" value={`${formatDateTime(item.lineManagerApprovedAt)}${item.lineManagerApprovedByName ? ` by ${item.lineManagerApprovedByName}` : ''}`} />}
+        {item.lastAutomatedAction === 'follow_up_due' && !!item.lastAutomatedAt && <TimelineRow tone="system" label="Follow-up ready" value={`${formatDateTime(item.lastAutomatedAt)} · ${item.lastAutomatedByName || 'DutySync'}`} />}
+        {item.lastAutomatedAction === 'line_manager_closure_due' && !!item.lastAutomatedAt && <TimelineRow tone="system" label="Ready for closure" value={`${formatDateTime(item.lastAutomatedAt)} · ${item.lastAutomatedByName || 'DutySync'}`} />}
+        {item.lastAutomatedAction === 'code_change_closed' && !!item.lastAutomatedAt && <TimelineRow tone="system" label="Completed" value={`${formatDateTime(item.lastAutomatedAt)} · ${item.lastAutomatedByName || 'DutySync'}`} />}
+        {!!item.followUpCompletedAt && <TimelineRow tone="complete" label="Follow-up complete" value={`${formatDateTime(item.followUpCompletedAt)}${item.followUpCompletedByName ? ` by ${item.followUpCompletedByName}` : ''}`} />}
+        {!!item.lineManagerClosedAt && <TimelineRow tone="complete" label="Closed" value={`${formatDateTime(item.lineManagerClosedAt)}${item.lineManagerClosedByName ? ` by ${item.lineManagerClosedByName}` : ''}`} />}
         {!!item.rejectedAt && <TimelineRow label="Rejected" value={`${formatDateTime(item.rejectedAt)}${item.rejectedByName ? ` by ${item.rejectedByName}` : ''}`} />}
         {!!item.cancelledAt && <TimelineRow label="Cancelled" value={`${formatDateTime(item.cancelledAt)}${item.cancelledByName ? ` by ${item.cancelledByName}` : ''}`} />}
       </View>
@@ -333,10 +358,10 @@ export function EventDetailSections({ item }: { item: ShiftEvent }) {
   );
 }
 
-function TimelineRow({ label, value }: { label: string; value: string }) {
+function TimelineRow({ label, value, tone = 'default' }: { label: string; value: string; tone?: 'default' | 'system' | 'complete' }) {
   return (
     <View style={styles.timelineRow}>
-      <View style={styles.timelineDot} />
+      <View style={[styles.timelineDot, tone === 'system' && styles.timelineDotSystem, tone === 'complete' && styles.timelineDotComplete]} />
       <View style={{ flex: 1 }}>
         <Text style={styles.timelineLabel}>{label}</Text>
         <Text style={styles.timelineValue}>{value}</Text>
@@ -393,6 +418,8 @@ const styles = StyleSheet.create({
   detailValue: { flex: 1.2, color: colors.text, fontSize: 12.5, lineHeight: 18, fontWeight: '800', textAlign: 'right' },
   timelineRow: { flexDirection: 'row', gap: 10, paddingVertical: 9 },
   timelineDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.coral, marginTop: 5 },
+  timelineDotSystem: { backgroundColor: colors.purple },
+  timelineDotComplete: { backgroundColor: colors.sage },
   timelineLabel: { color: colors.text, fontSize: 12.5, fontWeight: '900' },
   timelineValue: { color: eventExperienceColors.mutedText, fontSize: 12, lineHeight: 17, fontWeight: '700', marginTop: 2 },
 });

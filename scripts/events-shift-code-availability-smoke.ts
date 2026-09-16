@@ -100,6 +100,7 @@ function context(base: EffectiveEmployeeAssignment, effective: EffectiveEmployee
 function sourceChecks() {
   const events = read('app/EventsScreen.tsx');
   const dashboard = read('app/OperationsDashboardScreen.tsx');
+  const trainerDomain = read('app/educationOperations/educationTrainerDomain.ts');
   const scheduleContext = read('app/events/eventScheduleContext.ts');
   const availability = read('app/events/shiftCodeAvailability.ts');
   const coverage = read('app/dashboard/coverage/coverageSelectors.ts');
@@ -133,9 +134,20 @@ function sourceChecks() {
   ok(dashboard.includes('includeSupervisor: true'), 'Dashboard Quick Code Change explicitly opts into Supervisor codes');
   ok(dashboard.includes('selectAvailableShiftCodeTargets'), 'Dashboard Quick Code Change uses the shared availability selector');
   ok(dashboard.includes('loadEventScheduleContext'), 'Dashboard Quick Code Change rechecks fresh effective availability before write');
-  ok(/function getTileDefaultShift\(tile: SelectedCoverageTile \| null\): 'day' \| 'night'/.test(dashboard), 'Dashboard tile shift resolver exposes only assignable day/night values');
-  ok(dashboard.includes("if (selectedShift === 'day' || selectedShift === 'night') return selectedShift;"), 'Dashboard ignores orientee current sentinel as an assignable shift');
-  ok(dashboard.includes("const activeShift = tile?.coverageDay?.activeShift;") && dashboard.includes("if (activeShift === 'day' || activeShift === 'night') return activeShift;"), 'Dashboard falls back directly to the coverageDay active shift source');
+  ok(
+    dashboard.includes('const getTileDefaultShift = getEducationTileDefaultShift;')
+      && /export function getEducationTileDefaultShift\(tile: SelectedCoverageTile \| null\): 'day' \| 'night'/.test(trainerDomain),
+    'Dashboard tile shift resolver exposes only assignable day/night values',
+  );
+  ok(
+    trainerDomain.includes("if (selectedShift === 'day' || selectedShift === 'night') return selectedShift;"),
+    'Dashboard ignores orientee current sentinel as an assignable shift',
+  );
+  ok(
+    trainerDomain.includes("const activeShift = tile?.coverageDay?.activeShift;")
+      && trainerDomain.includes("if (activeShift === 'day' || activeShift === 'night') return activeShift;"),
+    'Dashboard falls back directly to the coverageDay active shift source',
+  );
   ok(!dashboard.includes('buildQuickCodeChangeTargets'), 'Dashboard has no separate legacy Quick Code Change target builder');
   ok(coverage.includes("area === 'cctt_bronch'") && coverage.includes("return 'er'"), 'Coverage normalizes legacy CCTT + Bronch Event area to ER');
   ok(officialExport.includes("String(area || '').toLowerCase() === 'cctt_bronch'"), 'Official Export retains legacy CCTT + Bronch compatibility while new D50/N50 targets use ER');

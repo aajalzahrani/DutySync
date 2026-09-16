@@ -242,3 +242,7 @@ export async function loadEventScheduleContext(input: { employeeId: string; date
   });
   return { days, assignments, effectiveAssignments };
 }
+
+export async function loadEducationEventImpactMap(dates: string[], excludeEventId = '') {
+  return loadEventImpacts(dates, excludeEventId);
+}

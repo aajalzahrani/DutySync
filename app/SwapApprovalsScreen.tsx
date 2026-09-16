@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -61,7 +61,16 @@ type SwapRow = {
   decisionByRole?: string;
   derivedScheduleSyncStatus?: string;
   orienteeReviewCount?: number;
+  orienteeReviewSummaries?: Array<{
+    assignmentId: string;
+    reason: string;
+    orienteeEmployeeId: string;
+    trainerEmployeeId: string;
+    date: string;
+  }>;
 };
+
+type HistoryFilter = 'all' | 'auto' | 'manual' | 'closed';
 
 type CachedSwapApprovals = {
   swaps: SwapRow[];
@@ -93,6 +102,15 @@ function normalizeSwap(id: string, raw: any): SwapRow {
     decisionByRole: String(raw?.decisionByRole || ''),
     derivedScheduleSyncStatus: String(raw?.derivedScheduleSyncStatus || ''),
     orienteeReviewCount: Number(raw?.orienteeReviewCount || 0),
+    orienteeReviewSummaries: Array.isArray(raw?.orienteeReviewSummaries)
+      ? raw.orienteeReviewSummaries.map((item: any) => ({
+          assignmentId: String(item?.assignmentId || ''),
+          reason: String(item?.reason || ''),
+          orienteeEmployeeId: String(item?.orienteeEmployeeId || ''),
+          trainerEmployeeId: String(item?.trainerEmployeeId || ''),
+          date: String(item?.date || ''),
+        }))
+      : [],
   };
 }
 
@@ -125,6 +143,19 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
   const [autoApprovalLoading, setAutoApprovalLoading] = useState(isOwner);
   const [autoApprovalSaving, setAutoApprovalSaving] = useState(false);
   const [autoApprovalError, setAutoApprovalError] = useState('');
+  const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all');
+  const historyCounts = useMemo(() => ({
+    all: history.length,
+    auto: history.filter((item) => item.autoApproved).length,
+    manual: history.filter((item) => item.status === 'approved' && !item.autoApproved).length,
+    closed: history.filter((item) => item.status !== 'approved').length,
+  }), [history]);
+  const filteredHistory = useMemo(() => history.filter((item) => {
+    if (historyFilter === 'auto') return item.autoApproved === true;
+    if (historyFilter === 'manual') return item.status === 'approved' && item.autoApproved !== true;
+    if (historyFilter === 'closed') return item.status !== 'approved';
+    return true;
+  }), [history, historyFilter]);
   const mountedRef = useRef(true);
   const requestSequenceRef = useRef(0);
   const inFlightRef = useRef<Promise<void> | null>(null);
@@ -420,7 +451,31 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
               </View>
               <View style={s.historyCount}><Text style={s.historyCountText}>{history.length}</Text></View>
             </View>
-            {history.map((item) => (
+            <View style={s.historyFilterRow}>
+              {([
+                ['all', 'All', historyCounts.all],
+                ['auto', 'Auto Approved', historyCounts.auto],
+                ['manual', 'Manual', historyCounts.manual],
+                ['closed', 'Closed / Rejected', historyCounts.closed],
+              ] as const).map(([value, label, count]) => (
+                <TouchableOpacity
+                  key={value}
+                  style={[s.historyFilterChip, historyFilter === value && s.historyFilterChipActive]}
+                  onPress={() => setHistoryFilter(value)}
+                  activeOpacity={0.84}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: historyFilter === value }}
+                >
+                  <Text style={[s.historyFilterText, historyFilter === value && s.historyFilterTextActive]}>{label}</Text>
+                  <View style={[s.historyFilterCount, historyFilter === value && s.historyFilterCountActive]}>
+                    <Text style={[s.historyFilterCountText, historyFilter === value && s.historyFilterCountTextActive]}>{count}</Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </View>
+            {filteredHistory.length === 0 ? (
+              <EmptyBox title="No matching swap history" subtitle="Try another audit filter." />
+            ) : filteredHistory.map((item) => (
               <PremiumCard key={`history_${item.id}`} style={focusSwapId === item.id ? { ...s.historyCard, ...s.focusedCard } : s.historyCard}>
                 <View style={s.historyTopRow}>
                   <View style={[s.historyIconBox, item.status === 'approved' ? s.historyIconApproved : s.historyIconClosed]}>
@@ -442,11 +497,43 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
                 </View>
 
                 {item.status === 'approved' && (
-                  <View style={s.historyMetaRow}>
-                    {Number(item.orienteeReviewCount || 0) > 0 && (
-                      <Text style={s.historyReviewText}>{item.orienteeReviewCount} Orientee Review</Text>
+                  <>
+                    <View style={s.historyFlagRow}>
+                      {item.autoApproved && (
+                        <View style={[s.historyFlag, s.historyFlagAuto]}>
+                          <Ionicons name="flash-outline" size={13} color={colors.purple} />
+                          <Text style={s.historyFlagAutoText}>AUTO APPROVED</Text>
+                        </View>
+                      )}
+                      {item.derivedScheduleSyncStatus === 'completed' && (
+                        <View style={[s.historyFlag, s.historyFlagSynced]}>
+                          <Ionicons name="checkmark-circle-outline" size={13} color={colors.sage} />
+                          <Text style={s.historyFlagSyncedText}>SCHEDULE SYNCED</Text>
+                        </View>
+                      )}
+                      {Number(item.orienteeReviewCount || 0) > 0 && (
+                        <View style={[s.historyFlag, s.historyFlagReview]}>
+                          <Ionicons name="alert-circle-outline" size={13} color={requestExperienceColors.coralText} />
+                          <Text style={s.historyFlagReviewText}>ORIENTEE REVIEW · {item.orienteeReviewCount}</Text>
+                        </View>
+                      )}
+                    </View>
+                    {!!item.orienteeReviewSummaries?.length && (
+                      <View style={s.historyReviewBox}>
+                        {item.orienteeReviewSummaries.slice(0, 3).map((review, index) => (
+                          <View key={`${item.id}_${review.assignmentId || index}`} style={s.historyReviewRow}>
+                            <View style={s.historyReviewDot} />
+                            <Text style={s.historyReviewDetail}>
+                              Orientee {review.orienteeEmployeeId || 'Unknown'} · {formatHumanDate(review.date, { month: 'short', day: 'numeric' })} · {orienteeReviewReasonLabel(review.reason)}
+                            </Text>
+                          </View>
+                        ))}
+                        {item.orienteeReviewSummaries.length > 3 && (
+                          <Text style={s.historyReviewMore}>+{item.orienteeReviewSummaries.length - 3} more review item(s)</Text>
+                        )}
+                      </View>
                     )}
-                  </View>
+                  </>
                 )}
               </PremiumCard>
             ))}
@@ -463,6 +550,12 @@ function historyStatusLabel(status: string) {
   if (status === 'rejected_by_b') return 'Rejected by Employee';
   if (status === 'closed_shift_started') return 'Closed - Shift Started';
   return status || 'Updated';
+}
+
+function orienteeReviewReasonLabel(reason: string) {
+  if (reason === 'trainer_schedule_changed') return 'Trainer schedule changed';
+  if (reason === 'orientee_schedule_changed') return 'Orientee schedule changed';
+  return String(reason || 'Needs review').replace(/_/g, ' ');
 }
 
 function historyMethodLabel(item: SwapRow) {
@@ -763,6 +856,15 @@ const s = StyleSheet.create({
   rejectBtn: { backgroundColor: colors.red },
   primaryText: { color: '#fff', fontSize: 13.5, fontWeight: '900' },
   historySection: { marginTop: 18 },
+  historyFilterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 11 },
+  historyFilterChip: { minHeight: 36, borderRadius: 13, backgroundColor: colors.cream, borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  historyFilterChipActive: { backgroundColor: colors.navy, borderColor: colors.navy },
+  historyFilterText: { color: colors.text, fontSize: 11.5, fontWeight: '900' },
+  historyFilterTextActive: { color: '#fff' },
+  historyFilterCount: { minWidth: 20, height: 20, borderRadius: 10, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
+  historyFilterCountActive: { backgroundColor: 'rgba(255,255,255,0.16)' },
+  historyFilterCountText: { color: colors.navy, fontSize: 10.5, fontWeight: '900' },
+  historyFilterCountTextActive: { color: '#fff' },
   historyCount: { minWidth: 34, height: 30, borderRadius: 15, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 9 },
   historyCountText: { color: colors.purple, fontSize: 12.5, fontWeight: '900' },
   historyCard: { padding: 14, borderRadius: 21 },
@@ -782,4 +884,17 @@ const s = StyleSheet.create({
   historyMetaRow: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginTop: 9 },
   historyMetaText: { color: requestExperienceColors.mutedText, fontSize: 12.5, fontWeight: '800' },
   historyReviewText: { color: requestExperienceColors.coralText, fontSize: 12.5, fontWeight: '900' },
+  historyFlagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 9 },
+  historyFlag: { minHeight: 27, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 5, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  historyFlagAuto: { backgroundColor: colors.purpleSoft },
+  historyFlagSynced: { backgroundColor: colors.sageSoft },
+  historyFlagReview: { backgroundColor: colors.coralSoft },
+  historyFlagAutoText: { color: colors.purple, fontSize: 10.5, fontWeight: '900', letterSpacing: 0.25 },
+  historyFlagSyncedText: { color: colors.sage, fontSize: 10.5, fontWeight: '900', letterSpacing: 0.2 },
+  historyFlagReviewText: { color: requestExperienceColors.coralText, fontSize: 10.5, fontWeight: '900', letterSpacing: 0.15 },
+  historyReviewBox: { marginTop: 8, borderRadius: 14, backgroundColor: '#FFF9F7', paddingHorizontal: 10, paddingVertical: 8, gap: 6 },
+  historyReviewRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 7 },
+  historyReviewDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.coral, marginTop: 5 },
+  historyReviewDetail: { flex: 1, minWidth: 0, color: colors.text, fontSize: 11.5, lineHeight: 16, fontWeight: '800' },
+  historyReviewMore: { color: requestExperienceColors.mutedText, fontSize: 11, lineHeight: 15, fontWeight: '800', marginLeft: 14 },
 });

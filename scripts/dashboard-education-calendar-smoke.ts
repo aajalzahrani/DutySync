@@ -175,14 +175,18 @@ test('post-midnight token and Education context reject the old date', () => {
   assert.equal(buildEducationCalendarContext(after.educationCalendarDateKey).todayDateKey, '2026-07-15');
 });
 
-test('Operations Dashboard routes both 9D cards and modal through the shared selection', () => {
-  const source = fs.readFileSync(new URL('../app/OperationsDashboardScreen.tsx', import.meta.url), 'utf8');
-  assert.match(source, /selectEducationCoverageForDate<OnDutyStaffMember, OrienteeStaffMember, CoverageDay>/);
-  assert.match(source, /selectCoverageTile\(todayEducationTile\)/);
-  assert.match(source, /selectCoverageTile\(tomorrowEducationTile\)/);
-  assert.match(source, /selectEducationOrienteesForCoverageDay\(day, dateKey\)/);
-  assert.doesNotMatch(source, /weeklyCoverage\[0\]\?\.educator9D/);
-  assert.doesNotMatch(source, /weeklyCoverage\[1\]\?\.educator9D/);
+test('Standalone Educator Hub owns 9D cards while Dashboard keeps shared orientee selection for trainer operations', () => {
+  const dashboardSource = fs.readFileSync(new URL('../app/OperationsDashboardScreen.tsx', import.meta.url), 'utf8');
+  const workspaceSource = fs.readFileSync(new URL('../app/educatorHub/EducatorHubEducationWorkspace.tsx', import.meta.url), 'utf8');
+  assert.match(workspaceSource, /selectEducationCoverageForDate/);
+  assert.match(workspaceSource, /Today 9D/);
+  assert.match(workspaceSource, /Tomorrow 9D/);
+  assert.match(workspaceSource, /Upcoming 9D/);
+  assert.ok(workspaceSource.includes('addIsoDateDays(calendar.todayDateKey, 2)'));
+  assert.ok(dashboardSource.includes('selectEducationOrienteesForCoverageDay(day, dateKey)'));
+  assert.doesNotMatch(dashboardSource, /todayEducationTile|tomorrowEducationTile|upcomingEducationTile|function EducationDayTile|function buildEducationTile/);
+  assert.ok(!dashboardSource.includes('weeklyCoverage[0]?.educator9D'));
+  assert.ok(!dashboardSource.includes('weeklyCoverage[1]?.educator9D'));
 });
 
 console.log(`Dashboard Education calendar smoke: ${passed}/${passed} passed`);

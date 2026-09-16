@@ -7,6 +7,7 @@ export type EventDetailsRouteSnapshot = {
   canReview: boolean;
   canCancel: boolean;
   canAmend: boolean;
+  canCompleteFollowUp: boolean;
   reviewMode: 'line_manager' | 'operation';
   openedFromNotification: boolean;
   actionInProgress: boolean;
@@ -17,6 +18,7 @@ export type EventDetailsRouteSnapshot = {
 type EventDetailsRouteEntry = {
   snapshot: EventDetailsRouteSnapshot;
   runDecision: (event: ShiftEvent, decision: EventDecision) => Promise<boolean>;
+  runFollowUp: (event: ShiftEvent) => Promise<boolean>;
   runAmend: (event: ShiftEvent) => void;
 };
 
@@ -36,9 +38,11 @@ export function registerEventDetailsRoute(input: {
   canReview: boolean;
   canCancel: boolean;
   canAmend: boolean;
+  canCompleteFollowUp: boolean;
   reviewMode: 'line_manager' | 'operation';
   openedFromNotification: boolean;
   runDecision: (event: ShiftEvent, decision: EventDecision) => Promise<boolean>;
+  runFollowUp: (event: ShiftEvent) => Promise<boolean>;
   runAmend: (event: ShiftEvent) => void;
 }) {
   const eventId = normalizedEventId(input.event.id);
@@ -54,6 +58,7 @@ export function registerEventDetailsRoute(input: {
       canReview: input.canReview,
       canCancel: input.canCancel,
       canAmend: input.canAmend,
+      canCompleteFollowUp: input.canCompleteFollowUp,
       reviewMode: input.reviewMode,
       openedFromNotification: input.openedFromNotification,
       actionInProgress: false,
@@ -61,6 +66,7 @@ export function registerEventDetailsRoute(input: {
       actionOutcome: 'idle',
     },
     runDecision: input.runDecision,
+    runFollowUp: input.runFollowUp,
     runAmend: input.runAmend,
   });
   notify(eventId);
@@ -100,6 +106,14 @@ export async function runEventDetailsRouteDecision(eventId: unknown, decision: E
   const entry = entries.get(key);
   if (!entry) return false;
   return entry.runDecision(entry.snapshot.event, decision);
+}
+
+
+export async function runEventDetailsRouteFollowUp(eventId: unknown) {
+  const key = normalizedEventId(eventId);
+  const entry = entries.get(key);
+  if (!entry || !entry.snapshot.canCompleteFollowUp) return false;
+  return entry.runFollowUp(entry.snapshot.event);
 }
 
 export function runEventDetailsRouteAmend(eventId: unknown) {

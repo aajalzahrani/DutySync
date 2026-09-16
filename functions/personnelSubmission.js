@@ -16,9 +16,10 @@ const MAX_LIFECYCLE_QUEUE = 100;
 const MAX_VERIFICATION_SIGNAL_CHARS = 40000;
 const MAX_VERIFIER_RESPONSE_CHARS = 300000;
 const HEART_REQUIREMENT_KEYS = new Set(["bls_certificate", "acls_certificate", "pals_certificate", "nrp_certificate"]);
-const SHA_SEARCH_URL = "https://shacpr.org.sa/Certificates/VerifyECertificate";
-const AHA_VERIFY_URL = "https://ecards.heart.org/student/myecards";
-const SCFHS_VERIFY_URL = "https://scfhs.org.sa/portaleservices/Pages/RegistrationValidity.aspx?lang=en-us";
+const SHA_HOME_URL = "https://shacpr.org.sa/home/Index";
+const SHA_LOOKUP_URL = "https://shacpr.org.sa/Certificates/VerifyECertificate";
+const AHA_VERIFY_URL = "https://ecards.heart.org/student/myecards?pid=ahaecard.employerStudentSearch";
+const AHA_RQI_VERIFY_URL = "https://heart.org/RQIverify";
 const SHA_EXPECTED_COURSE = Object.freeze({
   bls_certificate: "bls",
   acls_certificate: "acls",
@@ -26,11 +27,10 @@ const SHA_EXPECTED_COURSE = Object.freeze({
   nrp_certificate: "nrp",
 });
 const DEFAULT_VERIFICATION_SOURCES = Object.freeze({
-  bls_certificate: Object.freeze({ requirementKey: "bls_certificate", displayName: "BLS Certificate", officialUrl: SHA_SEARCH_URL, allowedHosts: ["shacpr.org.sa", "heart.org"], enabled: true, verificationMode: "auto_or_assisted", providerOptions: [Object.freeze({ provider: "sha", displayName: "Saudi Heart Association", officialUrl: SHA_SEARCH_URL }), Object.freeze({ provider: "aha", displayName: "American Heart Association", officialUrl: AHA_VERIFY_URL })] }),
-  acls_certificate: Object.freeze({ requirementKey: "acls_certificate", displayName: "ACLS Certificate", officialUrl: SHA_SEARCH_URL, allowedHosts: ["shacpr.org.sa", "heart.org"], enabled: true, verificationMode: "auto_or_assisted", providerOptions: [Object.freeze({ provider: "sha", displayName: "Saudi Heart Association", officialUrl: SHA_SEARCH_URL }), Object.freeze({ provider: "aha", displayName: "American Heart Association", officialUrl: AHA_VERIFY_URL })] }),
-  pals_certificate: Object.freeze({ requirementKey: "pals_certificate", displayName: "PALS Certificate", officialUrl: SHA_SEARCH_URL, allowedHosts: ["shacpr.org.sa", "heart.org"], enabled: true, verificationMode: "auto_or_assisted", providerOptions: [Object.freeze({ provider: "sha", displayName: "Saudi Heart Association", officialUrl: SHA_SEARCH_URL }), Object.freeze({ provider: "aha", displayName: "American Heart Association", officialUrl: AHA_VERIFY_URL })] }),
-  nrp_certificate: Object.freeze({ requirementKey: "nrp_certificate", displayName: "NRP Certificate", officialUrl: SHA_SEARCH_URL, allowedHosts: ["shacpr.org.sa", "heart.org"], enabled: true, verificationMode: "auto_or_assisted", providerOptions: [Object.freeze({ provider: "sha", displayName: "Saudi Heart Association", officialUrl: SHA_SEARCH_URL }), Object.freeze({ provider: "aha", displayName: "American Heart Association", officialUrl: AHA_VERIFY_URL })] }),
-  scfhs_license: Object.freeze({ requirementKey: "scfhs_license", displayName: "SCFHS License", officialUrl: SCFHS_VERIFY_URL, allowedHosts: ["scfhs.org.sa"], enabled: true, verificationMode: "assisted", providerOptions: [Object.freeze({ provider: "scfhs", displayName: "Saudi Commission for Health Specialties", officialUrl: SCFHS_VERIFY_URL })] }),
+  bls_certificate: Object.freeze({ requirementKey: "bls_certificate", displayName: "BLS Certificate", officialUrl: SHA_HOME_URL, allowedHosts: ["shacpr.org.sa", "heart.org"], enabled: true, verificationMode: "auto_or_assisted", providerOptions: [Object.freeze({ provider: "sha", displayName: "Saudi Heart Association", officialUrl: SHA_HOME_URL }), Object.freeze({ provider: "aha", displayName: "American Heart Association", officialUrl: AHA_VERIFY_URL })] }),
+  acls_certificate: Object.freeze({ requirementKey: "acls_certificate", displayName: "ACLS Certificate", officialUrl: SHA_HOME_URL, allowedHosts: ["shacpr.org.sa", "heart.org"], enabled: true, verificationMode: "auto_or_assisted", providerOptions: [Object.freeze({ provider: "sha", displayName: "Saudi Heart Association", officialUrl: SHA_HOME_URL }), Object.freeze({ provider: "aha", displayName: "American Heart Association", officialUrl: AHA_VERIFY_URL })] }),
+  pals_certificate: Object.freeze({ requirementKey: "pals_certificate", displayName: "PALS Certificate", officialUrl: SHA_HOME_URL, allowedHosts: ["shacpr.org.sa", "heart.org"], enabled: true, verificationMode: "auto_or_assisted", providerOptions: [Object.freeze({ provider: "sha", displayName: "Saudi Heart Association", officialUrl: SHA_HOME_URL }), Object.freeze({ provider: "aha", displayName: "American Heart Association", officialUrl: AHA_VERIFY_URL })] }),
+  nrp_certificate: Object.freeze({ requirementKey: "nrp_certificate", displayName: "NRP Certificate", officialUrl: SHA_HOME_URL, allowedHosts: ["shacpr.org.sa", "heart.org"], enabled: true, verificationMode: "auto_or_assisted", providerOptions: [Object.freeze({ provider: "sha", displayName: "Saudi Heart Association", officialUrl: SHA_HOME_URL }), Object.freeze({ provider: "aha", displayName: "American Heart Association", officialUrl: AHA_VERIFY_URL })] }),
 });
 
 const OFFICIAL_KEYWORDS = Object.freeze({
@@ -160,19 +160,164 @@ function printableSignalText(value) {
     .trim();
 }
 
+function decodePdfLiteral(value) {
+  return printableSignalText(String(value || "")
+    .replace(/\\([nrtbf])/g, (_, code) => ({ n: "\n", r: "\r", t: "\t", b: "\b", f: "\f" }[code] || " "))
+    .replace(/\\([()\\])/g, "$1")
+    .replace(/\\[0-7]{1,3}/g, " "));
+}
+
+function extractPdfAcroFormSignalsFromText(value) {
+  const text = String(value || "");
+  const fields = [];
+  const seen = new Set();
+  const fieldPattern = /\/T\(((?:\\.|[^\\()]){1,120})\)(?:(?!\/T\()[\s\S]){0,1800}?\/V\(((?:\\.|[^\\()]){0,600})\)/g;
+  let match;
+  while ((match = fieldPattern.exec(text)) && fields.length < 80) {
+    const label = decodePdfLiteral(match[1]);
+    const fieldValue = decodePdfLiteral(match[2]);
+    if (!label || !fieldValue) continue;
+    const key = `${label.toLowerCase()}|${fieldValue}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    fields.push(`${label}: ${fieldValue}`);
+  }
+  return fields.join(" ");
+}
+
+function decodePdfTextBytes(bytes) {
+  if (!Buffer.isBuffer(bytes) || !bytes.length) return "";
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    let value = "";
+    for (let index = 2; index + 1 < bytes.length; index += 2) value += String.fromCharCode((bytes[index] << 8) | bytes[index + 1]);
+    return printableSignalText(value);
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    let value = "";
+    for (let index = 2; index + 1 < bytes.length; index += 2) value += String.fromCharCode(bytes[index] | (bytes[index + 1] << 8));
+    return printableSignalText(value);
+  }
+  if (bytes.length >= 4 && bytes.length % 2 === 0) {
+    let zeroHigh = 0;
+    for (let index = 0; index < bytes.length; index += 2) if (bytes[index] === 0) zeroHigh += 1;
+    if (zeroHigh >= Math.max(2, Math.floor(bytes.length / 4))) {
+      let value = "";
+      for (let index = 0; index + 1 < bytes.length; index += 2) value += String.fromCharCode((bytes[index] << 8) | bytes[index + 1]);
+      return printableSignalText(value);
+    }
+  }
+  return printableSignalText(bytes.toString("latin1"));
+}
+
+function parsePdfLiteralString(text, startIndex) {
+  const bytes = [];
+  let depth = 1;
+  let index = startIndex + 1;
+  while (index < text.length && depth > 0) {
+    const code = text.charCodeAt(index) & 0xff;
+    if (code === 0x5c) {
+      index += 1;
+      if (index >= text.length) break;
+      const escaped = text[index];
+      const escapedCode = text.charCodeAt(index) & 0xff;
+      if (escaped === "n") bytes.push(0x0a);
+      else if (escaped === "r") bytes.push(0x0d);
+      else if (escaped === "t") bytes.push(0x09);
+      else if (escaped === "b") bytes.push(0x08);
+      else if (escaped === "f") bytes.push(0x0c);
+      else if (escaped === "(" || escaped === ")" || escaped === "\\") bytes.push(escapedCode);
+      else if (escaped === "\r" || escaped === "\n") {
+        if (escaped === "\r" && text[index + 1] === "\n") index += 1;
+      } else if (/[0-7]/.test(escaped)) {
+        let octal = escaped;
+        let consumed = 0;
+        while (consumed < 2 && /[0-7]/.test(text[index + 1] || "")) {
+          index += 1;
+          consumed += 1;
+          octal += text[index];
+        }
+        bytes.push(parseInt(octal, 8) & 0xff);
+      } else {
+        bytes.push(escapedCode);
+      }
+      index += 1;
+      continue;
+    }
+    if (code === 0x28) {
+      depth += 1;
+      bytes.push(code);
+      index += 1;
+      continue;
+    }
+    if (code === 0x29) {
+      depth -= 1;
+      index += 1;
+      if (depth === 0) break;
+      bytes.push(code);
+      continue;
+    }
+    bytes.push(code);
+    index += 1;
+  }
+  return { value: decodePdfTextBytes(Buffer.from(bytes)), nextIndex: index };
+}
+
+function parsePdfHexString(text, startIndex) {
+  let index = startIndex + 1;
+  let hex = "";
+  while (index < text.length && text[index] !== ">") {
+    if (/[0-9A-Fa-f]/.test(text[index])) hex += text[index];
+    index += 1;
+  }
+  if (hex.length % 2) hex += "0";
+  const value = hex ? decodePdfTextBytes(Buffer.from(hex, "hex")) : "";
+  return { value, nextIndex: Math.min(text.length, index + 1) };
+}
+
+function extractPdfTextOperatorSignals(value) {
+  const text = String(value || "");
+  const parts = [];
+  const textObjectPattern = /\bBT\b([\s\S]*?)\bET\b/g;
+  let objectMatch;
+  while ((objectMatch = textObjectPattern.exec(text)) && parts.length < 600) {
+    const segment = objectMatch[1];
+    let index = 0;
+    while (index < segment.length && parts.length < 600) {
+      if (segment[index] === "(") {
+        const parsed = parsePdfLiteralString(segment, index);
+        if (parsed.value) parts.push(parsed.value);
+        index = Math.max(index + 1, parsed.nextIndex);
+        continue;
+      }
+      if (segment[index] === "<" && segment[index + 1] !== "<") {
+        const parsed = parsePdfHexString(segment, index);
+        if (parsed.value) parts.push(parsed.value);
+        index = Math.max(index + 1, parsed.nextIndex);
+        continue;
+      }
+      index += 1;
+    }
+  }
+  return printableSignalText(parts.join(" "));
+}
+
 function extractPdfVerificationSignals(buffer) {
   if (!Buffer.isBuffer(buffer) || !buffer.length) return "";
-  const parts = [];
+  const priorityParts = [];
+  const genericParts = [];
   const raw = buffer.toString("latin1");
+  const rawFields = extractPdfAcroFormSignalsFromText(raw);
+  if (rawFields) priorityParts.push(rawFields);
   const rawPrintable = printableSignalText(raw);
-  if (rawPrintable) parts.push(rawPrintable.slice(0, 14000));
-  const streamPattern = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+  if (rawPrintable) genericParts.push(rawPrintable.slice(0, 14000));
+  const streamPattern = /stream(?:\r\n|\n|\r)([\s\S]*?)(?:\r\n|\n|\r)endstream/g;
   let match;
   let count = 0;
   let totalInflated = 0;
-  while ((match = streamPattern.exec(raw)) && count < 40 && totalInflated < 2 * 1024 * 1024) {
+  while ((match = streamPattern.exec(raw)) && count < 60 && totalInflated < 2 * 1024 * 1024) {
     count += 1;
-    const prefix = raw.slice(Math.max(0, match.index - 500), match.index);
+    const prefix = raw.slice(Math.max(0, match.index - 700), match.index);
+    if (/\/Subtype\s*\/Image\b/.test(prefix)) continue;
     let content = Buffer.from(match[1], "latin1");
     try {
       if (/\/FlateDecode\b/.test(prefix)) content = zlib.inflateSync(content, { maxOutputLength: 1024 * 1024 });
@@ -180,10 +325,15 @@ function extractPdfVerificationSignals(buffer) {
       continue;
     }
     totalInflated += content.length;
-    const text = printableSignalText(content.toString("latin1"));
-    if (text) parts.push(text.slice(0, 10000));
+    const latin = content.toString("latin1");
+    const fields = extractPdfAcroFormSignalsFromText(latin);
+    if (fields) priorityParts.push(fields);
+    const textOperators = extractPdfTextOperatorSignals(latin);
+    if (textOperators) priorityParts.push(textOperators);
+    const text = printableSignalText(latin);
+    if (text) genericParts.push(text.slice(0, 10000));
   }
-  return parts.join(" ").slice(0, MAX_VERIFICATION_SIGNAL_CHARS);
+  return [...priorityParts, ...genericParts].join(" ").slice(0, MAX_VERIFICATION_SIGNAL_CHARS);
 }
 
 function normalizeCandidateUrl(raw) {
@@ -302,10 +452,72 @@ async function fetchTrustedShaHtml(rawUrl) {
   throw new Error("sha_redirect_limit");
 }
 
+function normalizeBarcodeValues(values) {
+  return Array.from(new Set((Array.isArray(values) ? values : [])
+    .map((value) => cleanText(value, 1500))
+    .filter(Boolean)))
+    .slice(0, 8);
+}
+
+function compactDigits(value, minLength, maxLength) {
+  const digits = String(value || "").replace(/\D/g, "");
+  return digits.length >= minLength && digits.length <= maxLength ? digits : "";
+}
+
+const AHA_ROUTE_TOKENS = new Set([
+  "student", "myecards", "employer", "verify", "verification", "ecard", "ecards",
+  "rqiverify", "certificate", "certificates", "international", "openecard", "api", "relay",
+]);
+
+function plausibleAhaCode(value) {
+  const cleaned = cleanText(value, 80).replace(/\s+/g, "");
+  if (!/^[A-Za-z0-9-]{6,40}$/.test(cleaned)) return "";
+  if (!/\d/.test(cleaned)) return "";
+  if (AHA_ROUTE_TOKENS.has(cleaned.toLowerCase())) return "";
+  return cleaned;
+}
+
+function extractUniqueAhaNumericCode(text) {
+  const signal = String(text || "");
+  const pattern = /(?:^|[^\d])((?:\d[\s-]*){12})(?!\d)/g;
+  const matches = [];
+  let match;
+  while ((match = pattern.exec(signal))) {
+    const value = compactDigits(match[1], 12, 12);
+    if (value) matches.push(value);
+  }
+  const unique = Array.from(new Set(matches));
+  return unique.length === 1 ? unique[0] : "";
+}
+
 function extractLookupValue(text, provider) {
   const signal = String(text || "");
+  if (provider === "sha") {
+    const patterns = [
+      /\be\s*certificate\s*(?:id|number|no\.?)\s*[:#]?\s*([A-Za-z0-9-]{6,40})\b/i,
+      /\becertificate\s*(?:id|number|no\.?)\s*[:#]?\s*([A-Za-z0-9-]{6,40})\b/i,
+    ];
+    for (const pattern of patterns) {
+      const value = cleanText(signal.match(pattern)?.[1], 80);
+      if (value) return value;
+    }
+    const spaced = signal.match(/\be\s*certificate\s*(?:id|number|no\.?)\s*[:#]?\s*((?:\d[\s-]*){8,18})/i)
+      || signal.match(/\becertificate\s*(?:id|number|no\.?)\s*[:#]?\s*((?:\d[\s-]*){8,18})/i);
+    return compactDigits(spaced?.[1], 8, 18);
+  }
   if (provider === "aha") {
-    return cleanText(signal.match(/\becard\s*(?:code|id)?\s*[:#]?\s*([A-Za-z0-9-]{6,40})\b/i)?.[1], 80);
+    const patterns = [
+      /\becard\s*(?:code|id)?\s*[:#]?\s*([A-Za-z0-9-]{6,40})\b/i,
+      /\b(?:card|certificate)\s*(?:code|id)\s*[:#]?\s*([A-Za-z0-9-]{6,40})\b/i,
+    ];
+    for (const pattern of patterns) {
+      const value = plausibleAhaCode(signal.match(pattern)?.[1]);
+      if (value) return value;
+    }
+    const spaced = signal.match(/\becard\s*(?:code|id)?\s*[:#]?\s*((?:\d[\s-]*){12})/i)
+      || signal.match(/\b(?:card|certificate)\s*(?:code|id)\s*[:#]?\s*((?:\d[\s-]*){12})/i);
+    const labeledDigits = compactDigits(spaced?.[1], 12, 12);
+    return labeledDigits;
   }
   if (provider === "scfhs") {
     const patterns = [
@@ -322,62 +534,541 @@ function extractLookupValue(text, provider) {
   return "";
 }
 
-function buildVerificationCandidate({ key, signalText, legacyVerificationUrl, source }) {
+function lastDayOfMonth(year, month) {
+  return String(new Date(Date.UTC(year, month, 0)).getUTCDate()).padStart(2, "0");
+}
+
+function parseDocumentDate(value) {
+  const raw = cleanText(value, 80).replace(/[,]/g, " ").replace(/\s+/g, " ").trim();
+  if (!raw) return { date: "", precision: "" };
+  let match = raw.match(/^(\d{4})[-\/]([01]?\d)[-\/]([0-3]?\d)$/);
+  if (match) return { date: `${match[1]}-${String(match[2]).padStart(2, "0")}-${String(match[3]).padStart(2, "0")}`, precision: "day" };
+  match = raw.match(/^([0-3]?\d)[-\/]([01]?\d)[-\/](\d{4})$/);
+  if (match) return { date: `${match[3]}-${String(match[2]).padStart(2, "0")}-${String(match[1]).padStart(2, "0")}`, precision: "day" };
+  const months = { jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06", jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12" };
+  match = raw.match(/^([0-3]?\d)[-\s]([A-Za-z]{3,9})[-\s](\d{4})$/);
+  if (match) {
+    const month = months[match[2].slice(0, 3).toLowerCase()];
+    if (month) return { date: `${match[3]}-${month}-${String(match[1]).padStart(2, "0")}`, precision: "day" };
+  }
+  match = raw.match(/^([A-Za-z]{3,9})\s+([0-3]?\d)\s+(\d{4})$/);
+  if (match) {
+    const month = months[match[1].slice(0, 3).toLowerCase()];
+    if (month) return { date: `${match[3]}-${month}-${String(match[2]).padStart(2, "0")}`, precision: "day" };
+  }
+  match = raw.match(/^([A-Za-z]{3,9})\s+(\d{4})$/);
+  if (match) {
+    const month = months[match[1].slice(0, 3).toLowerCase()];
+    if (month) return { date: `${match[2]}-${month}-${lastDayOfMonth(Number(match[2]), Number(month))}`, precision: "month" };
+  }
+  match = raw.match(/^([01]?\d)[\s\/-](\d{4})$/);
+  if (match) {
+    const monthNumber = Number(match[1]);
+    if (monthNumber >= 1 && monthNumber <= 12) {
+      const month = String(monthNumber).padStart(2, "0");
+      return { date: `${match[2]}-${month}-${lastDayOfMonth(Number(match[2]), monthNumber)}`, precision: "month" };
+    }
+  }
+  match = raw.match(/^(\d{4})[\s\/-]([01]?\d)$/);
+  if (match) {
+    const monthNumber = Number(match[2]);
+    if (monthNumber >= 1 && monthNumber <= 12) {
+      const month = String(monthNumber).padStart(2, "0");
+      return { date: `${match[1]}-${month}-${lastDayOfMonth(Number(match[1]), monthNumber)}`, precision: "month" };
+    }
+  }
+  return { date: "", precision: "" };
+}
+
+function extractExpiryFromSignals(signalText) {
+  const text = cleanText(signalText, MAX_VERIFICATION_SIGNAL_CHARS);
+  const patterns = [
+    /Certificate\s+Expiry\s+Date\s*[:#]?\s*([0-9A-Za-z\/-]+(?:\s+[A-Za-z]+)?(?:\s+\d{4})?)/i,
+    /\bExpired\s*[:#]?\s*([A-Za-z]{3,9}\s+[0-3]?\d\s+\d{4}|[0-3]?\d\s+[A-Za-z]{3,9}\s+\d{4}|\d{4}[-\/]\d{1,2}[-\/]\d{1,2}|\d{1,2}[-\/]\d{1,2}[-\/]\d{4})/i,
+    /\bExpires?\s*[:#]?\s*([0-9A-Za-z\/-]+(?:\s+[A-Za-z]+)?(?:\s+\d{4})?)/i,
+    /\bExpiry\s*(?:Date)?\s*[:#]?\s*([0-9A-Za-z\/-]+(?:\s+[A-Za-z]+)?(?:\s+\d{4})?)/i,
+    /\bExpiration\s*(?:Date)?\s*[:#]?\s*([0-9A-Za-z\/-]+(?:\s+[A-Za-z]+)?(?:\s+\d{4})?)/i,
+    /\bValid\s+(?:Until|Through|To)\s*[:#]?\s*([0-9A-Za-z\/-]+(?:\s+[A-Za-z]+)?(?:\s+\d{4})?)/i,
+    /\bRenew\s+By\s*[:#]?\s*([A-Za-z]{3,9}\s+\d{4}|[01]?\d[\s\/-]\d{4}|\d{4}[\s\/-][01]?\d|[0-9A-Za-z\/-]+)/i,
+  ];
+  for (const pattern of patterns) {
+    const raw = cleanText(text.match(pattern)?.[1], 80);
+    const parsed = parseDocumentDate(raw);
+    if (parsed.date) return parsed;
+  }
+  return { date: "", precision: "" };
+}
+
+function explicitHolderName(signalText) {
+  const text = cleanText(signalText, MAX_VERIFICATION_SIGNAL_CHARS);
+  const patterns = [
+    /Certificate\s+Holder\s+Name\s*[:#]?\s*(.{2,140}?)(?=\s+Course\s+Name|\s+Certificate\s+Valid|$)/i,
+    /(?:BLS|ACLS|PALS|NRP)\s+Provider(?:\s+Course)?(?:\s+American\s+Heart\s+Association)?\s+(.{2,140}?)\s+has\s+successfully\s+completed/i,
+    /Student\s+Name\s*[:#]?\s*([A-Za-z][A-Za-z .'-]{3,140})(?=\s+(?:Issue\s+Date|Renew\s+By|Training\s+Center|Instructor|eCard\s+Code)|$)/i,
+    /\b([A-Z][A-Z .'-]{3,120})\s+Registration\s+ID\s*[:#]/,
+    /\bName\s*[:#]\s*([A-Za-z][A-Za-z .'-]{3,120})(?=\s+(?:Registration|SCFHS|License|Classification|Expiry|Expires|Issue|Valid)|$)/i,
+  ];
+  for (const pattern of patterns) {
+    const value = cleanText(text.match(pattern)?.[1], 180);
+    if (value) return value;
+  }
+  return "";
+}
+
+function detectedCourseName(key, signalText) {
+  const text = cleanText(signalText, MAX_VERIFICATION_SIGNAL_CHARS).toLowerCase();
+  const labels = {
+    bls_certificate: "BLS Provider",
+    acls_certificate: "ACLS Provider",
+    pals_certificate: "PALS Provider",
+    nrp_certificate: "NRP Provider",
+    scfhs_license: "SCFHS Registration",
+  };
+  const keywords = OFFICIAL_KEYWORDS[key] || [];
+  return keywords.some((value) => text.includes(value)) ? (labels[key] || "") : "";
+}
+
+function trustedAhaBarcodeUrl(raw) {
+  const parsed = safeHttpsUrl(raw);
+  if (!parsed) return null;
+  const nativeUrl = new URL(parsed.href);
+  const host = parsed.host.toLowerCase();
+  const path = nativeUrl.pathname.toLowerCase();
+  if (host === "ecards.heart.org") return parsed;
+  if ((host === "heart.org" || host === "www.heart.org") && (path.includes("rqiverify") || path.includes("mycards") || path.includes("ecard"))) return parsed;
+  if (host === "certificates.rqi1stop.com") return parsed;
+  return null;
+}
+
+function extractAhaCodeFromTrustedUrl(raw) {
+  const trusted = trustedAhaBarcodeUrl(raw);
+  if (!trusted) return "";
+  const url = new URL(trusted.href);
+  const preferredKeys = ["ecard", "ecardcode", "ecard_code", "code", "card", "cardid", "card_id", "certificate", "certificateid", "certificate_id", "id"];
+  for (const key of preferredKeys) {
+    const value = plausibleAhaCode(url.searchParams.get(key));
+    if (value) return value;
+  }
+  const queryCandidates = Array.from(url.searchParams.values())
+    .map((value) => plausibleAhaCode(value))
+    .filter(Boolean);
+  const uniqueQuery = Array.from(new Set(queryCandidates));
+  if (uniqueQuery.length === 1) return uniqueQuery[0];
+
+  const pathCandidates = url.pathname.split("/")
+    .map((value) => plausibleAhaCode(decodeURIComponent(value)))
+    .filter(Boolean);
+  const uniquePath = Array.from(new Set(pathCandidates));
+  return uniquePath.length === 1 ? uniquePath[0] : "";
+}
+
+function trustedAhaOfficialCardUrl(raw) {
+  const parsed = safeHttpsUrl(raw);
+  if (!parsed) return null;
+  const url = new URL(parsed.href);
+  const host = parsed.host.toLowerCase();
+  const path = url.pathname.toLowerCase();
+  if (host !== "ecards.heart.org") return null;
+
+  if (path === "/student/myecards/openecard") {
+    const guid = cleanText(url.searchParams.get("eCardGuid"), 80);
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(guid) ? parsed : null;
+  }
+
+  if (path === "/api/relay/v1/ecard/getfullpdf" || path === "/api/relay/v1/ecard/getwalletpdf") {
+    const guid = cleanText(url.searchParams.get("eCardUId"), 80);
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(guid) ? parsed : null;
+  }
+  return null;
+}
+
+async function fetchTrustedAhaOfficialCard(rawUrl) {
+  let current = trustedAhaOfficialCardUrl(rawUrl);
+  if (!current) throw new Error("untrusted_aha_card_url");
+  for (let hop = 0; hop < 3; hop += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    let response;
+    try {
+      response = await fetch(current.href, {
+        method: "GET",
+        redirect: "manual",
+        signal: controller.signal,
+        headers: { accept: "text/html,application/xhtml+xml,application/pdf", "user-agent": "DutySync-Personnel-Verification/1.1.6" },
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get("location");
+      if (!location) throw new Error("aha_redirect_without_location");
+      const next = new URL(location, current.href);
+      current = trustedAhaOfficialCardUrl(next.href);
+      if (!current) throw new Error("aha_redirect_untrusted");
+      continue;
+    }
+    if (!response.ok) throw new Error(`aha_http_${response.status}`);
+    const contentLength = Number(response.headers.get("content-length") || 0);
+    if (contentLength > 1024 * 1024) throw new Error("aha_response_too_large");
+    const contentType = String(response.headers.get("content-type") || "").toLowerCase();
+    if (contentType.includes("application/pdf")) {
+      const body = Buffer.from(await response.arrayBuffer());
+      if (body.length > 1024 * 1024) throw new Error("aha_response_too_large");
+      return { signalText: extractPdfVerificationSignals(body), directUrl: current.href, contentType: "application/pdf" };
+    }
+    const html = (await response.text()).slice(0, MAX_VERIFIER_RESPONSE_CHARS);
+    return { signalText: htmlToCompactText(html), directUrl: current.href, contentType: "text/html" };
+  }
+  throw new Error("aha_redirect_limit");
+}
+
+function extractAhaLookupValue(signalText, trustedUrl) {
+  return extractLookupValue(signalText, "aha") || extractAhaCodeFromTrustedUrl(trustedUrl) || extractUniqueAhaNumericCode(signalText);
+}
+
+function buildCertificateFacts({ key, signalText, employeeName, barcodeValues }) {
+  const expiry = extractExpiryFromSignals(signalText);
+  const holder = explicitHolderName(signalText);
+  const course = detectedCourseName(key, signalText);
+  const nameMatched = holder ? comparePersonName(employeeName, holder) : comparePersonName(employeeName, signalText);
+  const courseMatched = HEART_REQUIREMENT_KEYS.has(key) ? expectedCourseMatches(key, course || signalText) : (course ? true : null);
+  const bars = normalizeBarcodeValues(barcodeValues);
+  const signalUrls = extractVerificationUrls(signalText);
+  const trustedAha = bars.map((value) => trustedAhaBarcodeUrl(value)).find(Boolean)
+    || signalUrls.map((value) => trustedAhaBarcodeUrl(value.href)).find(Boolean)
+    || null;
+  const trustedSha = bars.map((value) => trustedShaResultUrl(value)).find(Boolean)
+    || signalUrls.map((value) => trustedShaResultUrl(value.href)).find(Boolean)
+    || null;
+  const officialSignalDetected = bars.length > 0 || !!trustedAha || !!trustedSha;
+  return {
+    holderName: holder || (nameMatched === true ? cleanText(employeeName, 180) : ""),
+    courseName: course,
+    expiryDate: expiry.date,
+    expiryPrecision: expiry.precision,
+    nameMatched,
+    courseMatched,
+    barcodeDetected: officialSignalDetected,
+    barcodeTrusted: trustedAha || trustedSha ? true : (bars.length ? false : null),
+    barcodeValue: cleanText((trustedAha || trustedSha)?.href || bars[0] || "", 1500),
+    trustedAhaUrl: trustedAha?.href || "",
+    trustedShaUrl: trustedSha?.href || "",
+  };
+}
+
+function buildVerificationCandidate({ key, signalText, legacyVerificationUrl, source, barcodeValues }) {
   if (!source || source.enabled === false) return null;
   const urls = extractVerificationUrls(signalText);
+  for (const value of normalizeBarcodeValues(barcodeValues)) {
+    const parsed = normalizeCandidateUrl(value);
+    if (parsed) urls.unshift(parsed);
+  }
   const legacy = legacyVerificationUrl?.href ? legacyVerificationUrl : null;
   if (legacy) urls.unshift(legacy);
   const shaDirect = urls.map((value) => trustedShaResultUrl(value.href)).find(Boolean) || null;
-  const lowerSignal = String(signalText || "").toLowerCase();
-  if (key === "scfhs_license") {
-    return { provider: "scfhs", providerName: "Saudi Commission for Health Specialties", mode: "assisted", status: "assisted", officialUrl: SCFHS_VERIFY_URL, directUrl: "", lookupLabel: "Registration / file number", lookupValue: extractLookupValue(signalText, "scfhs"), alternatives: [] };
-  }
+  const ahaBarcode = normalizeBarcodeValues(barcodeValues).map((value) => trustedAhaBarcodeUrl(value)).find(Boolean)
+    || urls.map((value) => trustedAhaBarcodeUrl(value.href)).find(Boolean)
+    || null;
+  const lowerSignal = `${String(signalText || "")} ${normalizeBarcodeValues(barcodeValues).join(" ")}`.toLowerCase();
   if (!HEART_REQUIREMENT_KEYS.has(key)) return null;
-  const ahaDetected = /american\s+heart\s+association|ecards\.heart\.org|heart\.org\/rqiverify|\baha\b/i.test(lowerSignal);
-  const shaDetected = !!shaDirect || /saudi\s+heart\s+association|shacpr\.org\.sa|ksa\s*cpr|\bsha\s+(?:bls|acls|pals|nrp)/i.test(lowerSignal);
+  const ahaDetected = !!ahaBarcode || !!extractLookupValue(signalText, "aha") || /american\s+heart\s+association|ecards\.heart\.org|heart\.org\/rqiverify|\baha\b/i.test(lowerSignal);
+  const shaId = extractLookupValue(signalText, "sha");
+  const shaDetected = !!shaDirect || !!shaId || /saudi\s+heart\s+association|shacpr\.org\.sa|ksa\s*cpr|\bsha\s+(?:bls|acls|pals|nrp)/i.test(lowerSignal);
   if (shaDirect || (shaDetected && !ahaDetected)) {
-    return { provider: "sha", providerName: "Saudi Heart Association", mode: shaDirect ? "automatic" : "assisted", status: shaDirect ? "auto_pending" : "assisted", officialUrl: shaDirect?.href || SHA_SEARCH_URL, directUrl: shaDirect?.href || "", lookupLabel: "eCertificate ID", lookupValue: "", alternatives: [{ provider: "aha", providerName: "American Heart Association", officialUrl: AHA_VERIFY_URL }] };
+    return { provider: "sha", providerName: "Saudi Heart Association", mode: (shaDirect || shaId) ? "automatic" : "assisted", status: (shaDirect || shaId) ? "auto_pending" : "assisted", officialUrl: SHA_HOME_URL, directUrl: shaDirect?.href || "", lookupLabel: "eCertificate ID", lookupValue: shaId, alternatives: [{ provider: "aha", providerName: "American Heart Association", officialUrl: AHA_VERIFY_URL }] };
   }
   if (ahaDetected) {
-    return { provider: "aha", providerName: "American Heart Association", mode: "assisted", status: "assisted", officialUrl: AHA_VERIFY_URL, directUrl: "", lookupLabel: "eCard code", lookupValue: extractLookupValue(signalText, "aha"), alternatives: [{ provider: "sha", providerName: "Saudi Heart Association", officialUrl: SHA_SEARCH_URL }] };
+    const ahaLookupValue = extractAhaLookupValue(signalText, ahaBarcode?.href || "");
+    const officialCardUrl = trustedAhaOfficialCardUrl(ahaBarcode?.href || "");
+    const isRqiCode = !!ahaLookupValue && /[A-Za-z]/.test(ahaLookupValue);
+    return {
+      provider: "aha",
+      providerName: "American Heart Association",
+      mode: officialCardUrl ? "automatic" : (ahaBarcode ? "preliminary_barcode" : "assisted"),
+      status: officialCardUrl ? "auto_pending" : (ahaBarcode ? "preliminary_pending" : "assisted"),
+      officialUrl: isRqiCode ? AHA_RQI_VERIFY_URL : AHA_VERIFY_URL,
+      directUrl: officialCardUrl?.href || "",
+      lookupLabel: "eCard Code",
+      lookupValue: ahaLookupValue,
+      alternatives: [{ provider: "sha", providerName: "Saudi Heart Association", officialUrl: SHA_HOME_URL }],
+    };
   }
-  return { provider: "heart_unknown", providerName: "Heart certificate", mode: "assisted", status: "assisted", officialUrl: SHA_SEARCH_URL, directUrl: "", lookupLabel: "", lookupValue: "", alternatives: [{ provider: "aha", providerName: "American Heart Association", officialUrl: AHA_VERIFY_URL }] };
+  return { provider: "heart_unknown", providerName: "Heart certificate", mode: "assisted", status: "assisted", officialUrl: SHA_HOME_URL, directUrl: "", lookupLabel: "", lookupValue: "", alternatives: [{ provider: "aha", providerName: "American Heart Association", officialUrl: AHA_VERIFY_URL }] };
 }
 
-async function resolveSubmissionVerification({ key, buffer, ocrText, legacyVerificationUrl, source, employeeName, expiryDate }) {
-  const signalText = `${cleanText(ocrText, MAX_OCR_CHARS)} ${extractPdfVerificationSignals(buffer)}`.slice(0, MAX_VERIFICATION_SIGNAL_CHARS);
-  const candidate = buildVerificationCandidate({ key, signalText, legacyVerificationUrl, source });
-  if (!candidate) return null;
-  const result = { ...candidate, checkedAt: null, holderName: "", courseName: "", validFrom: "", expiryDate: "", nameMatched: null, courseMatched: null, expiryMatched: null, errorCode: "" };
-  if (candidate.provider !== "sha" || !candidate.directUrl) return result;
+function htmlAttribute(tag, name) {
+  const pattern = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i");
+  const match = String(tag || "").match(pattern);
+  return decodeHtmlEntities(match?.[1] ?? match?.[2] ?? match?.[3] ?? "");
+}
+
+function shaFormDescriptor(html) {
+  const source = String(html || "");
+  const forms = source.match(/<form\b[\s\S]*?<\/form>/gi) || [];
+  for (const form of forms) {
+    if (!/e\s*certificate/i.test(form) && !/Enter\s+eCertificate\s+ID/i.test(form)) continue;
+    const openTag = form.match(/<form\b[^>]*>/i)?.[0] || "";
+    const actionRaw = htmlAttribute(openTag, "action") || SHA_LOOKUP_URL;
+    let actionUrl;
+    try { actionUrl = new URL(actionRaw, SHA_HOME_URL); }
+    catch { continue; }
+    if (actionUrl.protocol !== "https:" || !hostAllowed(actionUrl.hostname.toLowerCase(), ["shacpr.org.sa"])) continue;
+
+    const hidden = [];
+    let certificateField = "";
+    let submitField = null;
+    const inputs = form.match(/<input\b[^>]*>/gi) || [];
+    for (const tag of inputs) {
+      const type = htmlAttribute(tag, "type").toLowerCase();
+      const name = htmlAttribute(tag, "name");
+      const value = htmlAttribute(tag, "value");
+      const placeholder = htmlAttribute(tag, "placeholder");
+      const id = htmlAttribute(tag, "id");
+      const label = `${name} ${id} ${placeholder}`.toLowerCase();
+      if (type === "hidden" && name) hidden.push([name, value]);
+      if (!certificateField && type !== "hidden" && /certificate/.test(label) && /(id|number|no|certificate)/.test(label)) certificateField = name;
+      if (!submitField && (type === "submit" || type === "button") && name) submitField = [name, value || "Verify"];
+    }
+    if (!certificateField) {
+      const named = inputs.map((tag) => ({ name: htmlAttribute(tag, "name"), placeholder: htmlAttribute(tag, "placeholder") }))
+        .find((entry) => entry.name && /e\s*certificate/i.test(entry.placeholder));
+      certificateField = named?.name || "";
+    }
+    return {
+      actionUrl: actionUrl.href,
+      certificateField,
+      hidden,
+      submitField,
+      discovered: true,
+    };
+  }
+  return { actionUrl: SHA_LOOKUP_URL, certificateField: "", hidden: [], submitField: null, discovered: false };
+}
+
+function responseCookieHeader(headers) {
+  const list = typeof headers?.getSetCookie === "function" ? headers.getSetCookie() : [];
+  const raw = list.length ? list : [headers?.get?.("set-cookie") || ""];
+  return raw
+    .flatMap((value) => String(value || "").split(/,(?=\s*[^;,=\s]+=[^;,]+)/g))
+    .map((value) => value.split(";", 1)[0].trim())
+    .filter((value) => /^[^=;\s]+=[^;]+$/.test(value))
+    .join("; ");
+}
+
+function extractShaDirectUrlFromHtml(html) {
+  const urls = extractVerificationUrls(String(html || ""));
+  return urls.map((value) => trustedShaResultUrl(value.href)).find(Boolean) || null;
+}
+
+async function fetchShaHomeContext() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
   try {
-    const html = await fetchTrustedShaHtml(candidate.directUrl);
-    const parsed = parseSaudiHeartVerificationHtml(html);
-    result.checkedAt = new Date().toISOString();
-    result.holderName = parsed.holderName || "";
-    result.courseName = parsed.courseName || "";
-    result.validFrom = parsed.validFrom || "";
-    result.expiryDate = parsed.expiryDate || "";
-    if (parsed.status === "invalid") {
-      result.status = "official_invalid";
+    const response = await fetch(SHA_HOME_URL, {
+      method: "GET",
+      redirect: "manual",
+      signal: controller.signal,
+      headers: { accept: "text/html,application/xhtml+xml", "user-agent": "DutySync-Personnel-Verification/1.2" },
+    });
+    if (!response.ok) throw new Error(`sha_home_http_${response.status}`);
+    const html = (await response.text()).slice(0, MAX_VERIFIER_RESPONSE_CHARS);
+    return { html, cookies: responseCookieHeader(response.headers), form: shaFormDescriptor(html) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function postShaCertificateForm({ actionUrl, fieldName, hidden, submitField, cookies, id }) {
+  const parsedAction = new URL(actionUrl || SHA_LOOKUP_URL, SHA_HOME_URL);
+  if (parsedAction.protocol !== "https:" || !hostAllowed(parsedAction.hostname.toLowerCase(), ["shacpr.org.sa"])) throw new Error("sha_lookup_untrusted_action");
+  const body = new URLSearchParams();
+  for (const [name, value] of Array.isArray(hidden) ? hidden : []) {
+    if (cleanText(name, 180)) body.append(String(name), String(value || ""));
+  }
+  body.set(fieldName, id);
+  if (submitField?.[0]) body.set(submitField[0], submitField[1] || "Verify");
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const headers = {
+      "content-type": "application/x-www-form-urlencoded;charset=UTF-8",
+      accept: "text/html,application/xhtml+xml",
+      origin: "https://shacpr.org.sa",
+      referer: SHA_HOME_URL,
+      "user-agent": "DutySync-Personnel-Verification/1.2",
+    };
+    if (cookies) headers.cookie = cookies;
+    const response = await fetch(parsedAction.href, { method: "POST", redirect: "manual", signal: controller.signal, headers, body: body.toString() });
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get("location");
+      if (!location) throw new Error("sha_lookup_redirect_without_location");
+      const next = new URL(location, parsedAction.href);
+      const direct = trustedShaResultUrl(next.href);
+      if (!direct) throw new Error("sha_lookup_redirect_untrusted");
+      return { html: await fetchTrustedShaHtml(direct.href), directUrl: direct.href, lookupMode: "id" };
+    }
+    if (!response.ok) throw new Error(`sha_lookup_http_${response.status}`);
+    const html = (await response.text()).slice(0, MAX_VERIFIER_RESPONSE_CHARS);
+    const direct = extractShaDirectUrlFromHtml(html);
+    if (direct) return { html: await fetchTrustedShaHtml(direct.href), directUrl: direct.href, lookupMode: "id" };
+    return { html, directUrl: "", lookupMode: "id" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchTrustedShaById(eCertificateId) {
+  const id = cleanText(eCertificateId, 80);
+  if (!/^[A-Za-z0-9-]{6,40}$/.test(id)) throw new Error("invalid_sha_ecertificate_id");
+
+  const context = await fetchShaHomeContext();
+  const discoveredField = cleanText(context.form?.certificateField, 180);
+  const candidates = discoveredField
+    ? [discoveredField]
+    : ["eCertificateID", "eCertificateId", "ECertificateID", "certificateId"];
+  let last = null;
+  for (const fieldName of candidates) {
+    const result = await postShaCertificateForm({
+      actionUrl: context.form?.actionUrl || SHA_LOOKUP_URL,
+      fieldName,
+      hidden: context.form?.hidden || [],
+      submitField: context.form?.submitField || null,
+      cookies: context.cookies,
+      id,
+    });
+    const parsed = parseSaudiHeartVerificationHtml(result.html);
+    if (parsed.status === "found") return result;
+    last = result;
+    if (discoveredField) return result;
+  }
+  return last || { html: "", directUrl: "", lookupMode: "id" };
+}
+
+async function resolveSubmissionVerification({ key, buffer, ocrText, barcodeValues, legacyVerificationUrl, source, employeeName, documentExpiryDate }) {
+  const bars = normalizeBarcodeValues(barcodeValues);
+  const signalText = `${cleanText(ocrText, MAX_OCR_CHARS)} ${extractPdfVerificationSignals(buffer)} ${bars.join(" ")}`.slice(0, MAX_VERIFICATION_SIGNAL_CHARS);
+  const facts = buildCertificateFacts({ key, signalText, employeeName, barcodeValues: bars });
+  const candidate = buildVerificationCandidate({ key, signalText, legacyVerificationUrl, source, barcodeValues: bars });
+  if (!candidate) return { ...facts, provider: "", providerName: "", status: "needs_review", summary: "Document details were read, but no official verification source was recognized.", expirySource: facts.expiryDate ? "document" : "" };
+  const result = {
+    ...candidate,
+    ...facts,
+    checkedAt: null,
+    validFrom: "",
+    expiryMatched: null,
+    errorCode: "",
+    summary: "",
+    expirySource: facts.expiryDate ? "document" : "",
+  };
+
+  if (candidate.provider === "sha" && (candidate.directUrl || candidate.lookupValue)) {
+    try {
+      const fetched = candidate.directUrl
+        ? { html: await fetchTrustedShaHtml(candidate.directUrl), directUrl: candidate.directUrl, lookupMode: "qr" }
+        : await fetchTrustedShaById(candidate.lookupValue);
+      const parsed = parseSaudiHeartVerificationHtml(fetched.html);
+      result.checkedAt = new Date().toISOString();
+      if (fetched.directUrl) result.directUrl = fetched.directUrl;
+      if (parsed.status === "invalid") {
+        result.status = "official_invalid";
+        result.summary = "Saudi Heart Association did not find a valid certificate for this eCertificate ID.";
+        result.errorCode = "sha_official_invalid";
+        return result;
+      }
+      if (parsed.holderName) result.holderName = parsed.holderName;
+      if (parsed.courseName) result.courseName = parsed.courseName;
+      result.validFrom = parsed.validFrom || "";
+      if (parsed.expiryDate) {
+        result.expiryDate = parsed.expiryDate;
+        result.expiryPrecision = "day";
+        result.expirySource = "official_sha";
+      }
+      result.nameMatched = comparePersonName(employeeName, parsed.holderName);
+      result.courseMatched = expectedCourseMatches(key, parsed.courseName);
+      const documentExpiry = cleanText(documentExpiryDate || facts.expiryDate, 20);
+      result.expiryMatched = parsed.expiryDate && documentExpiry ? parsed.expiryDate === documentExpiry : (parsed.expiryDate ? null : false);
+      if (parsed.status === "found" && result.nameMatched === true && result.courseMatched === true && result.expiryMatched !== false) {
+        result.status = "officially_verified";
+        result.summary = "Official SHA record matched the employee, course and certificate expiry.";
+      } else if (parsed.status === "found" && (result.nameMatched === false || result.courseMatched === false || result.expiryMatched === false)) {
+        result.status = "official_mismatch";
+        result.summary = "SHA found the certificate, but one or more certificate details did not match.";
+      } else {
+        result.status = "needs_review";
+        result.summary = "SHA returned a result, but DutySync could not complete every comparison.";
+      }
+      return result;
+    } catch (error) {
+      result.status = "source_unavailable";
+      result.errorCode = cleanText(error?.name === "AbortError" ? "timeout" : error?.message || "verification_unavailable", 100);
+      result.summary = "SHA verification is temporarily unavailable. The document will remain in review.";
       return result;
     }
-    result.nameMatched = comparePersonName(employeeName, parsed.holderName);
-    result.courseMatched = expectedCourseMatches(key, parsed.courseName);
-    result.expiryMatched = parsed.expiryDate && expiryDate ? parsed.expiryDate === expiryDate : null;
-    if (parsed.status === "found" && result.nameMatched === true && result.courseMatched === true && result.expiryMatched === true) {
-      result.status = "officially_verified";
-    } else if (parsed.status === "found" && (result.nameMatched === false || result.courseMatched === false || result.expiryMatched === false)) {
-      result.status = "official_mismatch";
+  }
+
+  if (candidate.provider === "aha") {
+    result.checkedAt = new Date().toISOString();
+    const trustedBarcode = facts.barcodeTrusted === true && !!facts.trustedAhaUrl;
+    const copyableCode = cleanText(candidate.lookupValue, 80);
+
+    if (candidate.directUrl && trustedAhaOfficialCardUrl(candidate.directUrl)) {
+      try {
+        const fetched = await fetchTrustedAhaOfficialCard(candidate.directUrl);
+        const officialFacts = buildCertificateFacts({ key, signalText: fetched.signalText, employeeName, barcodeValues: [] });
+        const officialCode = extractLookupValue(fetched.signalText, "aha") || copyableCode;
+        if (officialFacts.holderName) result.holderName = officialFacts.holderName;
+        if (officialFacts.courseName) result.courseName = officialFacts.courseName;
+        if (officialFacts.expiryDate) {
+          result.expiryDate = officialFacts.expiryDate;
+          result.expiryPrecision = officialFacts.expiryPrecision || "month";
+          result.expirySource = "official_aha";
+        }
+        if (officialCode) result.lookupValue = officialCode;
+        result.directUrl = fetched.directUrl;
+        result.nameMatched = officialFacts.nameMatched;
+        result.courseMatched = officialFacts.courseMatched;
+        const documentExpiry = cleanText(documentExpiryDate || facts.expiryDate, 20);
+        result.expiryMatched = result.expiryDate && documentExpiry ? result.expiryDate === documentExpiry : (result.expiryDate ? null : false);
+        const codeMatched = copyableCode && officialCode ? copyableCode.toUpperCase() === officialCode.toUpperCase() : null;
+        if (result.nameMatched === true && result.courseMatched === true && result.expiryMatched !== false && codeMatched !== false) {
+          result.status = "officially_verified";
+          result.summary = "Official AHA eCard matched the employee, course, eCard Code and renewal date.";
+        } else if (result.nameMatched === false || result.courseMatched === false || result.expiryMatched === false || codeMatched === false) {
+          result.status = "official_mismatch";
+          result.summary = "AHA found the eCard, but one or more official details did not match the submitted certificate.";
+        } else {
+          result.status = "needs_review";
+          result.summary = "AHA returned the official eCard, but DutySync could not complete every comparison.";
+        }
+        return result;
+      } catch (error) {
+        result.errorCode = cleanText(error?.name === "AbortError" ? "timeout" : error?.message || "verification_unavailable", 100);
+      }
+    }
+
+    if (facts.nameMatched === false || facts.courseMatched === false || facts.barcodeTrusted === false) {
+      result.status = "preliminary_mismatch";
+      result.summary = "AHA document details need attention before reviewer approval.";
+    } else if (trustedBarcode && copyableCode && facts.nameMatched === true && facts.courseMatched === true && !!facts.expiryDate) {
+      result.status = "preliminary_match";
+      result.summary = "Official AHA source recognized. The employee, course and renewal date matched, and the eCard Code is ready for official verification.";
+    } else if (trustedBarcode && !copyableCode) {
+      result.status = "assisted";
+      result.summary = "Official AHA source recognized, but the eCard Code could not be read reliably.";
+    } else if (copyableCode) {
+      result.status = "assisted";
+      result.summary = "AHA eCard Code was read and is ready for official Employer verification.";
     } else {
-      result.status = "needs_review";
+      result.status = "assisted";
+      result.summary = facts.barcodeDetected ? "AHA source was detected; complete the official eCard check before approval." : "AHA eCard details were read; complete the official eCard check before approval.";
     }
     return result;
-  } catch (error) {
-    result.status = "source_unavailable";
-    result.errorCode = cleanText(error?.name === "AbortError" ? "timeout" : error?.message || "verification_unavailable", 100);
-    return result;
   }
+
+  result.summary = "Official verification requires reviewer confirmation.";
+  return result;
 }
 
 function requirementKeywords(key) {
@@ -552,8 +1243,8 @@ function createPersonnelSubmissionService(options) {
     return admin.storage().bucket(bucketName);
   }
 
-  const selfActions = new Set(["portal_state", "submit_credential", "submit_booking", "cancel_submission", "get_my_submission_file"]);
-  const controlActions = new Set(["list_review_queue", "review_submission", "list_verification_sources", "upsert_verification_source", "get_submission_file", "list_lifecycle_issues", "retry_storage_cleanup"]);
+  const selfActions = new Set(["portal_state", "inspect_submission_evidence", "submit_credential", "submit_booking", "cancel_submission", "get_my_submission_file"]);
+  const controlActions = new Set(["list_review_queue", "review_submission", "recheck_submission_verification", "list_verification_sources", "upsert_verification_source", "get_submission_file", "list_lifecycle_issues", "retry_storage_cleanup"]);
 
   async function assignmentState(employeeId) {
     const snap = await db.collection("personnelRequirementAssignments").doc(employeeId).get();
@@ -561,6 +1252,7 @@ function createPersonnelSubmissionService(options) {
   }
 
   async function loadVerificationSource(key) {
+    if (key === "scfhs_license") return null;
     const snap = await db.collection(VERIFICATION_SOURCES).doc(key).get();
     return mergeVerificationSource(key, snap.exists ? { id: snap.id, ...(snap.data() || {}) } : null);
   }
@@ -636,15 +1328,7 @@ function createPersonnelSubmissionService(options) {
     return snap.docs.some((doc) => requirementKey(doc.data()?.requirementKey) === key && ["uploading", "needs_review"].includes(cleanText(doc.data()?.status, 40)));
   }
 
-  async function submit(payload, actor, submissionKind) {
-    const { key, requirement, current, assigned } = await resolveRequirement(actor, payload.requirementKey);
-    if (submissionKind === "credential" && current && !submissionAllowedForStatus(current?.status || current?.employeeVisibleStatus, true)) {
-      throw new HttpsError("failed-precondition", "This credential is current and is not yet eligible for replacement.");
-    }
-    if (submissionKind === "booking" && requirement.bookingPolicy !== "bookable" && requirement.bookable !== true) {
-      throw new HttpsError("failed-precondition", "Booking evidence is not enabled for this requirement.");
-    }
-
+  function validateEvidenceForRequirement(payload, requirement) {
     let buffer;
     try { buffer = decodeSubmissionBase64(payload.fileContentBase64); }
     catch (error) {
@@ -661,34 +1345,145 @@ function createPersonnelSubmissionService(options) {
     if (pdfPageCount > 0 && pdfPageCount > maxPages) {
       throw new HttpsError("invalid-argument", `This requirement accepts up to ${maxPages} PDF page${maxPages === 1 ? "" : "s"}.`);
     }
+    return { buffer, detected, pdfPageCount, maxPages };
+  }
+
+  async function inspectSubmissionEvidence(payload, actor) {
+    const { key, requirement } = await resolveRequirement(actor, payload.requirementKey);
+    const { buffer, detected, pdfPageCount, maxPages } = validateEvidenceForRequirement(payload, requirement);
+    const verificationSource = await loadVerificationSource(key);
+    const ocrText = cleanText(payload.ocrText, MAX_OCR_CHARS);
+    const barcodeValues = normalizeBarcodeValues(payload.barcodeValues);
+    const employeeName = cleanText(actor.data?.fullName || actor.data?.employeeName || actor.data?.name || actor.employeeId, 180);
+    const signalText = `${ocrText} ${extractPdfVerificationSignals(buffer)} ${barcodeValues.join(" ")}`.slice(0, MAX_VERIFICATION_SIGNAL_CHARS);
+    const facts = buildCertificateFacts({ key, signalText, employeeName, barcodeValues });
+    const verification = verificationSource
+      ? await resolveSubmissionVerification({ key, buffer, ocrText, barcodeValues, legacyVerificationUrl: null, source: verificationSource, employeeName, documentExpiryDate: facts.expiryDate })
+      : {
+        ...facts,
+        status: "needs_review",
+        summary: key === "scfhs_license"
+          ? "SCFHS document details were read for reviewer confirmation. No online verification is required."
+          : "Document details were read, but no official verification source is configured.",
+      };
+    const expiryDate = cleanText(verification?.expiryDate || facts.expiryDate, 20);
+    return {
+      inspection: {
+        ...verification,
+        expiryDate,
+        expiryPrecision: cleanText(verification?.expiryPrecision || facts.expiryPrecision, 20),
+        expirySource: cleanText(verification?.expirySource || (expiryDate ? "document" : ""), 40),
+        pdfPageCount: pdfPageCount || null,
+        maxPages,
+        fileFamily: detected.family,
+      },
+    };
+  }
+
+  async function submit(payload, actor, submissionKind) {
+    const { key, requirement, current } = await resolveRequirement(actor, payload.requirementKey);
+    if (submissionKind === "credential" && current && !submissionAllowedForStatus(current?.status || current?.employeeVisibleStatus, true)) {
+      throw new HttpsError("failed-precondition", "This credential is current and is not yet eligible for replacement.");
+    }
+    if (submissionKind === "booking" && requirement.bookingPolicy !== "bookable" && requirement.bookable !== true) {
+      throw new HttpsError("failed-precondition", "Booking is not enabled for this requirement.");
+    }
 
     const today = actor.todayDateKey;
-    let expiryDate = null;
-    let bookingDate = null;
-    if (submissionKind === "credential" && requirement.expiryRequired !== false) {
-      expiryDate = isoDateKey(payload.expiryDate);
-      if (!expiryDate) throw new HttpsError("invalid-argument", "Select the credential expiry date.");
-      if (expiryDate < today) throw new HttpsError("invalid-argument", "The replacement credential expiry date cannot be in the past.");
-    }
     if (submissionKind === "booking") {
-      bookingDate = isoDateKey(payload.bookingDate);
+      const bookingDate = isoDateKey(payload.bookingDate);
       if (!bookingDate) throw new HttpsError("invalid-argument", "Select the confirmed booking date.");
       if (bookingDate < today) throw new HttpsError("invalid-argument", "The booking date cannot be in the past.");
+      if (await pendingSubmissionExists(actor.employeeId, key, BOOKING_SUBMISSIONS)) {
+        throw new HttpsError("already-exists", "A booking for this item is already waiting for review.");
+      }
+
+      const ref = db.collection(BOOKING_SUBMISSIONS).doc();
+      const submittedAt = FieldValue.serverTimestamp();
+      const employeeName = cleanText(actor.data?.fullName || actor.data?.employeeName || actor.data?.name || actor.employeeId, 180);
+      await ref.create({
+        schemaVersion: SUBMISSION_SCHEMA_VERSION,
+        submissionKind: "booking",
+        employeeId: actor.employeeId,
+        employeeDocumentId: cleanText(actor.id, 300),
+        employeeName,
+        requirementKey: key,
+        requirementName: cleanText(requirement.displayName || key, 140),
+        status: "needs_review",
+        expiryDate: null,
+        expirySource: "",
+        bookingDate,
+        fileName: "",
+        contentType: "",
+        byteSize: 0,
+        sha256: "",
+        storagePath: "",
+        storageDeletionPending: false,
+        ocrText: "",
+        ocrMode: "not_applicable",
+        barcodeValues: [],
+        barcodeMode: "not_applicable",
+        verificationUrl: "",
+        verificationHost: "",
+        verification: null,
+        precheck: null,
+        submittedAt,
+        submittedByUid: cleanText(actor.callerUid, 180),
+        submittedByEmployeeId: actor.employeeId,
+        updatedAt: submittedAt,
+      });
+      await audit(actor, "booking_date_submitted", {
+        targetEmployeeId: actor.employeeId,
+        requirementKey: key,
+        source: "personnel_self_service",
+        safeDetails: { submissionId: ref.id, bookingDate },
+      });
+      return { submission: publicSubmission({
+        id: ref.id,
+        submissionKind: "booking",
+        requirementKey: key,
+        requirementName: requirement.displayName,
+        status: "needs_review",
+        expiryDate: null,
+        bookingDate,
+        fileName: "",
+        contentType: "",
+        byteSize: 0,
+        verificationUrl: "",
+        verification: null,
+        precheck: null,
+      }) };
     }
 
-    const collectionName = submissionKind === "booking" ? BOOKING_SUBMISSIONS : CREDENTIAL_SUBMISSIONS;
-    if (await pendingSubmissionExists(actor.employeeId, key, collectionName)) {
-      throw new HttpsError("already-exists", "A submission for this item is already waiting for review.");
-    }
-
+    const { buffer, detected, pdfPageCount, maxPages } = validateEvidenceForRequirement(payload, requirement);
     const verificationUrl = safeHttpsUrl(payload.verificationUrl);
     if (payload.verificationUrl && !verificationUrl) throw new HttpsError("invalid-argument", "Verification links must use HTTPS.");
     const verificationSource = await loadVerificationSource(key);
     const ocrText = cleanText(payload.ocrText, MAX_OCR_CHARS);
+    const barcodeValues = normalizeBarcodeValues(payload.barcodeValues);
     const employeeName = cleanText(actor.data?.fullName || actor.data?.employeeName || actor.data?.name || actor.employeeId, 180);
+    const signalText = `${ocrText} ${extractPdfVerificationSignals(buffer)} ${barcodeValues.join(" ")}`.slice(0, MAX_VERIFICATION_SIGNAL_CHARS);
+    const facts = buildCertificateFacts({ key, signalText, employeeName, barcodeValues });
     const verification = submissionKind === "credential" && verificationSource
-      ? await resolveSubmissionVerification({ key, buffer, ocrText, legacyVerificationUrl: verificationUrl, source: verificationSource, employeeName, expiryDate })
+      ? await resolveSubmissionVerification({ key, buffer, ocrText, barcodeValues, legacyVerificationUrl: verificationUrl, source: verificationSource, employeeName, documentExpiryDate: facts.expiryDate })
       : null;
+
+    let expiryDate = null;
+    let expirySource = "";
+    const bookingDate = null;
+    if (requirement.expiryRequired !== false) {
+      const automaticExpiry = isoDateKey(verification?.expiryDate || facts.expiryDate);
+      const manualFallback = isoDateKey(payload.expiryDate);
+      expiryDate = automaticExpiry || manualFallback;
+      expirySource = automaticExpiry ? cleanText(verification?.expirySource || "document", 40) : (manualFallback ? "manual" : "");
+      if (!expiryDate) throw new HttpsError("invalid-argument", "DutySync could not read the credential expiry date. Confirm it manually and try again.");
+      if (expiryDate < today) throw new HttpsError("invalid-argument", "The replacement credential expiry date cannot be in the past.");
+    }
+    const collectionName = CREDENTIAL_SUBMISSIONS;
+    if (await pendingSubmissionExists(actor.employeeId, key, collectionName)) {
+      throw new HttpsError("already-exists", "A submission for this item is already waiting for review.");
+    }
+
     const trustedVerificationUrl = safeHttpsUrl(verification?.directUrl || verification?.officialUrl || "");
     const precheck = {
       ...buildSubmissionPrecheck({ requirement: { ...requirement, key }, ocrText, employeeId: actor.employeeId, verificationUrl: trustedVerificationUrl, verificationSource, fileFamily: detected.family }),
@@ -697,6 +1492,9 @@ function createPersonnelSubmissionService(options) {
       maxPages,
       verificationStatus: cleanText(verification?.status, 60),
       verificationProvider: cleanText(verification?.provider, 40),
+      expirySource,
+      barcodeDetected: barcodeValues.length > 0,
+      barcodeTrusted: verification?.barcodeTrusted ?? null,
     };
 
     const ref = db.collection(collectionName).doc();
@@ -716,6 +1514,7 @@ function createPersonnelSubmissionService(options) {
       requirementName: cleanText(requirement.displayName || key, 140),
       status: "uploading",
       expiryDate,
+      expirySource,
       bookingDate,
       fileName,
       contentType: detected.contentType,
@@ -724,7 +1523,9 @@ function createPersonnelSubmissionService(options) {
       storagePath: path,
       storageDeletionPending: false,
       ocrText,
-      ocrMode: detected.family === "image" ? (ocrText ? "device_image_ocr" : "device_image_ocr_unavailable") : "pdf_no_device_ocr",
+      ocrMode: cleanText(payload.ocrMode || (detected.family === "image" ? (ocrText ? "device_image_ocr" : "device_image_ocr_unavailable") : "pdf_no_device_ocr"), 60),
+      barcodeValues,
+      barcodeMode: cleanText(payload.barcodeMode || (detected.family === "image" ? (barcodeValues.length ? "device_image_barcode" : "device_image_barcode_unavailable") : "pdf_no_device_barcode"), 60),
       verificationUrl: cleanText(verification?.directUrl || verificationUrl?.href || "", 1500),
       verificationHost: cleanText(trustedVerificationUrl?.host || verificationUrl?.host || "", 255),
       verification,
@@ -761,7 +1562,7 @@ function createPersonnelSubmissionService(options) {
       targetEmployeeId: actor.employeeId,
       requirementKey: key,
       source: "personnel_self_service",
-      safeDetails: { submissionId: ref.id, contentType: detected.contentType, byteSize: buffer.length, precheck: precheck.outcome, verificationStatus: cleanText(verification?.status, 60), verificationProvider: cleanText(verification?.provider, 40) },
+      safeDetails: { submissionId: ref.id, contentType: detected.contentType, byteSize: buffer.length, precheck: precheck.outcome, verificationStatus: cleanText(verification?.status, 60), verificationProvider: cleanText(verification?.provider, 40), expirySource },
     });
     return { submission: publicSubmission({ id: ref.id, ...({ submissionKind, requirementKey: key, requirementName: requirement.displayName, status: "needs_review", expiryDate, bookingDate, fileName, contentType: detected.contentType, byteSize: buffer.length, verificationUrl: cleanText(verification?.directUrl || verificationUrl?.href || "", 1500), verification, precheck }) }) };
   }
@@ -890,6 +1691,80 @@ function createPersonnelSubmissionService(options) {
     return loadSubmissionFile(ref, snap.data() || {});
   }
 
+  async function recheckSubmissionVerification(payload, actor) {
+    const { ref, snap, submissionKind } = await locateSubmissionForReview(payload);
+    if (submissionKind !== "credential") throw new HttpsError("failed-precondition", "Verification refresh is available for credential submissions only.");
+    const submission = snap.data() || {};
+    if (cleanText(submission.status, 40) !== "needs_review") throw new HttpsError("failed-precondition", "Only a submission waiting for review can be rechecked.");
+    const key = requirementKey(submission.requirementKey);
+    if (!key) throw new HttpsError("failed-precondition", "The submission requirement could not be resolved.");
+    if (!submission.storagePath) throw new HttpsError("failed-precondition", "The submitted evidence is no longer available.");
+
+    const verificationSource = await loadVerificationSource(key);
+    if (!verificationSource || verificationSource.enabled === false) throw new HttpsError("failed-precondition", "No active verification source is configured for this requirement.");
+
+    const [buffer] = await personnelStorageBucket().file(submission.storagePath).download();
+    if (!buffer.length || buffer.length > MAX_FILE_BYTES) throw new HttpsError("resource-exhausted", "The submitted evidence is outside the supported verification size.");
+
+    const employeeName = cleanText(submission.employeeName || submission.employeeId, 180);
+    const ocrText = cleanText(submission.ocrText, MAX_OCR_CHARS);
+    const barcodeValues = normalizeBarcodeValues(submission.barcodeValues);
+    const legacyVerificationUrl = safeHttpsUrl(submission.verificationUrl);
+    const verification = await resolveSubmissionVerification({
+      key,
+      buffer,
+      ocrText,
+      barcodeValues,
+      legacyVerificationUrl,
+      source: verificationSource,
+      employeeName,
+      documentExpiryDate: cleanText(submission.expiryDate, 20),
+    });
+    const nextExpiry = isoDateKey(verification?.expiryDate) || isoDateKey(submission.expiryDate) || null;
+    const nextExpirySource = cleanText(verification?.expirySource || submission.expirySource || (nextExpiry ? "document" : ""), 40);
+    const trustedVerificationUrl = safeHttpsUrl(verification?.directUrl || verification?.officialUrl || submission.verificationUrl || "");
+    const nextPrecheck = {
+      ...(submission.precheck && typeof submission.precheck === "object" ? submission.precheck : {}),
+      verificationStatus: cleanText(verification?.status, 60),
+      verificationProvider: cleanText(verification?.provider, 40),
+      expirySource: nextExpirySource,
+      barcodeDetected: barcodeValues.length > 0,
+      barcodeTrusted: verification?.barcodeTrusted ?? null,
+    };
+
+    await ref.set({
+      verification,
+      verificationUrl: cleanText(verification?.directUrl || submission.verificationUrl || "", 1500),
+      verificationHost: cleanText(trustedVerificationUrl?.host || "", 255),
+      expiryDate: nextExpiry,
+      expirySource: nextExpirySource,
+      precheck: nextPrecheck,
+      verificationRecheckedAt: FieldValue.serverTimestamp(),
+      verificationRecheckedBy: actor.employeeId,
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+
+    await audit(actor, "personnel_submission_verification_rechecked", {
+      targetEmployeeId: cleanText(submission.employeeId, 100),
+      requirementKey: key,
+      safeDetails: {
+        submissionId: ref.id,
+        provider: cleanText(verification?.provider, 40),
+        status: cleanText(verification?.status, 60),
+      },
+    });
+
+    const refreshed = await ref.get();
+    return {
+      submission: {
+        ...publicSubmission(refreshed),
+        employeeId: cleanText(refreshed.data()?.employeeId, 100),
+        employeeName: cleanText(refreshed.data()?.employeeName, 180),
+        ocrText: cleanText(refreshed.data()?.ocrText, MAX_OCR_CHARS),
+      },
+    };
+  }
+
   async function supersedePreviousSubmission(previousId, collectionName, replacementId) {
     if (!previousId || previousId === replacementId) return { pending: false };
     const ref = db.collection(collectionName).doc(previousId);
@@ -929,9 +1804,11 @@ function createPersonnelSubmissionService(options) {
       return { reviewed: true, decision, submissionId: ref.id, storageCleanupPending: cleanup.pending };
     }
 
-    if (!submission.storagePath) throw new HttpsError("failed-precondition", "The submitted evidence is no longer available. Request a new document instead.");
-    const [evidenceExists] = await personnelStorageBucket().file(submission.storagePath).exists();
-    if (!evidenceExists) throw new HttpsError("failed-precondition", "The submitted evidence is missing from secure storage. Request a new document instead.");
+    if (submissionKind !== "booking") {
+      if (!submission.storagePath) throw new HttpsError("failed-precondition", "The submitted evidence is no longer available. Request a new document instead.");
+      const [evidenceExists] = await personnelStorageBucket().file(submission.storagePath).exists();
+      if (!evidenceExists) throw new HttpsError("failed-precondition", "The submitted evidence is missing from secure storage. Request a new document instead.");
+    }
 
     const settings = await loadSettings();
     const catalog = await listRequirementCatalog();
@@ -1039,7 +1916,9 @@ function createPersonnelSubmissionService(options) {
 
   async function listVerificationSources() {
     const snap = await db.collection(VERIFICATION_SOURCES).limit(100).get();
-    const custom = new Map(snap.docs.map((doc) => [doc.id, { id: doc.id, ...(doc.data() || {}) }]));
+    const custom = new Map(snap.docs
+      .filter((doc) => requirementKey(doc.id) !== "scfhs_license")
+      .map((doc) => [doc.id, { id: doc.id, ...(doc.data() || {}) }]));
     const keys = new Set([...Object.keys(DEFAULT_VERIFICATION_SOURCES), ...custom.keys()]);
     return { sources: Array.from(keys).map((key) => mergeVerificationSource(key, custom.get(key) || null)).filter(Boolean) };
   }
@@ -1047,6 +1926,7 @@ function createPersonnelSubmissionService(options) {
   async function upsertVerificationSource(payload, actor) {
     const key = requirementKey(payload.requirementKey || payload.key);
     if (!key) throw new HttpsError("invalid-argument", "Requirement is required.");
+    if (key === "scfhs_license") throw new HttpsError("failed-precondition", "Online verification is disabled for SCFHS in DutySync.");
     const hosts = Array.from(new Set((Array.isArray(payload.allowedHosts) ? payload.allowedHosts : [])
       .map((value) => cleanText(value, 255).toLowerCase().replace(/^https?:\/\//, "").split("/")[0])
       .filter((value) => /^[a-z0-9.-]+$/.test(value))))
@@ -1088,6 +1968,7 @@ function createPersonnelSubmissionService(options) {
 
   async function handleSelf(action, payload, actor) {
     if (action === "portal_state") return portalState(actor);
+    if (action === "inspect_submission_evidence") return inspectSubmissionEvidence(payload, actor);
     if (action === "submit_credential") return submit(payload, actor, "credential");
     if (action === "submit_booking") return submit(payload, actor, "booking");
     if (action === "cancel_submission") return cancelSubmission(payload, actor);
@@ -1098,6 +1979,7 @@ function createPersonnelSubmissionService(options) {
   async function handleControl(action, payload, actor) {
     if (action === "list_review_queue") return listReviewQueue();
     if (action === "review_submission") return reviewSubmission(payload, actor);
+    if (action === "recheck_submission_verification") return recheckSubmissionVerification(payload, actor);
     if (action === "list_verification_sources") return listVerificationSources();
     if (action === "upsert_verification_source") return upsertVerificationSource(payload, actor);
     if (action === "get_submission_file") return getSubmissionFileForControl(payload);
@@ -1128,11 +2010,23 @@ module.exports = {
   estimatePdfPageCount,
   DEFAULT_VERIFICATION_SOURCES,
   extractPdfVerificationSignals,
+  extractPdfAcroFormSignalsFromText,
+  extractPdfTextOperatorSignals,
   extractVerificationUrls,
   parseSaudiHeartVerificationHtml,
   buildVerificationCandidate,
   comparePersonName,
   parseShaDate,
+  parseDocumentDate,
+  extractLookupValue,
+  buildCertificateFacts,
+  trustedAhaBarcodeUrl,
+  trustedAhaOfficialCardUrl,
+  extractAhaCodeFromTrustedUrl,
+  fetchTrustedAhaOfficialCard,
+  shaFormDescriptor,
+  responseCookieHeader,
+  fetchTrustedShaById,
   resolveSubmissionVerification,
   fetchTrustedShaHtml,
   decodeSubmissionBase64,

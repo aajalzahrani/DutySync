@@ -68,6 +68,30 @@ export type ShiftEvent = {
   hrEntryStatus?: string;
   closurePath?: string;
   source?: string;
+  coverageClaimId?: string;
+  coverageOpportunityId?: string;
+  coverageStartAt?: string;
+  coverageEndAt?: string;
+  timeBalanceCoverageType?: string;
+  coverageLinkMode?: string;
+  approvalSource?: string;
+  scheduleLinkedAt?: any;
+  scheduleLinkedBy?: string;
+  scheduleLinkedByName?: string;
+  lifecycleAutomationVersion?: string;
+  lifecycleDueAt?: string | null;
+  lifecycleStage?: string;
+  followUpDueDate?: string;
+  followUpDueAt?: string;
+  followUpCompletedAt?: any;
+  followUpCompletedBy?: string;
+  followUpCompletedByName?: string;
+  autoClosedAt?: any;
+  lastAutomatedAction?: string;
+  lastAutomatedAt?: any;
+  lastAutomatedBy?: string;
+  lastAutomatedByName?: string;
+  lastAutomatedReason?: string;
   createdAt?: any;
   createdBy?: string;
   createdByName?: string;
@@ -81,6 +105,9 @@ export type ShiftEvent = {
   lineManagerApprovedByName?: string;
   lineManagerRejectedAt?: any;
   lineManagerRejectedByName?: string;
+  lineManagerClosedAt?: any;
+  lineManagerClosedBy?: string;
+  lineManagerClosedByName?: string;
   cancelledAt?: any;
   cancelledByName?: string;
   operationalRevision?: number;
@@ -253,6 +280,30 @@ export function normalizeEvent(id: string, raw: any): ShiftEvent {
     hrEntryStatus: String(raw?.hrEntryStatus || '').trim(),
     closurePath: String(raw?.closurePath || '').trim(),
     source: String(raw?.source || 'app').trim(),
+    coverageClaimId: String(raw?.coverageClaimId || '').trim(),
+    coverageOpportunityId: String(raw?.coverageOpportunityId || '').trim(),
+    coverageStartAt: String(raw?.coverageStartAt || '').trim(),
+    coverageEndAt: String(raw?.coverageEndAt || '').trim(),
+    timeBalanceCoverageType: String(raw?.timeBalanceCoverageType || '').trim(),
+    coverageLinkMode: String(raw?.coverageLinkMode || '').trim(),
+    approvalSource: String(raw?.approvalSource || '').trim(),
+    scheduleLinkedAt: raw?.scheduleLinkedAt,
+    scheduleLinkedBy: String(raw?.scheduleLinkedBy || '').trim(),
+    scheduleLinkedByName: String(raw?.scheduleLinkedByName || '').trim(),
+    lifecycleAutomationVersion: String(raw?.lifecycleAutomationVersion || '').trim(),
+    lifecycleDueAt: raw?.lifecycleDueAt == null ? null : String(raw.lifecycleDueAt).trim(),
+    lifecycleStage: String(raw?.lifecycleStage || '').trim(),
+    followUpDueDate: String(raw?.followUpDueDate || '').trim(),
+    followUpDueAt: String(raw?.followUpDueAt || '').trim(),
+    followUpCompletedAt: raw?.followUpCompletedAt,
+    followUpCompletedBy: String(raw?.followUpCompletedBy || '').trim(),
+    followUpCompletedByName: String(raw?.followUpCompletedByName || '').trim(),
+    autoClosedAt: raw?.autoClosedAt,
+    lastAutomatedAction: String(raw?.lastAutomatedAction || '').trim(),
+    lastAutomatedAt: raw?.lastAutomatedAt,
+    lastAutomatedBy: String(raw?.lastAutomatedBy || '').trim(),
+    lastAutomatedByName: String(raw?.lastAutomatedByName || '').trim(),
+    lastAutomatedReason: String(raw?.lastAutomatedReason || '').trim(),
     createdAt: raw?.createdAt,
     createdBy: String(raw?.createdBy || '').trim(),
     createdByName: String(raw?.createdByName || '').trim(),
@@ -266,6 +317,9 @@ export function normalizeEvent(id: string, raw: any): ShiftEvent {
     lineManagerApprovedByName: String(raw?.lineManagerApprovedByName || '').trim(),
     lineManagerRejectedAt: raw?.lineManagerRejectedAt,
     lineManagerRejectedByName: String(raw?.lineManagerRejectedByName || '').trim(),
+    lineManagerClosedAt: raw?.lineManagerClosedAt,
+    lineManagerClosedBy: String(raw?.lineManagerClosedBy || '').trim(),
+    lineManagerClosedByName: String(raw?.lineManagerClosedByName || '').trim(),
     cancelledAt: raw?.cancelledAt,
     cancelledByName: String(raw?.cancelledByName || '').trim(),
     operationalRevision: Math.max(1, Number(raw?.operationalRevision) || 1),

@@ -1,5 +1,6 @@
 import TextRecognition from '@react-native-ml-kit/text-recognition';
 import * as DocumentPicker from 'expo-document-picker';
+import { Camera } from 'expo-camera';
 import * as FileSystem from 'expo-file-system/legacy';
 
 import { cloudFunctions } from './firebaseConfig';
@@ -60,6 +61,32 @@ export type PersonnelPickedEvidence = {
   fileContentBase64: string;
   ocrText: string;
   ocrMode: 'device_image_ocr' | 'device_image_ocr_unavailable' | 'pdf_no_device_ocr';
+  barcodeValues: string[];
+  barcodeMode: 'device_image_barcode' | 'device_image_barcode_unavailable' | 'pdf_no_device_barcode';
+};
+
+export type PersonnelEvidenceInspection = {
+  provider?: string;
+  providerName?: string;
+  status?: string;
+  summary?: string;
+  holderName?: string;
+  courseName?: string;
+  expiryDate?: string;
+  expiryPrecision?: 'day' | 'month' | string;
+  expirySource?: 'official_sha' | 'document' | 'manual' | string;
+  nameMatched?: boolean | null;
+  courseMatched?: boolean | null;
+  expiryMatched?: boolean | null;
+  lookupLabel?: string;
+  lookupValue?: string;
+  officialUrl?: string;
+  directUrl?: string;
+  barcodeDetected?: boolean;
+  barcodeTrusted?: boolean | null;
+  barcodeValue?: string;
+  checkedAt?: string | null;
+  errorCode?: string;
 };
 
 function safeMimeType(asset: DocumentPicker.DocumentPickerAsset) {
@@ -106,6 +133,8 @@ export async function pickPersonnelEvidence(requirement: Pick<PersonnelPortalReq
 
   let ocrText = '';
   let ocrMode: PersonnelPickedEvidence['ocrMode'] = 'pdf_no_device_ocr';
+  let barcodeValues: string[] = [];
+  let barcodeMode: PersonnelPickedEvidence['barcodeMode'] = 'pdf_no_device_barcode';
   if (contentType.startsWith('image/')) {
     try {
       const recognized: any = await TextRecognition.recognize(asset.uri);
@@ -114,6 +143,14 @@ export async function pickPersonnelEvidence(requirement: Pick<PersonnelPortalReq
     } catch (error) {
       console.log('Personnel image OCR unavailable:', error);
       ocrMode = 'device_image_ocr_unavailable';
+    }
+    try {
+      const scanned: any[] = await Camera.scanFromURLAsync(asset.uri, ['qr', 'code128', 'pdf417', 'datamatrix', 'code39', 'code93']);
+      barcodeValues = Array.from(new Set((Array.isArray(scanned) ? scanned : []).map((entry: any) => String(entry?.data || '').trim()).filter(Boolean))).slice(0, 8);
+      barcodeMode = barcodeValues.length ? 'device_image_barcode' : 'device_image_barcode_unavailable';
+    } catch (error) {
+      console.log('Personnel image barcode scan unavailable:', error);
+      barcodeMode = 'device_image_barcode_unavailable';
     }
   }
 
@@ -125,6 +162,8 @@ export async function pickPersonnelEvidence(requirement: Pick<PersonnelPortalReq
     fileContentBase64,
     ocrText,
     ocrMode,
+    barcodeValues,
+    barcodeMode,
   };
 }
 
@@ -137,28 +176,57 @@ export async function loadPersonnelPortalState(): Promise<PersonnelPortalState> 
   };
 }
 
-export async function submitPersonnelEvidence(input: {
-  submissionKind: 'credential' | 'booking';
+
+export async function inspectPersonnelEvidence(input: {
   requirementKey: string;
-  expiryDate?: string | null;
-  bookingDate?: string | null;
-  verificationUrl?: string;
   evidence: PersonnelPickedEvidence;
-}) {
+}): Promise<PersonnelEvidenceInspection> {
   const callable = httpsCallable(cloudFunctions, 'personnelFileControlApi');
   const response: any = await callable({
-    action: input.submissionKind === 'booking' ? 'submit_booking' : 'submit_credential',
+    action: 'inspect_submission_evidence',
     requirementKey: input.requirementKey,
-    expiryDate: input.expiryDate || null,
-    bookingDate: input.bookingDate || null,
-    verificationUrl: String(input.verificationUrl || '').trim(),
     fileName: input.evidence.fileName,
     contentType: input.evidence.contentType,
     byteSize: input.evidence.byteSize,
     fileContentBase64: input.evidence.fileContentBase64,
     ocrText: input.evidence.ocrText,
     ocrMode: input.evidence.ocrMode,
+    barcodeValues: input.evidence.barcodeValues,
+    barcodeMode: input.evidence.barcodeMode,
   });
+  return (response?.data?.inspection || {}) as PersonnelEvidenceInspection;
+}
+
+export async function submitPersonnelEvidence(input: {
+  submissionKind: 'credential' | 'booking';
+  requirementKey: string;
+  expiryDate?: string | null;
+  bookingDate?: string | null;
+  verificationUrl?: string;
+  evidence?: PersonnelPickedEvidence | null;
+}) {
+  const callable = httpsCallable(cloudFunctions, 'personnelFileControlApi');
+  const payload: any = {
+    action: input.submissionKind === 'booking' ? 'submit_booking' : 'submit_credential',
+    requirementKey: input.requirementKey,
+    expiryDate: input.expiryDate || null,
+    bookingDate: input.bookingDate || null,
+    verificationUrl: String(input.verificationUrl || '').trim(),
+  };
+  if (input.submissionKind === 'credential') {
+    if (!input.evidence) throw new Error('Select a certificate document before submitting.');
+    Object.assign(payload, {
+      fileName: input.evidence.fileName,
+      contentType: input.evidence.contentType,
+      byteSize: input.evidence.byteSize,
+      fileContentBase64: input.evidence.fileContentBase64,
+      ocrText: input.evidence.ocrText,
+      ocrMode: input.evidence.ocrMode,
+      barcodeValues: input.evidence.barcodeValues,
+      barcodeMode: input.evidence.barcodeMode,
+    });
+  }
+  const response: any = await callable(payload);
   return response?.data?.submission as PersonnelSubmissionSummary;
 }
 

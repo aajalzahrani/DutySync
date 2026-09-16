@@ -76,9 +76,16 @@ matrixRows
   'EducationalActivityQrScanner',
   'EducationalActivityQrDisplay',
   'EducatorHub',
+  'EducatorSpotCheckCenter',
   'EducatorTraineeProfile',
   'EducatorSpotCheck',
   'EducatorSpotCheckDetails',
+  'EducatorEvaluationCenter',
+  'EducatorSummative',
+  'EducatorEvaluationDetails',
+  'EducatorTrainingDashboard',
+  'MyEvaluations',
+  'MyEvaluationDetails',
   'EducationalActivityEditor',
   'StaffDirectory',
   'RequestDetails',
@@ -88,7 +95,7 @@ matrixRows
   'ScheduleBuilder',
 ].forEach((route) => check(matrixRows.some((row) => row.route === route), `${route} has a shared route contract.`));
 
-['NewRequest', 'RequestSettings', 'IdealSettings', 'SwapRequest', 'EducationalActivityEditor', 'EducatorSpotCheck'].forEach((route) => {
+['NewRequest', 'RequestSettings', 'IdealSettings', 'SwapRequest', 'EducationalActivityEditor', 'EducatorSpotCheck', 'EducatorSummative', 'MyEvaluationDetails'].forEach((route) => {
   check(matrixRows.find((row) => row.route === route)?.unsaved === 'Yes', `${route} protects unsaved changes.`);
 });
 

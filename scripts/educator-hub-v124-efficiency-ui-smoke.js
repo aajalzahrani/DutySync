@@ -39,8 +39,9 @@ check('trainee overview no longer performs a history query', () => {
 
 check('history remains explicit, bounded and paginated', () => {
   const start = backendSource.indexOf('async function handleHistory(payload)');
-  const end = backendSource.indexOf('async function handleDetails(payload)', start);
+  const end = backendSource.indexOf('async function handleDetails(', start);
   assert.ok(start >= 0 && end > start);
+  assert.match(backendSource.slice(end, end + 90), /async function handleDetails\(payload, actor\)/);
   assert.match(backendSource.slice(start, end), /loadHistory\(trainee\.directoryId, payload\?\.cursorKey\)/);
   assert.match(backendSource, /HISTORY_LIMIT = 10/);
   assert.match(backendSource, /orderBy\('historySortKey', 'desc'\)\.limit\(HISTORY_LIMIT\)/);
@@ -92,13 +93,15 @@ check('Hub surfaces add no listeners or polling', () => {
   assert.doesNotMatch(sources, /onSnapshot|setInterval\(/);
 });
 
-check('Spot Check write contract remains exactly one immutable record create plus one summary merge', () => {
+check('Spot Check core write stays bounded and v2 adds only one server-side trainer projection helper', () => {
   const start = backendSource.indexOf('async function handleSubmit(payload, actor)');
-  const end = backendSource.indexOf('\n  return async function educatorHubHandler', start);
+  const end = backendSource.indexOf('\n  async function handleFinalizeSpot', start);
   assert.ok(start >= 0 && end > start);
   const block = backendSource.slice(start, end);
   assert.equal((block.match(/transaction\.create\(/g) || []).length, 1);
   assert.equal((block.match(/transaction\.set\(/g) || []).length, 1);
+  assert.equal((block.match(/writeTrainerReviewProjection\(/g) || []).length, 1);
+  assert.match(block, /if \(workflowV2\) writeTrainerReviewProjection\(/);
   assert.doesNotMatch(block, /transaction\.update\(|transaction\.delete\(/);
 });
 
@@ -131,6 +134,12 @@ function makePreviewDb(reads) {
       if (name === 'rosterDailyCoverage') return {
         doc(id) { return { async get() { reads.push('coverage/' + id); return fakeDoc(id, {}, false); } }; },
       };
+      if (name === 'shiftEventOperationalLocks') return {
+        where(field, op, value) {
+          assert.equal(field, 'date'); assert.equal(op, '==');
+          return { limit(count) { assert.equal(count, 321); return { async get() { reads.push('operationalLocks/' + value); return { size: 0, docs: [] }; } }; } };
+        },
+      };
       throw new Error('Unexpected preview collection: ' + name);
     },
   };
@@ -149,20 +158,29 @@ function makeDb(reads) {
       if (name === 'orienteeDirectory') return {
         doc(id) { return { async get() { reads.push('orienteeDirectory/' + id); return fakeDoc(id, orientee); } }; },
       };
-      if (name === 'educationalActivities') return {
+      if (name === 'educatorHub') return {
         doc(id) {
           return {
             collection(child) {
-              assert.equal(id, '__educatorHub');
-              assert.equal(child, 'trainees');
-              return {
-                doc(stableKey) {
-                  return {
-                    async get() { reads.push('educatorSummary/' + stableKey); return fakeDoc(stableKey, {}, false); },
-                    collection(childName) { reads.push('UNEXPECTED/' + childName); throw new Error('Overview must not open spotChecks.'); },
-                  };
-                },
-              };
+              if (id === 'spotChecks' && child === 'trainees') {
+                return {
+                  doc(stableKey) {
+                    return {
+                      async get() { reads.push('educatorSummary/' + stableKey); return fakeDoc(stableKey, {}, false); },
+                      collection(childName) { reads.push('UNEXPECTED/' + childName); throw new Error('Overview must not open spotChecks history.'); },
+                    };
+                  },
+                };
+              }
+              if (id === 'traineeEvents' && child === 'events') {
+                return {
+                  where(field, op, value) {
+                    assert.equal(field, 'affectedDates'); assert.equal(op, 'array-contains');
+                    return { limit(count) { assert.equal(count, 201); return { async get() { reads.push('traineeEvents/' + value); return { size: 0, docs: [] }; } }; } };
+                  },
+                };
+              }
+              throw new Error('Unexpected educatorHub path: ' + id + '/' + child);
             },
           };
         },
@@ -184,7 +202,7 @@ async function main() {
     todayIsoRiyadh: () => '2026-09-01',
     isEducation9DCode: (value) => /^9D\d+$/i.test(String(value || '')),
   });
-  await checkAsync('View As preview of an ineligible target whose own role is Owner is denied after exactly four eligibility coverage reads', async () => {
+  await checkAsync('View As preview of an ineligible target whose own role is Owner is denied after four coverage docs plus one bounded operational projection read', async () => {
     await assert.rejects(
       () => previewHandler(
         { action: 'access', viewAsPreview: { mode: 'employee', employeeDocumentId: 'target-owner-doc' } },
@@ -193,6 +211,7 @@ async function main() {
       (error) => error?.code === 'permission-denied',
     );
     assert.equal(previewReads.filter((item) => item.startsWith('coverage/')).length, 4);
+    assert.equal(previewReads.filter((item) => item.startsWith('operationalLocks/')).length, 1);
   });
 
   const reads = [];
@@ -207,17 +226,15 @@ async function main() {
     isEducation9DCode: (value) => /^9D\d+$/i.test(String(value || '')),
   });
   const result = await handler({ action: 'trainee', directoryId: 'trainee-doc' }, { auth: { uid: 'owner-uid' } });
-  check('owner-path trainee overview is exactly 3 document reads and zero history reads', () => {
-    assert.deepEqual(reads, [
-      'employees/authUid',
-      'orienteeDirectory/trainee-doc',
-      reads[2],
-    ]);
-    assert.match(reads[2], /^educatorSummary\//);
-    assert.equal(reads.length, 3);
+  check('owner-path trainee overview adds one bounded active-event query and still performs zero history reads', () => {
+    assert.equal(reads[0], 'employees/authUid');
+    assert.equal(reads[1], 'orienteeDirectory/trainee-doc');
+    assert.equal(reads.filter((item) => /^educatorSummary\//.test(item)).length, 1);
+    assert.equal(reads.filter((item) => item === 'traineeEvents/2026-09-01').length, 1);
+    assert.equal(reads.length, 4);
     assert.deepEqual(result.history, []);
     assert.equal(result.nextCursorKey, null);
-    assert.equal(reads.some((item) => /spotChecks|UNEXPECTED/.test(item)), false);
+    assert.equal(reads.some((item) => /UNEXPECTED|spotChecks history/.test(item)), false);
   });
   console.log('EDUCATOR HUB v1.2.4 EFFICIENCY + UI SMOKE: ' + passed + ' checks passed');
 }

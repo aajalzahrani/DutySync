@@ -21,25 +21,19 @@ import * as MailComposer from 'expo-mail-composer';
 import * as Sharing from 'expo-sharing';
 import * as XLSX from 'xlsx';
 import { httpsCallable } from './viewAs/guardedFunctions';
-import {
-  collection,
-  doc,
-  endAt,
-  getDoc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  startAt,
-  where,
-} from 'firebase/firestore';
-
-import { auth, cloudFunctions, db } from './firebaseConfig';
+import { auth, cloudFunctions } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { FieldRow, PremiumCard, roleKey, ui } from './DutySyncUI';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { useAppSession } from './session/AppSessionContext';
-import { setEmployeeShowcaseAuthority, upsertEmployeeAuthorityRecords } from './employeeAuthorityService';
+import {
+  loadActiveEmployeeAuthorityExportRecords,
+  lookupEmployeeAuthorityRecords,
+  resolveEmployeeAuthorityManagerName,
+  searchEmployeeAuthorityRecords,
+  setEmployeeShowcaseAuthority,
+  upsertEmployeeAuthorityRecords,
+} from './employeeAuthorityService';
 import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 import {
   canonicalEmployeeId,
@@ -398,23 +392,8 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
       setSearching(true);
       setSelected(null);
       setEdit(null);
-      const found = new Map<string, EmployeeRecord>();
-      const lower = term.toLowerCase();
-      const exactId = term;
-
-      const direct = await getDoc(doc(db, 'employees', exactId));
-      if (direct.exists()) addResult(found, direct.id, direct.data());
-
-      const idSnap = await getDocs(query(collection(db, 'employees'), where('employeeId', '==', exactId), limit(10)));
-      idSnap.docs.forEach((d) => addResult(found, d.id, d.data()));
-
-      const emailSnap = await getDocs(query(collection(db, 'employees'), where('email', '==', lower), limit(10)));
-      emailSnap.docs.forEach((d) => addResult(found, d.id, d.data()));
-
-      const nameSnap = await getDocs(query(collection(db, 'employees'), orderBy('fullNameKey'), startAt(lower), endAt(`${lower}\uf8ff`), limit(20)));
-      nameSnap.docs.forEach((d) => addResult(found, d.id, d.data()));
-
-      const rows = Array.from(found.values()).sort((a, b) => String(a.fullName || '').localeCompare(String(b.fullName || ''), 'en'));
+      const rows = (await searchEmployeeAuthorityRecords(term) as EmployeeRecord[])
+        .sort((a, b) => String(a.fullName || '').localeCompare(String(b.fullName || ''), 'en'));
       setResults(rows);
       if (!rows.length) Alert.alert('No employee found', 'No employee matched your search.');
     } catch (error) {
@@ -680,9 +659,9 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
 
     try {
       setExporting(true);
-      const snap = await getDocs(query(collection(db, 'employees'), where('isActive', '==', true)));
-      const employees = snap.docs
-        .map((d) => exportEmployeeRow(d.id, d.data()))
+      const exportRecords = await loadActiveEmployeeAuthorityExportRecords();
+      const employees = exportRecords
+        .map((record) => exportEmployeeRow(record._docId || record.employeeDocumentId, record))
         .filter(Boolean)
         .sort((a: any, b: any) => String(a['Full Name'] || '').localeCompare(String(b['Full Name'] || ''), 'en')) as Record<string, any>[];
 
@@ -1139,15 +1118,11 @@ function parseRows(rawRows: any[]): ParsedEmployee[] {
 async function loadExistingEmployees(employeeIds: string[]) {
   const map = new Map<string, any>();
   const clean = Array.from(new Set(employeeIds.filter(Boolean)));
-  for (let i = 0; i < clean.length; i += 30) {
-    const chunk = clean.slice(i, i + 30);
-    if (!chunk.length) continue;
-    const snap = await getDocs(query(collection(db, 'employees'), where('employeeId', 'in', chunk), limit(30)));
-    snap.docs.forEach((d) => {
-      const data = d.data();
-      map.set(String(data.employeeId || d.id), { ...data, _docId: d.id });
-    });
-  }
+  if (!clean.length) return map;
+  const records = await lookupEmployeeAuthorityRecords(clean);
+  records.forEach((record) => {
+    map.set(String(record.employeeId || record._docId), record);
+  });
   return map;
 }
 
@@ -1276,52 +1251,7 @@ function toLocalIsoDate(date: Date) {
 async function resolveManagerName(managerId: string) {
   const id = managerId.trim();
   if (!id) return '';
-  const direct = await getDoc(doc(db, 'employees', id));
-  if (direct.exists()) {
-    const d = direct.data();
-    return String(d.fullName || d.employeeName || '');
-  }
-  const q = await getDocs(query(collection(db, 'employees'), where('employeeId', '==', id), limit(1)));
-  if (q.empty) return '';
-  const d = q.docs[0].data();
-  return String(d.fullName || d.employeeName || '');
-}
-
-function addResult(map: Map<string, EmployeeRecord>, docId: string, data: any) {
-  const employeeId = String(data.employeeId || docId || '').trim();
-  if (!employeeId) return;
-  map.set(docId, {
-    _docId: docId,
-    employeeId,
-    employeeIdNormalized: String(data.employeeIdNormalized || employeeId),
-    employeeIdRaw: String(data.employeeIdRaw || ''),
-    fullName: String(data.fullName || data.employeeName || ''),
-    employeeName: String(data.employeeName || data.fullName || ''),
-    email: String(data.email || ''),
-    role: normalizeRole(data.role || 'employee'),
-    lineManagerEmployeeId: String(data.lineManagerEmployeeId || data.lineManagerId || ''),
-    lineManagerId: String(data.lineManagerId || data.lineManagerEmployeeId || ''),
-    lineManagerName: String(data.lineManagerName || ''),
-    isActive: data.isActive,
-    accessApproved: data.accessApproved,
-    manuallyDisabled: data.manuallyDisabled,
-    accountStatus: String(data.accountStatus || ''),
-    hasAuthUid: Boolean(data.authUid),
-    staffActive: data.staffActive,
-    staffSourceActive: data.staffSourceActive,
-    orienteeSourceActive: data.orienteeSourceActive,
-    effectivePersonType: data.effectivePersonType ?? null,
-    effectiveAccessStartDate: data.effectiveAccessStartDate ?? null,
-    effectiveAccessEndDate: data.effectiveAccessEndDate ?? null,
-    effectiveAccessActive: data.effectiveAccessActive,
-    identitySyncVersion: Number(data.identitySyncVersion || 0),
-    staffProfile: data.staffProfile || null,
-    orienteeProfileSummary: data.orienteeProfileSummary || null,
-    manualOverrides: { ...(data.manualOverrides || {}) },
-    accessExperience: String(data.accessExperience || 'standard'),
-    executiveShowcase: data.executiveShowcase || null,
-    executiveShowcaseUpdatedBy: String(data.executiveShowcaseUpdatedBy || ''),
-  });
+  return resolveEmployeeAuthorityManagerName(id);
 }
 
 const ACTIVE_EMPLOYEE_EXPORT_COLUMNS = [
@@ -1414,8 +1344,14 @@ function formatDateTime(date: Date) {
 }
 
 function formatFirestoreDate(value: any) {
-  const date = value?.toDate ? value.toDate() : value instanceof Date ? value : null;
-  return date ? formatDateTime(date) : '';
+  const date = value?.toDate
+    ? value.toDate()
+    : value instanceof Date
+      ? value
+      : Number.isFinite(Number(value)) && Number(value) > 0
+        ? new Date(Number(value))
+        : null;
+  return date && !Number.isNaN(date.getTime()) ? formatDateTime(date) : '';
 }
 
 function hasEmployeeChanged(existing: any, next: any, includeRole: boolean) {

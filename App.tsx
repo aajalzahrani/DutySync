@@ -10,7 +10,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StatusBar } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { httpsCallable } from './app/viewAs/guardedFunctions';
-import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
+import { collection, doc, getDocFromServer, getDocs, limit, query, where } from 'firebase/firestore';
 import * as Application from 'expo-application';
 
 import { colors, getRoleConfig } from './app/theme';
@@ -19,7 +19,7 @@ import { AppAlertProvider } from './app/AppAlert';
 import { hasAcceptedCurrentPolicy } from './app/policy';
 import { ONBOARDING_KEY, hasCompletedOnboarding, markOnboardingComplete } from './app/onboarding';
 import { DEMO_USER, isDemoUser } from './app/demoData';
-import { cloudFunctions, db } from './app/firebaseConfig';
+import { auth, cloudFunctions, db } from './app/firebaseConfig';
 import { preparePlatformAds } from './app/prepareAds';
 import { canonicalEmployeeId, evaluateEffectiveEmployeeAccess } from './app/employeeAccess';
 import { AppSessionProvider, useAppSession, type SessionVerificationStatus } from './app/session/AppSessionContext';
@@ -87,6 +87,12 @@ import EducatorHubScreen from './app/EducatorHubScreen';
 import EducatorTraineeProfileScreen from './app/EducatorTraineeProfileScreen';
 import EducatorSpotCheckScreen from './app/EducatorSpotCheckScreen';
 import EducatorSpotCheckDetailsScreen from './app/EducatorSpotCheckDetailsScreen';
+import EducatorEvaluationCenterScreen from './app/EducatorEvaluationCenterScreen';
+import EducatorSummativeScreen from './app/EducatorSummativeScreen';
+import EducatorEvaluationDetailsScreen from './app/EducatorEvaluationDetailsScreen';
+import EducatorTrainingDashboardScreen from './app/EducatorTrainingDashboardScreen';
+import MyEvaluationsScreen from './app/MyEvaluationsScreen';
+import MyEvaluationDetailsScreen from './app/MyEvaluationDetailsScreen';
 import { APP_HOME_FALLBACK, buildRootStackGestureOptions, goBackOrFallback } from './app/navigation/navigationBackPolicy';
 import { DemoModeProvider } from './app/demo/DemoModeContext';
 import PortalNotFoundScreen from './app/portal/PortalNotFoundScreen';
@@ -413,10 +419,11 @@ function normalizeStoreUrl(value: any) {
 
 async function loadForceUpdateState() {
   if (Platform.OS === 'web') return null;
-  const snap = await getDoc(doc(db, 'settings', 'appVersionControl'));
+  const snap = await getDocFromServer(doc(db, 'settings', 'appVersionControl'));
   if (!snap.exists()) return null;
 
   const data: any = snap.data() || {};
+  if (data.managedByAppControl === true) return null;
   if (data.forceUpdate !== true) return null;
 
   const currentBuild = getCurrentBuildNumber();
@@ -445,73 +452,25 @@ async function loadForceUpdateState() {
 }
 
 
-function normalizeEmployeeIdForLookup(value: any) {
-  try {
-    return canonicalEmployeeId(value);
-  } catch {
-    return '';
-  }
-}
-
-function stripLeadingZeros(value: any) {
-  return normalizeEmployeeIdForLookup(value);
-}
-
-function normalizeEmailForLookup(value: any) {
-  return String(value || '').trim().toLowerCase();
-}
-
 function isExplicitInactiveEmployee(user: any) {
   return !evaluateEffectiveEmployeeAccess(user).allowed;
 }
 
-async function getEmployeeDocById(candidate: any) {
-  const id = String(candidate || '').trim();
-  if (!id) return null;
-  const snap = await getDoc(doc(db, 'employees', id));
-  if (!snap.exists()) return null;
-  return { id: snap.id, ...snap.data() } as any;
-}
-
-async function getEmployeeByEmail(email: any) {
-  const normalizedEmail = normalizeEmailForLookup(email);
-  if (!normalizedEmail) return null;
-
-  const directSnap = await getDocs(query(collection(db, 'employees'), where('email', '==', normalizedEmail), limit(1)));
-  if (!directSnap.empty) {
-    const employeeDoc = directSnap.docs[0];
-    return { id: employeeDoc.id, ...employeeDoc.data() } as any;
-  }
-
-  const profileSnap = await getDocs(query(collection(db, 'employees'), where('staffProfile.email', '==', normalizedEmail), limit(1)));
-  if (!profileSnap.empty) {
-    const employeeDoc = profileSnap.docs[0];
-    return { id: employeeDoc.id, ...employeeDoc.data() } as any;
-  }
-
-  return null;
+async function getEmployeeByAuthenticatedUid(authUid: string) {
+  const uid = String(authUid || '').trim();
+  if (!uid) throw new Error('Authenticated Firebase session is not ready.');
+  const snap = await getDocs(query(collection(db, 'employees'), where('authUid', '==', uid), limit(2)));
+  if (snap.size !== 1) return null;
+  const employeeDoc = snap.docs[0];
+  return { id: employeeDoc.id, ...employeeDoc.data() } as any;
 }
 
 async function findLatestCachedEmployee(cachedUser: any) {
-  const candidates = [
-    cachedUser?.id,
-    cachedUser?.employeeId,
-    cachedUser?.staffProfile?.employeeId,
-    stripLeadingZeros(cachedUser?.id),
-    stripLeadingZeros(cachedUser?.employeeId),
-    stripLeadingZeros(cachedUser?.staffProfile?.employeeId),
-  ];
-
-  const seen = new Set<string>();
-  for (const candidate of candidates) {
-    const id = String(candidate || '').trim();
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    const user = await getEmployeeDocById(id);
-    if (user) return user;
-  }
-
-  return await getEmployeeByEmail(cachedUser?.email || cachedUser?.workEmail || cachedUser?.staffProfile?.email);
+  const authenticatedUid = String(auth.currentUser?.uid || '').trim();
+  if (!authenticatedUid) throw new Error('Authenticated Firebase session is not ready.');
+  const cachedAuthUid = String(cachedUser?.authUid || '').trim();
+  if (cachedAuthUid && cachedAuthUid !== authenticatedUid) return null;
+  return await getEmployeeByAuthenticatedUid(authenticatedUid);
 }
 
 async function revalidateCachedUser(cachedUser: any) {
@@ -813,9 +772,16 @@ function DutySyncApp() {
         <Stack.Screen name="EducationalActivityQrScanner" component={EducationalActivityQrScannerScreen} />
         <Stack.Screen name="EducationalActivityQrDisplay" component={EducationalActivityQrDisplayScreen} />
         <Stack.Screen name="EducatorHub" component={EducatorHubScreen} />
+        <Stack.Screen name="EducatorSpotCheckCenter" component={EducatorHubScreen} />
         <Stack.Screen name="EducatorTraineeProfile" component={EducatorTraineeProfileScreen} />
         <Stack.Screen name="EducatorSpotCheck" component={EducatorSpotCheckScreen} />
         <Stack.Screen name="EducatorSpotCheckDetails" component={EducatorSpotCheckDetailsScreen} />
+        <Stack.Screen name="EducatorEvaluationCenter" component={EducatorEvaluationCenterScreen} />
+        <Stack.Screen name="EducatorSummative" component={EducatorSummativeScreen} />
+        <Stack.Screen name="EducatorEvaluationDetails" component={EducatorEvaluationDetailsScreen} />
+        <Stack.Screen name="EducatorTrainingDashboard" component={EducatorTrainingDashboardScreen} />
+        <Stack.Screen name="MyEvaluations" component={MyEvaluationsScreen} />
+        <Stack.Screen name="MyEvaluationDetails" component={MyEvaluationDetailsScreen} />
         <Stack.Screen name="ScheduleBuilder" component={MobileSchedulingUnavailableScreen} />
         <Stack.Screen name="SchedulingMasterData" component={MobileSchedulingUnavailableScreen} />
         <Stack.Screen name="SchedulingEmployeeProfilesReadiness" component={MobileSchedulingUnavailableScreen} />

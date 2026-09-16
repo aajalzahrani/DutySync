@@ -2,7 +2,7 @@ import type { ShiftEvent } from './eventTypes';
 import { cloudFunctions } from '../firebaseConfig';
 import { httpsCallable } from '../viewAs/guardedFunctions';
 
-export type ShiftEventMutationAction = 'create' | 'amend' | 'decision';
+export type ShiftEventMutationAction = 'create' | 'amend' | 'decision' | 'follow_up_complete';
 export type ShiftEventMutationDecision = 'approve' | 'reject' | 'cancel';
 
 export type ShiftEventMutationConflict = Readonly<{
@@ -51,6 +51,7 @@ function mutationMessage(code: string, fallback: string) {
   if (code === 'employee_remove_conflict') return 'This employee already has an active Leave or Absence on the selected operational shift.';
   if (code === 'employee_slot_conflict') return 'More than one active Event already affects this employee and operational shift. Resolve the existing conflict first.';
   if (code === 'code_slot_conflict') return 'That shift code is already occupied on the selected operational shift.';
+  if (code === 'coverage_link_conflict') return 'Coverage changed after approval. Reopen it from Time Balance and try again.';
   if (code === 'stale_revision') return 'This Event changed after you opened it. Reopen it before applying another change.';
   if (code === 'scope_denied') return 'This employee or operational shift is outside your current access scope.';
   if (code === 'no_changes') return 'No Event changes were detected.';
@@ -121,5 +122,17 @@ export function decideOperationalShiftEvent(input: {
     expectedStatus: String(input.expectedStatus || '').trim(),
     expectedRevision: Math.max(1, Number(input.expectedRevision) || 1),
     decision: input.decision,
+  });
+}
+
+
+export function completeOperationalEventFollowUp(input: {
+  eventId: string;
+  expectedRevision: number;
+}) {
+  return callMutation({
+    action: 'follow_up_complete',
+    eventId: String(input.eventId || '').trim(),
+    expectedRevision: Math.max(1, Number(input.expectedRevision) || 1),
   });
 }

@@ -347,13 +347,13 @@ async function run() {
       userEmployeeId: '9000',
       managedEmployeeIds: scopedIds,
     }, scopedPendingFake.boundary);
-    const pendingStreams = chunkCount * 2;
+    const pendingStreams = chunkCount * 3;
     const pendingInitialPrimeDocuments = scopedPendingFake.calls
       .slice(0, pendingStreams)
       .reduce((total, call) => total + call.returned, 0);
-    equal(Object.keys(scopedPendingResult.pagination.streams).length, pendingStreams, `M=${managedEmployeeCount} Pending streams must equal 2C`);
+    equal(Object.keys(scopedPendingResult.pagination.streams).length, pendingStreams, `M=${managedEmployeeCount} Pending streams must equal 3C`);
     check(scopedPendingFake.calls.slice(0, pendingStreams).every((call) => call.requested === 1), `M=${managedEmployeeCount} Pending must prime one per stream`);
-    check(pendingInitialPrimeDocuments <= pendingStreams, `M=${managedEmployeeCount} Pending initial prime documents must not exceed 2C`);
+    check(pendingInitialPrimeDocuments <= pendingStreams, `M=${managedEmployeeCount} Pending initial prime documents must not exceed 3C`);
     check(scopedPendingResult.queryCount <= pendingStreams + EVENT_PENDING_PAGE_SIZE - 1, `M=${managedEmployeeCount} Pending query count must satisfy S + P - 1`);
     check(scopedPendingResult.documentReadCount <= pendingStreams + EVENT_STREAM_BATCH_SIZE * (EVENT_PENDING_PAGE_SIZE - 1), `M=${managedEmployeeCount} Pending documents must satisfy S + B(P - 1)`);
     check(scopedPendingFake.metrics().maxConcurrentQueries <= EVENT_QUERY_CONCURRENCY_LIMIT, `M=${managedEmployeeCount} Pending concurrency must not exceed six`);
@@ -362,7 +362,7 @@ async function run() {
     const oldStreamCount = chunkCount * 6;
     const oldInitialPrimeDocuments = oldStreamCount * EVENT_STREAM_BATCH_SIZE;
     const oldClaimedDocumentBound = EVENT_PENDING_PAGE_SIZE + oldStreamCount * (EVENT_STREAM_BATCH_SIZE - 1);
-    check(oldStreamCount > pendingStreams, `M=${managedEmployeeCount} old 6C stream plan must exceed the collapsed 2C plan`);
+    check(oldStreamCount > pendingStreams, `M=${managedEmployeeCount} old 6C stream plan must exceed the Wave 3 3C plan`);
     equal(
       oldInitialPrimeDocuments > oldClaimedDocumentBound,
       chunkCount >= 10,
@@ -401,11 +401,11 @@ async function run() {
 
   const maximumScope = scopeMeasurements.find((measurement) => measurement.managedEmployees === 700)!;
   equal(maximumScope.chunks, 24, 'M=700 must produce the current maximum 24 chunks');
-  equal(maximumScope.pending.streams, 48, 'maximum scope Pending must use 48 streams');
-  equal(maximumScope.pending.initialPrimeDocuments, 48, 'maximum scope Pending initial prime must request exactly 48 available heads');
-  check(maximumScope.pending.returnedDocuments <= 48 + EVENT_STREAM_BATCH_SIZE * (EVENT_PENDING_PAGE_SIZE - 1), 'maximum scope Pending returned documents must satisfy the corrected bound');
+  equal(maximumScope.pending.streams, 72, 'maximum scope Pending must use 72 streams');
+  equal(maximumScope.pending.initialPrimeDocuments, 48, 'maximum scope Pending initial prime returns 48 available approval heads while closure streams remain empty in this fixture');
+  check(maximumScope.pending.returnedDocuments <= 72 + EVENT_STREAM_BATCH_SIZE * (EVENT_PENDING_PAGE_SIZE - 1), 'maximum scope Pending returned documents must satisfy the Wave 3 bound');
   equal(maximumScope.oldPlan.initialPrimeDocuments, 432, 'old maximum-scope plan would request 432 initial documents');
-  check(maximumScope.pending.streams < Number(maximumScope.oldPlan.streams), 'collapsed maximum-scope stream plan must remove old 6C fan-out');
+  check(maximumScope.pending.streams < Number(maximumScope.oldPlan.streams), 'Wave 3 maximum-scope stream plan must remain below old 6C fan-out');
 
   const allLeaveTypesResult = scopeMeasurements[0];
   check(Boolean(allLeaveTypesResult), 'C=1 synthetic result must exist');
@@ -641,6 +641,7 @@ async function run() {
   check(!/Promise\.all\(plans\.map/.test(paginationSource), 'stream priming must not start every query through unbounded Promise.all');
   check(/EVENT_QUERY_CONCURRENCY_LIMIT = 6/.test(paginationSource) && /runWithConcurrencyLimit/.test(paginationSource), 'production stream loading must enforce the six-query concurrency runner');
   check(!/LINE_MANAGER_LEAVE_TYPES|pending:leave:[^`]*eventType/.test(paginationSource), 'old five Leave streams per chunk must be removed');
+  check(/pending:closure:[^`]*[\s\S]*?schedule_updated_pending_line_manager_closure/.test(paginationSource), 'Wave 3 adds one managed closure stream per chunk without a global closure query');
   check(/function defaultEventSectionForRole\(role: string\): EventSection[\s\S]*?role === 'owner'[\s\S]*?role === 'operation'[\s\S]*?role === 'line_manager'[\s\S]*?\? 'pending' : 'events'/.test(screen), 'Owner Operation and Line Manager must default to My Actions while Supervisor defaults to Ongoing');
   check(/useEffect\(\(\) => \{\s*if \(section !== 'pending' \|\| currentRole === 'supervisor' \|\| !scopeReady\) return;\s*void loadPendingDataset\(false, 'reset'\);\s*\}, \[section, currentRole, user\?\.employeeId, scopeReady, managedEmployeeIds\.join\('\|'\)\]\);/.test(screen), 'My Actions must load from one guarded section effect');
   check(/function selectSection\(next: EventSection\) \{\s*setSection\(next\);\s*\}/.test(screen), 'section intent must not issue a duplicate Pending load outside the guarded effect');

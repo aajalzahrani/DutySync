@@ -13,9 +13,15 @@ import { isDemoUser } from './demoData';
 import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 import {
   calculateAaGradient,
+  calculateAnionGap,
   calculateArterialOxygenContent,
+  calculatePredictedIncentiveSpirometryMl,
+  calculatePredictedPefrLpm,
   calculateDrivingPressure,
+  calculateDynamicCompliance,
   calculateOxygenationIndex,
+  calculatePao2Fio2Ratio,
+  calculateStaticCompliance,
   estimateInhaledNitricOxideSourceFlow,
   estimateMeanInspiratoryFlow,
   interpretAaGradient,
@@ -30,12 +36,17 @@ type HelpfulSection =
   | 'rr'
   | 'tidal'
   | 'driving'
+  | 'cstat'
+  | 'cdyn'
   | 'ino'
   | 'rox'
   | 'aa'
   | 'oi'
   | 'cao2'
+  | 'pf'
   | 'oxygen'
+  | 'ag'
+  | 'ispred'
   | 'medication'
   | 'date'
   | 'currency';
@@ -55,6 +66,9 @@ const toolGroups: ToolGroupDefinition[] = [
       { key: 'rr', label: 'RR Adjust', icon: 'pulse-outline' },
       { key: 'tidal', label: 'TV Adjust', icon: 'analytics-outline' },
       { key: 'driving', label: 'Driving Pressure', icon: 'swap-vertical-outline' },
+      { key: 'cstat', label: 'Static Compliance', icon: 'analytics-outline' },
+      { key: 'cdyn', label: 'Dynamic Compliance', icon: 'pulse-outline' },
+      { key: 'ispred', label: 'IS / PEFR', icon: 'body-outline' },
       { key: 'ino', label: 'iNO', icon: 'cloud-outline' },
     ],
   },
@@ -64,10 +78,19 @@ const toolGroups: ToolGroupDefinition[] = [
     tone: 'blue',
     tools: [
       { key: 'rox', label: 'ROX Index', icon: 'speedometer-outline' },
+      { key: 'pf', label: 'P/F Ratio', icon: 'stats-chart-outline' },
       { key: 'aa', label: 'A-a Gradient', icon: 'git-compare-outline' },
       { key: 'oi', label: 'Oxygenation Index', icon: 'stats-chart-outline' },
       { key: 'cao2', label: 'O2 Content', icon: 'water-outline' },
       { key: 'oxygen', label: 'O2 Duration', icon: 'timer-outline' },
+    ],
+  },
+  {
+    title: 'Acid–Base',
+    icon: 'analytics-outline',
+    tone: 'amber',
+    tools: [
+      { key: 'ag', label: 'Anion Gap', icon: 'analytics-outline' },
     ],
   },
   {
@@ -117,6 +140,11 @@ export default function HelpfulToolsScreen({ navigation, route }: any) {
   const [drivingPlateau, setDrivingPlateau] = useState('28');
   const [drivingPeep, setDrivingPeep] = useState('12');
 
+  const [complianceTidalVolume, setComplianceTidalVolume] = useState('500');
+  const [compliancePlateau, setCompliancePlateau] = useState('25');
+  const [compliancePeak, setCompliancePeak] = useState('35');
+  const [compliancePeep, setCompliancePeep] = useState('5');
+
   const [inoTidalVolume, setInoTidalVolume] = useState('500');
   const [inoInspiratoryTime, setInoInspiratoryTime] = useState('1.0');
   const [inoDesiredPpm, setInoDesiredPpm] = useState('20');
@@ -128,6 +156,9 @@ export default function HelpfulToolsScreen({ navigation, route }: any) {
   const [aaPao2, setAaPao2] = useState('80');
   const [aaBarometricPressure, setAaBarometricPressure] = useState('760');
 
+  const [pfPao2, setPfPao2] = useState('80');
+  const [pfFio2, setPfFio2] = useState('0.40');
+
   const [oiFio2, setOiFio2] = useState('0.60');
   const [oiMap, setOiMap] = useState('15');
   const [oiPao2, setOiPao2] = useState('80');
@@ -136,6 +167,10 @@ export default function HelpfulToolsScreen({ navigation, route }: any) {
   const [oxygenHb, setOxygenHb] = useState('12');
   const [oxygenSao2, setOxygenSao2] = useState('95');
   const [oxygenPao2, setOxygenPao2] = useState('80');
+
+  const [anionSodium, setAnionSodium] = useState('140');
+  const [anionChloride, setAnionChloride] = useState('104');
+  const [anionBicarbonate, setAnionBicarbonate] = useState('24');
 
   const [spo2, setSpo2] = useState('95');
   const [fio2, setFio2] = useState('0.60');
@@ -184,6 +219,42 @@ export default function HelpfulToolsScreen({ navigation, route }: any) {
   );
   const drivingInterpretation = useMemo(() => interpretDrivingPressure(drivingPressure), [drivingPressure]);
 
+  const staticCompliance = useMemo(
+    () => calculateStaticCompliance(number(complianceTidalVolume), number(compliancePlateau), number(compliancePeep)),
+    [complianceTidalVolume, compliancePlateau, compliancePeep],
+  );
+  const dynamicCompliance = useMemo(
+    () => calculateDynamicCompliance(number(complianceTidalVolume), number(compliancePeak), number(compliancePeep)),
+    [complianceTidalVolume, compliancePeak, compliancePeep],
+  );
+  const staticComplianceValidation = useMemo(() => {
+    if (!complianceTidalVolume.trim() || !compliancePlateau.trim() || !compliancePeep.trim()) return '';
+    if (number(complianceTidalVolume) <= 0) return 'Tidal volume must be greater than 0 mL.';
+    if (number(compliancePeep) < 0) return 'Total PEEP cannot be negative.';
+    if (number(compliancePlateau) <= number(compliancePeep)) return 'Plateau pressure must be greater than Total PEEP.';
+    return '';
+  }, [complianceTidalVolume, compliancePlateau, compliancePeep]);
+  const dynamicComplianceValidation = useMemo(() => {
+    if (!complianceTidalVolume.trim() || !compliancePeak.trim() || !compliancePeep.trim()) return '';
+    if (number(complianceTidalVolume) <= 0) return 'Tidal volume must be greater than 0 mL.';
+    if (number(compliancePeep) < 0) return 'Total PEEP cannot be negative.';
+    if (number(compliancePeak) <= number(compliancePeep)) return 'Peak inspiratory pressure must be greater than Total PEEP.';
+    return '';
+  }, [complianceTidalVolume, compliancePeak, compliancePeep]);
+  const predictedIncentiveSpirometryMl = useMemo(
+    () => calculatePredictedIncentiveSpirometryMl(ibw),
+    [ibw],
+  );
+  const predictedPefrLpm = useMemo(
+    () => calculatePredictedPefrLpm(number(heightCm)),
+    [heightCm],
+  );
+  const predictedIsValidation = useMemo(() => {
+    if (!heightCm.trim()) return '';
+    if (number(heightCm) <= 100) return 'Height must be above 100 cm for a meaningful IBW.';
+    return '';
+  }, [heightCm]);
+
   const inoEstimatedFlow = useMemo(
     () => estimateMeanInspiratoryFlow(number(inoTidalVolume), number(inoInspiratoryTime)),
     [inoTidalVolume, inoInspiratoryTime],
@@ -221,6 +292,17 @@ export default function HelpfulToolsScreen({ navigation, route }: any) {
     && number(aaBarometricPressure) <= 780;
   const aaAgeReferenceValue = aaShowsAgeReference ? aaGradient?.expectedAgeGradient ?? null : null;
 
+  const pfRatio = useMemo(
+    () => calculatePao2Fio2Ratio(number(pfPao2), number(pfFio2)),
+    [pfPao2, pfFio2],
+  );
+  const pfValidation = useMemo(() => {
+    if (!pfPao2.trim() || !pfFio2.trim()) return '';
+    if (number(pfPao2) <= 0) return 'PaO2 must be greater than 0 mmHg.';
+    if (number(pfFio2) <= 0 || number(pfFio2) > 1) return 'Enter FiO2 as a decimal between 0 and 1, for example 0.40 for 40%.';
+    return '';
+  }, [pfPao2, pfFio2]);
+
   const oxygenationIndex = useMemo(
     () => calculateOxygenationIndex(number(oiFio2), number(oiMap), number(oiPao2)),
     [oiFio2, oiMap, oiPao2],
@@ -235,6 +317,16 @@ export default function HelpfulToolsScreen({ navigation, route }: any) {
     [oxygenHb, oxygenSao2, oxygenPao2],
   );
   const oxygenContentInterpretation = useMemo(() => interpretOxygenContent(arterialOxygenContent), [arterialOxygenContent]);
+
+  const anionGap = useMemo(
+    () => calculateAnionGap(number(anionSodium), number(anionChloride), number(anionBicarbonate)),
+    [anionSodium, anionChloride, anionBicarbonate],
+  );
+  const anionGapValidation = useMemo(() => {
+    if (!anionSodium.trim() || !anionChloride.trim() || !anionBicarbonate.trim()) return '';
+    if (number(anionSodium) <= 0 || number(anionChloride) < 0 || number(anionBicarbonate) < 0) return 'Enter valid electrolyte values.';
+    return '';
+  }, [anionSodium, anionChloride, anionBicarbonate]);
 
   const rox = useMemo(() => {
     const rate = number(roxRate);
@@ -358,6 +450,66 @@ export default function HelpfulToolsScreen({ navigation, route }: any) {
             </ToolCard>
           )}
 
+          {section === 'cstat' && (
+            <ToolCard
+              title="Static Compliance"
+              subtitle="Respiratory-system static compliance"
+              icon="analytics-outline"
+              tone="coral"
+            >
+              <View style={s.twoCol}>
+                <ToolInput label="Tidal volume" suffix="mL" value={complianceTidalVolume} onChangeText={setComplianceTidalVolume} />
+                <ToolInput label="Plateau pressure" suffix="cmH2O" value={compliancePlateau} onChangeText={setCompliancePlateau} />
+              </View>
+              <ToolInput label="Total PEEP" suffix="cmH2O" value={compliancePeep} onChangeText={setCompliancePeep} />
+              {staticComplianceValidation ? <Text style={s.validationText}>{staticComplianceValidation}</Text> : null}
+              <ResultGrid rows={[['Static compliance', staticCompliance === null ? 'Check inputs' : `${round1(staticCompliance).toFixed(1)} mL/cmH2O`]]} />
+              <SafetyStrip text="Cstat = VT / (Pplat - Total PEEP) · Use a reliable plateau pressure" />
+            </ToolCard>
+          )}
+
+          {section === 'cdyn' && (
+            <ToolCard
+              title="Dynamic Compliance"
+              subtitle="Respiratory-system dynamic compliance"
+              icon="pulse-outline"
+              tone="coral"
+            >
+              <View style={s.twoCol}>
+                <ToolInput label="Tidal volume" suffix="mL" value={complianceTidalVolume} onChangeText={setComplianceTidalVolume} />
+                <ToolInput label="Peak inspiratory pressure" suffix="cmH2O" value={compliancePeak} onChangeText={setCompliancePeak} />
+              </View>
+              <ToolInput label="Total PEEP" suffix="cmH2O" value={compliancePeep} onChangeText={setCompliancePeep} />
+              {dynamicComplianceValidation ? <Text style={s.validationText}>{dynamicComplianceValidation}</Text> : null}
+              <ResultGrid rows={[['Dynamic compliance', dynamicCompliance === null ? 'Check inputs' : `${round1(dynamicCompliance).toFixed(1)} mL/cmH2O`]]} />
+              <SafetyStrip text="Cdyn = VT / (PIP - Total PEEP) · Peak pressure includes resistive load" />
+            </ToolCard>
+          )}
+
+          {section === 'ispred' && (
+            <ToolCard
+              title="Predicted IS / PEFR"
+              subtitle="Uses the same IBW inputs as IBW / TV"
+              icon="body-outline"
+              tone="sage"
+            >
+              <Text style={s.label}>Sex</Text>
+              <Segmented
+                value={sex}
+                onChange={setSex}
+                options={[{ value: 'male', label: 'Male' }, { value: 'female', label: 'Female' }]}
+              />
+              <ToolInput label="Height in cm" suffix="cm" value={heightCm} onChangeText={setHeightCm} />
+              {predictedIsValidation ? <Text style={s.validationText}>{predictedIsValidation}</Text> : null}
+              <ResultGrid rows={[
+                ['IBW', ibw > 0 ? `${ibw.toFixed(1)} kg` : 'Check inputs'],
+                ['Predicted IS', predictedIncentiveSpirometryMl === null ? 'Check inputs' : `${round0(predictedIncentiveSpirometryMl)} mL`],
+                ['Predicted PEFR', predictedPefrLpm === null ? 'Check inputs' : `${round0(predictedPefrLpm)} L/min`],
+              ]} />
+              <SafetyStrip text="Predicted IS = IBW × 20 · Predicted PEFR = (Height cm - 80) × 5" />
+            </ToolCard>
+          )}
+
           {section === 'ino' && (
             <ToolCard
               title="iNO Flow Rate Estimation"
@@ -427,6 +579,23 @@ export default function HelpfulToolsScreen({ navigation, route }: any) {
                 ['Suggested action', roxInterpretation.action],
                 ['Time point', roxInterpretation.timePoint],
               ]} />
+            </ToolCard>
+          )}
+
+          {section === 'pf' && (
+            <ToolCard
+              title="PaO2 / FiO2 Ratio"
+              subtitle="P/F ratio"
+              icon="stats-chart-outline"
+              tone="blue"
+            >
+              <View style={s.twoCol}>
+                <ToolInput label="PaO2" suffix="mmHg" value={pfPao2} onChangeText={setPfPao2} />
+                <ToolInput label="FiO2 (0-1)" value={pfFio2} onChangeText={setPfFio2} />
+              </View>
+              {pfValidation ? <Text style={s.validationText}>{pfValidation}</Text> : null}
+              <ResultGrid rows={[['P/F ratio', pfRatio === null ? 'Check inputs' : `${round0(pfRatio)} mmHg`]]} />
+              <SafetyStrip text="P/F = PaO2 / FiO2 · Ratio alone does not establish ARDS" />
             </ToolCard>
           )}
 
@@ -511,6 +680,24 @@ export default function HelpfulToolsScreen({ navigation, route }: any) {
               <ToolInput label="Pressure" suffix="psi" value={cylinderPressure} onChangeText={setCylinderPressure} />
               <ToolInput label="Flow" suffix="L/min" value={oxygenFlow} onChangeText={setOxygenFlow} />
               <ResultGrid rows={[['Estimated duration', `${oxygenDuration.toFixed(1)} min`], ['Formula factor', cylinderType === 'E' ? '0.28' : '3.14']]} />
+            </ToolCard>
+          )}
+
+          {section === 'ag' && (
+            <ToolCard
+              title="Anion Gap"
+              subtitle="Standard calculation without potassium"
+              icon="analytics-outline"
+              tone="amber"
+            >
+              <ToolInput label="Sodium (Na)" suffix="mEq/L" value={anionSodium} onChangeText={setAnionSodium} />
+              <View style={s.twoCol}>
+                <ToolInput label="Chloride (Cl)" suffix="mEq/L" value={anionChloride} onChangeText={setAnionChloride} />
+                <ToolInput label="Bicarbonate (HCO3)" suffix="mEq/L" value={anionBicarbonate} onChangeText={setAnionBicarbonate} />
+              </View>
+              {anionGapValidation ? <Text style={s.validationText}>{anionGapValidation}</Text> : null}
+              <ResultGrid rows={[['Anion gap', anionGap === null ? 'Check inputs' : `${round1(anionGap).toFixed(1)} mEq/L`]]} />
+              <SafetyStrip text="AG = Na - (Cl + HCO3) · Reference interval varies by laboratory; albumin affects interpretation" />
             </ToolCard>
           )}
 
@@ -789,9 +976,14 @@ function CurrencyStrip({ selected, onSelect }: { selected: string; onSelect: (cu
 function normalizeSection(value: any): HelpfulSection {
   const v = String(value || '').trim().toLowerCase();
   if ([
-    'ibw', 'rr', 'tidal', 'driving', 'ino', 'rox', 'aa', 'oi', 'cao2', 'oxygen', 'medication', 'date', 'currency',
+    'ibw', 'rr', 'tidal', 'driving', 'cstat', 'cdyn', 'ino', 'rox', 'pf', 'aa', 'oi', 'cao2', 'oxygen', 'ag', 'ispred', 'medication', 'date', 'currency',
   ].includes(v)) return v as HelpfulSection;
   if (v === 'driving-pressure') return 'driving';
+  if (v === 'static-compliance' || v === 'static') return 'cstat';
+  if (v === 'dynamic-compliance' || v === 'dynamic') return 'cdyn';
+  if (v === 'pf-ratio' || v === 'p/f' || v === 'pao2-fio2' || v === 'pao2/fio2') return 'pf';
+  if (v === 'anion-gap' || v === 'anion') return 'ag';
+  if (v === 'predicted-is' || v === 'incentive-spirometry' || v === 'predicted-incentive-spirometry' || v === 'pefr' || v === 'predicted-pefr' || v === 'is-pefr' || v === 'predicted-is-pefr') return 'ispred';
   if (v === 'a-a' || v === 'aa-gradient' || v === 'a-a-gradient') return 'aa';
   if (v === 'oxygenation-index') return 'oi';
   if (v === 'oxygen-content' || v === 'o2-content' || v === 'cao₂') return 'cao2';

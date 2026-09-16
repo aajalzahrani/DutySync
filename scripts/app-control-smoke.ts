@@ -24,6 +24,7 @@ check(APP_CONTROL_POLICY_CONFIRMATION === backend.POLICY_CONFIRMATION, 'Client a
 const offDraft = emptyPolicyDraft();
 const normalizedOff = backend.normalizePolicyDraft(offDraft);
 const offValidation = backend.validatePolicy(normalizedOff, []);
+check(normalizedOff.schemaVersion === 2, 'Backend normalizes policy drafts to App Control schema v2.');
 check(offValidation.valid, 'Off policy is valid without release fields.');
 check(!policyIsActive({ ...offDraft, status: 'published' }), 'Off policy is not active.');
 check(policyIsActive({ ...offDraft, status: 'published', mode: 'maintenance', effectiveAt: Date.now() - 1000, expiresAt: Date.now() + 1000 }), 'Scheduled active policy is detected.');
@@ -41,6 +42,44 @@ const mandatoryValidation = backend.validatePolicy(mandatoryStore, [
 ]);
 check(mandatoryValidation.valid, 'Valid mandatory Store policy passes.');
 check(mandatoryValidation.requiresCriticalConfirmation, 'Mandatory Store policy requires typed confirmation.');
+
+const mandatoryOta = backend.normalizePolicyDraft({
+  ...offDraft,
+  mode: 'mandatory_ota',
+  ios: {
+    requiredRuntimeVersion: '1.28.86',
+    requiredUpdateId: 'legacy-pin-must-be-cleared',
+    minimumOtaCreatedAt: Date.parse('2026-09-09T05:00:00Z'),
+    blockedUpdateIds: ['BAD-IOS-ID', 'bad-ios-id'],
+  },
+  android: {
+    requiredRuntimeVersion: '1.28.86',
+    requiredUpdateId: 'legacy-pin-must-be-cleared',
+    minimumOtaCreatedAt: null,
+    blockedUpdateIds: ['BAD-ANDROID-ID'],
+  },
+});
+const mandatoryOtaValidation = backend.validatePolicy(mandatoryOta, []);
+check(mandatoryOtaValidation.valid, 'Mandatory OTA v2 accepts timestamp floors and explicit blocklists.');
+check(mandatoryOtaValidation.requiresCriticalConfirmation, 'Mandatory OTA v2 remains a critical policy.');
+check(mandatoryOta.ios.requiredUpdateId === null && mandatoryOta.android.requiredUpdateId === null, 'Backend clears legacy exact Update ID pins on v2 draft normalization.');
+check(mandatoryOta.ios.blockedUpdateIds.length === 1 && mandatoryOta.ios.blockedUpdateIds[0] === 'bad-ios-id', 'Backend canonicalizes and deduplicates blocked Update IDs.');
+
+const emptyMandatoryOta = backend.validatePolicy(backend.normalizePolicyDraft({
+  ...offDraft,
+  mode: 'mandatory_ota',
+  ios: { requiredRuntimeVersion: '1.28.86' },
+  android: { requiredRuntimeVersion: '1.28.86' },
+}), []);
+check(!emptyMandatoryOta.valid, 'Mandatory OTA v2 cannot publish without a timestamp floor or blocklist.');
+
+const missingRuntimeForConstraint = backend.validatePolicy(backend.normalizePolicyDraft({
+  ...offDraft,
+  mode: 'mandatory_ota',
+  ios: { minimumOtaCreatedAt: Date.parse('2026-09-09T05:00:00Z') },
+  android: {},
+}), []);
+check(!missingRuntimeForConstraint.valid, 'A constrained OTA platform requires an explicit runtime version.');
 
 const excessiveMinimum = backend.validatePolicy(backend.normalizePolicyDraft({
   ...mandatoryStore,
@@ -70,6 +109,11 @@ const serviceSource = read('app/appControl/appControlService.ts');
 const backendSource = read('functions/appControl.js');
 const indexSource = read('functions/index.js');
 const screenSource = read('app/appControl/AppControlScreen.tsx');
+const webScreenSource = read('app/appControl/AppControlScreen.web.tsx');
+check(backendSource.includes('requiredUpdateId: null'), 'Backend v2 never persists a new exact Update ID pin.');
+check(backendSource.includes('minimumOtaCreatedAt') && backendSource.includes('blockedUpdateIds'), 'Backend v2 persists OTA floor/blocklist constraints.');
+check(screenSource.includes('Minimum OTA Created At') && !screenSource.includes('label="Required Update ID"'), 'Native App Control removes the exact-ID release control.');
+check(webScreenSource.includes('Minimum OTA Created At') && !webScreenSource.includes('label="Required Update ID"'), 'Web App Control removes the exact-ID release control.');
 for (const marker of ['setDoc(', 'addDoc(', 'updateDoc(', 'deleteDoc(', 'writeBatch(', 'runTransaction(']) {
   check(!serviceSource.includes(marker), `Client App Control service has no direct ${marker} mutation.`);
 }

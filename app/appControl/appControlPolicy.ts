@@ -20,9 +20,11 @@ export function emptyPolicyDraft(): AppControlPolicy {
     storeUrl: null,
     requiredRuntimeVersion: null,
     requiredUpdateId: null,
+    minimumOtaCreatedAt: null,
+    blockedUpdateIds: [],
   };
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     status: 'draft',
     mode: 'off',
     ios: { ...native, minimumBuildNumber: null, latestBuildNumber: null },

@@ -19,6 +19,8 @@ function fontSizeFor(source: string, styleName: string) {
 }
 
 const screen = read('app/OperationsDashboardScreen.tsx');
+const trainerRepository = fs.readFileSync(path.resolve(process.cwd(), 'app/educationOperations/educationTrainerRepository.ts'), 'utf8');
+const educationWorkspace = fs.readFileSync(path.resolve(process.cwd(), 'app/educatorHub/EducatorHubEducationWorkspace.tsx'), 'utf8');
 const experience = read('app/dashboard/OperationsDashboardExperience.tsx');
 const supervisors = read('app/dashboard/supervisors/OnDutySupervisorsCard.tsx');
 
@@ -27,7 +29,7 @@ const protectedContractMarkers = [
   'scopeDashboardContextForActingSupervisor(',
   'navigateAfterCoverageModalDismiss(',
   'createOperationalShiftEvent({',
-  "collection(db, 'orienteeManualAssignments')",
+  "saveOrienteeManualAssignmentVerified(docId, assignment)",
   'loadStatsFreshness={loadStatsFreshnessRef.current!}',
   '<OfficialScheduleExportModal',
   'actingAllowedEmployeeIds:',
@@ -78,10 +80,10 @@ check('on-duty supervisor contact number meets the readability floor', fontSizeF
 
 check('education coverage uses contextual Trainer Matches semantics instead of mislabelled Load Stats', screen.includes("const secondaryTabLabel = isEducationTile ? 'Trainer Matches' : 'Load Stats'") && screen.includes("isEducationTile ? 'Trainer Matches' : `Load Stats |"));
 check('clinics use an adaptive three-column operational grid on phones without stretching the final tile', screen.includes('minItemWidth={compact ? 112 : 86}') && screen.includes('maxColumns={compact ? 4 : 3}') && screen.includes('testID="dashboard-clinic-grid"') && screen.includes('style={s.clinicGridSpacer}'));
-check('education three-day operational contract moves to Educator Hub while Dashboard Education cards are removed without a new backend read path', screen.includes("const upcomingEducationDateKey = useMemo(") && screen.includes("addIsoDateDays(educationCalendarContext.todayDateKey, 2)") && screen.includes("const upcomingEducationTile = buildEducationTile(") && screen.includes("'Upcoming 9D'") && screen.includes('testID="educator-hub-education-grid"') && screen.includes('export function EducatorHubEducationWorkspace') && !screen.includes('testID="dashboard-education-grid"'));
-check('education tile title type includes Upcoming 9D for the third-day card', screen.includes("title: 'Today 9D' | 'Tomorrow 9D' | 'Upcoming 9D'"));
-check('education third day reuses the already-loaded weekly coverage dataset', screen.includes('upcomingEducationSelection') && screen.includes('weeklyCoverage,') && screen.includes('upcomingEducationDateKey') && !screen.includes("collection(db, 'educationCalendar')"));
-check('education three-column cards use a purpose-built compact visual instead of reusing oversized clinic cards', screen.includes('function EducationDayTile') && screen.includes('educationDayTile') && screen.includes('educationOrienteePill') && screen.includes('educationCodePill'));
+check('education three-day operational contract is fully owned by standalone Educator Hub with no dead Dashboard three-day residue', educationWorkspace.includes("const upcomingDateKey = addIsoDateDays(calendar.todayDateKey, 2)") && educationWorkspace.includes("'Upcoming 9D'") && educationWorkspace.includes('testID="educator-hub-education-grid"') && educationWorkspace.includes('export function EducatorHubEducationWorkspace') && !screen.includes('testID="dashboard-education-grid"') && !screen.includes('testID="educator-hub-education-grid"') && !screen.includes('const todayEducationTile') && !screen.includes('const tomorrowEducationTile') && !screen.includes('const upcomingEducationTile') && !screen.includes('function EducationDayTile') && !screen.includes('function buildEducationTile'));
+check('standalone Education tile title type includes Upcoming 9D for the third-day card', educationWorkspace.includes("title: 'Today 9D' | 'Tomorrow 9D' | 'Upcoming 9D'"));
+check('standalone Education third day reuses one shared three-date operational coverage load', educationWorkspace.includes('loadOperationalCoverageDocsByDates(dates)') && educationWorkspace.includes('selectEducationCoverageForDate') && educationWorkspace.includes('upcomingDateKey') && !educationWorkspace.includes("collection(db, 'educationCalendar')") && !screen.includes('upcomingEducationSelection'));
+check('standalone Education three-column cards keep the purpose-built compact visual', educationWorkspace.includes('function EducationDayTile') && educationWorkspace.includes('educationDayTile') && educationWorkspace.includes('educationOrienteePill') && educationWorkspace.includes('educationCodePill') && !screen.includes('function EducationDayTile'));
 check('clinic and education staff workspaces use dense three-column cards on normal phones without final-row stretch', screen.includes("const denseStaffGrid = isClinicStaffTile || isEducationStaffTile") && screen.includes("const staffCardColumns = denseStaffGrid ? ((screenWidth < 340 || fontScale > 1.15) ? 2 : 3)") && screen.includes('const denseStaffCardWidth = denseStaffGrid') && screen.includes('s.staffGridCardDense'));
 check('education trainer matches use two columns on phones and three on wider surfaces', screen.includes('const trainerMatchColumns = screenWidth >= 560 ? 3 : 2') && screen.includes('s.educationMatchRowTwo') && screen.includes('s.educationMatchRowThree') && screen.includes("educationMatchRowThree: { width: '31.5%'"));
 check('clinic modal load metrics use a compact three-column grid and a dedicated status rail', screen.includes('clinicRowKey && s.clinicLoadStatsRow') && screen.includes("clinicLoadStatsRow: { width: '31.5%'") && screen.includes('clinicStatusSummaryRail'));
@@ -109,12 +111,15 @@ check('supervisor phone action remains visually coral-coded without a heavy outl
 console.log('Dashboard premium redesign smoke passed.');
 
 check('manual trainer save verifies the persisted assignment before showing success',
-  screen.includes('const persistedAssignmentSnap = await getDoc(assignmentRef)')
-  && screen.includes("trainer-assignment/readback-missing")
-  && screen.includes('return [...without, persistedAssignment]'));
+  screen.includes('saveOrienteeManualAssignmentVerified(docId, assignment)')
+    && trainerRepository.includes('setDoc(assignmentRef, assignment, { merge: true })')
+    && trainerRepository.includes('const persistedAssignmentSnap = await getDoc(assignmentRef)')
+    && trainerRepository.includes("trainer-assignment/readback-missing")
+);
 check('saturated date-wide manual assignment reads recover canonical current-tile documents without changing the normal path',
-  screen.includes('if (!tile || snap.size < 200) return assignments;')
-  && screen.includes('getRelevantOrienteesForSelectedTile(tile)')
-  && screen.includes("getDoc(doc(db, 'orienteeManualAssignments', item.docId))")
-  && screen.includes('return Array.from(merged.values())'));
+  trainerRepository.includes("where('date', '==', date), limit(200)")
+    && trainerRepository.includes('if (!tile || snap.size < 200) return assignments;')
+    && trainerRepository.includes('getRelevantEducationOrienteesForTile(tile)')
+    && trainerRepository.includes("getDoc(doc(db, 'orienteeManualAssignments', item.docId))")
+);
 

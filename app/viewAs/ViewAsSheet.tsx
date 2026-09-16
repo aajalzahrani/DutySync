@@ -13,13 +13,11 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { collection, onSnapshot } from 'firebase/firestore';
-
 import Ionicons from '../icons/DutySyncIonicons';
 import AdaptiveGrid from '../components/AdaptiveGrid';
 import { getInitials } from '../DutySyncUI';
 import { evaluateEffectiveEmployeeAccess, getEmployeeSourceView } from '../employeeAccess';
-import { db } from '../firebaseConfig';
+import { loadViewAsEmployeeDirectory } from '../employeeAuthorityService';
 import { colors, shadow } from '../theme';
 import type { Employee } from '../useEmployees';
 import type { CanonicalRole } from '../roles';
@@ -154,34 +152,29 @@ function useViewAsEmployees() {
   const [error, setError] = useState('');
 
   useEffect(() => {
+    let active = true;
     setLoading(true);
     setError('');
-    // Owner View As intentionally reads the complete employees collection so every
-    // Firestore employee record can be found. Preview eligibility is still enforced
-    // separately through evaluateEffectiveEmployeeAccess before activation.
-    const unsubscribe = onSnapshot(collection(db, 'employees'), (snapshot) => {
-      const rows = snapshot.docs.map((employeeDoc) => {
-        const data = employeeDoc.data() as any;
-        return {
-          ...data,
-          id: String(data?.id || employeeDoc.id),
-          employeeDocumentId: employeeDoc.id,
-        } as ViewAsEmployee;
-      }).sort((a, b) => {
-        const aName = getEmployeeSourceView(a).effectiveFullName || a.fullName || a.employeeName || '';
-        const bName = getEmployeeSourceView(b).effectiveFullName || b.fullName || b.employeeName || '';
-        return String(aName).localeCompare(String(bName), 'en');
+    void loadViewAsEmployeeDirectory()
+      .then((records) => {
+        if (!active) return;
+        const rows = (records as ViewAsEmployee[]).sort((a, b) => {
+          const aName = getEmployeeSourceView(a).effectiveFullName || a.fullName || a.employeeName || '';
+          const bName = getEmployeeSourceView(b).effectiveFullName || b.fullName || b.employeeName || '';
+          return String(aName).localeCompare(String(bName), 'en');
+        });
+        setEmployees(rows);
+        setLoading(false);
+        setError('');
+      })
+      .catch((loadError) => {
+        console.log('View As employee directory load error:', loadError);
+        if (!active) return;
+        setEmployees([]);
+        setLoading(false);
+        setError('Employee records could not be loaded. View As search is unavailable until DutySync can read the employee directory.');
       });
-      setEmployees(rows);
-      setLoading(false);
-      setError('');
-    }, (snapshotError) => {
-      console.log('View As employee listener error:', snapshotError);
-      setEmployees([]);
-      setLoading(false);
-      setError('Employee records could not be loaded. View As search is unavailable until DutySync can read the employee directory.');
-    });
-    return () => unsubscribe();
+    return () => { active = false; };
   }, []);
 
   return { employees, loading, error };
@@ -238,7 +231,7 @@ function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
             <View style={s.headerCopy}>
               <Text style={s.kicker}>OWNER PREVIEW CONSOLE</Text>
               <Text style={s.title}>View As</Text>
-              <Text style={s.subtitle}>Preview a role or search every employee record in Firestore without changing account permissions.</Text>
+              <Text style={s.subtitle}>Preview a role or search the protected employee directory without changing account permissions.</Text>
             </View>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close View As" style={s.closeButton} onPress={onClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
               <Ionicons name="close" size={22} color={colors.text} />
@@ -317,7 +310,7 @@ function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
             ) : !searchQuery.trim() ? (
               <View style={s.emptyState}>
                 <View style={s.emptyIcon}><Ionicons name="people-outline" size={25} color="#4E79BD" /></View>
-                <Text style={s.emptyTitle}>Search across {employees.length} Firestore employee record{employees.length === 1 ? '' : 's'}</Text>
+                <Text style={s.emptyTitle}>Search across {employees.length} employee record{employees.length === 1 ? '' : 's'}</Text>
                 <Text style={s.emptyText}>Type any known name, employee ID, email, department, area, or imported Staff/Orientee identity.</Text>
               </View>
             ) : matches.length ? (

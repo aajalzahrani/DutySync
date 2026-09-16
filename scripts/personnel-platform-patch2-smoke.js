@@ -82,7 +82,9 @@ const firestoreRules = fs.readFileSync(path.join(root, "firestore.rules"), "utf8
 const storageRules = fs.readFileSync(path.join(root, "storage.rules"), "utf8");
 
 check(platform.includes('documentType: kfmcId ? "image_or_pdf" : "pdf"'), "KFMC ID uses image/PDF upload instead of camera capture");
-check(!screen.includes("expo-camera") && !client.includes("expo-camera"), "Patch 2 introduces no camera path");
+check(!screen.includes("expo-camera"), "Personnel File screen still has no camera capture UI");
+check(client.includes("expo-camera") && client.includes("Camera.scanFromURLAsync"), "Existing expo-camera is used only for static uploaded-image QR/barcode inspection");
+check(!client.includes("CameraView") && !client.includes("requestCameraPermissions") && !client.includes("requestCameraPermissionsAsync"), "Personnel evidence flow introduces no live camera capture or camera permission path");
 check(client.includes("expo-document-picker"), "Client uses the existing document picker");
 check(client.includes("@react-native-ml-kit/text-recognition"), "Image OCR reuses the existing native ML Kit dependency");
 check(client.includes("expo-file-system/legacy"), "Selected documents are read locally with the existing FileSystem dependency");

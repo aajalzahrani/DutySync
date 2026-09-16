@@ -33,7 +33,7 @@ export type EventQueryOrder = {
 
 export type EventQueryPlan = {
   id: string;
-  purpose: 'range' | 'pending_operation' | 'pending_leave' | 'pending_absence';
+  purpose: 'range' | 'pending_operation' | 'pending_leave' | 'pending_absence' | 'pending_closure';
   filters: EventQueryFilter[];
   order: EventQueryOrder[];
 };
@@ -196,6 +196,15 @@ export function createPendingReviewQueryPlans(input: Omit<ScopedEventLoad, 'rang
         { field: 'employeeIdNormalized', operator: 'in', value: ids },
         { field: 'status', operator: '==', value: 'pending_operation_review' },
         { field: 'eventType', operator: '==', value: 'absence' },
+      ],
+      order: pendingOrder(),
+    });
+    plans.push({
+      id: `pending:closure:${chunkIndex}:${ids.join(',')}`,
+      purpose: 'pending_closure',
+      filters: [
+        { field: 'employeeIdNormalized', operator: 'in', value: ids },
+        { field: 'status', operator: '==', value: 'schedule_updated_pending_line_manager_closure' },
       ],
       order: pendingOrder(),
     });

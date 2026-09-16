@@ -132,7 +132,7 @@ export default function OfficialScheduleExportModal({ visible, onClose, user, de
     async function loadEmployees() {
       try {
         setLoadingEmployees(true);
-        const snap = await getDocs(query(collection(db, 'employees'), where('isActive', '==', true), limit(700)));
+        const snap = await getDocs(query(collection(db, 'employeeDirectory'), where('isActive', '==', true), limit(700)));
         if (!mounted) return;
         const rows = snap.docs
           .map((docSnap) => {

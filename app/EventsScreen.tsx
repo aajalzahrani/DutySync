@@ -39,6 +39,7 @@ import { classifyScheduleCode, isOrienteeCode as isCanonicalOrienteeCode } from 
 import { isDemoUser } from './demoData';
 import { dispatchDemoAction, getDemoState } from './demo/demoStore';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { publishCoverageEventLinkResult } from './timeBalance/coverageEventLinkSession';
 import { useAppSession } from './session/AppSessionContext';
 import { useRoster } from './useRoster';
 import {
@@ -49,7 +50,7 @@ import {
   type ActingSupervisorAccess,
 } from './actingSupervisor/actingSupervisorAccess';
 import { useActingSupervisorAccess } from './actingSupervisor/useActingSupervisorAccess';
-import { validateActingSupervisorWrite } from './actingSupervisor/actingSupervisorServer';
+import { lookupActingSupervisorEventEmployee, validateActingSupervisorWrite } from './actingSupervisor/actingSupervisorServer';
 import { getTabScreenContentBottomPadding } from './layout/responsiveLayout';
 import {
   DEFAULT_EVENT_FILTERS,
@@ -93,6 +94,7 @@ import {
 } from './events/eventFilters';
 import {
   applyEventDecisionTransaction,
+  completeEventFollowUpTransaction,
   EVENT_PAGE_SIZE,
   EVENT_PENDING_PAGE_SIZE,
   loadEventById,
@@ -108,6 +110,7 @@ import {
   EventDecisionError,
   canAmendEvent as canAmendProductionEvent,
   canCancelEvent as canCancelProductionEvent,
+  canCompleteEventFollowUp,
   canViewEvent,
   createEventActionGuard,
   createEventDeepLinkGuard,
@@ -158,6 +161,12 @@ type EmployeeOption = {
   sourceLabel?: string;
   warning?: string;
 };
+
+type EventEmployeeLookupContext = Readonly<{
+  actingSupervisorAccess?: ActingSupervisorAccess | null;
+  startDate?: string;
+  shift?: ShiftKey;
+}>;
 
 const DATE_FORMAT: Intl.DateTimeFormatOptions = { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' };
 const HIT_SLOP_10 = { top: 10, bottom: 10, left: 10, right: 10 };
@@ -808,6 +817,7 @@ export default function EventsScreen({ navigation, route }: any) {
         canReview: !demo && isActionableEvent(updatedEvent as any, currentRole),
         canCancel: !demo && canCancelProductionEvent(updatedEvent as any, currentRole),
         canAmend: !demo && canAmendProductionEvent(updatedEvent as any, currentRole),
+        canCompleteFollowUp: !demo && !session.isViewAsActive && canCompleteEventFollowUp(updatedEvent as any, currentRole),
         actionMessage: 'Event updated.',
         actionOutcome: 'success',
       });
@@ -855,7 +865,91 @@ export default function EventsScreen({ navigation, route }: any) {
     }
   }
 
+  async function performFollowUpCompletion(item: ShiftEvent) {
+    const attendanceClosure = ['early_leave', 'late_coming'].includes(String(item.eventType || '').trim().toLowerCase())
+      && String(item.status || '').trim().toLowerCase() === 'schedule_updated_pending_line_manager_closure';
+    const actionGuard = actionGuardRef.current;
+    if (!actionGuard.acquire(item.id)) {
+      updateEventDetailsRoute(item.id, { actionMessage: 'This action is already in progress.', actionOutcome: 'error' });
+      return false;
+    }
+    activeEventActionRef.current = 'follow_up';
+    setActionInProgress(item.id);
+    setActionMessage('');
+    updateEventDetailsRoute(item.id, { actionInProgress: true, actionMessage: '', actionOutcome: 'idle' });
+    recordEventDiagnostic('follow-up started', '', 'follow_up');
+    try {
+      let updatedEvent: ShiftEvent;
+      if (demo) {
+        updatedEvent = attendanceClosure ? {
+          ...item,
+          status: 'line_manager_closed',
+          lineManagerClosedAt: new Date().toISOString(),
+          lineManagerClosedByName: String(user?.fullName || user?.employeeName || '').trim(),
+        } as ShiftEvent : {
+          ...item,
+          status: 'line_manager_followup_completed',
+          followUpStatus: 'completed',
+          hrEntryStatus: 'completed',
+          followUpCompletedAt: new Date().toISOString(),
+          followUpCompletedByName: String(user?.fullName || user?.employeeName || '').trim(),
+        } as ShiftEvent;
+      } else {
+        const result = await completeEventFollowUpTransaction({
+          eventId: item.id,
+          expectedRevision: Math.max(1, Number(item.operationalRevision) || 1),
+        });
+        updatedEvent = result.event as ShiftEvent;
+      }
+
+      sessionCacheRef.current.invalidateInFlight();
+      rangeLoadSequenceRef.current += 1;
+      pendingLoadSequenceRef.current += 1;
+      sessionCacheRef.current.patchEvent(item.id, updatedEvent);
+      sessionCacheRef.current.removePendingEvent(item.id);
+
+      const patchLocal = (rows: ShiftEvent[]) => rows.map((row) => row.id === item.id ? { ...row, ...updatedEvent } as ShiftEvent : row);
+      if (screenMountedRef.current) {
+        setRangeEvents(patchLocal);
+        setTodayCache((current) => ({ ...current, events: patchLocal(current.events) }));
+        setPendingEvents((rows) => patchLocal(rows).filter((event) => isActionableEvent(event as any, currentRole)));
+        setSelectedEvent((current) => current?.id === item.id ? updatedEvent : current);
+        updateEventDetailsRoute(item.id, {
+          event: updatedEvent,
+          canReview: false,
+          canCancel: !demo && canCancelProductionEvent(updatedEvent as any, currentRole),
+          canAmend: !demo && canAmendProductionEvent(updatedEvent as any, currentRole),
+          canCompleteFollowUp: false,
+          actionMessage: attendanceClosure ? 'Event closed.' : 'Follow-up complete.',
+          actionOutcome: 'success',
+        });
+      }
+      recordEventDiagnostic(attendanceClosure ? 'line manager closure completed' : 'follow-up completed', '', 'follow_up');
+      return true;
+    } catch (err: any) {
+      const message = err instanceof EventDecisionError && err.code === 'conflict'
+        ? 'This Event was already updated.'
+        : err instanceof EventDecisionError && err.code === 'not_allowed'
+          ? attendanceClosure ? 'This closure is no longer available.' : 'This follow-up is no longer available.'
+          : attendanceClosure ? 'Could not close this Event. Please try again.' : 'Could not complete this follow-up. Please try again.';
+      if (screenMountedRef.current) {
+        setActionMessage(message);
+        updateEventDetailsRoute(item.id, { actionMessage: message, actionOutcome: 'error' });
+      }
+      recordEventDiagnostic('follow-up failed', err instanceof EventDecisionError ? err.code : 'unclassified', 'follow_up');
+      return false;
+    } finally {
+      actionGuard.release(item.id);
+      activeEventActionRef.current = '';
+      if (screenMountedRef.current) {
+        setActionInProgress('');
+        updateEventDetailsRoute(item.id, { actionInProgress: false });
+      }
+    }
+  }
+
   function handleSavedEvent(saved: ShiftEvent) {
+    const coveragePrefill = String(eventPrefill?.source || '').trim().toLowerCase() === 'time_balance_coverage';
     const isAmendment = !!eventToAmend && eventToAmend.id === saved.id;
     const pendingEligible = isActionableEvent(saved as any, currentRole);
     if (isAmendment) {
@@ -879,7 +973,17 @@ export default function EventsScreen({ navigation, route }: any) {
         : { ...current, events: withoutSaved };
     });
     setSelectedEvent((current) => current?.id === saved.id ? saved : current);
+    if (coveragePrefill && saved.coverageClaimId && saved.coverageLinkMode === 'atomic_event') {
+      publishCoverageEventLinkResult({
+        claimId: saved.coverageClaimId,
+        eventId: saved.id,
+        eventRevision: saved.operationalRevision || 1,
+      });
+    }
     closeNewEventModal();
+    if (coveragePrefill && saved.coverageClaimId && saved.coverageLinkMode === 'atomic_event') {
+      navigation?.goBack?.();
+    }
   }
 
   function openAmendEvent(item: ShiftEvent) {
@@ -903,9 +1007,11 @@ export default function EventsScreen({ navigation, route }: any) {
         canReview: !demo && isActionableEvent(item as any, currentRole),
         canCancel: !demo && canCancelProductionEvent(item as any, currentRole),
         canAmend: !demo && canAmendProductionEvent(item as any, currentRole),
+        canCompleteFollowUp: !demo && !session.isViewAsActive && canCompleteEventFollowUp(item as any, currentRole),
         reviewMode: currentRole === 'line_manager' ? 'line_manager' : 'operation',
         openedFromNotification: fromNotification,
         runDecision: (latestEvent, decision) => performDecision(latestEvent, decision),
+        runFollowUp: (latestEvent) => performFollowUpCompletion(latestEvent),
         runAmend: (latestEvent) => openAmendEvent(latestEvent),
       });
       navigation?.navigate?.('IosEventDetails', { eventId: item.id });
@@ -1170,6 +1276,7 @@ export default function EventsScreen({ navigation, route }: any) {
         canReview={!demo && !!selectedEvent && isActionableEvent(selectedEvent as any, currentRole)}
         canCancel={!demo && !!selectedEvent && canCancelProductionEvent(selectedEvent as any, currentRole)}
         canAmend={!demo && !!selectedEvent && canAmendProductionEvent(selectedEvent as any, currentRole)}
+        canCompleteFollowUp={!demo && !session.isViewAsActive && !!selectedEvent && canCompleteEventFollowUp(selectedEvent as any, currentRole)}
         actionInProgress={selectedEvent?.id === actionInProgress}
         actionMessage={selectedEvent ? actionMessage : ''}
         diagnosticsEnabled={eventDiagnosticsEnabled}
@@ -1187,6 +1294,7 @@ export default function EventsScreen({ navigation, route }: any) {
         onReject={(item) => performDecision(item, 'reject')}
         onAmend={(item) => openAmendEvent(item)}
         onCancel={(item) => performDecision(item, 'cancel')}
+        onCompleteFollowUp={performFollowUpCompletion}
         onDiagnosticsEnabledChange={changeEventDiagnosticsEnabled}
         onDiagnosticTrace={recordEventDiagnostic}
         reviewMode={currentRole === 'line_manager' ? 'line_manager' : 'operation'}
@@ -1621,13 +1729,16 @@ function NewEventModal({
     try {
       setLookupLoading(true);
       setLookupWarning('');
-      let found = employeeLookupCacheRef.current.get(key);
+      const lookupCacheKey = actingSupervisorAccess
+        ? `${key}|acting:${actingSupervisorAccess.area}:${startIso}:${shift}`
+        : key;
+      let found = employeeLookupCacheRef.current.get(lookupCacheKey);
       if (found === undefined) {
         found = await coalesceRequest(
-          `create-employee:${createCacheIdentityRef.current}:${key}`,
-          () => findEmployeeById(key),
+          `create-employee:${createCacheIdentityRef.current}:${lookupCacheKey}`,
+          () => findEmployeeById(key, { actingSupervisorAccess, startDate: startIso, shift }),
         ) as EmployeeOption | null;
-        setBoundedLocalCache(employeeLookupCacheRef.current, key, found, 20);
+        setBoundedLocalCache(employeeLookupCacheRef.current, lookupCacheKey, found, 20);
       }
       if (sequence !== employeeLookupSequenceRef.current) return;
       if (!found) {
@@ -2604,20 +2715,52 @@ async function getCoverageDoc(date: string, rosterType: string) {
   return snap.exists() ? snap.data() : null;
 }
 
-async function findEmployeeById(employeeId: string): Promise<EmployeeOption | null> {
+async function findEmployeeById(
+  employeeId: string,
+  context: EventEmployeeLookupContext = {},
+): Promise<EmployeeOption | null> {
   const normalized = normalizeCanonicalEmployeeId(employeeId);
   if (!normalized) return null;
 
-  const direct = await getDoc(doc(db, 'employees', normalized));
-  if (direct.exists()) return employeeFromDoc(direct.id, direct.data());
+  if (context.actingSupervisorAccess) {
+    const dateKey = String(context.startDate || '').trim();
+    const shift = context.shift === 'night' ? 'NIGHT' : 'DAY';
+    if (!dateKey || !isActingSupervisorSlotAllowed(context.actingSupervisorAccess, {
+      dateKey,
+      shift,
+      area: context.actingSupervisorAccess.area,
+    })) return null;
+    const scoped = await lookupActingSupervisorEventEmployee({
+      employeeId: normalized,
+      targetDate: dateKey,
+      targetShift: shift,
+      targetArea: context.actingSupervisorAccess.area,
+    });
+    return scoped ? employeeFromDoc(scoped.employeeId, scoped) : null;
+  }
 
-  const snap = await getDocs(query(collection(db, 'employees'), where('employeeId', '==', employeeId), limit(1)));
-  if (!snap.empty) return employeeFromDoc(snap.docs[0].id, snap.docs[0].data());
+  const directorySnap = await getDocs(query(
+    collection(db, 'employeeDirectory'),
+    where('employeeIdNormalized', '==', normalized),
+    limit(2),
+  ));
+  if (directorySnap.empty) return null;
 
-  const normalizedSnap = await getDocs(query(collection(db, 'employees'), where('employeeIdNormalized', '==', normalized), limit(1)));
-  if (!normalizedSnap.empty) return employeeFromDoc(normalizedSnap.docs[0].id, normalizedSnap.docs[0].data());
+  const exact = String(employeeId || '').trim();
+  const exactMatches = directorySnap.docs.filter((entry) => {
+    const data = entry.data() as any;
+    return String(data?.employeeIdExact || '').trim() === exact
+      || String(data?.employeeId || '').trim() === exact;
+  });
+  const directoryDoc = exactMatches.length === 1
+    ? exactMatches[0]
+    : directorySnap.size === 1
+      ? directorySnap.docs[0]
+      : null;
+  if (!directoryDoc) return null;
 
-  return null;
+  const operational = await getDoc(doc(db, 'employeeOperationalDirectory', directoryDoc.id));
+  return operational.exists() ? employeeFromDoc(operational.id, operational.data()) : null;
 }
 
 function employeeFromDoc(id: string, raw: any): EmployeeOption {

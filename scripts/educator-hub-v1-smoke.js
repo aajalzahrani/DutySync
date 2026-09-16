@@ -46,7 +46,12 @@ check('all cloud calls use the existing guardedFunctions wrapper', () => {
 check('one Educator Hub callable endpoint is used', () => assert.match(service, /API_NAME = 'educatorHubApi'/));
 
 const backend = read('functions/educatorHub.js');
-check('backend stores under protected educationalActivities namespace', () => assert.match(backend, /db\.collection\('educationalActivities'\)\.doc\(HUB_ROOT_DOCUMENT\)/));
+check('backend stores Spot Checks under the independent Educator Hub namespace', () => {
+  assert.match(backend, /HUB_ROOT_COLLECTION = 'educatorHub'/);
+  assert.match(backend, /HUB_ROOT_DOCUMENT = 'spotChecks'/);
+  assert.match(backend, /db\.collection\(HUB_ROOT_COLLECTION\)\.doc\(HUB_ROOT_DOCUMENT\)/);
+  assert.doesNotMatch(backend, /db\.collection\('educationalActivities'\)/);
+});
 check('backend exposes a payload/context handler factory', () => {
   assert.match(backend, /function createEducatorHubHandler\(/);
   assert.match(backend, /return async function educatorHubHandler\(payload = \{\}, context = \{\}\)/);
@@ -84,7 +89,7 @@ const featureFiles = [
 ].map(read).join('\n');
 check('Educator Hub introduces no realtime listener or polling', () => assert.doesNotMatch(featureFiles, /onSnapshot|setInterval\(/));
 check('Spot Check screen uses the production unsaved-changes guard', () => assert.match(read('app/EducatorSpotCheckScreen.tsx'), /useUnsavedChangesGuard\(navigation,/));
-check('Spot Check uses four explicit steps', () => assert.match(read('app/EducatorSpotCheckScreen.tsx'), /\['Duty', 'Assessment', 'Notes', 'Review'\]/));
+check('Spot Check uses focused Context, Comments and Review steps with no assessment wall', () => { const source = read('app/EducatorSpotCheckScreen.tsx'); assert.match(source, /\['Context', 'Comments', 'Review'\]/); assert.doesNotMatch(source, /SPOT_CHECK_TEMPLATE_V1\.map/); });
 check('progress copy explicitly avoids competency interpretation', () => assert.match(read('app/educatorHub/EducatorHubUI.tsx'), /This is not a competency score/));
 
 const navBack = read('scripts/navigation-back-gesture-smoke.ts');

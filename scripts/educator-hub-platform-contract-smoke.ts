@@ -11,6 +11,13 @@ const root = path.resolve(process.cwd());
 const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
 let passed = 0;
 function test(name: string, run: () => void) { run(); passed += 1; console.log(`PASS ${name}`); }
+function assertStyleMinHeightAtLeast(source: string, styleName: string, minimum: number) {
+  const pattern = new RegExp(`${styleName}:\\s*\\{[^}]*minHeight:\\s*(\\d+)`, 's');
+  const match = pattern.exec(source);
+  assert.ok(match, `${styleName} must declare minHeight`);
+  const actual = Number(match[1]);
+  assert.ok(Number.isFinite(actual) && actual >= minimum, `${styleName} minHeight ${actual} is below ${minimum}`);
+}
 
 const screens = [
   'app/EducatorHubScreen.tsx',
@@ -68,11 +75,11 @@ test('shared Educator hero adapts to width/font scale and retains 44pt back/acti
   assert.match(ui, /heroAction:\s*\{\s*minHeight:\s*44/);
 });
 
-test('Spot Check primary assessment and navigation controls meet 44pt minimums', () => {
-  assert.match(spot, /assessmentBtn:\s*\{[^}]*minHeight:\s*44/s);
-  assert.match(spot, /decisionBtn:\s*\{[^}]*minHeight:\s*54/s);
-  assert.match(spot, /backAction:\s*\{[^}]*minHeight:\s*48/s);
-  assert.match(spot, /continueAction:\s*\{[^}]*minHeight:\s*48/s);
+test('Spot Check Context, level and navigation controls meet 44pt minimums', () => {
+  assertStyleMinHeightAtLeast(spot, 'levelTile', 44);
+  assertStyleMinHeightAtLeast(spot, 'preceptorRow', 44);
+  assertStyleMinHeightAtLeast(spot, 'backAction', 44);
+  assertStyleMinHeightAtLeast(spot, 'continueAction', 44);
 });
 
 test('profile tabs and history load-more controls meet touch-target requirements', () => {
@@ -161,7 +168,33 @@ test('Educator feature contains no device-name specific responsive logic', () =>
 
 test('details screen remains scrollable with safe bottom content clearance', () => {
   assert.match(details, /ScrollView/);
-  assert.match(details, /paddingBottom:\s*40/);
+  assert.match(details, /paddingBottom:\s*48/);
+});
+
+const traineeReviewHome = read('app/educatorHub/TraineeReviewsHomeCard.tsx');
+const traineeReviews = read('app/educatorHub/TraineeReviewsWorkspace.tsx');
+const traineeReviewDetails = read('app/educatorHub/TraineeReviewDetailsView.tsx');
+const mySpotDetails = read('app/educatorHub/MySpotCheckDetailsView.tsx');
+
+test('Trainee Reviews and trainee Spot details preserve Safe Area and production back contracts', () => {
+  for (const source of [traineeReviews, traineeReviewDetails, mySpotDetails]) {
+    assert.match(source, /SafeAreaView/);
+    assert.match(source, /goBackOrFallback/);
+    assert.doesNotMatch(source, /BackHandler|hardwareBackPress|PanResponder|GestureDetector|Gesture\.Pan/);
+  }
+});
+
+test('new review surfaces retain 44pt navigation and response targets', () => {
+  assert.match(traineeReviews, /back:\{width:44,height:44/);
+  assert.match(traineeReviewDetails, /back:\{width:44,height:44/);
+  assert.match(mySpotDetails, /back:\{width:44,height:44/);
+  assert.match(mySpotDetails, /submit:\{minHeight:54/);
+});
+
+test('Trainee Reviews Home card is responsive and performs no network read', () => {
+  assert.match(traineeReviewHome, /useWindowDimensions/);
+  assert.match(traineeReviewHome, /width < 380 \|\| fontScale > 1\.12/);
+  assert.doesNotMatch(traineeReviewHome, /httpsCallable|firebase\/firestore|firebase\/functions|onSnapshot|setInterval\(/);
 });
 
 console.log(`EDUCATOR HUB PLATFORM CONTRACT SMOKE: ${passed} checks passed`);

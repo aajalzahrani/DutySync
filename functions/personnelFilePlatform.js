@@ -18,9 +18,14 @@ const OFFICIAL_REQUIREMENT_KEYS = new Set([
   "acls_certificate",
   "pals_certificate",
   "nrp_certificate",
-  "scfhs_license",
 ]);
-const SIXTY_DAY_REQUIREMENT_KEYS = new Set(OFFICIAL_REQUIREMENT_KEYS);
+const HEART_IMAGE_REQUIREMENT_KEYS = new Set([
+  "bls_certificate",
+  "acls_certificate",
+  "pals_certificate",
+  "nrp_certificate",
+]);
+const SIXTY_DAY_REQUIREMENT_KEYS = new Set([...OFFICIAL_REQUIREMENT_KEYS, "scfhs_license"]);
 const MAX_PDF_BYTES = 5 * 1024 * 1024;
 const DUTY_OPERATIONAL_LOCK_LIMIT = 1200;
 const CONTROL_REPORT_LIMIT = 500;
@@ -47,6 +52,7 @@ function builtinRequirement(key, displayName, options = {}) {
   const official = OFFICIAL_REQUIREMENT_KEYS.has(key);
   const insurance = key === "medical_malpractice_insurance";
   const kfmcId = key === "kfmc_id";
+  const imageOrPdf = kfmcId || HEART_IMAGE_REQUIREMENT_KEYS.has(key);
   const bookingPolicy = key === "fire_response_certificate"
     ? "bookable"
     : key === "scfhs_license"
@@ -58,7 +64,7 @@ function builtinRequirement(key, displayName, options = {}) {
     enabled: true,
     expiryRequired: true,
     documentRequired: !kfmcId,
-    documentType: kfmcId ? "image_or_pdf" : "pdf",
+    documentType: imageOrPdf ? "image_or_pdf" : "pdf",
     maxPages: insurance ? 5 : 1,
     maxFileSizeBytes: MAX_PDF_BYTES,
     bookingPolicy,
@@ -267,10 +273,14 @@ function sanitizeRequirementInput(input = {}, previous = {}) {
 
   const verificationModeRaw = cleanText(input.verificationMode != null ? input.verificationMode : previous.verificationMode, 40).toLowerCase();
   const allowedVerificationModes = new Set(["official", "internal", "manual", "identity_capture", "date_only"]);
-  const verificationMode = allowedVerificationModes.has(verificationModeRaw) ? verificationModeRaw : "internal";
-  const officialEligibilityInput = input.officialVerificationEligible != null
-    ? input.officialVerificationEligible === true
-    : previous.officialVerificationEligible === true;
+  const verificationMode = key === "scfhs_license"
+    ? "internal"
+    : allowedVerificationModes.has(verificationModeRaw) ? verificationModeRaw : "internal";
+  const officialEligibilityInput = key === "scfhs_license"
+    ? false
+    : input.officialVerificationEligible != null
+      ? input.officialVerificationEligible === true
+      : previous.officialVerificationEligible === true;
   const officialEligible = officialEligibilityInput || verificationMode === "official";
   if (officialEligible && !OFFICIAL_REQUIREMENT_KEYS.has(key)) throw new Error("official_verification_not_allowed");
 
@@ -452,7 +462,17 @@ function createPersonnelFilePlatform(options) {
       const key = requirementKey(raw.key || doc.id);
       if (!key) return;
       const base = merged.get(key) || {};
-      merged.set(key, { ...base, ...raw, key, persisted: true });
+      const next = { ...base, ...raw, key, persisted: true };
+      if (HEART_IMAGE_REQUIREMENT_KEYS.has(key) && cleanText(next.documentType, 40) === "pdf") {
+        next.documentType = "image_or_pdf";
+      }
+      if (key === "scfhs_license") {
+        next.verificationMode = "internal";
+        next.officialVerificationEligible = false;
+        next.bookingPolicy = "not_bookable";
+        next.bookable = false;
+      }
+      merged.set(key, next);
     });
     return Array.from(merged.values()).sort((a, b) => String(a.displayName || a.key).localeCompare(String(b.displayName || b.key)));
   }
@@ -766,6 +786,7 @@ module.exports = {
   REQUIREMENT_ASSIGNMENTS,
   AUDIT_EVENTS,
   OFFICIAL_REQUIREMENT_KEYS,
+  HEART_IMAGE_REQUIREMENT_KEYS,
   SIXTY_DAY_REQUIREMENT_KEYS,
   MAX_PDF_BYTES,
   BUILTIN_REQUIREMENTS,

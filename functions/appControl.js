@@ -16,6 +16,15 @@ function nullableText(value, max = 500) {
   return valueText || null;
 }
 
+function normalizeUpdateId(value) {
+  return text(value, 160).toLowerCase();
+}
+
+function normalizeBlockedUpdateIds(value) {
+  if (!Array.isArray(value)) return [];
+  return Array.from(new Set(value.map((item) => normalizeUpdateId(item)).filter(Boolean))).slice(0, 50);
+}
+
 function normalizeVersion(value) {
   const version = text(value, 40).replace(/^v/i, "");
   if (!version) return null;
@@ -71,7 +80,11 @@ function normalizePlatformPolicy(input, platform) {
     [latestBuildField]: finiteInteger(raw[latestBuildField], latestBuildField),
     storeUrl: httpsUrl(raw.storeUrl, `${platform}_store_url`),
     requiredRuntimeVersion: nullableText(raw.requiredRuntimeVersion, 80),
-    requiredUpdateId: nullableText(raw.requiredUpdateId, 160),
+    // v2 deliberately clears the exact-ID pin. Old clients treat null as
+    // unrestricted; new clients use the timestamp floor/blocklist below.
+    requiredUpdateId: null,
+    minimumOtaCreatedAt: timestampMillis(raw.minimumOtaCreatedAt),
+    blockedUpdateIds: normalizeBlockedUpdateIds(raw.blockedUpdateIds),
   };
 }
 
@@ -87,7 +100,7 @@ function normalizePolicyDraft(input) {
   const ios = normalizePlatformPolicy(raw.ios, "ios");
   const android = normalizePlatformPolicy(raw.android, "android");
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     status: "draft",
     mode,
     ios,
@@ -146,9 +159,11 @@ function legacyPolicyFromVersionControl(value, status = "published") {
     latestApplicationVersion: legacy.latestVersionName || null,
     requiredRuntimeVersion: null,
     requiredUpdateId: null,
+    minimumOtaCreatedAt: null,
+    blockedUpdateIds: [],
   };
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     status,
     mode: legacy.forceUpdate ? "mandatory_store" : "off",
     ios: {
@@ -199,10 +214,19 @@ function validatePolicy(policy, knownReleases = []) {
     errors.push("A Store URL is required for Store update policies.");
   }
   if (policy.mode === "mandatory_ota") {
+    let constrainedPlatforms = 0;
     for (const platform of ["ios", "android"]) {
-      if (!policy[platform].requiredRuntimeVersion || !policy[platform].requiredUpdateId) {
-        errors.push(`${platform.toUpperCase()} requires a runtime version and update ID.`);
+      const platformPolicy = policy[platform];
+      const hasFloor = Number(platformPolicy.minimumOtaCreatedAt || 0) > 0;
+      const hasBlockedIds = Array.isArray(platformPolicy.blockedUpdateIds) && platformPolicy.blockedUpdateIds.length > 0;
+      if (!hasFloor && !hasBlockedIds) continue;
+      constrainedPlatforms += 1;
+      if (!platformPolicy.requiredRuntimeVersion) {
+        errors.push(`${platform.toUpperCase()} requires a runtime version when an OTA floor or blocklist is configured.`);
       }
+    }
+    if (!constrainedPlatforms) {
+      errors.push("Mandatory OTA requires a minimum OTA date or at least one blocked Update ID.");
     }
   }
   if (policy.mode === "maintenance" && !policy.message.en && !policy.message.ar) {

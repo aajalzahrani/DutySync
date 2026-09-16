@@ -1,6 +1,129 @@
 export type EducatorHubAccessReason = 'owner' | 'employee_8994' | 'education_9d';
 export type SpotCheckResponseState = 'done' | 'review';
 export type SpotCheckDecision = 'approved' | 'rejected';
+export type SpotCheckStatus = 'pending_trainee_review' | 'pending_final_approval' | 'finalized';
+export type SpotCheckLevel = 'beginner' | 'intermediate' | 'advanced';
+export type TraineeReviewType = 'spot_check' | 'summative';
+
+export type TraineeEventImpactKind = 'unavailable' | 'code_change' | 'timing' | 'support' | 'other';
+export type TraineeEventStatus = 'active' | 'cancelled';
+export type TraineeEventType =
+  | 'sick_leave'
+  | 'emergency_leave'
+  | 'death_leave'
+  | 'absence'
+  | 'code_change'
+  | 'early_leave'
+  | 'late_coming';
+
+export type TraineeEventItem = {
+  id: string;
+  directoryId: string;
+  stableKey: string;
+  orienteeId: string;
+  traineeName: string;
+  traineeEmail: string;
+  eventType: TraineeEventType | string;
+  eventTypeLabel: string;
+  impactKind: TraineeEventImpactKind;
+  status: TraineeEventStatus | string;
+  startDate: string;
+  endDate: string;
+  durationDays: number;
+  affectedDates: string[];
+  originalShiftCode: string;
+  newShiftCode: string;
+  shift: string;
+  area: string;
+  code: string;
+  hours: number;
+  reason: string;
+  notes: string;
+  createdAtMs: number;
+  createdByEmployeeId: string;
+  createdByName: string;
+  updatedAtMs: number;
+  updatedByEmployeeId: string;
+  updatedByName: string;
+  cancelledAtMs: number;
+  cancelledByName: string;
+  revision: number;
+};
+
+export type TraineeEventScheduleContext = {
+  matched: boolean;
+  dateKey: string;
+  shiftCode: string;
+  shift: string;
+  area: string;
+  section: string;
+  unit: string;
+  codeSuggestions: string[];
+};
+
+export type TraineeEventFormContext = {
+  trainee: OrienteeHubRecord;
+  schedule: TraineeEventScheduleContext;
+  activeEvents: TraineeEventItem[];
+};
+
+export type TraineeEventReportPeriod = { id: string; startDate: string; endDate: string };
+export type TraineeEventReport = {
+  trainee: OrienteeHubRecord;
+  periods: TraineeEventReportPeriod[];
+  items: TraineeEventItem[];
+  summary: {
+    eventCount: number;
+    activeCount: number;
+    cancelledCount: number;
+    totalAffectedDays: number;
+    unavailableDays: number;
+    typeTotals: Record<string, number>;
+  };
+  periodSummaries: Array<TraineeEventReportPeriod & { eventCount: number; affectedDayCount: number; unavailableDayCount: number }>;
+  generatedAtMs: number;
+};
+
+
+export type TraineeEventOverviewRow = {
+  trainee: OrienteeHubRecord;
+  trainingMonths: number;
+  eventCount: number;
+  typeTotals: Record<string, number>;
+};
+
+export type TraineeEventOverviewReport = {
+  periods: TraineeEventReportPeriod[];
+  rows: TraineeEventOverviewRow[];
+  summary: {
+    traineeCount: number;
+    eventCount: number;
+    typeTotals: Record<string, number>;
+  };
+  asOfDate: string;
+  generatedAtMs: number;
+};
+
+export type TraineeEventHomeData = {
+  dateKey: string;
+  selfEvent: TraineeEventItem | null;
+  traineeEvents: Array<{ orienteeId: string; displayName: string; event: TraineeEventItem }>;
+};
+
+export type SaveTraineeEventInput = {
+  eventId?: string;
+  expectedRevision?: number;
+  clientRequestId: string;
+  directoryId: string;
+  eventType: TraineeEventType | string;
+  startDate: string;
+  endDate: string;
+  newShiftCode?: string;
+  code?: string;
+  hours?: number;
+  reason?: string;
+  notes?: string;
+};
 
 export type EducatorDutyStaffOption = {
   employeeId: string;
@@ -26,6 +149,11 @@ export type EducatorDutyContext = {
   unitOptions: string[];
   preceptorCandidates: EducatorDutyStaffOption[];
   preceptorEmployeeId: string;
+  expectedTrainerCode?: string;
+  targetArea?: string;
+  targetShift?: string;
+  trainerMatchStatus?: 'matched' | 'unmatched' | 'unassigned';
+  activeEvent?: TraineeEventItem | null;
 };
 
 export type EducatorOnDutyTraineeOption = {
@@ -34,6 +162,7 @@ export type EducatorOnDutyTraineeOption = {
   email: string;
   shiftCode: string;
   dutyContext: EducatorDutyContext;
+  activeEvent?: TraineeEventItem | null;
 };
 
 export type EducatorHubHomeData = {
@@ -52,6 +181,7 @@ export type OrienteeHubRecord = {
   finishDate: string;
   orienteeActive: boolean;
   dutyContext?: EducatorDutyContext;
+  activeEvent?: TraineeEventItem | null;
 };
 
 export type SpotCheckResponse = {
@@ -61,11 +191,16 @@ export type SpotCheckResponse = {
 
 export type SpotCheckHistoryItem = {
   id: string;
+  workflowVersion: number;
+  status: SpotCheckStatus;
+  statusLabel: string;
   dateKey: string;
   shift: string;
   section: string;
   category: string;
   unit: string;
+  totalMonths: number;
+  level: SpotCheckLevel | '';
   workloadHandled: number;
   workloadTotal: number;
   workloadPercent: number;
@@ -76,7 +211,12 @@ export type SpotCheckHistoryItem = {
   preceptorEmployeeId: string;
   preceptorName: string;
   preceptorEmail: string;
+  traineeComment: string;
+  traineeAcknowledgedAtMs: number;
+  finalizedAtMs: number;
+  finalizedByName: string;
   submittedAtMs: number;
+  updatedAtMs: number;
 };
 
 export type TraineeSpotCheckSummary = {
@@ -89,6 +229,14 @@ export type TraineeSpotCheckSummary = {
   startDate: string;
   finishDate: string;
   spotCheckCount: number;
+  workflowV2SpotCheckCount: number;
+  pendingTraineeReviewCount: number;
+  pendingFinalApprovalCount: number;
+  finalizedCount: number;
+  latestSpotCheckId: string;
+  latestSpotCheckDateKey: string;
+  latestSpotCheckStatus: SpotCheckStatus | '';
+  latestSpotCheckUpdatedAtMs: number;
   lastSpotCheckAtMs: number;
   observedItemCount: number;
   needsReviewCount: number;
@@ -97,6 +245,7 @@ export type TraineeSpotCheckSummary = {
   latestItemStates: Record<string, { state: SpotCheckResponseState; note?: string; dateKey: string; spotCheckId: string; observedAtMs: number }>;
   recentNeedsReviewTrend: Array<{ dateKey: string; value: number }>;
   recentWorkloadTrend: Array<{ dateKey: string; value: number }>;
+  activeEvent?: TraineeEventItem | null;
 };
 
 export type EducatorHubTraineeBundle = {
@@ -107,6 +256,7 @@ export type EducatorHubTraineeBundle = {
 };
 
 export type SpotCheckDetails = SpotCheckHistoryItem & {
+  workflowVersion: number;
   templateVersion: number;
   precepteeEmail: string;
   educatorEmail: string;
@@ -116,9 +266,36 @@ export type SpotCheckDetails = SpotCheckHistoryItem & {
   assignments: string;
   preceptorRecommendations: string;
   precepteeReflectionStatus: string;
+  finalizedByEmployeeId: string;
+};
+
+export type MySpotCheckItem = {
+  id: string;
+  status: SpotCheckStatus;
+  statusLabel: string;
+  dateKey: string;
+  shift: string;
+  section: string;
+  category: string;
+  unit: string;
+  totalMonths: number;
+  level: SpotCheckLevel | '';
+  educatorName: string;
+  preceptorEmployeeId: string;
+  preceptorName: string;
+  educatorComments: string;
+  preceptorRecommendations: string;
+  precepteeRecommendations: string;
+  traineeComment: string;
+  traineeAcknowledgedAtMs: number;
+  submittedAtMs: number;
+  updatedAtMs: number;
+  finalizedAtMs: number;
+  finalizedByName: string;
 };
 
 export type SubmitSpotCheckInput = {
+  workflowVersion: 2;
   dutyContextVersion: 1;
   clientRequestId: string;
   directoryId: string;
@@ -132,6 +309,8 @@ export type SubmitSpotCheckInput = {
   preceptorEmail: string;
   workloadHandled: number;
   workloadTotal: number;
+  totalMonths: number;
+  level: SpotCheckLevel;
   responses: Record<string, SpotCheckResponse>;
   additionalObservedActivity: string;
   educatorComments: string;
@@ -141,3 +320,52 @@ export type SubmitSpotCheckInput = {
   decision: SpotCheckDecision;
   templateVersion: number;
 };
+
+export type TraineeReviewListItem = {
+  id: string;
+  reviewType: TraineeReviewType;
+  sourceId: string;
+  directoryId: string;
+  traineeName: string;
+  orienteeId: string;
+  traineeFinishDate: string;
+  dateKey: string;
+  evaluatorName: string;
+  createdAtMs: number;
+  expiresAtMs: number;
+  viewedAtMs: number;
+  activeEvent?: TraineeEventItem | null;
+};
+
+export type TraineeReviewSpotContent = MySpotCheckItem & { reviewType: 'spot_check' };
+export type TraineeReviewSummativeContent = {
+  reviewType: 'summative';
+  id: string;
+  status: string;
+  statusLabel: string;
+  dateKey: string;
+  level: string;
+  shift: string;
+  section: string;
+  category: string;
+  unit: string;
+  totalMonths: number;
+  evaluatorName: string;
+  preceptorName: string;
+  responses: Record<string, string>;
+  criterionComments: Record<string, string>;
+  educatorNoteAssignment: string;
+  preceptorRecommendations: string;
+  precepteeRecommendations: string;
+  traineeDecision: string;
+  traineeReflection: string;
+  traineeRespondedAtMs: number;
+  submittedAtMs: number;
+  updatedAtMs: number;
+  finalizedAtMs: number;
+  finalizedByName: string;
+};
+export type TraineeReviewDetailsItem = TraineeReviewListItem & { content: TraineeReviewSpotContent | TraineeReviewSummativeContent };
+
+export type SpotCheckProgressData = { trainees: TraineeSpotCheckSummary[] };
+export type TraineeReviewHomeAvailability = { hasReviews: boolean; availableUntilMs: number };

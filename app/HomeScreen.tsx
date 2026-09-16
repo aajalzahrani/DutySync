@@ -67,7 +67,12 @@ import { useActingSupervisorAccess } from './actingSupervisor/useActingSuperviso
 import { HomeEducationLearningGraphic, HomeInstrumentGraphic, HomeShiftRhythmGraphic } from './home/HomePremiumVisuals';
 import TimeBalanceEntryCard from './timeBalance/TimeBalanceEntryCard';
 import { EducatorHubHomeCard, canUseEducatorHubFromHomeContext } from './educatorHub/EducatorHubHomeCard';
+import { loadTraineeEventHome } from './educatorHub/educatorHubService';
+import type { TraineeEventHomeData } from './educatorHub/educatorHubTypes';
+import MyEvaluationsHomeCard from './educatorHub/MyEvaluationsHomeCard';
+import TraineeReviewsHomeCard from './educatorHub/TraineeReviewsHomeCard';
 import { isViewAsEmployeePreview } from './viewAs/viewAsRuntime';
+import { scheduleChangeAffectsEmployee, subscribeToScheduleChanges } from './scheduleChangeSignal';
 
 const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS = 15 * 1000;
 
@@ -240,6 +245,22 @@ export default function HomeScreen({ navigation, route }: any) {
     };
   }, [employeeId, homeRosterOrienteeMode, navigation, homeTodaySnapshot.rosterSlot.date, homeTodaySnapshot.rosterSlot.shift, homeTodayShift?.date, homeTodayShift?.shiftCode, homeTodayShift?.rosterType, homeTodayShift?.uploadKey, homeTodayShift?.scheduleSortTime]);
 
+  useEffect(() => {
+    if (!employeeId || isDemoUser(user)) return undefined;
+    const activeDate = homeTodaySnapshot.rosterSlot.date;
+    return subscribeToScheduleChanges(
+      (signal) => {
+        if (!scheduleChangeAffectsEmployee(signal, employeeId, {
+          date: activeDate,
+          includeOrienteeReviewFallback: homeRosterOrienteeMode,
+        })) return;
+        homeRosterLinkLoadRef.current = null;
+        void loadHomeRosterLink(true);
+      },
+      (error) => console.log('Home schedule change listener error:', error),
+    );
+  }, [employeeId, homeRosterOrienteeMode, homeTodaySnapshot.rosterSlot.date, homeTodaySnapshot.rosterSlot.shift, homeTodayShift?.date, homeTodayShift?.shiftCode, homeTodayShift?.rosterType, homeTodayShift?.uploadKey, homeTodayShift?.scheduleSortTime]);
+
   async function loadOwnerAutoApprovalStatus() {
     if (!isOwner || session.verificationStatus !== 'verified') {
       setLoadingOwnerAutoApproval(false);
@@ -402,7 +423,7 @@ export default function HomeScreen({ navigation, route }: any) {
     }
   }
 
-  function loadHomeRosterLink() {
+  function loadHomeRosterLink(force = false) {
     if (!employeeId || (!homeRosterOrienteeMode && (!homeTodayShift?.shiftCode || !homeTodayShift?.rosterType))) {
       homeRosterLinkRequestRef.current += 1;
       setHeroTrainees([]);
@@ -431,8 +452,8 @@ export default function HomeScreen({ navigation, route }: any) {
     ].join('|');
     const now = Date.now();
     const current = homeRosterLinkLoadRef.current;
-    if (current?.key === requestKey && current.promise) return current.promise;
-    if (current?.key === requestKey && now - current.startedAt < HOME_LIFECYCLE_REFRESH_COOLDOWN_MS) {
+    if (!force && current?.key === requestKey && current.promise) return current.promise;
+    if (!force && current?.key === requestKey && now - current.startedAt < HOME_LIFECYCLE_REFRESH_COOLDOWN_MS) {
       return Promise.resolve();
     }
 
@@ -525,7 +546,7 @@ export default function HomeScreen({ navigation, route }: any) {
 
   return (
     <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
-      <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: tabContentBottom }]} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={[ui.scroll, s.homeScrollContent, { paddingBottom: tabContentBottom }]} showsVerticalScrollIndicator={false}>
         {!showcase && <NotificationPermissionRecoveryCard shiftCode={displayedTodayShift?.shiftCode || ''} />}
 
         {isOwner && (
@@ -588,7 +609,10 @@ export default function HomeScreen({ navigation, route }: any) {
             <TodayShiftCard
               item={displayedTodayShift}
               displayName={user?.fullName || user?.employeeName || user?.name || 'Employee'}
-              trainees={activeHomeRosterLink ? heroTrainees : []}
+              trainees={activeHomeRosterLink ? activeHomeRosterLink.trainees : []}
+              employeeId={String(employeeId || '')}
+              eventHomeEnabled={homeRosterOrienteeMode || !!activeHomeRosterLink?.trainees?.length}
+              eventRefreshKey={homeClockNow.getTime()}
               orienteeArea={activeHomeRosterLink?.orienteeArea}
               orienteeTrainer={activeHomeRosterLink?.trainer}
               unreadCount={unreadCount}
@@ -606,8 +630,39 @@ export default function HomeScreen({ navigation, route }: any) {
             )}
 
             {!showcase && (!session.isViewAsActive || isViewAsEmployeePreview()) && !isDemoUser(user) && educatorHubHomeAccess.allowed && (
-              <EducatorHubHomeCard onPress={() => navigation.navigate('EducatorHub', { user })} />
+              <EducatorHubHomeCard
+                onPress={() => {
+                  const rootNavigation = navigation.getParent?.();
+                  if (rootNavigation?.navigate) {
+                    rootNavigation.navigate('EducatorHub', { user });
+                    return;
+                  }
+                  navigation.navigate('EducatorHub', { user });
+                }}
+              />
             )}
+
+            {!showcase && !isOrientee && (!session.isViewAsActive || isViewAsEmployeePreview()) && !isDemoUser(user) && session.verificationStatus === 'verified' && (
+              <TraineeReviewsHomeCard
+                cacheIdentity={String(employeeId || '')}
+                activeTrainer={heroTrainees.length > 0}
+                onPress={() => {
+                  const rootNavigation = navigation.getParent?.();
+                  if (rootNavigation?.navigate) {
+                    rootNavigation.navigate('EducatorHub', { user, mode: 'traineeReviews' });
+                    return;
+                  }
+                  navigation.navigate('EducatorHub', { user, mode: 'traineeReviews' });
+                }}
+              />
+            )}
+
+          {!showcase && !isDemoUser(user) && isOrientee && (
+            <MyEvaluationsHomeCard
+              cacheIdentity={String(employeeId || '')}
+              onPress={() => navigation.navigate('MyEvaluations')}
+            />
+          )}
 
             {(!showcase || showcaseFeatures?.education === true) && (
               <EducationalHomeCard
@@ -788,12 +843,13 @@ function HomeInstrumentTile({
         <Text
           style={[s.instrumentTitle, title === 'Equipment' && s.instrumentTitleSingle]}
           numberOfLines={title === 'Equipment' ? 1 : 2}
-          adjustsFontSizeToFit={title === 'Equipment'}
-          minimumFontScale={0.92}
+          adjustsFontSizeToFit
+          minimumFontScale={0.78}
+          maxFontSizeMultiplier={1.12}
         >{title}</Text>
       </View>
-      <Text style={s.instrumentValue} numberOfLines={2}>{value}</Text>
-      <Text style={s.instrumentSub} numberOfLines={2}>{subtitle}</Text>
+      <Text style={s.instrumentValue} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.15}>{value}</Text>
+      <Text style={s.instrumentSub} numberOfLines={2} maxFontSizeMultiplier={1.15}>{subtitle}</Text>
       <View style={s.instrumentGraphicWrap}>
         <HomeInstrumentGraphic kind={graphic} tone={tone} status={graphicStatus} />
       </View>
@@ -1004,6 +1060,9 @@ function TodayShiftCard({
   item,
   displayName,
   trainees,
+  employeeId,
+  eventHomeEnabled,
+  eventRefreshKey,
   orienteeArea,
   orienteeTrainer,
   unreadCount,
@@ -1014,7 +1073,10 @@ function TodayShiftCard({
 }: {
   item: RosterItem | null;
   displayName: string;
-  trainees?: Array<{ name: string; code: string }>;
+  trainees?: Array<{ name: string; code: string; employeeId: string }>;
+  employeeId: string;
+  eventHomeEnabled: boolean;
+  eventRefreshKey: number;
   orienteeArea?: string;
   orienteeTrainer?: HomeOrienteeTrainerSummary | null;
   unreadCount: number;
@@ -1023,32 +1085,61 @@ function TodayShiftCard({
   overnightCarry: boolean;
   onAlerts: () => void;
 }) {
-  const code = item?.shiftCode?.trim() || 'OFF';
-  const label = item?.shiftLabel || 'Off Duty';
-  const time = item?.startTime && item?.endTime ? `${item.startTime} - ${item.endTime}` : item?.shiftType === 'VACATION' ? 'Approved leave' : 'No shift today';
-  const source = item?.rosterSource || (item?.sourceFile ? item.sourceFile.replace(/\.xlsx?$/i, '') : 'Schedule');
-  const status = item?.shiftType === 'OFF' || !item ? 'Rest day' : item?.shiftType === 'VACATION' ? 'Leave day' : 'Working day';
+  const { width, fontScale } = useWindowDimensions();
+  const compactHero = width < 390 || fontScale > 1.15;
+  const tightHero = width < 350 || fontScale > 1.3;
+  const [eventHome, setEventHome] = useState<TraineeEventHomeData | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    if (!eventHomeEnabled || !employeeId) {
+      setEventHome(null);
+      return () => { active = false; };
+    }
+    loadTraineeEventHome(employeeId, true)
+      .then((result) => { if (active) setEventHome(result); })
+      .catch((error) => {
+        console.log('Home trainee event load error:', error);
+        if (active) setEventHome(null);
+      });
+    return () => { active = false; };
+  }, [employeeId, eventHomeEnabled, eventRefreshKey]);
+
+  const traineeEvent = eventHome?.selfEvent || null;
+  const eventByOrienteeId = new Map(
+    (eventHome?.traineeEvents || []).map((entry) => [String(entry.orienteeId || '').trim(), entry.event] as const),
+  );
+  const eventUnavailable = traineeEvent?.impactKind === 'unavailable';
+  const eventCodeChange = traineeEvent?.impactKind === 'code_change' && !!traineeEvent?.newShiftCode;
+  const code = eventCodeChange ? String(traineeEvent?.newShiftCode || '').trim() : eventUnavailable ? String(traineeEvent?.eventTypeLabel || 'EVENT').toUpperCase() : item?.shiftCode?.trim() || 'OFF';
+  const label = traineeEvent ? `${traineeEvent.eventTypeLabel}${eventCodeChange ? ' · Schedule updated' : eventUnavailable ? ' · Not on duty' : ''}` : item?.shiftLabel || 'Off Duty';
+  const time = traineeEvent?.hours ? `${traineeEvent.hours}h event impact` : item?.startTime && item?.endTime ? `${item.startTime} - ${item.endTime}` : item?.shiftType === 'VACATION' ? 'Approved leave' : 'No shift today';
+  const source = traineeEvent ? 'Trainee Events' : item?.rosterSource || (item?.sourceFile ? item.sourceFile.replace(/\.xlsx?$/i, '') : 'Schedule');
+  const status = traineeEvent ? traineeEvent.eventTypeLabel : item?.shiftType === 'OFF' || !item ? 'Rest day' : item?.shiftType === 'VACATION' ? 'Leave day' : 'Working day';
   const isNight = item?.shiftType === 'NIGHT_SHIFT';
-  const dayKind = overnightCarry ? 'Overnight shift' : isNight ? 'Night shift' : item?.shiftType === 'VACATION' ? 'Leave' : item?.shiftType === 'OFF' || !item ? 'Off duty' : 'Day shift';
-  const trainerNames = Array.isArray(trainees) ? trainees : [];
+  const dayKind = traineeEvent ? (eventUnavailable ? 'Trainee event' : eventCodeChange ? 'Code change' : 'Schedule event') : overnightCarry ? 'Overnight shift' : isNight ? 'Night shift' : item?.shiftType === 'VACATION' ? 'Leave' : item?.shiftType === 'OFF' || !item ? 'Off duty' : 'Day shift';
+  const trainerNames = (Array.isArray(trainees) ? trainees : []).map((entry) => ({
+    ...entry,
+    event: eventByOrienteeId.get(String(entry.employeeId || '').trim()) || null,
+  }));
   const firstName = String(displayName || 'Employee').trim().split(/\s+/)[0] || 'Employee';
 
   return (
-    <LinearGradient colors={['#071C38', '#0B2347', '#06172D']} style={s.heroCard}>
+    <LinearGradient colors={['#071C38', '#0B2347', '#06172D']} style={[s.heroCard, compactHero && s.heroCardCompact]}>
       <View pointerEvents="none" style={s.heroOrbLarge} />
       <View pointerEvents="none" style={s.heroOrbSmall} />
 
       <View style={s.heroTopRow}>
         <View style={s.heroGreetingRow}>
           <Ionicons name={isNight ? 'moon' : 'sunny'} size={19} color={isNight ? '#B5A9FF' : '#FFD45D'} />
-          <Text style={s.heroGreeting}>Good {greeting}, <Text style={s.heroGreetingName}>{firstName}</Text></Text>
+          <Text style={s.heroGreeting} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.15}>Good {greeting}, <Text style={s.heroGreetingName}>{firstName}</Text></Text>
         </View>
         <View style={s.heroTopActions}>
-          <View style={s.heroPulsePill}>
+          <View style={[s.heroPulsePill, compactHero && s.heroPulsePillCompact]}>
             <Ionicons name="pulse-outline" size={17} color="#70D59B" />
             <View style={s.heroPulseCopy}>
               <Text style={s.heroPulseKicker}>MY DAY</Text>
-              <Text style={s.heroPulseText} numberOfLines={1}>{status}</Text>
+              <Text style={s.heroPulseText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.1}>{status}</Text>
             </View>
             <View style={s.heroPulseDot} />
           </View>
@@ -1070,38 +1161,40 @@ function TodayShiftCard({
         </View>
       </View>
 
-      <View style={s.heroMainRow}>
-        <View style={s.heroIdentityBlock}>
+      <View style={[s.heroMainRow, compactHero && s.heroMainRowCompact]}>
+        <View style={[s.heroIdentityBlock, tightHero && s.heroIdentityBlockTight]}>
           <Text style={s.heroKicker}>Today's Shift</Text>
-          <Text style={s.heroCode} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72}>{code}</Text>
-          <Text style={s.heroShiftLabel} numberOfLines={2}>{label}</Text>
+          <Text style={s.heroCode} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.62} maxFontSizeMultiplier={1.08}>{code}</Text>
+          <Text style={s.heroShiftLabel} numberOfLines={2} maxFontSizeMultiplier={1.15}>{label}</Text>
           <View style={s.heroTimeRow}>
             <Ionicons name="time-outline" size={15} color="rgba(255,255,255,0.72)" />
-            <Text style={s.heroTime}>{time}</Text>
+            <Text style={s.heroTime} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.15}>{time}</Text>
           </View>
         </View>
-        <View style={s.heroGraphicWrap}>
-          <HomeShiftRhythmGraphic
-            night={isNight}
-            startTime={item?.startTime}
-            endTime={item?.endTime}
-          />
-        </View>
+        {!tightHero && (
+          <View style={[s.heroGraphicWrap, compactHero && s.heroGraphicWrapCompact]}>
+            <HomeShiftRhythmGraphic
+              night={isNight}
+              startTime={item?.startTime}
+              endTime={item?.endTime}
+            />
+          </View>
+        )}
       </View>
 
       <View style={s.heroChipRow}>
         <View style={s.heroChipCoral}>
           <Ionicons name={isNight ? 'moon-outline' : item?.shiftType === 'VACATION' ? 'leaf-outline' : item?.shiftType === 'OFF' || !item ? 'home-outline' : 'sunny-outline'} size={14} color="#FFFFFF" />
-          <Text style={s.heroChipCoralText}>{dayKind}</Text>
+          <Text style={s.heroChipCoralText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.76} maxFontSizeMultiplier={1.1}>{dayKind}</Text>
         </View>
         {!!orienteeArea && (
           <View style={s.heroChipLavender}>
-            <Text style={s.heroChipLavenderText}>{formatHomeRosterArea(orienteeArea)}</Text>
+            <Text style={s.heroChipLavenderText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.76} maxFontSizeMultiplier={1.1}>{formatHomeRosterArea(orienteeArea)}</Text>
           </View>
         )}
         <View style={s.heroChipNeutral}>
           <Ionicons name="layers-outline" size={13} color="#D9E8FA" />
-          <Text style={s.heroChipNeutralText} numberOfLines={1}>{source}</Text>
+          <Text style={s.heroChipNeutralText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.76} maxFontSizeMultiplier={1.1}>{source}</Text>
         </View>
       </View>
 
@@ -1110,7 +1203,7 @@ function TodayShiftCard({
           <Ionicons name="person-outline" size={16} color="#C6E6FF" />
           <View style={s.heroRosterDetails}>
             {!!orienteeArea && (
-              <Text style={s.heroTraineeText}>Area: {formatHomeRosterArea(orienteeArea)}</Text>
+              <Text style={s.heroTraineeText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.15}>Area: {formatHomeRosterArea(orienteeArea)}</Text>
             )}
             <Text style={s.heroTraineeText}>
               {orienteeTrainer?.name
@@ -1127,15 +1220,15 @@ function TodayShiftCard({
           <Ionicons name="school-outline" size={16} color="#C6E6FF" />
           <Text style={s.heroTraineeText} numberOfLines={2}>
             {trainerNames.length === 1
-              ? `Trainee: ${trainerNames[0].name} (${trainerNames[0].code})`
-              : `Trainees: ${trainerNames.map((entry) => `${entry.name} (${entry.code})`).join(', ')}`}
+              ? `Trainee: ${trainerNames[0].name} (${trainerNames[0].event?.impactKind === 'code_change' && trainerNames[0].event?.newShiftCode ? trainerNames[0].event.newShiftCode : trainerNames[0].code})${trainerNames[0].event ? ` · ${trainerNames[0].event.eventTypeLabel}` : ''}`
+              : `Trainees: ${trainerNames.map((entry) => `${entry.name} (${entry.event?.impactKind === 'code_change' && entry.event?.newShiftCode ? entry.event.newShiftCode : entry.code})${entry.event ? ` · ${entry.event.eventTypeLabel}` : ''}`).join(', ')}`}
           </Text>
         </View>
       ) : null}
 
       <View style={s.heroFooterMeta}>
-        <Text style={s.heroDate}>{calendarDateLabel}</Text>
-        <View style={s.heroStatus}><View style={s.heroStatusDot} /><Text style={s.heroStatusText}>{status}</Text></View>
+        <Text style={s.heroDate} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.15}>{calendarDateLabel}</Text>
+        <View style={s.heroStatus}><View style={s.heroStatusDot} /><Text style={s.heroStatusText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.76} maxFontSizeMultiplier={1.1}>{status}</Text></View>
       </View>
     </LinearGradient>
   );
@@ -1183,10 +1276,10 @@ function MiniShiftCard({
         <View style={[s.instrumentIcon, { backgroundColor: iconBackground }]}>
           <Ionicons name={isSage ? 'sunny-outline' : 'calendar-outline'} size={19} color={accent} />
         </View>
-        <Text style={s.instrumentTitle} numberOfLines={2}>{title}</Text>
+        <Text style={s.instrumentTitle} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.12}>{title}</Text>
       </View>
-      <Text style={s.instrumentValue} numberOfLines={1}>{value}</Text>
-      <Text style={s.instrumentSub} numberOfLines={2}>{date}</Text>
+      <Text style={s.instrumentValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.12}>{value}</Text>
+      <Text style={s.instrumentSub} numberOfLines={2} maxFontSizeMultiplier={1.15}>{date}</Text>
       {!!time && <Text style={s.instrumentMeta} numberOfLines={1}>{time}</Text>}
       <View style={s.instrumentGraphicWrap}>
         <HomeInstrumentGraphic kind={graphic} tone={isSage ? 'sage' : 'coral'} />
@@ -1210,7 +1303,7 @@ function HomeSectionHeader({
     <View style={s.homeSectionHeader}>
       <View style={s.homeSectionTitleRow}>
         <Ionicons name={icon} size={19} color={colors.navy} />
-        <Text style={s.homeSectionTitle}>{title}</Text>
+        <Text style={s.homeSectionTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15}>{title}</Text>
       </View>
       <TouchableOpacity
         activeOpacity={0.8}
@@ -1219,7 +1312,7 @@ function HomeSectionHeader({
         accessibilityRole="button"
         accessibilityLabel={`${action} ${title}`}
       >
-        <Text style={s.homeSectionActionText}>{action}</Text>
+        <Text style={s.homeSectionActionText} numberOfLines={1} maxFontSizeMultiplier={1.15}>{action}</Text>
       </TouchableOpacity>
     </View>
   );
@@ -1237,8 +1330,8 @@ function RequestRow({ item, isLast }: { item: RecentRequest; isLast: boolean }) 
         <Ionicons name={icon as any} size={20} color={fg} />
       </View>
       <View style={s.requestCopy}>
-        <Text style={s.requestTitle} numberOfLines={1}>{type}</Text>
-        <Text style={s.requestSub} numberOfLines={2}>{period || formatHumanDate(item.createdAt)}</Text>
+        <Text style={s.requestTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15}>{type}</Text>
+        <Text style={s.requestSub} numberOfLines={2} maxFontSizeMultiplier={1.15}>{period || formatHumanDate(item.createdAt)}</Text>
       </View>
       <RequestStatusPill status={item.status} />
     </View>
@@ -1257,7 +1350,7 @@ function RequestStatusPill({ status }: { status: string }) {
   return (
     <View style={[s.requestStatusPill, { backgroundColor }]}>
       <Ionicons name={icon as any} size={14} color={color} />
-      <Text style={[s.requestStatusText, { color }]} numberOfLines={1}>{value}</Text>
+      <Text style={[s.requestStatusText, { color }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.76} maxFontSizeMultiplier={1.1}>{value}</Text>
     </View>
   );
 }
@@ -1296,6 +1389,7 @@ function chooseNearestOffLeave(nextVacation?: RosterItem | null, nextOff?: Roste
 }
 
 const s = StyleSheet.create({
+  homeScrollContent: { width: '100%', maxWidth: 960, alignSelf: 'center' },
   ownerControlCard: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#fff', borderRadius: 20, borderWidth: 1, borderColor: '#FFD8D2', paddingHorizontal: 12, paddingVertical: 10, marginBottom: 10, ...shadow.soft },
   ownerControlCardOn: { borderColor: '#A6DEC2', backgroundColor: '#F7FCF9' },
   ownerControlIcon: { width: 40, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coralSoft },
@@ -1335,6 +1429,7 @@ const s = StyleSheet.create({
 
   actionsRow: { flexDirection: 'row', gap: 14, marginBottom: 10 },
   heroCard: { borderRadius: 28, padding: 15, marginBottom: 12, overflow: 'hidden', ...shadow.soft },
+  heroCardCompact: { padding: 13, borderRadius: 25 },
   heroOrbLarge: { position: 'absolute', width: 245, height: 245, borderRadius: 123, right: -124, top: -105, backgroundColor: 'rgba(58,93,145,0.24)' },
   heroOrbSmall: { position: 'absolute', width: 130, height: 130, borderRadius: 65, left: -68, bottom: -70, backgroundColor: 'rgba(102,81,199,0.14)' },
   heroTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
@@ -1343,6 +1438,7 @@ const s = StyleSheet.create({
   heroGreetingName: { color: '#FF8A78', fontWeight: '900' },
   heroTopActions: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 },
   heroPulsePill: { minHeight: 40, maxWidth: 118, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, borderRadius: 16, backgroundColor: 'rgba(4,20,42,0.34)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
+  heroPulsePillCompact: { maxWidth: 98, paddingHorizontal: 7 },
   heroPulseCopy: { minWidth: 0, flexShrink: 1 },
   heroPulseKicker: { color: 'rgba(255,255,255,0.60)', fontSize: 8, lineHeight: 10, fontWeight: '900', letterSpacing: 0.65 },
   heroPulseText: { color: '#A8E9C4', fontSize: 10, lineHeight: 13, fontWeight: '900' },
@@ -1351,8 +1447,11 @@ const s = StyleSheet.create({
   heroAlertBadge: { position: 'absolute', right: -2, top: -2, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coral, borderWidth: 2, borderColor: '#0B2347' },
   heroAlertBadgeText: { color: '#FFFFFF', fontSize: 8.5, lineHeight: 10, fontWeight: '900' },
   heroMainRow: { flexDirection: 'row', alignItems: 'stretch', gap: 8, marginTop: 8 },
+  heroMainRowCompact: { gap: 5, marginTop: 7 },
   heroIdentityBlock: { width: 120, minWidth: 0, paddingTop: 2 },
+  heroIdentityBlockTight: { width: '100%', flex: 1 },
   heroGraphicWrap: { flex: 1, minWidth: 0, justifyContent: 'center' },
+  heroGraphicWrapCompact: { opacity: 0.92, transform: [{ scale: 0.92 }] },
   heroKicker: { color: 'rgba(255,255,255,0.76)', fontWeight: '900', fontSize: 12, lineHeight: 16 },
   heroCode: { color: '#FFFFFF', fontSize: 44, lineHeight: 47, fontWeight: '900', letterSpacing: -1.8, marginTop: 1 },
   heroShiftLabel: { color: '#FFFFFF', fontSize: 13.5, lineHeight: 17, fontWeight: '900', marginTop: 1 },

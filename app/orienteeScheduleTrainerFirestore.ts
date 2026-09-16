@@ -1,6 +1,7 @@
 import { doc, getDoc, getDocFromCache } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
+import { readOrienteeManualAssignmentDocument as readEducationTrainerManualAssignmentDocument } from './educationOperations/educationTrainerRepository';
 import {
   createOrienteeScheduleTrainerCoordinator,
   type OrienteeScheduleTrainerInput,
@@ -26,11 +27,8 @@ async function readDocumentCacheFirst<T>(collectionName: string, documentId: str
     : null;
 }
 
-export function readOrienteeManualAssignmentDocument(documentId: string) {
-  return readDocumentCacheFirst<HomeOrienteeManualAssignment>(
-    'orienteeManualAssignments',
-    documentId,
-  );
+export async function readOrienteeManualAssignmentDocument(documentId: string) {
+  return readEducationTrainerManualAssignmentDocument<HomeOrienteeManualAssignment>(documentId);
 }
 
 export const orienteeScheduleTrainerCoordinator = createOrienteeScheduleTrainerCoordinator({

@@ -205,7 +205,7 @@ function fromEmployeeDoc(snap: any): StaffDirectoryRecord | null {
 
 async function loadStaffDirectoryForScheduling(): Promise<StaffDirectoryRecord[]> {
   const docs = await collectPaginatedResults(async (cursor: any | null) => {
-    const snap = await getDocs(query(collection(db, 'employees'), orderBy(documentId()), ...(cursor ? [startAfter(cursor)] : []), limit(400)));
+    const snap = await getDocs(query(collection(db, 'employeeStaffDirectory'), orderBy(documentId()), ...(cursor ? [startAfter(cursor)] : []), limit(400)));
     return snap.docs;
   });
   return docs.flatMap((item) => {
@@ -544,7 +544,7 @@ export async function loadSchedulingProfileForStaff(staff: StaffDirectoryRecord)
 
 export async function loadSchedulingProfileByEmployeeId(employeeId: string): Promise<SchedulingProfileEditorBundle | null> {
   const normalized = normalizeEmployeeDirectoryId(employeeId);
-  const exact = normalized ? await getDoc(doc(db, 'employees', normalized)) : null;
+  const exact = normalized ? await getDoc(doc(db, 'employeeStaffDirectory', normalized)) : null;
 
   if (exact?.exists()) {
     const data = exact.data() || {};

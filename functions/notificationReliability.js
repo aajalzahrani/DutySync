@@ -130,7 +130,7 @@ async function createNotificationOnce({ db, admin, eventKey, recipientEmployeeId
 }
 
 function devicePayloadChanged(previous, next) {
-  const keys = ["employeeId", "authUid", "expoPushToken", "platform", "enabled", "permissionStatus", "registrationStatus", "appVersion", "buildNumber"];
+  const keys = ["employeeId", "authUid", "expoPushToken", "platform", "enabled", "permissionStatus", "registrationStatus", "appVersion", "buildNumber", "runtimeVersion", "updateId"];
   return keys.some((key) => JSON.stringify(previous?.[key] ?? null) !== JSON.stringify(next?.[key] ?? null));
 }
 
@@ -160,6 +160,8 @@ async function registerDevice({ db, admin, employee, employeeDocId, authUid, pay
     registrationStatus: enabled ? "active" : permissionStatus === "denied" ? "disabled" : "error",
     appVersion: String(payload?.appVersion || ""),
     buildNumber: String(payload?.buildNumber || ""),
+    runtimeVersion: String(payload?.runtimeVersion || "").trim(),
+    updateId: String(payload?.updateId || "").trim().toLowerCase(),
   };
   const staleSeen = now.getTime() - timestampMillis(previous.lastSeenAt) >= DEVICE_SEEN_WRITE_COOLDOWN_MS;
   const changed = !previousSnap.exists || devicePayloadChanged(previous, next) || staleSeen;

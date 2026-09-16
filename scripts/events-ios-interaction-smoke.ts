@@ -7,6 +7,7 @@ import {
   getEventDetailsRouteSnapshot,
   registerEventDetailsRoute,
   runEventDetailsRouteDecision,
+  runEventDetailsRouteFollowUp,
   subscribeEventDetailsRoute,
   updateEventDetailsRoute,
 } from '../app/events/eventDetailsRouteStore';
@@ -96,6 +97,7 @@ async function main() {
       'ios-event-action-approve',
       'ios-event-action-reject',
       'ios-event-action-cancel',
+      'ios-event-action-follow-up',
       'ios-event-action-back',
     ]) {
       assert.match(iosDetails, new RegExp(`testID="${testId}"`));
@@ -110,7 +112,7 @@ async function main() {
     assert.match(iosDetails, /setPendingAction\(action\)/);
     assert.match(iosDetails, /testID="ios-event-details-inline-confirmation"/);
     assert.match(iosDetails, /async function confirmAction\(\)/);
-    assert.match(iosDetails, /setPendingAction\(null\);\s*const succeeded = await runEventDetailsRouteDecision\(eventId, action\);\s*if \(succeeded\) goBackOrFallback\(navigation, EVENTS_FALLBACK\);/);
+    assert.match(iosDetails, /setPendingAction\(null\);[\s\S]*action === 'follow_up'[\s\S]*runEventDetailsRouteFollowUp\(eventId\)[\s\S]*runEventDetailsRouteDecision\(eventId, action\)[\s\S]*if \(succeeded\) goBackOrFallback\(navigation, EVENTS_FALLBACK\);/);
     assert.doesNotMatch(iosDetails, /Alert\.alert|\bAlert\b/);
   });
 
@@ -165,6 +167,40 @@ async function main() {
     assert.equal(calls, 1);
     assert.equal(getEventDetailsRouteSnapshot(item.id)?.actionOutcome, 'success');
     assert.equal(getEventDetailsRouteSnapshot(item.id)?.event.status, 'approved_schedule_pending_update');
+    clearEventDetailsRoute(item.id);
+  });
+
+  await test('route store invokes the Wave 2 follow-up action once and publishes success state', async () => {
+    const item = event({
+      id: 'follow-up-route',
+      eventType: 'sick_leave',
+      status: 'schedule_updated_pending_line_manager_followup',
+    });
+    let calls = 0;
+    registerEventDetailsRoute({
+      event: item,
+      canReview: false,
+      canCancel: false,
+      canCompleteFollowUp: true,
+      reviewMode: 'line_manager',
+      openedFromNotification: true,
+      runDecision: async () => false,
+      runFollowUp: async (current) => {
+        calls += 1;
+        assert.equal(current.id, item.id);
+        updateEventDetailsRoute(item.id, {
+          event: { ...current, status: 'line_manager_followup_completed' },
+          canCompleteFollowUp: false,
+          actionMessage: 'Follow-up complete.',
+          actionOutcome: 'success',
+        });
+        return true;
+      },
+    });
+    assert.equal(await runEventDetailsRouteFollowUp(item.id), true);
+    assert.equal(calls, 1);
+    assert.equal(getEventDetailsRouteSnapshot(item.id)?.canCompleteFollowUp, false);
+    assert.equal(getEventDetailsRouteSnapshot(item.id)?.event.status, 'line_manager_followup_completed');
     clearEventDetailsRoute(item.id);
   });
 

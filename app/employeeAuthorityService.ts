@@ -39,3 +39,48 @@ export async function deleteEmployeeAuthorityRecord(employeeId: string) {
   const response = await callable({ employeeId, idToken });
   return response.data as { ok: boolean };
 }
+
+export type EmployeeAuthorityReadRecord = Record<string, any> & {
+  _docId: string;
+  employeeDocumentId: string;
+  id: string;
+  employeeId: string;
+  fullName: string;
+  email: string;
+  role: string;
+  isActive: boolean;
+  hasAuthUid?: boolean;
+};
+
+async function readEmployeeDirectory(action: string, payload: Record<string, unknown> = {}) {
+  const callable = httpsCallable(cloudFunctions, 'readEmployeeDirectory');
+  const response = await callable({ action, ...payload });
+  return (response.data || {}) as any;
+}
+
+export async function searchEmployeeAuthorityRecords(query: string) {
+  const data = await readEmployeeDirectory('search_records', { query });
+  return Array.isArray(data.records) ? data.records as EmployeeAuthorityReadRecord[] : [];
+}
+
+export async function lookupEmployeeAuthorityRecords(employeeIds: string[]) {
+  if (!employeeIds.length) return [] as EmployeeAuthorityReadRecord[];
+  const data = await readEmployeeDirectory('lookup_records', { employeeIds });
+  return Array.isArray(data.records) ? data.records as EmployeeAuthorityReadRecord[] : [];
+}
+
+export async function resolveEmployeeAuthorityManagerName(employeeId: string) {
+  if (!employeeId.trim()) return '';
+  const data = await readEmployeeDirectory('resolve_manager_name', { employeeId });
+  return String(data.name || '');
+}
+
+export async function loadActiveEmployeeAuthorityExportRecords() {
+  const data = await readEmployeeDirectory('export_active');
+  return Array.isArray(data.records) ? data.records as EmployeeAuthorityReadRecord[] : [];
+}
+
+export async function loadViewAsEmployeeDirectory() {
+  const data = await readEmployeeDirectory('view_as_directory');
+  return Array.isArray(data.records) ? data.records as EmployeeAuthorityReadRecord[] : [];
+}

@@ -6,6 +6,7 @@ const path = require("node:path");
 
 const {
   ACTING_SUPERVISOR_BUFFER_MINUTES,
+  applyOperationalAssignmentLocksToRosterDocs,
   assignmentWindow,
   phaseForWindow,
   supervisorCandidate,
@@ -160,6 +161,78 @@ check("roster resolver uses Employee ID as a string and resolves GNS from CC doc
   assert.equal(access.area, "gc");
 });
 
+check("Code Change operational lock grants GNS access during Night handover", () => {
+  const docs = applyOperationalAssignmentLocksToRosterDocs([{
+    rosterType: "gc",
+    employeeIdNormalized: "000123",
+    shifts: {
+      "2026-08-17": { code: "N28", rosterType: "gc", sourceRosterType: "gc" },
+    },
+  }], [{
+    date: "2026-08-17",
+    shift: "night",
+    reservedCode: "GNS",
+    reservedGroup: "gc",
+    conflicted: false,
+  }]);
+  const access = resolveActingSupervisorFromRosterDocs({
+    employeeId: "000123",
+    employeeName: "Acting Employee",
+    docs,
+    now: atRiyadh("2026-08-18", "07:10"),
+  });
+  assert.ok(access);
+  assert.equal(access.code, "GNS");
+  assert.equal(access.area, "gc");
+  assert.equal(access.phase, "handover");
+});
+
+check("Code Change away from GNS revokes Acting Supervisor access immediately", () => {
+  const docs = applyOperationalAssignmentLocksToRosterDocs([{
+    rosterType: "gc",
+    employeeIdNormalized: "000123",
+    shifts: {
+      "2026-08-17": { code: "GNS", rosterType: "gc", sourceRosterType: "gc" },
+    },
+  }], [{
+    date: "2026-08-17",
+    shift: "night",
+    reservedCode: "N28",
+    reservedGroup: "gc",
+    conflicted: false,
+  }]);
+  const access = resolveActingSupervisorFromRosterDocs({
+    employeeId: "000123",
+    employeeName: "Acting Employee",
+    docs,
+    now: atRiyadh("2026-08-17", "22:00"),
+  });
+  assert.equal(access, null);
+});
+
+check("Leave/remove operational lock revokes base supervisor access fail-closed", () => {
+  const docs = applyOperationalAssignmentLocksToRosterDocs([{
+    rosterType: "gc",
+    employeeIdNormalized: "000123",
+    shifts: {
+      "2026-08-17": { code: "GNS", rosterType: "gc", sourceRosterType: "gc" },
+    },
+  }], [{
+    date: "2026-08-17",
+    shift: "night",
+    reservedCode: "",
+    reservedGroup: "",
+    conflicted: false,
+  }]);
+  const access = resolveActingSupervisorFromRosterDocs({
+    employeeId: "000123",
+    employeeName: "Acting Employee",
+    docs,
+    now: atRiyadh("2026-08-17", "22:00"),
+  });
+  assert.equal(access, null);
+});
+
 check("GDS and GNS are supervisors, not regular coverage codes", () => {
   for (const code of ["GDS", "GNS"]) {
     const value = classifyScheduleCode(code, { rosterType: "cc", sourceRosterType: "cc" });
@@ -261,6 +334,15 @@ check("server callable is wired into functions index", () => {
   const source = fs.readFileSync(path.join(process.cwd(), "functions", "index.js"), "utf8");
   assert.match(source, /require\('\.\/actingSupervisorAccess'\)/);
   assert.match(source, /exports\.validateActingSupervisorAccess/);
+});
+
+check("both Acting Supervisor server write gates use effective operational assignment", () => {
+  const accessSource = fs.readFileSync(path.join(process.cwd(), "functions", "actingSupervisorAccess.js"), "utf8");
+  const mutationSource = fs.readFileSync(path.join(process.cwd(), "functions", "shiftEventMutation.js"), "utf8");
+  assert.match(accessSource, /await resolveActingSupervisorEffectiveAccess\(/);
+  assert.match(accessSource, /shiftEventOperationalLocks/);
+  assert.match(mutationSource, /await resolveActingSupervisorEffectiveAccess\(/);
+  assert.doesNotMatch(mutationSource, /const \{ resolveActingSupervisorFromRosterDocs, slotAllowed \}/);
 });
 
 console.log(`acting-supervisor-regression-smoke: ${checks} checks passed`);

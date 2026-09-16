@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -14,7 +14,6 @@ import OfficialScheduleExportModal from './OfficialScheduleExportModal';
 import {
   defaultCoverageSettings,
   getClinicIdealCount,
-  getEducationIdealCount,
   normalizeCoverageSettings,
 } from './coverageSettings';
 import {
@@ -29,7 +28,7 @@ import {
   resolveOrienteeTargetContext,
   trainerMatchesOrienteeShift,
 } from './orienteeUtils';
-import { addIsoDateDays, getOperationalShiftSlots, type OperationalShiftCode } from './shiftTiming';
+import { getOperationalShiftSlots, type OperationalShiftCode } from './shiftTiming';
 import { loadConfirmedBookingLeaveImpactMap, loadConfirmedBookingLeaveImpactMapStrict } from './bookingScheduleImpact';
 import { isDemoUser } from './demoData';
 import {
@@ -90,10 +89,7 @@ import {
 import { useActingSupervisorAccess } from './actingSupervisor/useActingSupervisorAccess';
 import { setDoc } from './viewAs/guardedFirestore';
 import {
-  buildEducationCalendarContext,
-  selectEducationCoverageForDate,
   selectEducationOrienteesForCoverageDay,
-  type EducationCoverageSelection,
 } from './dashboard/educationCalendarContext';
 import { initialEventWorkflowState } from './events/eventWorkflow';
 import { selectAvailableShiftCodeTargets, selectCodeChangeEligibilityAssignments } from './events/shiftCodeAvailability';
@@ -110,6 +106,33 @@ import type {
   SelectedCoverageTile,
   StaffAdjustmentDoc,
 } from './dashboard/coverage/coverageTypes';
+import {
+  OPERATIONAL_COVERAGE_TYPES as COVERAGE_TYPES,
+  loadOperationalCoverageDocsByDates,
+  selectOperationalRosterCoverage,
+} from './educationOperations/operationalCoverageData';
+import {
+  buildEducationMatchedOrienteesByStaffKey,
+  buildEducationOrienteeDetailsRows,
+  educationOrienteeKeyForEntry,
+  educationOrienteeManualDocId,
+  educationOrienteeMatchesTileContext,
+  educationSelectedAreaSupportsOrientees,
+  formatEducationTrainerAreaLabel,
+  getEducationOrienteeTargetContext,
+  getEducationTileDefaultShift,
+  getEducationTileMatchingShift,
+  getEducationTrainerMatchingAreaForStaffMember,
+  getEducationTrainerPoolForTile,
+  getManualEducationAssignmentForEntry,
+  getRelevantEducationOrienteesForTile,
+  selectAvailableEducationTrainersForOrientee,
+} from './educationOperations/educationTrainerDomain';
+import type { EducationTrainerCandidate as TrainerCandidate } from './educationOperations/educationTrainerDomain';
+import {
+  loadOrienteeManualAssignmentsForDate,
+  saveOrienteeManualAssignmentVerified,
+} from './educationOperations/educationTrainerRepository';
 import {
   COVERAGE_ADJUSTMENT_AREAS as STAFF_ADJUSTMENT_AREAS,
   COVERAGE_ADJUSTMENT_LABELS as STAFF_ADJUSTMENT_LABELS,
@@ -141,7 +164,6 @@ const DASHBOARD_COVERAGE_CACHE_KEY = `dutysync:dashboard:coverage:${DASHBOARD_CA
 const DASHBOARD_ONCALL_CACHE_KEY = `dutysync:dashboard:oncall:${DASHBOARD_CACHE_SCHEMA_VERSION}`;
 const DASHBOARD_META_CACHE_KEY = `dutysync:dashboard:meta:${DASHBOARD_CACHE_SCHEMA_VERSION}`;
 const DASHBOARD_BASE_COVERAGE_CACHE_KEY = 'dutysync:dashboard:base-coverage:v1';
-const COVERAGE_TYPES = ['cc', 'gc', 'admin', 'ambulatory'];
 const ACTIVE_EVENT_IMPACT_STATUSES = [
   'pending_operation_review',
   'approved_schedule_pending_update',
@@ -161,11 +183,6 @@ type QuickCodeChangeTarget = {
   code: string;
   label: string;
   kind: 'coverage' | 'supervisor';
-};
-
-type TrainerCandidate = OnDutyStaffMember & {
-  __suggestedTrainer?: boolean;
-  __currentTrainer?: boolean;
 };
 
 type CoverageAdjustChangeHandler = (nextSelected?: SelectedCoverageTile | null) => void;
@@ -1030,70 +1047,12 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   const nextCoverage = normalizeCoverageDay(data.nextCoverage, nextSlot.date, nextSlot.shift);
   const weeklyCoverage: CoverageDay[] = (Array.isArray(data.weeklyCoverage) ? data.weeklyCoverage : [today])
     .map((day: any) => normalizeCoverageDay(day, day?.date || dashboardContext.riyadhCalendarDateKey));
-  const educationCalendarContext = useMemo(
-    () => buildEducationCalendarContext(dashboardContext.educationCalendarDateKey),
-    [dashboardContext.educationCalendarDateKey],
-  );
-  const todayEducationSelection = useMemo(
-    () => selectEducationCoverageForDate<OnDutyStaffMember, OrienteeStaffMember, CoverageDay>(
-      weeklyCoverage,
-      educationCalendarContext.todayDateKey,
-    ),
-    [weeklyCoverage, educationCalendarContext.todayDateKey],
-  );
-  const tomorrowEducationSelection = useMemo(
-    () => selectEducationCoverageForDate<OnDutyStaffMember, OrienteeStaffMember, CoverageDay>(
-      weeklyCoverage,
-      educationCalendarContext.tomorrowDateKey,
-    ),
-    [weeklyCoverage, educationCalendarContext.tomorrowDateKey],
-  );
-  const upcomingEducationDateKey = useMemo(
-    () => addIsoDateDays(educationCalendarContext.todayDateKey, 2),
-    [educationCalendarContext.todayDateKey],
-  );
-  const upcomingEducationSelection = useMemo(
-    () => selectEducationCoverageForDate<OnDutyStaffMember, OrienteeStaffMember, CoverageDay>(
-      weeklyCoverage,
-      upcomingEducationDateKey,
-    ),
-    [weeklyCoverage, upcomingEducationDateKey],
-  );
-  const todayEducationTile = buildEducationTile(
-    'Today 9D',
-    'school-outline',
-    todayEducationSelection,
-    getEducationIdealCount(c),
-  );
-  const tomorrowEducationTile = buildEducationTile(
-    'Tomorrow 9D',
-    'calendar-number-outline',
-    tomorrowEducationSelection,
-    getEducationIdealCount(c),
-  );
-  const upcomingEducationTile = buildEducationTile(
-    'Upcoming 9D',
-    'calendar-outline',
-    upcomingEducationSelection,
-    getEducationIdealCount(c),
-  );
   const clinicCoverageDays = useMemo(() => {
     const daysByDate = new Map(weeklyCoverage.map((item) => [item.date, item]));
     return [dashboardContext.clinicCalendarDateKey, dashboardContext.nextClinicCalendarDateKey].map(
       (date) => daysByDate.get(date) || fallbackCoverageDay(date, 'DAY'),
     );
   }, [weeklyCoverage, dashboardContext.clinicCalendarDateKey, dashboardContext.nextClinicCalendarDateKey]);
-
-  useEffect(() => {
-    const selected = selectedCoverageTileRef.current;
-    if (selected?.title === 'Today 9D' && selected.date !== todayEducationTile.date) {
-      selectCoverageTile(todayEducationTile);
-    } else if (selected?.title === 'Tomorrow 9D' && selected.date !== tomorrowEducationTile.date) {
-      selectCoverageTile(tomorrowEducationTile);
-    } else if (selected?.title === 'Upcoming 9D' && selected.date !== upcomingEducationTile.date) {
-      selectCoverageTile(upcomingEducationTile);
-    }
-  }, [educationCalendarContext.todayDateKey, educationCalendarContext.tomorrowDateKey, upcomingEducationDateKey]);
 
   const weeklySharedMax = useMemo(
     () => weeklyCoverage.reduce((maxValue, item) => Math.max(maxValue, safeNumber(item.dayShift), safeNumber(item.nightShift)), 1),
@@ -1687,43 +1646,8 @@ function dashboardRosterCoverageDates(context: DashboardContext) {
   ]);
 }
 
-function selectDashboardRosterCoverage(context: DashboardContext, docsByDate: Record<string, any[]>, dates: string[]) {
-  const slots = operationalSlotsFromDashboardContext(context);
-  const weeklyCoverage = dates.map((date) => {
-    const docs = docsByDate[date] || COVERAGE_TYPES.map((type) => ({ rosterType: type }));
-    return selectCoverageDayFromDocuments({ date, docs, currentSlot: slots.current });
-  });
-  return {
-    weeklyCoverage,
-    current: selectCoverageDayFromDocuments({
-      date: slots.current.date,
-      docs: docsByDate[slots.current.date] || [],
-      forcedShift: slots.current.shift,
-      currentSlot: slots.current,
-    }),
-    next: selectCoverageDayFromDocuments({
-      date: slots.next.date,
-      docs: docsByDate[slots.next.date] || [],
-      forcedShift: slots.next.shift,
-      currentSlot: slots.current,
-    }),
-  };
-}
-
-async function loadCoverageDocsByDates(dates: string[]) {
-  const uniqueDates = Array.from(new Set(dates.filter(Boolean)));
-  const snaps = await Promise.all(
-    uniqueDates.flatMap((date) => COVERAGE_TYPES.map((type) => getDoc(doc(db, 'rosterDailyCoverage', `${date}_${type}`))))
-  );
-  const docsByDate: Record<string, any[]> = {};
-  uniqueDates.forEach((date, dateIndex) => {
-    docsByDate[date] = COVERAGE_TYPES.map((type, typeIndex) => {
-      const snap = snaps[(dateIndex * COVERAGE_TYPES.length) + typeIndex];
-      return { rosterType: type, coverageDocumentId: `${date}_${type}`, ...(snap.exists() ? snap.data() : {}) };
-    });
-  });
-  return docsByDate;
-}
+const selectDashboardRosterCoverage = selectOperationalRosterCoverage;
+const loadCoverageDocsByDates = loadOperationalCoverageDocsByDates;
 
 async function loadShiftEventImpactMapByQuery(dates: string[]) {
   const uniqueDates = uniqueStrings(dates).filter(isIsoDate);
@@ -1956,248 +1880,19 @@ function findExistingStaffForAdd(employeeId: string, name: string, staff: OnDuty
   });
 }
 
-function selectedAreaSupportsOrientees(area: any) {
-  const text = String(area || '').toLowerCase();
-  const normalized = normalizeOrienteeAreaKey(text);
-  return ['cc', 'gc', 'ambulatory', 'educator9d', 'education', 'er', 'pft', 'pr', 'bronchoscopy'].includes(text)
-    || ['cc', 'gc', 'ambulatory', 'education', 'er'].includes(normalized);
-}
-
-function getOrienteeMatchingAreaForStaffMember(member: OnDutyStaffMember, fallbackArea: any) {
-  return normalizeOrienteeAreaKey(member?.rosterType || member?.category || fallbackArea || member?.area)
-    || normalizeOrienteeAreaKey(fallbackArea || member?.area);
-}
-
-function getOrienteeTargetContext(entry: OrienteeStaffMember, tile: SelectedCoverageTile | null) {
-  return resolveOrienteeTargetContext(
-    entry,
-    tile?.date,
-    getTileMatchingShift(tile),
-    tile?.area,
-  );
-}
-
-function orienteeMatchesSelectedTileContext(entry: OrienteeStaffMember, tile: SelectedCoverageTile | null) {
-  if (!tile) return false;
-  const rawArea = String(tile.area || '').toLowerCase();
-  const tileArea = normalizeOrienteeAreaKey(rawArea);
-  const isEducationTile = rawArea === 'educator9d' || tileArea === 'education';
-  if (!isEducationTile && !selectedAreaSupportsOrientees(tileArea)) return false;
-
-  const tileShift = getTileMatchingShift(tile);
-  const context = getOrienteeTargetContext(entry, tile);
-  if (!context.targetShift || context.targetShift !== tileShift) return false;
-
-  if (isEducationTile) return true;
-  return context.targetArea === tileArea;
-}
-
-function getRelevantOrienteesForSelectedTile(tile: SelectedCoverageTile | null) {
-  if (!tile) return [];
-  const rawArea = String(tile.area || '').toLowerCase();
-  const tileArea = normalizeOrienteeAreaKey(rawArea);
-  if (rawArea === 'educator9d' || tileArea === 'education') {
-    if (!isIsoDate(tile.date)) return [];
-    const coverageDay = tile.coverageDay || fallbackCoverageDay(tile.date, 'DAY');
-    return getEducationOrienteesForCoverageDay({
-      ...coverageDay,
-      date: tile.date,
-      orienteeStaff: Array.isArray(tile.orienteeStaff) ? tile.orienteeStaff : coverageDay.orienteeStaff,
-    }, tile.date);
-  }
-  const orienteeStaff = Array.isArray(tile.orienteeStaff) ? tile.orienteeStaff : [];
-  return orienteeStaff.filter((entry) => orienteeMatchesSelectedTileContext(entry, tile));
-}
-
-function orienteeManualDocId(date: string, orienteeKey: string) {
-  return `${date}_${String(orienteeKey || '').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 120) || 'orientee'}`;
-}
-
-function orienteeKeyForEntry(entry: OrienteeStaffMember, tile?: SelectedCoverageTile | null) {
-  const context = getOrienteeTargetContext(entry, tile || null);
-  const date = String(context.date || tile?.date || '').trim();
-  const code = String(entry?.orienteeCode || entry?.shiftCode || 'O').trim().toUpperCase();
-  const person = String(entry?.employeeIdNormalized || entry?.employeeId || entry?.employeeName || '').trim().toLowerCase();
-  return [date, context.targetArea || 'unknown', context.targetShift || 'unknown', code || 'O', person || 'unknown'].join('|');
-}
-
-function formatAreaLabel(area: any) {
-  const normalized = normalizeOrienteeAreaKey(area);
-  if (normalized === 'cc') return 'CC';
-  if (normalized === 'gc') return 'GC';
-  if (normalized === 'ambulatory') return 'AMB';
-  if (normalized === 'education') return 'Education';
-  if (normalized === 'er') return 'ER';
-  if (normalized === 'admin') return 'Admin';
-  return String(area || 'Not assigned').toUpperCase();
-}
-
-function getTileDefaultShift(tile: SelectedCoverageTile | null): 'day' | 'night' {
-  const selectedShift = normalizeOrienteeShiftKey(tile?.shift);
-  if (selectedShift === 'day' || selectedShift === 'night') return selectedShift;
-  const activeShift = tile?.coverageDay?.activeShift;
-  if (activeShift === 'day' || activeShift === 'night') return activeShift;
-  return 'day';
-}
-
-function getTileMatchingShift(tile: SelectedCoverageTile | null) {
-  const rawArea = String(tile?.area || '').toLowerCase();
-  const area = normalizeOrienteeAreaKey(rawArea);
-  if (rawArea === 'educator9d' || area === 'education') return 'day';
-  return getTileDefaultShift(tile);
-}
-
-function getTrainerPoolForTile(tile: SelectedCoverageTile | null, targetShift?: any) {
-  if (!tile) return [];
-  const requiredShift = normalizeOrienteeShiftKey(targetShift);
-  const selectedDate = String(tile.date || tile.coverageDay?.date || '').trim();
-  const all = [
-    ...(tile.coverageDay?.onDutyStaffDay || []),
-    ...(tile.coverageDay?.onDutyStaffNight || []),
-    ...(tile.coverageDay?.coverageStaff || []),
-    ...(tile.allShiftStaff || []),
-  ];
-  const seen = new Set<string>();
-  return all.filter((member) => {
-    if (!member || member.isExcluded || isOrienteeShiftCode(member.shiftCode)) return false;
-    const memberDate = String(member.date || '').trim();
-    if (selectedDate && memberDate && memberDate !== selectedDate) return false;
-    if (requiredShift && !trainerMatchesOrienteeShift(member, requiredShift)) return false;
-    const memberArea = normalizeOrienteeAreaKey(member.area || member.category || member.rosterType);
-    if (memberArea === 'admin') return false;
-    const key = staffKey(member);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
-
-function getManualAssignmentForEntry(entry: OrienteeStaffMember, tile: SelectedCoverageTile | null, manualAssignments: OrienteeManualAssignment[]) {
-  const key = orienteeKeyForEntry(entry, tile);
-  const date = String(tile?.date || '').trim();
-  const context = getOrienteeTargetContext(entry, tile);
-  const activeAssignments = manualAssignments.filter((item) => item.status !== 'inactive' && String(item.date || '') === date);
-  const exact = activeAssignments.find((item) => item.orienteeKey === key);
-  if (exact) return exact;
-
-  const entryId = String(entry.employeeIdNormalized || entry.employeeId || '').trim().toLowerCase();
-  const entryCode = String(entry.orienteeCode || entry.shiftCode || '').trim().toUpperCase();
-  const entryName = String(entry.employeeName || '').trim().replace(/\s+/g, ' ').toLowerCase();
-  return activeAssignments.find((item) => {
-    const storedKeyParts = String(item.orienteeKey || '').split('|');
-    const assignmentArea = normalizeOrienteeAreaKey(item.targetArea || item.sourceArea || storedKeyParts[1]);
-    if (!assignmentArea || assignmentArea !== context.targetArea) return false;
-    const storedShift = normalizeOrienteeShiftKey(item.targetShift || storedKeyParts[2]);
-    const assignmentShift = storedShift === 'current' ? getTileMatchingShift(tile) : storedShift;
-    if (!assignmentShift || assignmentShift !== context.targetShift) return false;
-
-    const assignmentId = String(item.orienteeEmployeeIdNormalized || item.orienteeEmployeeId || '').trim().toLowerCase();
-    if (entryId && assignmentId) return entryId === assignmentId;
-    return String(item.orienteeCode || '').trim().toUpperCase() === entryCode
-      && String(item.orienteeName || '').trim().replace(/\s+/g, ' ').toLowerCase() === entryName;
-  });
-}
-
-function getMatchedOrienteesForMember(
-  member: OnDutyStaffMember,
-  selectedArea: string,
-  orienteeStaff: OrienteeStaffMember[],
-  selectedShift?: string,
-  manualAssignments: OrienteeManualAssignment[] = [],
-  tile?: SelectedCoverageTile | null,
-) {
-  const matchArea = getOrienteeMatchingAreaForStaffMember(member, selectedArea);
-  if (!selectedAreaSupportsOrientees(matchArea) && !selectedAreaSupportsOrientees(selectedArea)) return [];
-  if (member?.isExcluded) return [];
-  const memberKey = staffKey(member);
-  return orienteeStaff.filter((entry) => {
-    const manual = getManualAssignmentForEntry(entry, tile || null, manualAssignments);
-    if (manual?.trainerEmployeeId || manual?.trainerEmployeeIdNormalized || manual?.trainerName) {
-      const manualKey = String(manual.trainerEmployeeIdNormalized || manual.trainerEmployeeId || manual.trainerName || '').trim().toLowerCase();
-      const trainerKey = String(member.employeeIdNormalized || member.employeeId || member.employeeName || '').trim().toLowerCase();
-      return !!manualKey && manualKey === trainerKey;
-    }
-    return orienteeMatchesTrainer(member, entry, matchArea || selectedArea, selectedShift);
-  }).map((entry) => {
-    const manual = getManualAssignmentForEntry(entry, tile || null, manualAssignments);
-    return manual ? { ...entry, trainerNumber: extractTrainerNumber(manual.trainerShiftCode || entry.trainerNumber) } : entry;
-  });
-}
-
-function buildOrienteeDetailsRows(tile: SelectedCoverageTile | null, manualAssignments: OrienteeManualAssignment[] = []): OrienteeDetailRow[] {
-  if (!tile) return [];
-  const orienteeStaff = getRelevantOrienteesForSelectedTile(tile);
-  const trainerPool = getTrainerPoolForTile(tile);
-  const tileShift = getTileMatchingShift(tile);
-
-  return orienteeStaff.map((entry) => {
-    const context = getOrienteeTargetContext(entry, tile);
-    const sourceArea = context.sourceArea;
-    const sourceShift = context.sourceShift;
-    const parsed = context.parsed;
-    const targetArea = context.targetArea || sourceArea || normalizeOrienteeAreaKey(tile.area);
-    const targetShift = context.targetShift || tileShift;
-    const trainerNumber = context.trainerNumber;
-    const derivedTargetTrainerCode = context.derivedTargetTrainerCode;
-    const key = orienteeKeyForEntry(entry, tile);
-    const manual = getManualAssignmentForEntry(entry, tile, manualAssignments);
-
-    const automaticTrainer = trainerPool.find((member) =>
-      orienteeMatchesTrainer(member, entry, targetArea || sourceArea || tile.area, targetShift)
-    ) || null;
-
-    const manualTrainer = manual ? trainerPool.find((member) => {
-      const manualId = String(manual.trainerEmployeeIdNormalized || manual.trainerEmployeeId || manual.trainerName || '').trim().toLowerCase();
-      const memberId = String(member.employeeIdNormalized || member.employeeId || member.employeeName || '').trim().toLowerCase();
-      return !!manualId && manualId === memberId && trainerMatchesOrienteeShift(member, targetShift);
-    }) : null;
-
-    const resolvedTrainer = manualTrainer || (manual ? null : automaticTrainer);
-    const hasManualReference = !!manual?.trainerName || !!manual?.trainerEmployeeId || !!manual?.trainerEmployeeIdNormalized;
-    const hasManualTrainer = !!manualTrainer;
-    const hasTrainer = !!resolvedTrainer || hasManualTrainer;
-    const trainerName = resolvedTrainer?.employeeName || manual?.trainerName || '';
-    const trainerCode = resolvedTrainer?.shiftCode || manual?.trainerShiftCode
-      || derivedTargetTrainerCode || (trainerNumber ? `#${trainerNumber}` : '');
-    const status: OrienteeDetailRow['status'] = hasManualTrainer
-      ? 'manual'
-      : resolvedTrainer
-        ? 'matched'
-        : derivedTargetTrainerCode || trainerNumber || hasManualReference
-          ? 'unmatched'
-          : 'unassigned';
-    const reason = status === 'matched'
-      ? 'Matched from schedule code'
-      : status === 'manual'
-        ? 'Manually assigned'
-        : status === 'unmatched'
-          ? 'Trainer unavailable'
-          : 'No trainer number in code';
-
-    return {
-      key,
-      orienteeName: entry.employeeName,
-      orienteeCode: parsed.normalizedCode || entry.orienteeCode || entry.shiftCode || 'O',
-      sourceArea: sourceArea || 'education',
-      areaLabel: formatOrienteeAreaLabel(entry),
-      targetArea: targetArea || '',
-      targetAreaLabel: formatAreaLabel(targetArea),
-      targetShift: targetShift || '',
-      targetShiftLabel: formatOrienteeShiftLabel(targetShift),
-      trainerName: trainerName || 'Not assigned',
-      trainerCode,
-      trainerEmployeeId: resolvedTrainer?.employeeIdNormalized || resolvedTrainer?.employeeId || manual?.trainerEmployeeIdNormalized || manual?.trainerEmployeeId,
-      hasTrainer,
-      status,
-      reason,
-      entry,
-      manualAssignment: manual,
-    };
-  }).sort((a, b) => {
-    const order = { unmatched: 0, unassigned: 1, manual: 2, matched: 3 } as Record<string, number>;
-    return (order[a.status] ?? 9) - (order[b.status] ?? 9) || a.orienteeName.localeCompare(b.orienteeName, 'en');
-  });
-}
+const selectedAreaSupportsOrientees = educationSelectedAreaSupportsOrientees;
+const getOrienteeMatchingAreaForStaffMember = getEducationTrainerMatchingAreaForStaffMember;
+const getOrienteeTargetContext = getEducationOrienteeTargetContext;
+const orienteeMatchesSelectedTileContext = educationOrienteeMatchesTileContext;
+const getRelevantOrienteesForSelectedTile = getRelevantEducationOrienteesForTile;
+const orienteeManualDocId = educationOrienteeManualDocId;
+const orienteeKeyForEntry = educationOrienteeKeyForEntry;
+const formatAreaLabel = formatEducationTrainerAreaLabel;
+const getTileDefaultShift = getEducationTileDefaultShift;
+const getTileMatchingShift = getEducationTileMatchingShift;
+const getTrainerPoolForTile = getEducationTrainerPoolForTile;
+const getManualAssignmentForEntry = getManualEducationAssignmentForEntry;
+const buildOrienteeDetailsRows = buildEducationOrienteeDetailsRows;
 
 function getEducationOrienteesForCoverageDay(day?: CoverageDay | null, dateKey = String(day?.date || '').trim()) {
   if (!isIsoDate(dateKey)) return [];
@@ -2433,322 +2128,6 @@ function clinicTileIdentity(title: string) {
 }
 
 
-type EducatorHubEducationWorkspaceData = Readonly<{
-  contextDateKey: string;
-  settings: any;
-  tiles: readonly SelectedCoverageTile[];
-}>;
-
-const EDUCATOR_HUB_EDUCATION_CACHE_MS = 60 * 1000;
-let educatorHubEducationCache: {
-  key: string;
-  cachedAt: number;
-  value: EducatorHubEducationWorkspaceData;
-} | null = null;
-let educatorHubEducationInFlight: {
-  key: string;
-  promise: Promise<EducatorHubEducationWorkspaceData>;
-} | null = null;
-
-function educatorHubEducationCacheKey(cacheIdentity: string, dateKey: string) {
-  const identity = String(cacheIdentity || '').trim().toLowerCase();
-  const date = String(dateKey || '').trim();
-  return identity && date ? `${identity}:${date}` : '';
-}
-
-async function loadEducatorHubEducationWorkspaceData({
-  userRole,
-  cacheIdentity,
-  force = false,
-}: {
-  userRole: any;
-  cacheIdentity: string;
-  force?: boolean;
-}): Promise<EducatorHubEducationWorkspaceData> {
-  const dashboardContext = buildDashboardContext({
-    now: new Date(),
-    userRole: roleKey(userRole),
-  });
-  const educationCalendarContext = buildEducationCalendarContext(dashboardContext.educationCalendarDateKey);
-  const upcomingDateKey = addIsoDateDays(educationCalendarContext.todayDateKey, 2);
-  const dates = [
-    educationCalendarContext.todayDateKey,
-    educationCalendarContext.tomorrowDateKey,
-    upcomingDateKey,
-  ];
-  const key = educatorHubEducationCacheKey(cacheIdentity, educationCalendarContext.todayDateKey);
-  const now = Date.now();
-
-  if (!force && key && educatorHubEducationCache?.key === key
-    && now - educatorHubEducationCache.cachedAt < EDUCATOR_HUB_EDUCATION_CACHE_MS) {
-    return educatorHubEducationCache.value;
-  }
-  if (key && educatorHubEducationInFlight?.key === key) {
-    return educatorHubEducationInFlight.promise;
-  }
-
-  const promise = (async (): Promise<EducatorHubEducationWorkspaceData> => {
-    const [docsByDate, shiftEventImpactsByDate, bookingImpactsByDate, settingsSnapshot] = await Promise.all([
-      loadCoverageDocsByDates(dates),
-      loadShiftEventImpactMapByQuery(dates),
-      loadConfirmedBookingLeaveImpactMap(dates),
-      getDoc(doc(db, 'settings', 'coverage')),
-    ]);
-
-    const coverageDays = selectDashboardRosterCoverage(
-      dashboardContext,
-      docsByDate,
-      dates,
-    ).weeklyCoverage.map((day) =>
-      applyEventImpactsToCoverageDay(day, [
-        ...(shiftEventImpactsByDate[day.date] || []),
-        ...((bookingImpactsByDate[day.date] || []) as DashboardEventImpact[]),
-      ])
-    );
-
-    const settings = normalizeCoverageSettings(settingsSnapshot.exists() ? settingsSnapshot.data() : null);
-    const selections = dates.map((date) =>
-      selectEducationCoverageForDate<OnDutyStaffMember, OrienteeStaffMember, CoverageDay>(coverageDays, date)
-    );
-    const ideal = getEducationIdealCount(settings);
-    const value: EducatorHubEducationWorkspaceData = Object.freeze({
-      contextDateKey: educationCalendarContext.todayDateKey,
-      settings,
-      tiles: Object.freeze([
-        buildEducationTile('Today 9D', 'school-outline', selections[0], ideal),
-        buildEducationTile('Tomorrow 9D', 'calendar-number-outline', selections[1], ideal),
-        buildEducationTile('Upcoming 9D', 'calendar-outline', selections[2], ideal),
-      ]),
-    });
-    return value;
-  })();
-
-  if (key) educatorHubEducationInFlight = { key, promise };
-  try {
-    const value = await promise;
-    if (key) educatorHubEducationCache = { key, cachedAt: Date.now(), value };
-    return value;
-  } finally {
-    if (key && educatorHubEducationInFlight?.promise === promise) {
-      educatorHubEducationInFlight = null;
-    }
-  }
-}
-
-export function EducatorHubEducationWorkspace({
-  user,
-  navigation,
-  cacheIdentity,
-}: {
-  user: any;
-  navigation?: any;
-  cacheIdentity: string;
-}) {
-  const [data, setData] = useState<EducatorHubEducationWorkspaceData | null>(null);
-  const [loadedIdentity, setLoadedIdentity] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState('');
-  const [selected, setSelected] = useState<SelectedCoverageTile | null>(null);
-  const requestRef = useRef(0);
-  const hasLoadedRef = useRef(false);
-  const loadStatsFreshnessRef = useRef<DashboardLoadStatsFreshnessTracker | null>(null);
-
-  if (!loadStatsFreshnessRef.current) {
-    loadStatsFreshnessRef.current = createDashboardLoadStatsFreshnessTracker(readLoadStats);
-  }
-
-  const visibleData = loadedIdentity === cacheIdentity ? data : null;
-  const visibleError = loadedIdentity === cacheIdentity ? error : '';
-  const settings = visibleData?.settings || fallbackCoverageSettings();
-  const todayTile = visibleData?.tiles?.[0] || null;
-  const todayEducators = Math.max(0, safeNumber(todayTile?.value));
-  const todayOrientees = Array.isArray(todayTile?.orienteeStaff) ? todayTile!.orienteeStaff!.length : 0;
-  const horizonDays = visibleData?.tiles?.length || 3;
-
-  async function refreshWorkspace(force = false) {
-    const requestId = ++requestRef.current;
-    if (force) setRefreshing(true);
-    else setLoading(true);
-    setError('');
-    setSelected((current) => (loadedIdentity === cacheIdentity ? current : null));
-
-    try {
-      const next = await loadEducatorHubEducationWorkspaceData({
-        userRole: user?.role,
-        cacheIdentity,
-        force,
-      });
-      if (requestId !== requestRef.current) return;
-
-      setData(next);
-      setLoadedIdentity(cacheIdentity);
-      setError('');
-      setSelected((current) => {
-        if (!current) return null;
-        return next.tiles.find((tile) =>
-          tile.title === current.title && tile.date === current.date
-        ) || null;
-      });
-    } catch (loadError: any) {
-      if (requestId !== requestRef.current) return;
-      console.log('Educator Hub Education workspace load error:', loadError);
-      setLoadedIdentity(cacheIdentity);
-      setError(loadError?.message || 'Could not load Education coverage.');
-    } finally {
-      if (requestId === requestRef.current) {
-        setLoading(false);
-        setRefreshing(false);
-        hasLoadedRef.current = true;
-      }
-    }
-  }
-
-  useEffect(() => {
-    hasLoadedRef.current = false;
-    void refreshWorkspace(false);
-    return () => {
-      requestRef.current += 1;
-    };
-  }, [cacheIdentity, user?.role]);
-
-  useEffect(() => {
-    const unsubscribe = navigation?.addListener?.('focus', () => {
-      if (hasLoadedRef.current) void refreshWorkspace(true);
-    });
-    return unsubscribe;
-  }, [navigation, cacheIdentity, user?.role]);
-
-  return (
-    <View style={s.educatorHubEducationWrap} testID="educator-hub-education-workspace">
-      <View style={s.educatorHubEducationHero}>
-        <View pointerEvents="none" style={s.educatorHubEducationOrbA} />
-        <View pointerEvents="none" style={s.educatorHubEducationOrbB} />
-        <View style={s.educatorHubEducationHeroTop}>
-          <View style={s.educatorHubEducationIdentity}>
-            <View style={s.educatorHubEducationHeroIcon}>
-              <Ionicons name="school-outline" size={24} color="#FFFFFF" />
-            </View>
-            <View style={s.educatorHubEducationHeroCopy}>
-              <Text style={s.educatorHubEducationKicker}>EDUCATION / ROSTER SYNC</Text>
-              <Text style={s.educatorHubEducationTitle}>9D Education Command Center</Text>
-              <Text style={s.educatorHubEducationSub}>
-                Trainer alignment, trainee context, and three-day Education coverage using the same operational roster logic.
-              </Text>
-            </View>
-          </View>
-          <View style={s.educatorHubEducationLivePill}>
-            <View style={s.educatorHubEducationLiveDot} />
-            <Text style={s.educatorHubEducationLiveText}>CURRENT</Text>
-          </View>
-        </View>
-
-        <View style={s.educatorHubEducationMetrics}>
-          {[
-            { label: 'TODAY 9D', value: todayEducators },
-            { label: 'ORIENTEES', value: todayOrientees },
-            { label: 'DAY HORIZON', value: horizonDays },
-          ].map((metric, index) => (
-            <View
-              key={metric.label}
-              style={[s.educatorHubEducationMetric, index > 0 && s.educatorHubEducationMetricDivider]}
-            >
-              <Text style={s.educatorHubEducationMetricValue}>{metric.value}</Text>
-              <Text style={s.educatorHubEducationMetricLabel} numberOfLines={1}>{metric.label}</Text>
-            </View>
-          ))}
-        </View>
-      </View>
-
-      <PremiumCard style={s.educatorHubEducationDaysCard}>
-        <View style={s.educatorHubEducationDaysHead}>
-          <View style={s.educatorHubEducationDaysCopy}>
-            <Text style={s.educatorHubEducationDaysKicker}>THREE-DAY VIEW</Text>
-            <Text style={s.educatorHubEducationDaysTitle}>Education coverage</Text>
-            <Text style={s.educatorHubEducationDaysSub}>Today / Tomorrow / Upcoming</Text>
-          </View>
-          <TouchableOpacity
-            style={[s.educatorHubEducationRefresh, (refreshing || loading) && s.educatorHubEducationRefreshDisabled]}
-            onPress={() => void refreshWorkspace(true)}
-            disabled={refreshing || loading}
-            activeOpacity={0.84}
-            accessibilityRole="button"
-            accessibilityLabel="Refresh Education coverage"
-            hitSlop={HIT_SLOP_8}
-          >
-            {refreshing || loading
-              ? <ActivityIndicator size="small" color={colors.navy} />
-              : <Ionicons name="refresh-outline" size={20} color={colors.navy} />}
-          </TouchableOpacity>
-        </View>
-
-        {loading && !visibleData ? (
-          <View style={s.educatorHubEducationLoading}>
-            <ActivityIndicator color={colors.purple} />
-            <Text style={s.educatorHubEducationLoadingText}>Loading Education coverage...</Text>
-          </View>
-        ) : visibleData ? (
-          <AdaptiveGrid
-            minItemWidth={86}
-            maxColumns={3}
-            gap={8}
-            style={s.educatorHubEducationGrid}
-            testID="educator-hub-education-grid"
-          >
-            {visibleData.tiles.map((tile, index) => (
-              <EducationDayTile
-                key={tile.title}
-                label={index === 0 ? 'Today' : index === 1 ? 'Tomorrow' : 'Upcoming'}
-                icon={index === 0 ? 'school-outline' : index === 1 ? 'calendar-number-outline' : 'calendar-outline'}
-                tile={tile}
-                ideal={getEducationIdealCount(settings)}
-                onPress={() => setSelected(tile)}
-              />
-            ))}
-          </AdaptiveGrid>
-        ) : (
-          <View style={s.educatorHubEducationEmpty}>
-            <Ionicons name="cloud-offline-outline" size={23} color={colors.coral} />
-            <Text style={s.educatorHubEducationEmptyTitle}>Education coverage unavailable</Text>
-            <Text style={s.educatorHubEducationEmptyText}>No operational Education snapshot could be loaded.</Text>
-            <TouchableOpacity
-              style={s.educatorHubEducationRetry}
-              onPress={() => void refreshWorkspace(true)}
-              activeOpacity={0.84}
-              accessibilityRole="button"
-            >
-              <Text style={s.educatorHubEducationRetryText}>Try again</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
-        {!!visibleError && !!visibleData && (
-          <View style={s.educatorHubEducationInlineError}>
-            <Ionicons name="alert-circle-outline" size={17} color={colors.coral} />
-            <Text style={s.educatorHubEducationInlineErrorText}>
-              Refresh failed. Showing the last available Education snapshot.
-            </Text>
-          </View>
-        )}
-      </PremiumCard>
-
-      <CoverageStaffModal
-        selected={loadedIdentity === cacheIdentity ? selected : null}
-        user={user}
-        navigation={navigation}
-        actingSupervisorAccess={null}
-        loadStatsFreshness={loadStatsFreshnessRef.current!}
-        onLoadStatsResolved={() => {}}
-        rosterUploadId=""
-        settings={settings}
-        onChanged={() => { void refreshWorkspace(true); }}
-        onOperationalEventCommitted={() => { void refreshWorkspace(true); }}
-        onClose={() => setSelected(null)}
-      />
-    </View>
-  );
-}
-
 function CoverageStaffModal({
   selected,
   user,
@@ -2953,7 +2332,7 @@ function CoverageStaffModal({
       setManualLookupLoading(true);
       setManualLookupMessage('Finding employee...');
       try {
-        const snap = await getDocs(query(collection(db, 'employees'), where('employeeId', '==', normalizedId), limit(1)));
+        const snap = await getDocs(query(collection(db, 'employeeDirectory'), where('employeeId', '==', normalizedId), limit(1)));
         if (cancelled) return;
         if (!snap.empty) {
           const employee = snap.docs[0].data() as any;
@@ -2982,59 +2361,8 @@ function CoverageStaffModal({
     };
   }, [addOpen, manualId, manualLookupCache]);
 
-  function assignmentMayApplyToTile(item: OrienteeManualAssignment, tile: SelectedCoverageTile | null) {
-    if (!tile || String(item.date || '') !== String(tile.date || '')) return false;
-    const rawArea = String(tile.area || '').toLowerCase();
-    const tileArea = normalizeOrienteeAreaKey(rawArea);
-    if (rawArea === 'educator9d' || tileArea === 'education') return true;
-
-    const storedKeyParts = String(item.orienteeKey || '').split('|');
-    const assignmentArea = normalizeOrienteeAreaKey(item.targetArea || item.sourceArea || storedKeyParts[1]);
-    if (!assignmentArea || assignmentArea !== tileArea) return false;
-    const storedShift = normalizeOrienteeShiftKey(item.targetShift || storedKeyParts[2]);
-    const assignmentShift = storedShift === 'current' ? getTileMatchingShift(tile) : storedShift;
-    return !!assignmentShift && assignmentShift === getTileMatchingShift(tile);
-  }
-
   async function readManualAssignmentsForDate(date: string, tile: SelectedCoverageTile | null) {
-    const q = query(collection(db, 'orienteeManualAssignments'), where('date', '==', date), limit(200));
-    const snap = await getDocs(q);
-    const assignments = snap.docs
-      .map((item) => ({ id: item.id, ...(item.data() as any) }))
-      .filter((item) => item.status !== 'inactive' && assignmentMayApplyToTile(item, tile));
-
-    // The legacy date-wide query is intentionally capped. If it reaches that cap,
-    // a freshly written canonical assignment can fall outside the returned window.
-    // Supplement only saturated reads with deterministic direct IDs for the
-    // currently visible orientees. This preserves legacy compatibility without
-    // adding reads to the normal (<200 document) path.
-    if (!tile || snap.size < 200) return assignments;
-
-    const existingIds = new Set(assignments.map((item) => String(item.id || '')));
-    const expectedDocs = getRelevantOrienteesForSelectedTile(tile)
-      .map((entry) => {
-        const orienteeKey = orienteeKeyForEntry(entry, tile);
-        return {
-          orienteeKey,
-          docId: orienteeManualDocId(date, orienteeKey),
-        };
-      })
-      .filter((item, index, all) => item.docId && all.findIndex((candidate) => candidate.docId === item.docId) === index)
-      .filter((item) => !existingIds.has(item.docId));
-
-    if (!expectedDocs.length) return assignments;
-
-    const exactSnaps = await Promise.all(
-      expectedDocs.map((item) => getDoc(doc(db, 'orienteeManualAssignments', item.docId))),
-    );
-    const merged = new Map(assignments.map((item) => [String(item.id || ''), item]));
-    exactSnaps.forEach((item) => {
-      if (!item.exists()) return;
-      const assignment = { id: item.id, ...(item.data() as any) };
-      if (assignment.status === 'inactive' || !assignmentMayApplyToTile(assignment, tile)) return;
-      merged.set(item.id, assignment);
-    });
-    return Array.from(merged.values());
+    return loadOrienteeManualAssignmentsForDate(date, tile);
   }
 
   async function refreshOrienteeMatchesWithFeedback() {
@@ -3155,6 +2483,127 @@ function CoverageStaffModal({
         return compareNatural(a.employeeIdNormalized || a.employeeId || '', b.employeeIdNormalized || b.employeeId || '');
       });
   }, [rawStaff, search]);
+
+  const matchedOrienteesByStaffKey = useMemo(
+    () => buildEducationMatchedOrienteesByStaffKey(
+      staff,
+      selectedArea,
+      staffCardOrientees,
+      currentSelected?.shift,
+      manualAssignments,
+      currentSelected,
+    ),
+    [staff, selectedArea, staffCardOrientees, currentSelected?.shift, currentSelected, manualAssignments, matchRefreshKey],
+  );
+
+  const staffListExtraData = useMemo(
+    () => staff
+      .map((member) => `${member.employeeIdNormalized || member.employeeId || member.employeeName || 'staff'}:${member.isExcluded ? 'excluded' : 'included'}:${member.adjustmentStatus || ''}`)
+      .join('|'),
+    [staff],
+  );
+
+  const staffListKeyExtractor = useCallback(
+    (member: OnDutyStaffMember, index: number) =>
+      `${member.employeeIdNormalized || member.employeeId || member.employeeName || 'staff'}-${member.shiftCode || 'code'}-${index}`,
+    [],
+  );
+
+  const showMemberActions = useCallback((member: OnDutyStaffMember) => {
+    if (!canUseStaffActions) return;
+    setActionMember(member);
+  }, [canUseStaffActions]);
+
+  const staffInitialNumToRender = Math.max(8, staffCardColumns * 4);
+  const staffMaxToRenderPerBatch = Math.max(8, staffCardColumns * 3);
+
+  const staffListEmptyComponent = useMemo(() => (
+    <View style={s.staffEmptyBox}>
+      <Ionicons name="information-circle-outline" size={26} color={colors.mutedText} />
+      <Text style={s.emptyText}>
+        {rawStaff.length ? 'No staff matched your search.' : 'Names will appear after the next successful schedule sync.'}
+      </Text>
+    </View>
+  ), [rawStaff.length]);
+
+  const renderStaffMember = useCallback(({ item: member }: { item: OnDutyStaffMember }) => {
+    const memberOrientees = matchedOrienteesByStaffKey.get(staffKey(member)) || [];
+    return (
+      <TouchableOpacity style={[s.staffGridCard, denseStaffGrid && s.staffGridCardDense, denseStaffGrid && denseStaffCardWidth ? { flex: 0, width: denseStaffCardWidth } : null, member.isExcluded && s.staffGridCardExcluded]} onPress={() => showMemberActions(member)} activeOpacity={canUseStaffActions ? 0.82 : 1} disabled={!canUseStaffActions} hitSlop={canUseStaffActions ? HIT_SLOP_8 : undefined}>
+        {denseStaffGrid ? (
+          <>
+            <View style={s.staffDenseTop}>
+              <View style={[s.staffMiniAvatar, s.staffMiniAvatarDense, member.isExcluded && s.staffMiniAvatarExcluded]}>
+                <Text style={[s.staffAvatarText, s.staffAvatarTextDense]}>{initials(member.employeeName)}</Text>
+              </View>
+              <View style={[s.shiftCodeBadgeSmall, s.shiftCodeBadgeDense, member.isExcluded && s.shiftCodeBadgeExcluded]}>
+                <Text style={[s.shiftCodeText, s.shiftCodeTextDense]}>{member.shiftCode}</Text>
+              </View>
+            </View>
+            <Text style={[s.staffGridName, s.staffGridNameDense, member.isExcluded && s.staffGridTextExcluded]} numberOfLines={2}>{member.employeeName}</Text>
+            <Text style={[s.staffGridMeta, s.staffGridMetaDense]} numberOfLines={1}>{member.employeeId || member.employeeIdNormalized || 'No ID'}</Text>
+            <Text style={[s.staffGridArea, s.staffGridAreaDense]} numberOfLines={2}>
+              {['D50', 'N50'].includes(String(member.shiftCode || '').trim().toUpperCase()) ? 'ER · CCTT + BRONCH' : (member.categoryLabel || member.areaLabel || member.area || '').toString().toUpperCase()}
+            </Text>
+            {member.isExcluded && <Text style={[s.excludedBadge, s.excludedBadgeDense]}>Excluded</Text>}
+            {memberOrientees.length ? (
+              <View style={[s.orienteeBadgeBox, s.orienteeBadgeBoxDense]}>
+                <Text style={[s.orienteeBadgeTitle, s.orienteeBadgeTitleDense]}>
+                  {memberOrientees.length === 1 ? 'Trainee' : `Trainees ${memberOrientees.length}`}
+                </Text>
+                <Text style={[s.orienteeBadgeNames, s.orienteeBadgeNamesDense]} numberOfLines={2}>
+                  {memberOrientees.map((entry) => `${entry.employeeName} (${entry.orienteeCode || 'O'})`).join(', ')}
+                </Text>
+              </View>
+            ) : null}
+            {canUseStaffActions && (
+              <View style={[s.staffActionRail, s.staffActionRailDense]}>
+                <Text style={[s.staffActionHint, s.staffActionHintDense]} numberOfLines={1}>{canAdjust ? (member.isExcluded ? 'Tap to include' : 'Tap to adjust') : 'Tap to act'}</Text>
+                <Ionicons name="chevron-forward" size={12} color={colors.mutedText} />
+              </View>
+            )}
+          </>
+        ) : (
+          <>
+            <View style={s.staffIdentityRow}>
+              <View style={[s.staffMiniAvatar, member.isExcluded && s.staffMiniAvatarExcluded]}>
+                <Text style={s.staffAvatarText}>{initials(member.employeeName)}</Text>
+              </View>
+              <View style={s.staffIdentityCopy}>
+                <Text style={[s.staffGridName, member.isExcluded && s.staffGridTextExcluded]} numberOfLines={2}>{member.employeeName}</Text>
+                <Text style={s.staffGridMeta} numberOfLines={1}>{member.employeeId || member.employeeIdNormalized || 'No ID'}</Text>
+              </View>
+              <View style={[s.shiftCodeBadgeSmall, member.isExcluded && s.shiftCodeBadgeExcluded]}>
+                <Text style={s.shiftCodeText}>{member.shiftCode}</Text>
+              </View>
+            </View>
+            <View style={s.staffMetaRail}>
+              <Text style={s.staffGridArea} numberOfLines={1}>
+                {['D50', 'N50'].includes(String(member.shiftCode || '').trim().toUpperCase()) ? 'ER · CCTT + BRONCH' : (member.categoryLabel || member.areaLabel || member.area || '').toString().toUpperCase()}
+              </Text>
+              {member.isExcluded && <Text style={s.excludedBadge}>Excluded</Text>}
+            </View>
+            {memberOrientees.length ? (
+              <View style={s.orienteeBadgeBox}>
+                <Text style={s.orienteeBadgeTitle}>
+                  {memberOrientees.length === 1 ? 'Trainee' : `Trainees (${memberOrientees.length})`}
+                </Text>
+                <Text style={s.orienteeBadgeNames} numberOfLines={2}>
+                  {memberOrientees.map((entry) => `${entry.employeeName} (${entry.orienteeCode || 'O'})`).join(', ')}
+                </Text>
+              </View>
+            ) : null}
+            {canUseStaffActions && (
+              <View style={s.staffActionRail}>
+                <Text style={s.staffActionHint}>{canAdjust ? (member.isExcluded ? 'Tap to include' : 'Tap to adjust') : 'Tap to add event'}</Text>
+                <Ionicons name="chevron-forward" size={13} color={colors.mutedText} />
+              </View>
+            )}
+          </>
+        )}
+      </TouchableOpacity>
+    );
+  }, [canAdjust, canUseStaffActions, denseStaffCardWidth, denseStaffGrid, matchedOrienteesByStaffKey, showMemberActions]);
 
   function updateSelectedTile(nextSelected: SelectedCoverageTile | null, notify = true) {
     setViewSelected(nextSelected);
@@ -3348,72 +2797,7 @@ function CoverageStaffModal({
   }
 
   function getAvailableTrainersForOrientee(row: OrienteeDetailRow | null) {
-    if (!row || !currentSelected) return [];
-    const trainerPersonKey = (member: any) => String(member?.employeeIdNormalized || member?.employeeId || member?.employeeName || '').trim().toLowerCase();
-    const currentTrainerKeys = new Set(
-      [row.trainerEmployeeId, row.trainerName === 'Not assigned' ? '' : row.trainerName]
-        .map((value) => String(value || '').trim().toLowerCase())
-        .filter(Boolean)
-    );
-    const isCurrentTrainer = (member: OnDutyStaffMember) => {
-      const memberKeys = [
-        String(member.employeeIdNormalized || '').trim().toLowerCase(),
-        String(member.employeeId || '').trim().toLowerCase(),
-        String(member.employeeName || '').trim().toLowerCase(),
-      ].filter(Boolean);
-      return memberKeys.some((key) => currentTrainerKeys.has(key));
-    };
-    const all = getTrainerPoolForTile(currentSelected);
-    const orienteeCandidate: OrienteeStaffMember = {
-      employeeName: row.orienteeName,
-      orienteeCode: row.orienteeCode,
-      shiftCode: row.orienteeCode,
-      sourceRosterType: row.sourceArea,
-      targetArea: row.targetArea,
-      targetShift: row.targetShift,
-      sourceShift: row.targetShift,
-      trainerNumber: row.trainerNumber,
-    };
-    const targetShift = normalizeOrienteeShiftKey(row.targetShift || getTileDefaultShift(currentSelected));
-    const targetArea = normalizeOrienteeAreaKey(row.targetArea || row.sourceArea || currentSelected.area);
-    const sameShiftAvailable = all.filter((member) => {
-      const memberKey = trainerPersonKey(member);
-      if (!memberKey) return false;
-
-      const memberCode = normalizeOrienteeCode(member.shiftCode);
-      const memberShift = normalizeOrienteeShiftKey(member.shift);
-      const shiftMatches = targetShift
-        ? trainerMatchesOrienteeShift(member, targetShift)
-          || (targetShift === 'day' && !!memberCode && !/^N\d+/.test(memberCode) && !memberCode.includes('NIGHT') && memberShift !== 'night')
-          || (targetShift === 'night' && (memberShift === 'night' || /^N\d+/.test(memberCode) || memberCode.includes('NIGHT')))
-        : true;
-      if (!shiftMatches) return false;
-
-      // The code match is a suggestion, not a hard filter. For manual assignment,
-      // keep every available same-shift trainer visible so unmatched/unassigned trainees
-      // can still be handled even when the imported trainee code has no exact match.
-      return true;
-    });
-
-    const withSuggestionFlag: TrainerCandidate[] = sameShiftAvailable.map((member) => {
-      const suggested = orienteeMatchesTrainer(member, orienteeCandidate, row.targetArea || row.sourceArea, targetShift);
-      return { ...member, __suggestedTrainer: suggested, __currentTrainer: isCurrentTrainer(member) };
-    });
-
-    return withSuggestionFlag.sort((a, b) => {
-      const aCurrent = a.__currentTrainer ? 1 : 0;
-      const bCurrent = b.__currentTrainer ? 1 : 0;
-      if (aCurrent !== bCurrent) return bCurrent - aCurrent;
-      const aSuggested = (a as any).__suggestedTrainer ? 1 : 0;
-      const bSuggested = (b as any).__suggestedTrainer ? 1 : 0;
-      if (aSuggested !== bSuggested) return bSuggested - aSuggested;
-      const aArea = normalizeOrienteeAreaKey(a.area || a.category || a.rosterType);
-      const bArea = normalizeOrienteeAreaKey(b.area || b.category || b.rosterType);
-      const aSameArea = targetArea && aArea === targetArea ? 1 : 0;
-      const bSameArea = targetArea && bArea === targetArea ? 1 : 0;
-      if (aSameArea !== bSameArea) return bSameArea - aSameArea;
-      return String(a.employeeName || '').localeCompare(String(b.employeeName || ''), 'en');
-    });
+    return selectAvailableEducationTrainersForOrientee(row, currentSelected);
   }
 
   const availableTrainersForAssignOrientee = useMemo(
@@ -3484,16 +2868,8 @@ function CoverageStaffModal({
         assignedAt: serverTimestamp(),
       };
       const docId = row.manualAssignment?.id || orienteeManualDocId(currentSelected.date, row.key);
-      const assignmentRef = doc(db, 'orienteeManualAssignments', docId);
-      await setDoc(assignmentRef, assignment, { merge: true });
-      const persistedAssignmentSnap = await getDoc(assignmentRef);
-      if (!persistedAssignmentSnap.exists()) {
-        throw Object.assign(new Error('Trainer assignment read-back failed.'), { code: 'trainer-assignment/readback-missing' });
-      }
-      const persistedAssignment = {
-        id: persistedAssignmentSnap.id,
-        ...(persistedAssignmentSnap.data() as any),
-      } as OrienteeManualAssignment;
+      const persistedAssignment = await saveOrienteeManualAssignmentVerified(docId, assignment);
+
       setManualAssignments((prev) => {
         const without = prev.filter((item) => item.orienteeKey !== row.key && item.id !== docId);
         return [...without, persistedAssignment];
@@ -3529,11 +2905,6 @@ function CoverageStaffModal({
       return;
     }
     setPendingOrienteeAssignment({ row, trainer });
-  }
-
-  function showMemberActions(member: OnDutyStaffMember) {
-    if (!canUseStaffActions) return;
-    setActionMember(member);
   }
 
   function closeActiveCoverageOverlay() {
@@ -3946,107 +3317,19 @@ function CoverageStaffModal({
               data={staff}
               key={`coverage-staff-grid-${staffCardColumns}`}
               numColumns={staffCardColumns}
-              keyExtractor={(member, index) =>
-                `${member.employeeIdNormalized || member.employeeId || member.employeeName || 'staff'}-${member.shiftCode || 'code'}-${index}`
-              }
+              keyExtractor={staffListKeyExtractor}
               style={s.staffGridList}
               contentContainerStyle={staff.length ? s.staffGridContent : s.staffGridEmptyContent}
               columnWrapperStyle={staffCardColumns > 1 ? s.staffGridRow : undefined}
               showsVerticalScrollIndicator
               keyboardShouldPersistTaps="handled"
-              extraData={staff.map((member) => `${member.employeeIdNormalized || member.employeeId || member.employeeName || 'staff'}:${member.isExcluded ? 'excluded' : 'included'}:${member.adjustmentStatus || ''}`).join('|')}
+              extraData={staffListExtraData}
               removeClippedSubviews={false}
-              initialNumToRender={40}
-              maxToRenderPerBatch={40}
-              windowSize={21}
-              ListEmptyComponent={
-                <View style={s.staffEmptyBox}>
-                  <Ionicons name="information-circle-outline" size={26} color={colors.mutedText} />
-                  <Text style={s.emptyText}>
-                    {rawStaff.length ? 'No staff matched your search.' : 'Names will appear after the next successful schedule sync.'}
-                  </Text>
-                </View>
-              }
-              renderItem={({ item: member }) => (
-                (() => {
-                  const memberOrientees = getMatchedOrienteesForMember(member, selectedArea, staffCardOrientees, currentSelected?.shift, manualAssignments, currentSelected);
-                  return (
-                    <TouchableOpacity style={[s.staffGridCard, denseStaffGrid && s.staffGridCardDense, denseStaffGrid && denseStaffCardWidth ? { flex: 0, width: denseStaffCardWidth } : null, member.isExcluded && s.staffGridCardExcluded]} onPress={() => showMemberActions(member)} activeOpacity={canUseStaffActions ? 0.82 : 1} disabled={!canUseStaffActions} hitSlop={canUseStaffActions ? HIT_SLOP_8 : undefined}>
-                      {denseStaffGrid ? (
-                        <>
-                          <View style={s.staffDenseTop}>
-                            <View style={[s.staffMiniAvatar, s.staffMiniAvatarDense, member.isExcluded && s.staffMiniAvatarExcluded]}>
-                              <Text style={[s.staffAvatarText, s.staffAvatarTextDense]}>{initials(member.employeeName)}</Text>
-                            </View>
-                            <View style={[s.shiftCodeBadgeSmall, s.shiftCodeBadgeDense, member.isExcluded && s.shiftCodeBadgeExcluded]}>
-                              <Text style={[s.shiftCodeText, s.shiftCodeTextDense]}>{member.shiftCode}</Text>
-                            </View>
-                          </View>
-                          <Text style={[s.staffGridName, s.staffGridNameDense, member.isExcluded && s.staffGridTextExcluded]} numberOfLines={2}>{member.employeeName}</Text>
-                          <Text style={[s.staffGridMeta, s.staffGridMetaDense]} numberOfLines={1}>{member.employeeId || member.employeeIdNormalized || 'No ID'}</Text>
-                          <Text style={[s.staffGridArea, s.staffGridAreaDense]} numberOfLines={2}>
-                            {['D50', 'N50'].includes(String(member.shiftCode || '').trim().toUpperCase()) ? 'ER · CCTT + BRONCH' : (member.categoryLabel || member.areaLabel || member.area || '').toString().toUpperCase()}
-                          </Text>
-                          {member.isExcluded && <Text style={[s.excludedBadge, s.excludedBadgeDense]}>Excluded</Text>}
-                          {memberOrientees.length ? (
-                            <View style={[s.orienteeBadgeBox, s.orienteeBadgeBoxDense]}>
-                              <Text style={[s.orienteeBadgeTitle, s.orienteeBadgeTitleDense]}>
-                                {memberOrientees.length === 1 ? 'Trainee' : `Trainees ${memberOrientees.length}`}
-                              </Text>
-                              <Text style={[s.orienteeBadgeNames, s.orienteeBadgeNamesDense]} numberOfLines={2}>
-                                {memberOrientees.map((entry) => `${entry.employeeName} (${entry.orienteeCode || 'O'})`).join(', ')}
-                              </Text>
-                            </View>
-                          ) : null}
-                          {canUseStaffActions && (
-                            <View style={[s.staffActionRail, s.staffActionRailDense]}>
-                              <Text style={[s.staffActionHint, s.staffActionHintDense]} numberOfLines={1}>{canAdjust ? (member.isExcluded ? 'Tap to include' : 'Tap to adjust') : 'Tap to act'}</Text>
-                              <Ionicons name="chevron-forward" size={12} color={colors.mutedText} />
-                            </View>
-                          )}
-                        </>
-                      ) : (
-                        <>
-                          <View style={s.staffIdentityRow}>
-                            <View style={[s.staffMiniAvatar, member.isExcluded && s.staffMiniAvatarExcluded]}>
-                              <Text style={s.staffAvatarText}>{initials(member.employeeName)}</Text>
-                            </View>
-                            <View style={s.staffIdentityCopy}>
-                              <Text style={[s.staffGridName, member.isExcluded && s.staffGridTextExcluded]} numberOfLines={2}>{member.employeeName}</Text>
-                              <Text style={s.staffGridMeta} numberOfLines={1}>{member.employeeId || member.employeeIdNormalized || 'No ID'}</Text>
-                            </View>
-                            <View style={[s.shiftCodeBadgeSmall, member.isExcluded && s.shiftCodeBadgeExcluded]}>
-                              <Text style={s.shiftCodeText}>{member.shiftCode}</Text>
-                            </View>
-                          </View>
-                          <View style={s.staffMetaRail}>
-                            <Text style={s.staffGridArea} numberOfLines={1}>
-                              {['D50', 'N50'].includes(String(member.shiftCode || '').trim().toUpperCase()) ? 'ER · CCTT + BRONCH' : (member.categoryLabel || member.areaLabel || member.area || '').toString().toUpperCase()}
-                            </Text>
-                            {member.isExcluded && <Text style={s.excludedBadge}>Excluded</Text>}
-                          </View>
-                          {memberOrientees.length ? (
-                            <View style={s.orienteeBadgeBox}>
-                              <Text style={s.orienteeBadgeTitle}>
-                                {memberOrientees.length === 1 ? 'Trainee' : `Trainees (${memberOrientees.length})`}
-                              </Text>
-                              <Text style={s.orienteeBadgeNames} numberOfLines={2}>
-                                {memberOrientees.map((entry) => `${entry.employeeName} (${entry.orienteeCode || 'O'})`).join(', ')}
-                              </Text>
-                            </View>
-                          ) : null}
-                          {canUseStaffActions && (
-                            <View style={s.staffActionRail}>
-                              <Text style={s.staffActionHint}>{canAdjust ? (member.isExcluded ? 'Tap to include' : 'Tap to adjust') : 'Tap to add event'}</Text>
-                              <Ionicons name="chevron-forward" size={13} color={colors.mutedText} />
-                            </View>
-                          )}
-                        </>
-                      )}
-                    </TouchableOpacity>
-                  );
-                })()
-              )}
+              initialNumToRender={staffInitialNumToRender}
+              maxToRenderPerBatch={staffMaxToRenderPerBatch}
+              windowSize={9}
+              ListEmptyComponent={staffListEmptyComponent}
+              renderItem={renderStaffMember}
             />
           </>
         ) : (
@@ -4682,47 +3965,6 @@ function ClinicsDayCard({ title, date, item, settings, onTilePress }: any) {
   );
 }
 
-function EducationDayTile({ label, icon, tile, ideal, onPress }: any) {
-  const staffCount = Math.max(0, safeNumber(tile?.value));
-  const target = Math.max(0, safeNumber(ideal));
-  const orienteeCount = Array.isArray(tile?.orienteeStaff) ? tile.orienteeStaff.length : 0;
-  const hasTarget = target > 0;
-  const pct = hasTarget ? percentOf(staffCount, target) : 0;
-  const good = hasTarget && staffCount >= target;
-  const statusColor = !hasTarget ? colors.blue : good ? colors.sage : colors.coral;
-  const statusText = !hasTarget ? 'No target' : good ? 'On target' : `Short ${Math.max(0, target - staffCount)}`;
-
-  return (
-    <TouchableOpacity
-      style={s.educationDayTile}
-      onPress={onPress}
-      activeOpacity={0.88}
-      hitSlop={HIT_SLOP_8}
-      accessibilityRole="button"
-      accessibilityLabel={`${label} education, ${staffCount} of ${target} educators, ${orienteeCount} orientees. View details`}
-    >
-      <View style={s.educationDayTop}>
-        <View style={s.educationDayIcon}><Ionicons name={icon} size={17} color={colors.purple} /></View>
-        <View style={s.educationCodePill}><Text style={s.educationCodePillText}>9D</Text></View>
-      </View>
-      <Text style={s.educationDayTitle} numberOfLines={1}>{label}</Text>
-      <Text style={s.educationDayDate} numberOfLines={1}>{formatTinyDate(tile?.date || '')}</Text>
-      <View style={s.educationMetricLine}>
-        <View style={s.educationStaffMetric}>
-          <Text style={s.educationStaffValue}>{staffCount}</Text>
-          <Text style={s.educationStaffTarget}>/{target}</Text>
-        </View>
-        <View style={s.educationOrienteePill}>
-          <Ionicons name="people-outline" size={12} color={colors.purple} />
-          <Text style={s.educationOrienteePillText}>{orienteeCount}</Text>
-        </View>
-      </View>
-      <ProgressLine pct={pct} color={statusColor} />
-      <Text style={[s.educationDayStatus, { color: statusColor }]} numberOfLines={1}>{statusText}</Text>
-    </TouchableOpacity>
-  );
-}
-
 function ClinicTile({ icon, title, label, value, ideal, wide, dense, onPress, staffCount, orienteeCount }: any) {
   const portal = usePortalPresentation();
   const portalCompact = portal?.density === 'compact';
@@ -5044,44 +4286,6 @@ function operationalSlotsFromDashboardContext(context: DashboardContext): Return
       date: context.nextSlot.dateKey,
       shift: context.nextSlot.shift === 'night' ? 'NIGHT' : 'DAY',
     },
-  };
-}
-
-function buildEducationTile(
-  title: 'Today 9D' | 'Tomorrow 9D' | 'Upcoming 9D',
-  icon: string,
-  selection: EducationCoverageSelection<CoverageDay, OnDutyStaffMember, OrienteeStaffMember>,
-  ideal: number,
-): SelectedCoverageTile {
-  const day = selection.coverageDay || fallbackCoverageDay(selection.dateKey, 'DAY');
-  const educationStaff = [...selection.educationStaff];
-  const orientees = [...selection.orientees];
-  const coverageDay: CoverageDay = {
-    ...day,
-    date: selection.dateKey,
-    educator9D: educationStaff.length,
-    orienteeStaff: orientees,
-  };
-  const tile = makeDetailTileItem(
-    title,
-    'educator9d',
-    'education',
-    educationStaff.length,
-    ideal,
-    icon,
-    coverageDay,
-  );
-  return {
-    ...tile,
-    value: educationStaff.length,
-    staff: educationStaff,
-    allShiftStaff: [
-      ...(day.onDutyStaffDay || []),
-      ...(day.onDutyStaffNight || []),
-      ...(day.coverageStaff || []),
-    ],
-    coverageDay,
-    orienteeStaff: orientees,
   };
 }
 
@@ -5656,59 +4860,6 @@ const s = StyleSheet.create({
   clinicTileLabelDense: { fontSize: 10.5, lineHeight: 13, minHeight: 26, marginTop: 1 },
   clinicTileNoteDense: { fontSize: 12, lineHeight: 15, marginTop: 4 },
   clinicGridSpacer: { width: '100%', minHeight: 0 },
-  educationSurface: { padding: 10 },
-  educationRow: {},
-  educatorHubEducationWrap: { width: '100%', marginBottom: 14 },
-  educatorHubEducationHero: { minHeight: 214, borderRadius: 28, backgroundColor: colors.navy, paddingHorizontal: 16, paddingTop: 17, paddingBottom: 15, marginBottom: 12, overflow: 'hidden' },
-  educatorHubEducationOrbA: { position: 'absolute', width: 188, height: 188, borderRadius: 94, right: -54, top: -72, backgroundColor: 'rgba(164,147,255,0.13)' },
-  educatorHubEducationOrbB: { position: 'absolute', width: 126, height: 126, borderRadius: 63, left: -42, bottom: -64, backgroundColor: 'rgba(244,116,99,0.10)' },
-  educatorHubEducationHeroTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 },
-  educatorHubEducationIdentity: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'flex-start', gap: 11 },
-  educatorHubEducationHeroIcon: { width: 50, height: 50, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
-  educatorHubEducationHeroCopy: { flex: 1, minWidth: 0 },
-  educatorHubEducationKicker: { color: '#CFC6FF', fontSize: 10.5, lineHeight: 13, fontWeight: '900', letterSpacing: 1.05 },
-  educatorHubEducationTitle: { color: '#FFFFFF', fontSize: 20.5, lineHeight: 25, fontWeight: '900', letterSpacing: -0.35, marginTop: 4 },
-  educatorHubEducationSub: { color: 'rgba(255,255,255,0.72)', fontSize: 12.5, lineHeight: 18, fontWeight: '700', marginTop: 5 },
-  educatorHubEducationLivePill: { minHeight: 30, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.10)', flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, borderWidth: 1, borderColor: 'rgba(255,255,255,0.09)' },
-  educatorHubEducationLiveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#91D3AE' },
-  educatorHubEducationLiveText: { color: '#FFFFFF', fontSize: 9.5, lineHeight: 12, fontWeight: '900', letterSpacing: 0.65 },
-  educatorHubEducationMetrics: { minHeight: 66, marginTop: 17, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.075)', flexDirection: 'row', alignItems: 'stretch', overflow: 'hidden' },
-  educatorHubEducationMetric: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5, paddingVertical: 9 },
-  educatorHubEducationMetricDivider: { borderLeftWidth: 1, borderLeftColor: 'rgba(255,255,255,0.10)' },
-  educatorHubEducationMetricValue: { color: '#FFFFFF', fontSize: 22, lineHeight: 26, fontWeight: '900' },
-  educatorHubEducationMetricLabel: { color: 'rgba(255,255,255,0.62)', fontSize: 9.2, lineHeight: 12, fontWeight: '900', letterSpacing: 0.35, marginTop: 2 },
-  educatorHubEducationDaysCard: { padding: 12, marginBottom: 0 },
-  educatorHubEducationDaysHead: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 9 },
-  educatorHubEducationDaysCopy: { flex: 1, minWidth: 0 },
-  educatorHubEducationDaysKicker: { color: colors.purple, fontSize: 10, lineHeight: 12, fontWeight: '900', letterSpacing: 0.9 },
-  educatorHubEducationDaysTitle: { color: colors.text, fontSize: 18, lineHeight: 22, fontWeight: '900', marginTop: 2 },
-  educatorHubEducationDaysSub: { color: colors.mutedText, fontSize: 11.5, lineHeight: 15, fontWeight: '800', marginTop: 2 },
-  educatorHubEducationRefresh: { width: 44, height: 44, borderRadius: 16, backgroundColor: colors.cream2, alignItems: 'center', justifyContent: 'center' },
-  educatorHubEducationRefreshDisabled: { opacity: 0.62 },
-  educatorHubEducationGrid: {},
-  educatorHubEducationLoading: { minHeight: 126, alignItems: 'center', justifyContent: 'center', gap: 9 },
-  educatorHubEducationLoadingText: { color: colors.mutedText, fontSize: 12.5, lineHeight: 17, fontWeight: '800' },
-  educatorHubEducationEmpty: { minHeight: 154, borderRadius: 18, backgroundColor: '#FBFAFF', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 15 },
-  educatorHubEducationEmptyTitle: { color: colors.text, fontSize: 14.5, lineHeight: 19, fontWeight: '900', marginTop: 7, textAlign: 'center' },
-  educatorHubEducationEmptyText: { color: colors.mutedText, fontSize: 11.5, lineHeight: 16, fontWeight: '700', marginTop: 3, textAlign: 'center' },
-  educatorHubEducationRetry: { minHeight: 44, borderRadius: 14, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, marginTop: 11 },
-  educatorHubEducationRetryText: { color: '#FFFFFF', fontSize: 12.5, lineHeight: 16, fontWeight: '900' },
-  educatorHubEducationInlineError: { minHeight: 44, borderRadius: 14, backgroundColor: '#FFF4F1', flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 10, marginTop: 9 },
-  educatorHubEducationInlineErrorText: { flex: 1, minWidth: 0, color: colors.coral, fontSize: 11.5, lineHeight: 16, fontWeight: '800' },
-  educationDayTile: { width: '100%', minWidth: 0, minHeight: 126, borderRadius: 16, backgroundColor: '#FBFAFF', padding: 8, borderWidth: 0, shadowOpacity: 0, elevation: 0 },
-  educationDayTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 5 },
-  educationDayIcon: { width: 29, height: 29, borderRadius: 10, backgroundColor: '#F0EDFF', alignItems: 'center', justifyContent: 'center' },
-  educationCodePill: { minHeight: 22, borderRadius: 999, backgroundColor: '#EEF3F8', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, paddingVertical: 3 },
-  educationCodePillText: { color: colors.navy, fontSize: 11.5, lineHeight: 14, fontWeight: '900' },
-  educationDayTitle: { color: colors.text, fontSize: 12.5, lineHeight: 16, fontWeight: '900', marginTop: 6 },
-  educationDayDate: { color: colors.mutedText, fontSize: 10.5, lineHeight: 13, fontWeight: '800', marginTop: 1 },
-  educationMetricLine: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 5, marginTop: 5 },
-  educationStaffMetric: { flexDirection: 'row', alignItems: 'flex-end' },
-  educationStaffValue: { color: colors.text, fontSize: 21, lineHeight: 24, fontWeight: '900' },
-  educationStaffTarget: { color: colors.mutedText, fontSize: 11.5, lineHeight: 14, fontWeight: '800', marginBottom: 1 },
-  educationOrienteePill: { minHeight: 24, borderRadius: 999, backgroundColor: '#F0EDFF', flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 6, paddingVertical: 4 },
-  educationOrienteePillText: { color: colors.purple, fontSize: 11.5, lineHeight: 14, fontWeight: '900' },
-  educationDayStatus: { fontSize: 12, lineHeight: 15, fontWeight: '900', marginTop: 4 },
   onCallRail: { gap: 10, paddingRight: 4 },
   onCallChip: { width: 132, minHeight: 88, borderRadius: 18, backgroundColor: '#FFF4E8', padding: 11, justifyContent: 'space-between', borderWidth: 0 },
   onCallChipTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },

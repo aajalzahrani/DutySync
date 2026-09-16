@@ -231,11 +231,19 @@ test("notification provider owns one canonical live listener", () => {
   const identityBlock = provider.slice(identityStart, identityEnd);
   assert(identityBlock.includes("where('employeeIdNormalized', '==', notificationEmployeeId)"));
   assert(identityBlock.includes("limit(3)"));
-  assert.equal((identityBlock.match(/collection\(db, 'employees'\)/g) || []).length, 1);
+  assert.equal((identityBlock.match(/collection\(db,\s*['"]employeeNotificationIdentities['"]\)/g) || []).length, 1);
+  assert.equal((identityBlock.match(/collection\(db,\s*['"]employees['"]\)/g) || []).length, 0);
 
   assert(provider.includes("const unsubscribe = onSnapshot(liveQuery"));
   assert(provider.includes("return unsubscribe"));
   assert(provider.includes("refresh({ includeCanonical: false })"));
+});
+
+test("notification device metadata persists exact OTA identity and marks legacy clients unknown", () => {
+  const backend = source("functions/notificationReliability.js");
+  assert(backend.includes('"appVersion", "buildNumber", "runtimeVersion", "updateId"'));
+  assert(backend.includes('runtimeVersion: String(payload?.runtimeVersion || "").trim()'));
+  assert(backend.includes('updateId: String(payload?.updateId || "").trim().toLowerCase()'));
 });
 
 test("legacy notification queries and final merge behavior remain unchanged", () => {

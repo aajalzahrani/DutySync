@@ -54,6 +54,7 @@ function normalizedPlatform(): AppControlPlatform {
 
 function currentEnvironment(role: string): AppControlRuntimeEnvironment {
   const build = Number(Application.nativeBuildVersion || 0);
+  const updateCreatedAt = Updates.createdAt instanceof Date ? Updates.createdAt.getTime() : null;
   return {
     platform: normalizedPlatform(),
     role,
@@ -61,6 +62,8 @@ function currentEnvironment(role: string): AppControlRuntimeEnvironment {
     buildNumber: Number.isSafeInteger(build) && build >= 0 ? build : 0,
     runtimeVersion: String(Updates.runtimeVersion || '').trim(),
     updateId: String(Updates.updateId || '').trim(),
+    updateCreatedAt: Number.isFinite(Number(updateCreatedAt)) ? Number(updateCreatedAt) : null,
+    emergencyLaunch: Updates.isEmergencyLaunch === true,
     portalRevision: 1,
   };
 }
@@ -258,14 +261,15 @@ export function AppControlRuntimeProvider({ children }: PropsWithChildren) {
   const runMandatoryOta = useCallback(async () => {
     if (decision.kind !== 'mandatory_ota' || !decision.policy) return;
     const native = environment.platform === 'ios' ? decision.policy.ios : decision.policy.android;
-    if (!native.requiredUpdateId) return;
     const operationAccount = accountKey;
     setOtaBusy(true);
     setOtaResult(null);
     const result = await otaOperation.run({
       policyRevision: decision.policy.revision,
-      requiredUpdateId: native.requiredUpdateId,
+      minimumOtaCreatedAt: native.minimumOtaCreatedAt,
+      blockedUpdateIds: native.blockedUpdateIds,
       currentUpdateId: environment.updateId,
+      currentUpdateCreatedAt: environment.updateCreatedAt,
       updatesEnabled: Updates.isEnabled,
       emergencyLaunch: Updates.isEmergencyLaunch,
       storage: AsyncStorage,

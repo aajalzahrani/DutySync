@@ -7,6 +7,7 @@ const {
   normalizeScheduleCode,
 } = require("./shared/domain/scheduleCodes");
 const {
+  ACTIVE_EVENT_STATUSES,
   eventAffectedDates,
   eventKind,
   periodLabelForDate,
@@ -63,16 +64,6 @@ const DEFAULT_POLICY = Object.freeze({
   lineManagerManualAdjustmentsEnabled: true,
   policyRevision: 1,
 });
-const ACTIVE_EVENT_STATUSES = new Set([
-  "approved_schedule_pending_update",
-  "approved",
-  "operation_approved",
-  "pending_operation_review",
-  "pending_line_manager_closure",
-  "line_manager_followup_completed",
-  "operation_closed",
-  "line_manager_closed",
-]);
 const APPROVED_BOOKING_STATUSES = new Set(["approved", "confirmed", "accepted", "completed"]);
 const BLOCKED_BOOKING_STATUSES = new Set(["pending", "rejected", "cancelled", "canceled", "withdrawn", "draft", "deleted", "confirmationsent"]);
 const LEAVE_BOOKING_KEYS = new Set([
@@ -849,6 +840,11 @@ function claimResponse(id, raw = {}) {
     seatIndex: Number.isInteger(raw.seatIndex) ? Number(raw.seatIndex) : null,
     status: clean(raw.status, 40),
     scheduleStatus: clean(raw.scheduleStatus, 60),
+    linkedEventId: clean(raw.linkedEventId, 200),
+    linkedEventRevision: numberOrNull(raw.linkedEventRevision),
+    scheduleConfirmationSource: clean(raw.scheduleConfirmationSource, 80),
+    scheduledByEmployeeId: clean(raw.scheduledByEmployeeId, 80),
+    scheduledByName: clean(raw.scheduledByName, 160),
     createdAt: timestampIso(raw.createdAt),
     decidedAt: timestampIso(raw.decidedAt),
     scheduledAt: timestampIso(raw.scheduledAt),
@@ -2406,8 +2402,15 @@ function createTimeBalanceFunctions({
       // Coverage notification policy: availability is announced only on initial publish.
     } else if (action === "cancel") {
       if (["completed", "cancelled"].includes(clean(current.status, 40))) throw new HttpsError("failed-precondition", "Coverage is already closed.");
-      await ref.set({ status: "cancelled", cancelledAt: admin.firestore.FieldValue.serverTimestamp(), cancelledByEmployeeId: actor.employeeId, cancelledByName: actor.employeeName, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
       const claims = await loadClaimsForOpportunity(db, id);
+      const linkedClaim = claims.find((claim) => {
+        const claimStatus = clean(claim.status, 40).toLowerCase();
+        return !!clean(claim.linkedEventId, 200) && !["declined", "cancelled", "canceled"].includes(claimStatus);
+      });
+      if (linkedClaim) {
+        throw new HttpsError("failed-precondition", "Cancel the linked Shift Event before cancelling this coverage.");
+      }
+      await ref.set({ status: "cancelled", cancelledAt: admin.firestore.FieldValue.serverTimestamp(), cancelledByEmployeeId: actor.employeeId, cancelledByName: actor.employeeName, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
       await Promise.all(claims.filter((claim) => ["pending", "approved", "confirmed"].includes(clean(claim.status, 40))).map((claim) =>
         db.collection(COLLECTIONS.claims).doc(claim.id).set({ status: "cancelled", cancelledAt: admin.firestore.FieldValue.serverTimestamp(), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
       ));

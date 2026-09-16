@@ -17,13 +17,14 @@ import {
   getEventDetailsRouteSnapshot,
   runEventDetailsRouteAmend,
   runEventDetailsRouteDecision,
+  runEventDetailsRouteFollowUp,
   subscribeEventDetailsRoute,
 } from '../eventDetailsRouteStore';
-import type { EventDecision } from '../eventTypes';
 import { EventDetailHero, EventDetailSections, EventWorkflowJourney } from './EventDetailExperience';
 
 const HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 };
 const EVENTS_FALLBACK = { name: 'MainTabs', params: { screen: 'EventsTab' } };
+type PendingAction = 'approve' | 'reject' | 'cancel' | 'follow_up';
 
 export default function IosEventDetailsScreen({ navigation, route }: any) {
   const eventId = String(route?.params?.eventId || '').trim();
@@ -32,7 +33,7 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
     () => getEventDetailsRouteSnapshot(eventId),
     () => getEventDetailsRouteSnapshot(eventId),
   );
-  const [pendingAction, setPendingAction] = useState<EventDecision | null>(null);
+  const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
   const [touchCount, setTouchCount] = useState(0);
 
   useEffect(() => {
@@ -42,15 +43,20 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
 
   const item = snapshot?.event;
   const actionInProgress = snapshot?.actionInProgress === true;
+  const attendanceClosureAction = !!snapshot?.canCompleteFollowUp
+    && ['early_leave', 'late_coming'].includes(String(item?.eventType || '').trim().toLowerCase())
+    && String(item?.status || '').trim().toLowerCase() === 'schedule_updated_pending_line_manager_closure';
   const approveLabel = snapshot?.reviewMode === 'line_manager' ? 'LM Approve' : 'Approve';
   const rejectLabel = snapshot?.reviewMode === 'line_manager' ? 'LM Reject' : 'Reject';
   const pendingLabel = pendingAction === 'approve'
     ? approveLabel
     : pendingAction === 'reject'
       ? rejectLabel
-      : 'Cancel Event';
+      : pendingAction === 'follow_up'
+        ? attendanceClosureAction ? 'Close Event' : 'Complete follow-up'
+        : 'Cancel Event';
 
-  function requestAction(action: EventDecision, allowed: boolean) {
+  function requestAction(action: PendingAction, allowed: boolean) {
     if (!allowed || actionInProgress) return;
     setPendingAction(action);
   }
@@ -59,7 +65,9 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
     const action = pendingAction;
     if (!action || actionInProgress) return;
     setPendingAction(null);
-    const succeeded = await runEventDetailsRouteDecision(eventId, action);
+    const succeeded = action === 'follow_up'
+      ? await runEventDetailsRouteFollowUp(eventId)
+      : await runEventDetailsRouteDecision(eventId, action);
     if (succeeded) goBackOrFallback(navigation, EVENTS_FALLBACK);
   }
 
@@ -130,7 +138,7 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
           keyboardShouldPersistTaps="handled"
           testID="ios-event-details-scroll"
         >
-          <EventDetailHero item={item} actionRequired={snapshot.canReview} />
+          <EventDetailHero item={item} actionRequired={snapshot.canReview || snapshot.canCompleteFollowUp} />
           <EventWorkflowJourney item={item} />
           <EventDetailSections item={item} />
         </ScrollView>
@@ -182,7 +190,8 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
                 <Pressable
                   style={({ pressed }) => [
                     styles.primaryButton,
-                    pendingAction !== 'approve' && styles.rejectButton,
+                    (pendingAction === 'reject' || pendingAction === 'cancel') && styles.rejectButton,
+                    pendingAction === 'follow_up' && styles.followUpButton,
                     pressed && styles.buttonPressed,
                   ]}
                   onPress={confirmAction}
@@ -193,8 +202,8 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
                   testID={`ios-event-action-confirm-${pendingAction}`}
                 >
                   {actionInProgress
-                    ? <ActivityIndicator color={pendingAction === 'approve' ? colors.white : colors.red} />
-                    : <Text style={pendingAction === 'approve' ? styles.primaryText : styles.rejectText}>Confirm</Text>}
+                    ? <ActivityIndicator color={(pendingAction === 'approve' || pendingAction === 'follow_up') ? colors.white : colors.red} />
+                    : <Text style={(pendingAction === 'approve' || pendingAction === 'follow_up') ? styles.primaryText : styles.rejectText}>Confirm</Text>}
                 </Pressable>
               </View>
             </View>
@@ -227,6 +236,25 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
                     {actionInProgress ? <ActivityIndicator color={colors.white} /> : <Text style={styles.primaryText}>{approveLabel}</Text>}
                   </Pressable>
                 </View>
+              )}
+              {snapshot.canCompleteFollowUp && (
+                <Pressable
+                  style={({ pressed }) => [styles.followUpAction, pressed && styles.buttonPressed]}
+                  onPress={() => requestAction('follow_up', snapshot.canCompleteFollowUp)}
+                  disabled={actionInProgress}
+                  hitSlop={HIT_SLOP}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: actionInProgress }}
+                  accessibilityLabel={attendanceClosureAction ? "Close Event" : "Complete follow-up"}
+                  testID="ios-event-action-follow-up"
+                >
+                  <View style={styles.followUpIcon}><Ionicons name="checkmark-done-outline" size={18} color={colors.sage} /></View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.followUpTitle}>{attendanceClosureAction ? "Close Event" : "Complete follow-up"}</Text>
+                    <Text style={styles.followUpSub}>{attendanceClosureAction ? "Confirm this attendance Event is complete" : "Confirm the required follow-up is done"}</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={colors.sage} />
+                </Pressable>
               )}
               {snapshot.canAmend && (
                 <Pressable
@@ -292,6 +320,11 @@ const styles = StyleSheet.create({
   secondaryText: { color: colors.text, fontSize: 15, fontWeight: '900' },
   rejectButton: { borderColor: 'rgba(228,82,74,0.4)' },
   rejectText: { color: colors.red, fontSize: 15, fontWeight: '900' },
+  followUpButton: { backgroundColor: colors.sage, borderColor: colors.sage },
+  followUpAction: { minHeight: 56, borderRadius: 18, backgroundColor: colors.sageSoft, borderWidth: 1, borderColor: 'rgba(60,155,115,0.28)', paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 7 },
+  followUpIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center' },
+  followUpTitle: { color: colors.text, fontSize: 13.5, fontWeight: '900' },
+  followUpSub: { color: colors.mutedText, fontSize: 10.5, fontWeight: '800', marginTop: 2 },
   amendButton: { minHeight: 54, borderRadius: 18, backgroundColor: '#F8F6FF', borderWidth: 1, borderColor: 'rgba(102,81,199,0.20)', paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 7 },
   amendIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center' },
   amendTitle: { color: colors.text, fontSize: 13.5, fontWeight: '900' },

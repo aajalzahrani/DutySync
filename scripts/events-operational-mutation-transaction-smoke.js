@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const {
   createShiftEventMutationHandler,
+  processDueEventLifecycle,
   periodLabelForDate,
 } = require('../functions/shiftEventMutation');
 
@@ -217,12 +218,14 @@ const canonicalEmployeeId = (value) => {
 };
 const actors = {
   owner: { id: 'owner-doc', data: { employeeId: '0001', fullName: 'Owner', role: 'owner' } },
+  manager: { id: 'manager-doc', data: { employeeId: '2001', fullName: 'Line Manager', role: 'line_manager' } },
 };
+let activeActor = actors.owner;
 const handler = createShiftEventMutationHandler({
   functions,
   admin,
   db,
-  resolveAuthenticatedEmployee: async () => actors.owner,
+  resolveAuthenticatedEmployee: async () => activeActor,
   normalizeRole: (value) => String(value || '').trim().toLowerCase(),
   canonicalEmployeeId,
 });
@@ -289,6 +292,160 @@ async function main() {
   seedBaseRoster('00603', 'N37');
 
   equal(periodLabelForDate('2026-08-17'), 'Period 6 2026', 'server booking-period resolver matches the current roster period contract');
+
+  const coverageStartMs = Date.parse('2026-08-17T16:00:00.000Z');
+  const coverageEndMs = Date.parse('2026-08-18T04:00:00.000Z');
+  const coverageTimestamp = (ms) => ({ toMillis: () => ms, toDate: () => new Date(ms), seconds: Math.floor(ms / 1000) });
+  db.store.set('coverageOpportunities/coverage-opp-atomic', {
+    status: 'filled',
+    date: '2026-08-17',
+    employeesNeeded: 1,
+  });
+  db.store.set('coverageClaims/coverage-claim-atomic', {
+    opportunityId: 'coverage-opp-atomic',
+    employeeDocumentId: 'employee-562',
+    employeeId: '00562',
+    employeeIdNormalized: '562',
+    employeeName: 'Employee 00562',
+    startAt: coverageTimestamp(coverageStartMs),
+    endAt: coverageTimestamp(coverageEndMs),
+    minutes: 720,
+    settlement: 'time_balance',
+    coverageType: 'shift',
+    status: 'approved',
+    scheduleStatus: 'pending_event',
+    decidedAt: coverageTimestamp(Date.parse('2026-08-17T14:00:00.000Z')),
+    decidedByEmployeeId: '0001',
+    decidedByName: 'Owner',
+  });
+
+  const linkedCoverageEvent = await handler({
+    action: 'create',
+    event: eventPayload('00562', 'time_owing', {
+      source: 'time_balance_coverage',
+      coverageClaimId: 'coverage-claim-atomic',
+      coverageOpportunityId: 'coverage-opp-atomic',
+      coverageStartAt: new Date(coverageStartMs).toISOString(),
+      coverageEndAt: new Date(coverageEndMs).toISOString(),
+      timeBalanceCoverageType: 'shift',
+      code: 'N28',
+      hours: 12,
+      reason: 'Open Coverage · Shift',
+    }),
+  }, {});
+  equal(linkedCoverageEvent.event.status, 'schedule_updated_pending_operation_closure', 'approved coverage Event skips duplicate Operation review after atomic schedule link');
+  equal(linkedCoverageEvent.event.requiresOperationApproval, false, 'linked coverage Event does not request a second Operation approval');
+  equal(linkedCoverageEvent.event.approvalSource, 'coverage_claim', 'linked Event records the approved Coverage Claim as its approval source');
+  equal(linkedCoverageEvent.event.coverageLinkMode, 'atomic_event', 'linked Event records atomic coverage linkage');
+  equal(linkedCoverageEvent.event.coverageClaimId, 'coverage-claim-atomic', 'linked Event preserves canonical Coverage Claim identity');
+  equal(linkedCoverageEvent.event.coverageOpportunityId, 'coverage-opp-atomic', 'linked Event preserves canonical Coverage opportunity identity');
+  equal(linkedCoverageEvent.event.scheduleLinkedByName, 'DutySync', 'automatic schedule linkage is explicitly attributed to DutySync');
+  ok(typeof linkedCoverageEvent.event.scheduleLinkedAt === 'string' && linkedCoverageEvent.event.scheduleLinkedAt.includes('T'), 'linked Event exposes a persisted schedule-linked timestamp');
+  const linkedClaimAfterCreate = db.store.get('coverageClaims/coverage-claim-atomic');
+  equal(linkedClaimAfterCreate?.status, 'confirmed', 'Event creation confirms the approved Coverage Claim in the same transaction');
+  equal(linkedClaimAfterCreate?.scheduleStatus, 'confirmed_event', 'Coverage Claim records Event-backed schedule confirmation');
+  equal(linkedClaimAfterCreate?.linkedEventId, linkedCoverageEvent.eventId, 'Coverage Claim links to the created Event atomically');
+  equal(linkedClaimAfterCreate?.linkedEventRevision, 1, 'Coverage Claim starts linked at Event revision 1');
+  equal(linkedClaimAfterCreate?.scheduleConfirmationSource, 'shift_event', 'Coverage Claim makes the schedule-confirmation source visible');
+
+  const amendedLinkedCoverageEvent = await handler({
+    action: 'amend',
+    eventId: linkedCoverageEvent.eventId,
+    expectedRevision: linkedCoverageEvent.event.operationalRevision,
+    event: eventPayload('00562', 'time_owing', {
+      source: 'time_balance_coverage',
+      coverageClaimId: 'coverage-claim-atomic',
+      coverageOpportunityId: 'coverage-opp-atomic',
+      code: 'N29',
+      hours: 12,
+      reason: 'Open Coverage · Shift · assignment corrected',
+    }),
+  }, {});
+  equal(amendedLinkedCoverageEvent.event.operationalRevision, 2, 'linked coverage Event amendment keeps normal Event revision semantics');
+  equal(db.store.get('coverageClaims/coverage-claim-atomic')?.linkedEventRevision, 2, 'Coverage Claim follows linked Event revision after amendment');
+
+  let mismatchedCoverageAmend = null;
+  try {
+    await handler({
+      action: 'amend',
+      eventId: linkedCoverageEvent.eventId,
+      expectedRevision: amendedLinkedCoverageEvent.event.operationalRevision,
+      event: eventPayload('00562', 'time_owing', {
+        source: 'time_balance_coverage',
+        coverageClaimId: 'coverage-claim-atomic',
+        coverageOpportunityId: 'coverage-opp-atomic',
+        code: 'N29',
+        hours: 6,
+      }),
+    }, {});
+  } catch (error) {
+    mismatchedCoverageAmend = error;
+  }
+  equal(mismatchedCoverageAmend?.details?.mutationCode, 'coverage_link_conflict', 'linked coverage amendment rejects hours that no longer match the approved Claim');
+  equal(db.store.get(`shiftEvents/${linkedCoverageEvent.eventId}`)?.operationalRevision, 2, 'failed linked coverage amendment leaves Event revision unchanged atomically');
+  equal(db.store.get('coverageClaims/coverage-claim-atomic')?.linkedEventRevision, 2, 'failed linked coverage amendment leaves Claim linkage unchanged atomically');
+
+  const cancelledLinkedCoverageEvent = await handler({
+    action: 'decision',
+    eventId: linkedCoverageEvent.eventId,
+    expectedStatus: amendedLinkedCoverageEvent.event.status,
+    expectedRevision: amendedLinkedCoverageEvent.event.operationalRevision,
+    decision: 'cancel',
+  }, {});
+  equal(cancelledLinkedCoverageEvent.event.status, 'cancelled', 'linked coverage Event can be explicitly cancelled through the normal Event decision boundary');
+  const linkedClaimAfterCancel = db.store.get('coverageClaims/coverage-claim-atomic');
+  equal(linkedClaimAfterCancel?.status, 'approved', 'cancelling linked Event restores the Coverage Claim to approved');
+  equal(linkedClaimAfterCancel?.scheduleStatus, 'pending_event', 'cancelling linked Event makes schedule placement required again');
+  equal(linkedClaimAfterCancel?.linkedEventId, '', 'cancelling linked Event clears active Claim linkage');
+  ok(!!linkedClaimAfterCancel?.scheduleUnlinkedAt, 'cancelling linked Event records an explicit unlink timestamp');
+
+  const relinkedCoverageEvent = await handler({
+    action: 'create',
+    event: eventPayload('00562', 'time_owing', {
+      source: 'time_balance_coverage',
+      coverageClaimId: 'coverage-claim-atomic',
+      coverageOpportunityId: 'coverage-opp-atomic',
+      code: 'N31',
+      hours: 12,
+    }),
+  }, {});
+  equal(db.store.get('coverageClaims/coverage-claim-atomic')?.linkedEventId, relinkedCoverageEvent.eventId, 'Coverage Claim can be safely relinked after explicit Event cancellation');
+
+  let duplicateCoverageLink = null;
+  try {
+    await handler({
+      action: 'create',
+      event: eventPayload('00562', 'time_owing', {
+        source: 'time_balance_coverage',
+        coverageClaimId: 'coverage-claim-atomic',
+        coverageOpportunityId: 'coverage-opp-atomic',
+        code: 'N32',
+        hours: 12,
+      }),
+    }, {});
+  } catch (error) {
+    duplicateCoverageLink = error;
+  }
+  equal(duplicateCoverageLink?.details?.mutationCode, 'coverage_link_conflict', 'an approved Coverage Claim cannot silently create a second linked Event');
+
+  db.store.set('coverageClaims/coverage-claim-atomic', {
+    ...db.store.get('coverageClaims/coverage-claim-atomic'),
+    status: 'completed',
+  });
+  let completedCoverageCancel = null;
+  try {
+    await handler({
+      action: 'decision',
+      eventId: relinkedCoverageEvent.eventId,
+      expectedStatus: relinkedCoverageEvent.event.status,
+      expectedRevision: relinkedCoverageEvent.event.operationalRevision,
+      decision: 'cancel',
+    }, {});
+  } catch (error) {
+    completedCoverageCancel = error;
+  }
+  equal(completedCoverageCancel?.details?.mutationCode, 'coverage_link_conflict', 'completed linked Coverage cannot be silently invalidated by Event cancellation');
+  equal(db.store.get(`shiftEvents/${relinkedCoverageEvent.eventId}`)?.status, relinkedCoverageEvent.event.status, 'blocked completed-coverage cancellation leaves the linked Event unchanged');
 
   const moveA = await handler({
     action: 'create',
@@ -742,6 +899,164 @@ async function main() {
   }, {});
   equal(forcedSingleShift.event.durationDays, 1, 'server forces Code Change to exactly one operational shift even with stale client duration');
   equal(forcedSingleShift.event.endDate, '2026-08-17', 'Code Change endDate is normalized to its single service date');
+
+  // Wave 2 lifecycle automation is persisted through the same Event + revision audit contract.
+  db.store.set('shiftEvents/wave2-code-auto', {
+    id: 'wave2-code-auto',
+    ...eventPayload('00990', 'code_change', {
+      shift: 'day',
+      startDate: '2026-09-14',
+      endDate: '2026-09-14',
+      affectedDates: ['2026-09-14'],
+      originalShiftCode: 'D11',
+      newShiftCode: 'D12',
+    }),
+    status: 'approved_schedule_pending_update',
+    scheduleImpactStatus: 'active',
+    lifecycleDueAt: '2026-09-14T16:00:00.000Z',
+    lifecycleStage: 'auto_close_scheduled',
+    lifecycleAutomationVersion: 'events_wave2_v1',
+    operationalRevision: 2,
+  });
+  db.store.set('shiftEvents/wave2-leave-followup', {
+    id: 'wave2-leave-followup',
+    ...eventPayload('00991', 'sick_leave', {
+      shift: 'day',
+      startDate: '2026-09-14',
+      endDate: '2026-09-14',
+      affectedDates: ['2026-09-14'],
+    }),
+    status: 'line_manager_approved',
+    scheduleImpactStatus: 'active',
+    lifecycleDueAt: '2026-09-28T07:00:00.000Z',
+    lifecycleStage: 'follow_up_scheduled',
+    lifecycleAutomationVersion: 'events_wave2_v1',
+    followUpDueDate: '2026-09-28',
+    operationalRevision: 4,
+  });
+  db.store.set('shiftEvents/wave3-early-closure', {
+    id: 'wave3-early-closure',
+    ...eventPayload('00993', 'early_leave', {
+      shift: 'day',
+      startDate: '2026-09-14',
+      endDate: '2026-09-14',
+      affectedDates: ['2026-09-14'],
+    }),
+    status: 'approved_schedule_pending_update',
+    scheduleImpactStatus: 'active',
+    lifecycleDueAt: '2026-09-14T16:00:00.000Z',
+    lifecycleStage: 'line_manager_closure_scheduled',
+    lifecycleAutomationVersion: 'events_wave3_v1',
+    operationalRevision: 2,
+  });
+
+  const lifecycleTransitions = await processDueEventLifecycle({
+    admin,
+    db,
+    now: new Date('2026-09-28T07:10:00.000Z'),
+    limit: 200,
+  });
+  ok(lifecycleTransitions.some((item) => item.eventId === 'wave2-code-auto' && item.kind === 'code_change_closed'), 'Wave 2 scheduler closes due Code Change through a deterministic system transition');
+  ok(lifecycleTransitions.some((item) => item.eventId === 'wave2-leave-followup' && item.kind === 'follow_up_due'), 'Wave 2 scheduler moves due Leave only to the human follow-up state');
+  ok(lifecycleTransitions.some((item) => item.eventId === 'wave3-early-closure' && item.kind === 'line_manager_closure_due'), 'Wave 3 scheduler moves due Early Leave to the existing Line Manager closure state');
+  const autoClosedCode = db.store.get('shiftEvents/wave2-code-auto');
+  equal(autoClosedCode?.status, 'operation_closed', 'system Code Change transition persists the existing operation_closed status');
+  equal(autoClosedCode?.operationalRevision, 3, 'system Code Change transition advances operational revision exactly once');
+  equal(autoClosedCode?.lastAutomatedByName, 'DutySync', 'system Code Change transition persists visible DutySync attribution');
+  ok(db.store.has('shiftEvents/wave2-code-auto/revisions/000003'), 'system Code Change transition writes an immutable revision record');
+
+  const dueLeave = db.store.get('shiftEvents/wave2-leave-followup');
+  equal(dueLeave?.status, 'schedule_updated_pending_line_manager_followup', 'due Leave waits for a human Line Manager follow-up decision');
+  equal(dueLeave?.operationalRevision, 5, 'follow-up due transition advances revision exactly once');
+  equal(dueLeave?.lastAutomatedByName, 'DutySync', 'follow-up due transition is visibly attributed to DutySync');
+  ok(db.store.has('shiftEvents/wave2-leave-followup/revisions/000005'), 'follow-up due transition writes an immutable revision record');
+
+  const dueEarlyClosure = db.store.get('shiftEvents/wave3-early-closure');
+  equal(dueEarlyClosure?.status, 'schedule_updated_pending_line_manager_closure', 'Early Leave waits for human Line Manager closure after shift end');
+  equal(dueEarlyClosure?.operationalRevision, 3, 'Early Leave closure-ready transition advances revision exactly once');
+  equal(dueEarlyClosure?.lastAutomatedByName, 'DutySync', 'Early Leave closure-ready transition is visibly attributed to DutySync');
+  ok(db.store.has('shiftEvents/wave3-early-closure/revisions/000003'), 'Early Leave closure-ready transition writes an immutable revision record');
+
+  db.store.set('employees/wave2-target-991', {
+    employeeId: '00991',
+    employeeIdNormalized: '991',
+    fullName: 'Employee 00991',
+    lineManagerEmployeeId: '2001',
+    isActive: true,
+  });
+  activeActor = actors.manager;
+  const completedFollowUp = await handler({
+    action: 'follow_up_complete',
+    eventId: 'wave2-leave-followup',
+    expectedRevision: dueLeave.operationalRevision,
+  }, {});
+  equal(completedFollowUp.event.status, 'line_manager_followup_completed', 'Line Manager completes due follow-up through the canonical Event mutation callable');
+  equal(completedFollowUp.event.followUpStatus, 'completed', 'completed follow-up persists an explicit completion status');
+  equal(completedFollowUp.event.followUpCompletedByName, 'Line Manager', 'follow-up completion records the human actor');
+  equal(completedFollowUp.event.operationalRevision, 6, 'human follow-up completion advances operational revision');
+  ok(db.store.has('shiftEvents/wave2-leave-followup/revisions/000006'), 'human follow-up completion writes an immutable revision record');
+
+  let duplicateFollowUp = null;
+  try {
+    await handler({
+      action: 'follow_up_complete',
+      eventId: 'wave2-leave-followup',
+      expectedRevision: 5,
+    }, {});
+  } catch (error) {
+    duplicateFollowUp = error;
+  }
+  equal(duplicateFollowUp?.details?.mutationCode, 'stale_revision', 'stale or duplicate follow-up completion is rejected by revision guard');
+
+  db.store.set('employees/wave3-target-993', {
+    employeeId: '00993',
+    employeeIdNormalized: '993',
+    fullName: 'Employee 00993',
+    lineManagerEmployeeId: '2001',
+    isActive: true,
+  });
+  const completedAttendanceClosure = await handler({
+    action: 'follow_up_complete',
+    eventId: 'wave3-early-closure',
+    expectedRevision: dueEarlyClosure.operationalRevision,
+  }, {});
+  equal(completedAttendanceClosure.event.status, 'line_manager_closed', 'Line Manager closes due Early Leave through the canonical Event mutation callable');
+  equal(completedAttendanceClosure.event.lineManagerClosedByName, 'Line Manager', 'attendance closure records the human Line Manager actor');
+  equal(completedAttendanceClosure.event.operationalRevision, 4, 'attendance closure advances operational revision exactly once');
+  ok(db.store.has('shiftEvents/wave3-early-closure/revisions/000004'), 'attendance closure writes an immutable revision record');
+
+  let duplicateAttendanceClosure = null;
+  try {
+    await handler({
+      action: 'follow_up_complete',
+      eventId: 'wave3-early-closure',
+      expectedRevision: 3,
+    }, {});
+  } catch (error) {
+    duplicateAttendanceClosure = error;
+  }
+  equal(duplicateAttendanceClosure?.details?.mutationCode, 'stale_revision', 'stale or duplicate attendance closure is rejected by revision guard');
+
+  db.store.set('shiftEvents/wave2-out-of-scope-followup', {
+    ...eventPayload('00992', 'absence', { shift: 'day' }),
+    status: 'schedule_updated_pending_line_manager_followup',
+    scheduleImpactStatus: 'active',
+    employeeIdNormalized: '992',
+    operationalRevision: 2,
+  });
+  let outOfScopeFollowUp = null;
+  try {
+    await handler({
+      action: 'follow_up_complete',
+      eventId: 'wave2-out-of-scope-followup',
+      expectedRevision: 2,
+    }, {});
+  } catch (error) {
+    outOfScopeFollowUp = error;
+  }
+  equal(outOfScopeFollowUp?.details?.mutationCode, 'scope_denied', 'Line Manager cannot complete follow-up outside managed employee scope');
+  equal(db.store.get('shiftEvents/wave2-out-of-scope-followup')?.status, 'schedule_updated_pending_line_manager_followup', 'scope denial leaves Event unchanged atomically');
+  activeActor = actors.owner;
 
   console.log(`events-operational-mutation-transaction-smoke: ${checks} assertions passed`);
 }

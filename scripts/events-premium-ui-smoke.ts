@@ -81,7 +81,11 @@ assert.match(ios, /keyboardShouldPersistTaps="handled"/);
 assert.match(ios, /testID="ios-event-action-approve"/);
 assert.match(android, /testID="event-action-approve"/);
 assert.match(android, /const succeeded = action === 'approve'[\s\S]*if \(succeeded\) onClose\(\);/);
-assert.match(ios, /const succeeded = await runEventDetailsRouteDecision\(eventId, action\);[\s\S]*if \(succeeded\) goBackOrFallback\(navigation, EVENTS_FALLBACK\);/);
+assert.match(ios, /const succeeded = action === 'follow_up'[\s\S]*runEventDetailsRouteFollowUp\(eventId\)[\s\S]*runEventDetailsRouteDecision\(eventId, action\)[\s\S]*if \(succeeded\) goBackOrFallback\(navigation, EVENTS_FALLBACK\);/);
+assert.match(ios, /Complete follow-up/);
+assert.match(android, /Complete follow-up/);
+assert.match(shared, /Follow-up ready/);
+assert.match(shared, /lastAutomatedByName \|\| 'DutySync'/);
 
 
 for (const value of ['#5F6B7C', '#B9443A', '#2B7655', '#8F5A00']) {

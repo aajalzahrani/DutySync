@@ -106,8 +106,8 @@ export async function loadEmployeesOnce(activeOnly = true, maxResults = 500) {
   const performance = startPerformancePhase('employees', 'one-time-load');
   const safeLimit = Math.min(Math.max(Number(maxResults) || 500, 1), 500);
   const q = activeOnly
-    ? query(collection(db, 'employees'), where('isActive', '==', true), limit(safeLimit))
-    : query(collection(db, 'employees'), limit(safeLimit));
+    ? query(collection(db, 'employeeDirectory'), where('isActive', '==', true), limit(safeLimit))
+    : query(collection(db, 'employeeDirectory'), limit(safeLimit));
   try {
     const snap = await getDocs(q);
     const rows = sortEmployees(snap.docs.map(d => ({ id: d.id, ...d.data() } as Employee)));
@@ -174,8 +174,8 @@ export function useEmployees(activeOnly = true, localRows?: Employee[]) {
       return undefined;
     }
     const q = activeOnly
-      ? query(collection(db, 'employees'), where('isActive', '==', true))
-      : query(collection(db, 'employees'));
+      ? query(collection(db, 'employeeDirectory'), where('isActive', '==', true))
+      : query(collection(db, 'employeeDirectory'));
     const performance = startPerformancePhase('employees', 'listener-initial');
     let initialSettled = false;
 

@@ -125,7 +125,8 @@ check(profileDetail.includes("'Delete Account?'"), 'Delete Account first confirm
 check(profileDetail.includes("'Permanently Delete Account?'"), 'Delete Account second confirmation is preserved.');
 check(profileDetail.includes('requestPermanentAccountDeletion()'), 'Delete Account still uses the existing account deletion service.');
 check(profileDetail.includes("getDoc(doc(db, 'settings', 'personnelFile'))"), 'Personnel File controls keep the existing settings read.');
-check(profileDetail.includes("setDoc(doc(db, 'settings', 'personnelFile')"), 'Personnel File controls keep the existing settings write.');
+check(profileDetail.includes("httpsCallable(cloudFunctions, 'personnelFileControlApi')"), 'Personnel File controls keep their UI while sensitive settings writes move to server authority.');
+check(!profileDetail.includes("setDoc(doc(db, 'settings', 'personnelFile')"), 'Personnel File controls no longer write sensitive settings directly.');
 check(profileDetail.includes('personnelFileControlsError'), 'Personnel File read failure is explicit instead of rendering success-looking defaults.');
 check(profileDetail.includes("httpsCallable(cloudFunctions, 'previewBroadcastRecipients')"), 'Broadcast keeps the existing verified recipient preview Function.');
 check(profileDetail.includes("httpsCallable(cloudFunctions, 'sendBroadcastNotification')"), 'Broadcast keeps the existing send Function.');

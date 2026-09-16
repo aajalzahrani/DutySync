@@ -1,6 +1,5 @@
-import { Linking, Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
-import * as Print from 'expo-print';
+import * as Sharing from 'expo-sharing';
 
 import { cloudFunctions } from './firebaseConfig';
 import { httpsCallable } from './viewAs/guardedFunctions';
@@ -41,7 +40,7 @@ export type PersonnelControlSubmission = {
     provider?: string;
     providerName?: string;
     mode?: string;
-    status?: 'officially_verified' | 'official_invalid' | 'official_mismatch' | 'assisted' | 'source_unavailable' | 'needs_review' | 'auto_pending' | string;
+    status?: 'officially_verified' | 'official_invalid' | 'official_mismatch' | 'preliminary_match' | 'preliminary_mismatch' | 'assisted' | 'source_unavailable' | 'needs_review' | 'auto_pending' | string;
     officialUrl?: string;
     directUrl?: string;
     lookupLabel?: string;
@@ -50,6 +49,12 @@ export type PersonnelControlSubmission = {
     courseName?: string;
     validFrom?: string;
     expiryDate?: string;
+    expiryPrecision?: string;
+    expirySource?: string;
+    summary?: string;
+    barcodeDetected?: boolean;
+    barcodeTrusted?: boolean | null;
+    barcodeValue?: string;
     nameMatched?: boolean | null;
     courseMatched?: boolean | null;
     expiryMatched?: boolean | null;
@@ -267,6 +272,14 @@ export async function reviewPersonnelSubmission(input: {
   return personnelCallable({ action: 'review_submission', ...input });
 }
 
+export async function recheckPersonnelSubmissionVerification(input: {
+  submissionId: string;
+  submissionKind: string;
+}): Promise<PersonnelControlSubmission> {
+  const data = await personnelCallable({ action: 'recheck_submission_verification', ...input });
+  return data.submission as PersonnelControlSubmission;
+}
+
 export async function loadPersonnelSubmissionEvidence(submissionId: string, submissionKind: string): Promise<PersonnelSubmissionEvidence> {
   return personnelCallable({ action: 'get_submission_file', submissionId, submissionKind });
 }
@@ -295,22 +308,18 @@ export function personnelEvidenceDataUri(evidence: PersonnelSubmissionEvidence) 
 
 export async function openPersonnelPdfEvidence(evidence: PersonnelSubmissionEvidence, submissionId: string) {
   if (evidence.contentType !== 'application/pdf') throw new Error('The selected evidence is not a PDF.');
-  const root = FileSystem.cacheDirectory || FileSystem.documentDirectory;
-  if (!root) throw new Error('Secure local preview storage is unavailable on this device.');
-  const safeId = String(submissionId || 'review').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 80);
-  const uri = `${root}dutysync-personnel-review-${safeId}.pdf`;
-  await FileSystem.writeAsStringAsync(uri, evidence.fileContentBase64, { encoding: FileSystem.EncodingType.Base64 });
+  const base64 = String(evidence.fileContentBase64 || '').replace(/\s+/g, '');
+  if (!base64) throw new Error('The submitted PDF is empty. Reload the document and try again.');
+  if (!FileSystem.cacheDirectory) throw new Error('PDF preview storage is not available on this device.');
+  if (!(await Sharing.isAvailableAsync())) throw new Error('PDF opening is not available on this device.');
 
-  if (Platform.OS === 'ios') {
-    await Print.printAsync({ uri });
-    return uri;
-  }
-
-  if (Platform.OS === 'android') {
-    const contentUri = await FileSystem.getContentUriAsync(uri);
-    await Linking.openURL(contentUri);
-    return uri;
-  }
-
-  throw new Error('PDF preview is available in the DutySync mobile app.');
+  const safeId = String(submissionId || 'evidence').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80) || 'evidence';
+  const uri = `${FileSystem.cacheDirectory}dutysync-personnel-${safeId}.pdf`;
+  await FileSystem.writeAsStringAsync(uri, base64, { encoding: FileSystem.EncodingType.Base64 });
+  await Sharing.shareAsync(uri, {
+    mimeType: 'application/pdf',
+    UTI: 'com.adobe.pdf',
+    dialogTitle: 'Open submitted PDF',
+  });
+  return uri;
 }
