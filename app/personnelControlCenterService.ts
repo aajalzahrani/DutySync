@@ -3,10 +3,12 @@ import * as Sharing from 'expo-sharing';
 
 import { cloudFunctions } from './firebaseConfig';
 import { httpsCallable } from './viewAs/guardedFunctions';
+import type { PersonnelEvidenceInspection, PersonnelPickedEvidence } from './personnelSubmissionService';
 
 export type PersonnelControlCapabilities = {
   canReview: boolean;
   canViewCompliance: boolean;
+  canManageCredentials: boolean;
   canAssignRequirements: boolean;
   canConfigureRequirements: boolean;
   canConfigureVerificationSources: boolean;
@@ -31,6 +33,8 @@ export type PersonnelControlSubmission = {
   employeeId: string;
   employeeName: string;
   expiryDate?: string | null;
+  detectedExpiryDate?: string | null;
+  expiryOverride?: boolean;
   bookingDate?: string | null;
   fileName: string;
   contentType: string;
@@ -80,6 +84,8 @@ export type PersonnelControlSubmission = {
     maxPages?: number;
   } | null;
   submittedAt?: any;
+  submittedByEmployeeId?: string;
+  submittedOnBehalf?: boolean;
   reviewedAt?: any;
 };
 
@@ -222,6 +228,52 @@ export async function loadPersonnelEmployeeControlState(employeeId: string): Pro
     requirements: data.requirements && typeof data.requirements === 'object' ? data.requirements : {},
     requirementsUpdatedAt: data.requirementsUpdatedAt || null,
   };
+}
+
+export async function inspectPersonnelEvidenceForEmployee(input: {
+  employeeId: string;
+  requirementKey: string;
+  evidence: PersonnelPickedEvidence;
+}): Promise<PersonnelEvidenceInspection> {
+  const data = await personnelCallable({
+    action: 'inspect_credential_for_employee',
+    employeeId: input.employeeId,
+    requirementKey: input.requirementKey,
+    fileName: input.evidence.fileName,
+    contentType: input.evidence.contentType,
+    byteSize: input.evidence.byteSize,
+    fileContentBase64: input.evidence.fileContentBase64,
+    ocrText: input.evidence.ocrText,
+    ocrMode: input.evidence.ocrMode,
+    barcodeValues: input.evidence.barcodeValues,
+    barcodeMode: input.evidence.barcodeMode,
+  });
+  return (data.inspection || {}) as PersonnelEvidenceInspection;
+}
+
+export async function submitPersonnelCredentialForEmployee(input: {
+  employeeId: string;
+  requirementKey: string;
+  expiryDate?: string;
+  expiryOverride?: boolean;
+  evidence: PersonnelPickedEvidence;
+}): Promise<PersonnelControlSubmission> {
+  const data = await personnelCallable({
+    action: 'submit_credential_for_employee',
+    employeeId: input.employeeId,
+    requirementKey: input.requirementKey,
+    expiryDate: input.expiryDate || '',
+    expiryOverride: input.expiryOverride === true,
+    fileName: input.evidence.fileName,
+    contentType: input.evidence.contentType,
+    byteSize: input.evidence.byteSize,
+    fileContentBase64: input.evidence.fileContentBase64,
+    ocrText: input.evidence.ocrText,
+    ocrMode: input.evidence.ocrMode,
+    barcodeValues: input.evidence.barcodeValues,
+    barcodeMode: input.evidence.barcodeMode,
+  });
+  return data.submission as PersonnelControlSubmission;
 }
 
 export async function loadPersonnelRequirementCatalog(): Promise<PersonnelRequirement[]> {

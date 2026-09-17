@@ -9,7 +9,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "activatePlanBaselineDraft",
@@ -17,7 +17,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "512",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "adjustTimeBalance",
@@ -25,7 +25,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "archiveAdvertisement",
@@ -33,7 +33,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "assignEducationalParticipants",
@@ -41,7 +41,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "backfillEmployeeAccessPrincipals",
@@ -49,7 +49,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "bookEducationalSession",
@@ -57,7 +57,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "cancelEducationalBooking",
@@ -65,7 +65,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "cancelEducationalEnrollment",
@@ -73,7 +73,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "cancelEducationalSession",
@@ -81,7 +81,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "cancelScheduledBroadcast",
@@ -89,7 +89,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "cancelTimeBackRequest",
@@ -97,7 +97,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "capturePlanBaselineOnCoverageCreate",
@@ -105,7 +105,7 @@
       "trigger": "providers/cloud.firestore/eventTypes/document.create",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "checkInEducationalSession",
@@ -113,7 +113,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "clearScheduleSyncFailureAlerts",
@@ -121,7 +121,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "clearScheduleSyncFailureAlertsHttp",
@@ -129,7 +129,7 @@
       "trigger": "https",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "closeStartedSwapRequests",
@@ -137,7 +137,7 @@
       "trigger": "scheduled",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "commitLegacyTimeBalanceMigration",
@@ -145,7 +145,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "completeCoverageClaim",
@@ -153,7 +153,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "completeTimeBackRequest",
@@ -161,7 +161,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "confirmCoverageSchedulePlacement",
@@ -169,7 +169,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "confirmPlanBaselineOnRosterUploadWrite",
@@ -177,7 +177,7 @@
       "trigger": "providers/cloud.firestore/eventTypes/document.write",
       "location": "us-central1",
       "memory": "512",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "createCoverageOpportunity",
@@ -185,7 +185,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "createSwapRequest",
@@ -193,7 +193,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "dailyEventFollowUpReminders",
@@ -201,7 +201,7 @@
       "trigger": "scheduled",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "dailyOrienteeEducationMatchingReminder",
@@ -209,7 +209,7 @@
       "trigger": "scheduled",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "decideCoverageClaim",
@@ -217,7 +217,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "decideEducationalAttendanceRequest",
@@ -225,7 +225,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "decideTimeBackRequest",
@@ -233,7 +233,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "deleteEducationalActivityDraft",
@@ -241,7 +241,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "deleteEmployeeAccount",
@@ -249,7 +249,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "deleteMyAccount",
@@ -257,7 +257,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "disableCurrentNotificationDevice",
@@ -265,7 +265,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "educationalAutoEnrollmentTask",
@@ -273,7 +273,7 @@
       "trigger": "taskQueue",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "educationalMandatoryAnnouncementTask",
@@ -281,7 +281,7 @@
       "trigger": "taskQueue",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "educationalSessionReminderTask",
@@ -289,7 +289,7 @@
       "trigger": "taskQueue",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "educatorHubApi",
@@ -297,7 +297,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "educatorSummativeApi",
@@ -305,7 +305,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "endEducationalSession",
@@ -313,7 +313,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "finalizeSwapDecision",
@@ -321,7 +321,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "getEducationalSessionQr",
@@ -329,7 +329,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "getNotificationHealth",
@@ -337,7 +337,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "getSwapAutoApprovalSettings",
@@ -345,7 +345,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "importScheduleManually",
@@ -353,7 +353,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "1024",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "listScheduledBroadcasts",
@@ -361,7 +361,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "loadAppControl",
@@ -369,7 +369,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "loadAvailableEducationalSessions",
@@ -377,7 +377,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "loadEducationalActivityBundle",
@@ -385,7 +385,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "loadEducationalActivityReport",
@@ -393,7 +393,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "loadEducationalNotRegisteredEmployees",
@@ -401,7 +401,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "loadEducationalOperationalOverview",
@@ -409,7 +409,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "loadEducationalSessionOperations",
@@ -417,7 +417,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "loadEducationTimeBalanceSettings",
@@ -425,7 +425,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "loadManagedEducationalActivities",
@@ -433,7 +433,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "loadMyEducationalBookings",
@@ -441,7 +441,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "loadMyTimeBalance",
@@ -449,7 +449,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "loadOperationsPulseReadModel",
@@ -457,7 +457,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "512",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "loadPlanBaselineControl",
@@ -465,7 +465,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "512",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "loadSpeakerEducationalActivities",
@@ -473,7 +473,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "loadStatsReminder0400",
@@ -481,7 +481,7 @@
       "trigger": "scheduled",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "loadStatsReminder0645",
@@ -489,7 +489,7 @@
       "trigger": "scheduled",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "loadStatsReminder1600",
@@ -497,7 +497,7 @@
       "trigger": "scheduled",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "loadStatsReminder1845",
@@ -505,7 +505,7 @@
       "trigger": "scheduled",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "loadTimeBackOptions",
@@ -513,7 +513,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "loadTimeBalanceHomeSummary",
@@ -521,7 +521,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "loadTimeBalanceManagement",
@@ -529,7 +529,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "markNotificationRead",
@@ -537,7 +537,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "markTimeBackScheduled",
@@ -545,7 +545,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "mutateEmployeeDirectory",
@@ -553,7 +553,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "mutateShiftEventOperational",
@@ -561,7 +561,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "notifyOrienteeTrainerAssignmentChanged",
@@ -569,7 +569,7 @@
       "trigger": "providers/cloud.firestore/eventTypes/document.write",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "oneDriveScheduleWebhook",
@@ -577,7 +577,7 @@
       "trigger": "https",
       "location": "us-central1",
       "memory": "512",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "pauseAdvertisement",
@@ -585,7 +585,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "personnelFileControlApi",
@@ -593,7 +593,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "previewAppControlImpact",
@@ -601,7 +601,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "previewBroadcastRecipients",
@@ -609,7 +609,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "previewLegacyTimeBalanceMigration",
@@ -617,7 +617,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "processOneDriveScheduleSyncQueue",
@@ -625,7 +625,7 @@
       "trigger": "scheduled",
       "location": "us-central1",
       "memory": "1024",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "processPushDeliveryReceipts",
@@ -633,7 +633,7 @@
       "trigger": "scheduled",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "processScheduledBroadcastTask",
@@ -641,7 +641,7 @@
       "trigger": "taskQueue",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "publishAdvertisement",
@@ -649,7 +649,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "publishAppControlPolicy",
@@ -657,7 +657,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "publishEducationalActivity",
@@ -665,7 +665,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "purgeInactivePersonnelFileOnEmployeeInactive",
@@ -673,7 +673,7 @@
       "trigger": "providers/cloud.firestore/eventTypes/document.update",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "readEmployeeDirectory",
@@ -681,7 +681,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "reconcileEducationAttendanceCorrection",
@@ -689,7 +689,7 @@
       "trigger": "providers/cloud.firestore/eventTypes/document.create",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "reconcileEducationSessionCredits",
@@ -697,7 +697,7 @@
       "trigger": "providers/cloud.firestore/eventTypes/document.update",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "regenerateEducationalSessionQr",
@@ -705,7 +705,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "registerEducationalCourse",
@@ -713,7 +713,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "registerKnownAppRelease",
@@ -721,7 +721,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "registerNotificationDevice",
@@ -729,7 +729,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "requestCoverageClaim",
@@ -737,7 +737,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "requestOneDriveScheduleSync",
@@ -745,7 +745,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "requestTimeBack",
@@ -753,7 +753,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "resetEmployeeTemporaryPassword",
@@ -761,7 +761,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "respondToSwap",
@@ -769,7 +769,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "resumeAdvertisement",
@@ -777,7 +777,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "reviewAccessRequest",
@@ -785,7 +785,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "rollbackAdvertisement",
@@ -793,7 +793,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "rollbackAppControlPolicy",
@@ -801,7 +801,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "saveAdvertisementDraft",
@@ -809,7 +809,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "saveAppControlDraft",
@@ -817,7 +817,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "saveEducationalActivityDraft",
@@ -825,7 +825,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "saveEducationTimeBalanceSettings",
@@ -833,7 +833,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "saveOperationsCapacityPeriod",
@@ -841,7 +841,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "512",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "saveTimeBalancePolicy",
@@ -849,7 +849,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "scheduleBroadcastNotification",
@@ -857,7 +857,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "searchTimeBalanceEmployees",
@@ -865,7 +865,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "sendBroadcastNotification",
@@ -873,7 +873,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "sendEducationalMandatoryAnnouncement",
@@ -881,7 +881,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "sendPushOnNotificationCreated",
@@ -889,7 +889,7 @@
       "trigger": "providers/cloud.firestore/eventTypes/document.create",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "setEducationalAttendanceOpen",
@@ -897,7 +897,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "setNotificationDeviceEnabled",
@@ -905,7 +905,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "setSwapAutoApprovalEnabled",
@@ -913,7 +913,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "stageEducationalSessionReminders",
@@ -921,7 +921,7 @@
       "trigger": "scheduled",
       "location": "us-central1",
       "memory": "512",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "stagePlanBaselineOverride",
@@ -929,7 +929,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "512",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "startEducationalSession",
@@ -937,7 +937,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "submitAccessRequest",
@@ -945,7 +945,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "submitEducationalAttendanceRequest",
@@ -953,7 +953,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "syncEmployeeAccessPrincipalOnWrite",
@@ -961,7 +961,7 @@
       "trigger": "providers/cloud.firestore/eventTypes/document.write",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "syncEventNotificationsOnWrite",
@@ -969,7 +969,7 @@
       "trigger": "providers/cloud.firestore/eventTypes/document.write",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "syncNotificationDevicesOnEmployeeAccessChange",
@@ -977,7 +977,7 @@
       "trigger": "providers/cloud.firestore/eventTypes/document.write",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "syncOperationsPulseOnBookingWrite",
@@ -985,7 +985,7 @@
       "trigger": "providers/cloud.firestore/eventTypes/document.write",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "syncOperationsPulseOnCapacityWrite",
@@ -993,7 +993,7 @@
       "trigger": "providers/cloud.firestore/eventTypes/document.write",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "syncOperationsPulseOnCoverageSettingsWrite",
@@ -1001,7 +1001,7 @@
       "trigger": "providers/cloud.firestore/eventTypes/document.write",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "syncOperationsPulseOnEducationalActivityWrite",
@@ -1009,7 +1009,7 @@
       "trigger": "providers/cloud.firestore/eventTypes/document.write",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "syncOperationsPulseOnLoadStatsWrite",
@@ -1017,7 +1017,7 @@
       "trigger": "providers/cloud.firestore/eventTypes/document.write",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "syncOperationsPulseOnPlanBaselineWrite",
@@ -1025,7 +1025,7 @@
       "trigger": "providers/cloud.firestore/eventTypes/document.write",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "syncOperationsPulseOnRequestWrite",
@@ -1033,7 +1033,7 @@
       "trigger": "providers/cloud.firestore/eventTypes/document.write",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "syncOperationsPulseOnRosterUploadWrite",
@@ -1041,7 +1041,7 @@
       "trigger": "providers/cloud.firestore/eventTypes/document.write",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "syncOperationsPulseOnShiftEventWrite",
@@ -1049,7 +1049,7 @@
       "trigger": "providers/cloud.firestore/eventTypes/document.write",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "syncOperationsPulseOnSwapWrite",
@@ -1057,7 +1057,15 @@
       "trigger": "providers/cloud.firestore/eventTypes/document.write",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
+    },
+    {
+      "name": "traineeAttendanceApi",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs22"
     },
     {
       "name": "updateAdsSettings",
@@ -1065,7 +1073,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "updateCoverageOpportunity",
@@ -1073,7 +1081,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "updateEducationalActivityStatus",
@@ -1081,7 +1089,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "updateEducationalManualAttendance",
@@ -1089,7 +1097,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "updatePublishedEducationalActivity",
@@ -1097,7 +1105,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "validateActingSupervisorAccess",
@@ -1105,7 +1113,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "validateAppControlDraft",
@@ -1113,7 +1121,7 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     },
     {
       "name": "withdrawEducationalAttendanceRequest",
@@ -1121,24 +1129,29 @@
       "trigger": "callable",
       "location": "us-central1",
       "memory": "256",
-      "runtime": "nodejs20"
+      "runtime": "nodejs22"
     }
   ],
   "expectedRuntime": {
-    "functionsNode": "20",
+    "functionsNode": "22",
     "firebaseFunctions": "6.6.0"
   },
   "protectedFiles": {
-    "firestore.rules": "586B2DBF28451A5D416E69B3680297676DCA3ACAFE8647073476EBEDF30E4220",
-    "functions/index.js": "CA92BAACD046C9E4D838E0A0F84EF3507BA1643C46329CB24AECA8C4E98DAB28",
+    "firestore.rules": "28CEC453920D5C3C7DF3454E72DE840F3267DD2F7FAC2D02ECC85C139D5A57F4",
+    "functions/index.js": "DFA713F3A561A8F84B95655901ED6A12FC12566FB646136E43AB04531E647F2F",
     "functions/educatorSummative.js": "7B8DF70B8F7B2CBDBCEB380090387B17CE636C26F0A7CD07C54D5908A2D4B831",
     "functions/educatorSummativeTemplateV1.js": "2112022DC3FC19CA95CED1252FD8293B17E5123A5EF50835D98CD47408256B1C",
-    "scripts/firebase-production-release-gate-smoke.js": "27FF868F1C6085568FEFB67023873E34CB46B1A9A67A4EC7653B271AAE3543F8",
-    "functions/educatorHub.js": "453BF309E0E764F6D5C60B22A239A9B49264150C7BFB4FABE38C6BBA3164D8B2",
+    "scripts/firebase-production-release-gate.js": "58F7C6C45B8EE1CDB8E610A330E9F2445BF4FAA71855AA1537802ACA5BB17EBC",
+    "scripts/firebase-production-release-gate-smoke.js": "53421149A25F7F5FCF520E21C22F1BD5250B50CE447394EE68BF6CBE96EA4305",
+    "scripts/node-runtime-22-smoke.js": "BD99CCB6F9EA4847E02DA3CD26BDDD00BDE0BC5734D880AA5A25468583B02A73",
+    "functions/educatorHub.js": "549F3F3E662374D1B17D8A7C66F421E4E6D96AA0453D44755A2BCCF40043FA56",
+    "functions/traineeAttendance.js": "C39790AA8DCAEBD0FCAB38EDB2A2B725627A5F867652C93D3FFCE5955E26CA81",
+    "scripts/trainee-attendance-wave-smoke.js": "802B212130C9C0215B7883C8D5A8D651BFF49A0AEC4CB9C253B5FCB7A6A355A0",
     "functions/traineeReviewProjection.js": "851E34ACFF734064E3A5E75911FE57606F2A0A9F2279F5F4778187719D6DCBDD",
     "functions/notificationContract.js": "C630A2B04CC12EE7A0E27F9D69566188770EDB967FDC26C8E968940ECEE7E32A",
     "scripts/educator-hub-spot-delete-v166-smoke.js": "06FBABA0388DBAC59AD24264CF2CAD0F7FEDE09A6A0D9C4976CECFB5D40235A8",
-    "scripts/educator-hub-trainee-events-v170-smoke.js": "8C1CFA63CB7528B7341B835F8C622C4EC2DAA38714227351B8EBC6A3633BB5AF"
+    "scripts/educator-hub-trainee-events-v170-smoke.js": "8C1CFA63CB7528B7341B835F8C622C4EC2DAA38714227351B8EBC6A3633BB5AF",
+    "scripts/trainee-attendance-control-weekend-smoke.js": "E52B109CEFBD633663F4A4F002A005E1D9E7A724FF1E5C2C05F67572FAD1683C"
   },
   "criticalQueryIndexes": [
     {
@@ -1230,8 +1243,8 @@
     }
   ],
   "querySurface": {
-    "overallSha256": "0D878269E93C4CAA0D004FA5F2640209D1B58AC83108C9AC8D01972D41D4699A",
-    "fileCount": 64,
+    "overallSha256": "5E06415D63554B5CA3AE6AC9E3869A134E5F94D23309C04D62A534D86175E520",
+    "fileCount": 65,
     "files": {
       "app/AccessRequestsScreen.tsx": "E81E41B90962E6FF5D8E6F8098600595019181B2CD48FFB207B9C0EEE826232A",
       "app/ActivateAccountScreen.tsx": "1C77097A5568F1B4C538F7FB35BBE7E6989F4302F1B334FCEDD72C003CA8A4CE",
@@ -1296,10 +1309,18 @@
       "functions/swapAutoApproval.js": "B182E5FDAFAD54F5C437118A7F047DDCE18DC3970B505CFCE7F751B05D0ECC2C",
       "functions/swapDecision.js": "23B7FF119F2BB118AE844916FF5D6676F654F61EE85FB37F53085DB9285D2FED",
       "functions/swapDerivedScheduleSync.js": "FC36AD615816B2A4DD6BB0CD7401536A7318CE81760D6D088A0FDA2B47409F9A",
-      "functions/timeBalance.js": "BB5B50D67EF9036C4DFFBB5C8407F32983A49B5DC77CBB94A40BD8DB39B62D2C"
+      "functions/timeBalance.js": "BB5B50D67EF9036C4DFFBB5C8407F32983A49B5DC77CBB94A40BD8DB39B62D2C",
+      "functions/traineeAttendance.js": "DBD9CB3A5C974A7910621DD69479EC02AE042A7217AFF81C87140B5ADFB88761"
     }
   },
   "requiredSmokeChecks": [
+    {
+      "label": "Node 22 runtime compatibility",
+      "command": "node",
+      "args": [
+        "scripts/node-runtime-22-smoke.js"
+      ]
+    },
     {
       "label": "TypeScript",
       "command": "node",
@@ -1447,13 +1468,27 @@
       "args": [
         "scripts/educator-hub-trainee-events-v170-smoke.js"
       ]
+    },
+    {
+      "label": "Trainee Attendance + Early Leave QR",
+      "command": "node",
+      "args": [
+        "scripts/trainee-attendance-wave-smoke.js"
+      ]
+    },
+    {
+      "label": "Trainee Attendance Control + Weekend Hub",
+      "command": "node",
+      "args": [
+        "scripts/trainee-attendance-control-weekend-smoke.js"
+      ]
     }
   ],
   "lastReviewedChange": {
-    "id": "personnel-platform-patch1-v1.0.4",
-    "scope": "Personnel File platform foundation, server-authoritative controls, dynamic requirements, legacy import pause and inactive Personnel purge",
-    "queryReview": "Reviewed functions/personnelFilePlatform.js query surface. New reads are bounded document reads, a single-field equality employees.employeeIdNormalized lookup, bounded requirement catalog read (limit 200), and a single-field equality shiftEventOperationalLocks.date lookup (limit 1201). No new multi-field inequality query and no Firestore composite index change required.",
-    "functionsIndexReview": "Reviewed functions/index.js delta. Adds personnelFileControlApi as a v2 callable (default 256 MB, us-central1, nodejs20) and purgeInactivePersonnelFileOnEmployeeInactive as a v1 Firestore document.update trigger (default 256 MB, us-central1, nodejs20). Existing Event Automation Wave 3 exports/schedules remain preserved. Existing Personnel import entry points are retained and now honor the independent legacy Personnel import pause.",
+    "id": "node-22-runtime-migration-local-wave",
+    "scope": "Change only the authoritative Firebase Functions runtime metadata from Node 20/nodejs20 to Node 22/nodejs22 for the unchanged 141-Function mixed Gen1/Gen2 topology. Dependencies, Function implementation, client/native configuration, rules, and indexes remain unchanged.",
+    "queryReview": "The runtime-only wave adds no query-bearing source and changes no Firestore query. The reviewed query surface remains 65 files with the same SHA256 fingerprint, and all 44 composite indexes remain unchanged.",
+    "functionsIndexReview": "No Function is added, removed, renamed, or rewritten. The contract remains 141 Functions: 40 Gen1 and 101 Gen2, with identical triggers, regions, memory, timeout, concurrency, and source implementation. Only the runtime changes from nodejs20 to nodejs22.",
     "firestoreIndexesChanged": false
   }
 }

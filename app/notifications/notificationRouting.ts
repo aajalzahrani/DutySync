@@ -32,6 +32,7 @@ export const NOTIFICATION_ROUTE_ALLOWLIST = [
   'SwapApprovals',
   'Events',
   'EducationalActivityDetails',
+  'TraineeAttendance',
   'TimeBalance',
   'EmployeeManagement',
   'LoadStats',
@@ -307,6 +308,16 @@ export function resolveNotificationRoute(raw: Partial<PendingNotificationRespons
       params: { eventId },
       entityCollection: 'shiftEvents',
       entityId: eventId,
+      sensitive: true,
+      authorized: true,
+      canonicalType,
+    };
+  }
+
+  if (canonicalType === 'attendance' && data.entityType === 'trainee_attendance') {
+    return {
+      route: 'TraineeAttendance',
+      params: { mode: canonicalRole === 'orientee' ? 'trainee' : 'trainer' },
       sensitive: true,
       authorized: true,
       canonicalType,

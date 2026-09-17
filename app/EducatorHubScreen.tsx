@@ -23,6 +23,7 @@ import { EducatorHubEducationWorkspace } from './educatorHub/EducatorHubEducatio
 import EducatorHubToolCards from './educatorHub/EducatorHubToolCards';
 import TraineeReviewsWorkspace from './educatorHub/TraineeReviewsWorkspace';
 import TraineeEventsWorkspace from './educatorHub/TraineeEventsWorkspace';
+import TraineeAttendanceControlPanelScreen from './TraineeAttendanceControlPanelScreen';
 import {
   loadEducatorHubHistory,
   loadEducatorHubHome,
@@ -48,16 +49,18 @@ function traineeFromSummary(summary: TraineeSpotCheckSummary): OrienteeHubRecord
 }
 
 export default function EducatorHubScreen(props: any) {
-  const routeMode = props?.route?.params?.mode;
+  const routeName = String(props?.route?.name || '');
+  const routeMode = routeName === 'EducatorAttendanceControl' ? 'attendanceControl' : routeName === 'EducatorTraineeEvents' ? 'traineeEvents' : props?.route?.params?.mode;
   const user = props?.route?.params?.user || {};
   useAndroidNoHistoryBackFallback(
     props?.navigation,
-    routeMode === 'spotCheck' || routeMode === 'traineeEvents' || routeMode === 'traineeReviews'
+    routeMode === 'spotCheck' || routeMode === 'traineeEvents' || routeMode === 'traineeReviews' || routeMode === 'attendanceControl'
       ? { name: 'EducatorHub', params: { user } }
       : APP_HOME_FALLBACK,
   );
   if (routeMode === 'traineeReviews') return <TraineeReviewsWorkspace {...props} />;
   if (routeMode === 'traineeEvents') return <TraineeEventsWorkspace {...props} />;
+  if (routeMode === 'attendanceControl') return <TraineeAttendanceControlPanelScreen {...props} />;
   return <EducatorHubWorkspace {...props} />;
 }
 
@@ -84,6 +87,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
   const [accessError, setAccessError] = useState('');
   const [accessAttempt, setAccessAttempt] = useState(0);
   const [verifiedAccessKey, setVerifiedAccessKey] = useState('');
+  const [accessReason, setAccessReason] = useState('');
   const accessIdentityKey = homeCacheIdentity || 'authenticated-viewer';
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -104,6 +108,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
       setAccessLoading(false);
       setAccessError('');
       setVerifiedAccessKey('');
+      setAccessReason('');
       setActiveTool(spotCenterRoute ? 'spotCheck' : 'landing');
       return;
     }
@@ -113,6 +118,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
     setAccessLoading(true);
     setAccessError('');
     setVerifiedAccessKey('');
+    setAccessReason('');
     setActiveTool(spotCenterRoute ? 'spotCheck' : 'landing');
     setOnDuty([]);
     setRecent([]);
@@ -126,6 +132,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
       .then((result) => {
         if (!active) return;
         setTodayDateKey(String(result?.todayDateKey || ''));
+        setAccessReason(String(result?.reason || ''));
         setVerifiedAccessKey(accessIdentityKey);
         setAccessError('');
       })
@@ -133,6 +140,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
         if (!active) return;
         console.log('Educator Hub access verification error:', accessFailure);
         setVerifiedAccessKey('');
+        setAccessReason('');
         setAccessError(accessFailure?.message || 'Could not verify Educator Hub access.');
       })
       .finally(() => {
@@ -330,7 +338,10 @@ function EducatorHubWorkspace({ navigation, route }: any) {
                 <EducatorHubToolCards
                   onSpotCheck={() => navigation.navigate('EducatorSpotCheckCenter', { user, mode: 'spotCheck' })}
                   onSummative={() => navigation.navigate('EducatorEvaluationCenter', { user, todayCoverageTile })}
-                  onTraineeEvents={() => navigation.navigate('EducatorHub', { user, mode: 'traineeEvents' })}
+                  onTraineeEvents={() => navigation.navigate('EducatorTraineeEvents', { user })}
+                  onAttendanceControl={['owner', 'education_9d', 'employee_8994'].includes(accessReason) && !viewAsPreview
+                    ? () => navigation.navigate('EducatorAttendanceControl', { user })
+                    : undefined}
                 />
               </View>
 
@@ -338,7 +349,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
                 <SectionHeading title="Education Operations" subtitle="9D coverage and trainer assignment" icon="briefcase-outline" />
                 <TouchableOpacity style={s.operationsToggle} onPress={() => setOperationsOpen((value) => !value)} activeOpacity={0.86} accessibilityRole="button" accessibilityState={{ expanded: operationsOpen }}>
                   <View style={s.operationsIcon}><Ionicons name="people-outline" size={20} color="#6651C7" /></View>
-                  <View style={s.operationsCopy}><Text style={s.operationsTitle}>Education Operations</Text><Text style={s.operationsMeta}>9D coverage · Trainer Assignment</Text></View>
+                  <View style={s.operationsCopy}><Text style={s.operationsTitle}>Education Operations</Text><Text style={s.operationsMeta}>{'9D coverage \u00B7 Trainer Assignment'}</Text></View>
                   <Ionicons name={operationsOpen ? 'chevron-up' : 'chevron-down'} size={20} color={colors.mutedText} />
                 </TouchableOpacity>
                 {operationsOpen ? <EducatorHubEducationWorkspace user={user} navigation={navigation} cacheIdentity={`${accessIdentityKey}:${todayDateKey || 'riyadh-today'}`} onTodayCoverageReady={setTodayCoverageTile} /> : null}
@@ -394,7 +405,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
                           <View style={s.onDutyIcon}><Ionicons name="person-outline" size={19} color="#6651C7" /></View>
                           <View style={s.onDutyCopy}>
                             <Text style={s.onDutyName}>{option.displayName || option.rosterIdentity}</Text>
-                            <Text style={s.onDutyMeta}>{[option.rosterIdentity, option.activeEvent?.impactKind === 'code_change' ? option.activeEvent.newShiftCode : option.shiftCode, option.dutyContext.shift, option.dutyContext.section || option.dutyContext.unit].filter(Boolean).join(' · ')}</Text>
+                            <Text style={s.onDutyMeta}>{[option.rosterIdentity, option.activeEvent?.impactKind === 'code_change' ? option.activeEvent.newShiftCode : option.shiftCode, option.dutyContext.shift, option.dutyContext.section || option.dutyContext.unit].filter(Boolean).join(' \u00B7 ')}</Text>
                             {!!option.activeEvent && <View style={[s.traineeEventPill, option.activeEvent.impactKind === 'unavailable' ? s.traineeEventPillDanger : s.traineeEventPillInfo]}><Ionicons name="calendar-outline" size={12} color={option.activeEvent.impactKind === 'unavailable' ? '#B54539' : '#6651C7'} /><Text style={[s.traineeEventPillText, option.activeEvent.impactKind === 'unavailable' ? s.traineeEventPillTextDanger : s.traineeEventPillTextInfo]}>{option.activeEvent.eventTypeLabel}</Text></View>}
                           </View>
                           {resolving ? <ActivityIndicator size="small" color={colors.coral} /> : <Ionicons name="chevron-forward" size={18} color={colors.mutedText} />}

@@ -170,6 +170,35 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Trainer reassignment is attendance authority. Clients may retain the
+    // existing bounded read UX, but every mutation must pass the authenticated
+    // server transaction and actor audit in traineeAttendanceApi.
+    match /orienteeManualAssignments/{assignmentId} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    match /orienteeManualAssignmentAudits/{document=**} {
+      allow read, write: if false;
+    }
+
+    // Trainee Attendance, QR secrets, and transition evidence are callable-only.
+    match /traineeAttendance/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /traineeAttendanceAudits/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /traineeAttendanceSecrets/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /traineeAttendanceQrApprovals/{document=**} {
+      allow read, write: if false;
+    }
+
     match /educationalActivities/{activityId} {
       allow read, write: if false;
 
@@ -287,6 +316,12 @@ service cloud.firestore {
         && collectionId != 'personnelBookingSubmissions'
         && collectionId != 'personnelVerificationSources'
         && collectionId != 'shiftEventOperationalLocks'
+        && collectionId != 'orienteeManualAssignments'
+        && collectionId != 'orienteeManualAssignmentAudits'
+        && collectionId != 'traineeAttendance'
+        && collectionId != 'traineeAttendanceAudits'
+        && collectionId != 'traineeAttendanceSecrets'
+        && collectionId != 'traineeAttendanceQrApprovals'
         && collectionId != 'educatorHub'
       && collectionId != 'educationalActivities'
         && collectionId != 'educationalActivitySessions'

@@ -99,6 +99,6 @@ pass('No app screen bypasses guardedFunctions for Cloud Functions', directCallab
 
 const navigationCoverage = read('scripts/navigation-route-coverage-smoke.ts');
 pass('Navigation coverage explicitly classifies Showcase control as internal-only', navigationCoverage.includes("internalOnlyRoutes = new Set(['ExecutiveShowcaseControl'])"));
-pass('Shared production route inventory remains exactly 57 routes', navigationCoverage.includes("sharedRegistered.length === 57"));
+pass('Shared production route inventory is derived from the navigation matrix', navigationCoverage.includes("sharedRegistered.length === sharedMatrixRows.length"));
 
 console.log(`executive-showcase-safety-smoke: ${assertions} assertions passed`);

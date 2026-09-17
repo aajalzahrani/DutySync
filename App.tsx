@@ -83,6 +83,9 @@ import EducationalActivityEditorScreenBase from './app/EducationalActivityEditor
 import EducationalActivityManagementDetailsScreenBase from './app/EducationalActivityManagementDetailsScreen';
 import EducationalActivityQrScannerScreenBase from './app/EducationalActivityQrScannerScreen';
 import EducationalActivityQrDisplayScreenBase from './app/EducationalActivityQrDisplayScreen';
+import TraineeAttendanceScreen from './app/TraineeAttendanceScreen';
+import TraineeAttendanceQrDisplayScreen from './app/TraineeAttendanceQrDisplayScreen';
+import TraineeAttendanceQrScannerScreen from './app/TraineeAttendanceQrScannerScreen';
 import EducatorHubScreen from './app/EducatorHubScreen';
 import EducatorTraineeProfileScreen from './app/EducatorTraineeProfileScreen';
 import EducatorSpotCheckScreen from './app/EducatorSpotCheckScreen';
@@ -93,7 +96,7 @@ import EducatorEvaluationDetailsScreen from './app/EducatorEvaluationDetailsScre
 import EducatorTrainingDashboardScreen from './app/EducatorTrainingDashboardScreen';
 import MyEvaluationsScreen from './app/MyEvaluationsScreen';
 import MyEvaluationDetailsScreen from './app/MyEvaluationDetailsScreen';
-import { APP_HOME_FALLBACK, buildRootStackGestureOptions, goBackOrFallback } from './app/navigation/navigationBackPolicy';
+import { APP_HOME_FALLBACK, buildRootStackGestureOptions, goBackOrFallback, useAndroidAppBackCoordinator } from './app/navigation/navigationBackPolicy';
 import { DemoModeProvider } from './app/demo/DemoModeContext';
 import PortalNotFoundScreen from './app/portal/PortalNotFoundScreen';
 import { portalLinking } from './app/portal/portalLinking';
@@ -166,6 +169,7 @@ const RespiratoryEquipmentAdminScreen = blockedDuringExecutiveShowcase(Respirato
 
 function MainTabs({ route, navigation }: any) {
   const session = useAppSession();
+  useAndroidAppBackCoordinator(navigationRef);
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const role = user?.role || 'employee';
   const normalizedRole = roleKey(role);
@@ -229,6 +233,8 @@ function MainTabs({ route, navigation }: any) {
     )}
     <Tab.Navigator
       key={session.viewAsKey}
+      initialRouteName="HomeTab"
+      backBehavior="history"
       screenOptions={({ route: r }) => ({
         headerShown: false,
         tabBarStyle: {
@@ -771,7 +777,12 @@ function DutySyncApp() {
         <Stack.Screen name="EducationalActivityManagementDetails" component={EducationalActivityManagementDetailsScreen} />
         <Stack.Screen name="EducationalActivityQrScanner" component={EducationalActivityQrScannerScreen} />
         <Stack.Screen name="EducationalActivityQrDisplay" component={EducationalActivityQrDisplayScreen} />
+        <Stack.Screen name="TraineeAttendance" component={TraineeAttendanceScreen} />
+        <Stack.Screen name="TraineeAttendanceQrDisplay" component={TraineeAttendanceQrDisplayScreen} />
+        <Stack.Screen name="TraineeAttendanceQrScanner" component={TraineeAttendanceQrScannerScreen} />
         <Stack.Screen name="EducatorHub" component={EducatorHubScreen} />
+        <Stack.Screen name="EducatorAttendanceControl" component={EducatorHubScreen} />
+        <Stack.Screen name="EducatorTraineeEvents" component={EducatorHubScreen} />
         <Stack.Screen name="EducatorSpotCheckCenter" component={EducatorHubScreen} />
         <Stack.Screen name="EducatorTraineeProfile" component={EducatorTraineeProfileScreen} />
         <Stack.Screen name="EducatorSpotCheck" component={EducatorSpotCheckScreen} />

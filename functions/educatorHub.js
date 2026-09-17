@@ -20,6 +20,7 @@ const ON_DUTY_TRAINEE_LIMIT = 30;
 const HISTORY_LIMIT = 10;
 const MAX_TEXT = 4000;
 const PRIVILEGED_EMPLOYEE_ID = '8994';
+const WEEKEND_EDUCATOR_HUB_CODES = new Set(['DS', 'NS', 'AD', 'GDS', 'GNS', 'PD', 'PN', 'AN']);
 const DUTY_CONTEXT_VERSION = 1;
 const MY_SPOT_LIST_LIMIT = 40;
 const SPOT_WORKFLOW_VERSION = 2;
@@ -585,6 +586,23 @@ function collectEducation9DIdsFromDutySnapshot(snapshot, canonicalEmployeeId, is
   return ids;
 }
 
+function isRiyadhWeekendDate(dateKey) {
+  if (!isValidIsoDate(dateKey)) return false;
+  const day = new Date(`${dateKey}T12:00:00+03:00`).getUTCDay();
+  return day === 5 || day === 6;
+}
+
+function collectWeekendDutyIdsFromDutySnapshot(snapshot, canonicalEmployeeId) {
+  const ids = new Set();
+  (snapshot?.staff || []).forEach((row) => {
+    const code = clean(row?.shiftCode, 80).toUpperCase();
+    if (!WEEKEND_EDUCATOR_HUB_CODES.has(code)) return;
+    const id = normalizeEmployeeId(row?.employeeId, canonicalEmployeeId);
+    if (id) ids.add(id);
+  });
+  return ids;
+}
+
 function operationalEventMillis(value) {
   if (!value) return 0;
   if (typeof value?.toMillis === 'function') return Number(value.toMillis()) || 0;
@@ -887,10 +905,11 @@ function resolveControlledDutyChoice({ value, options, preferred, strict, fieldL
   return '';
 }
 
-function resolveAccessDecision({ actorRole, actorEmployeeId, education9DIds }) {
+function resolveAccessDecision({ actorRole, actorEmployeeId, education9DIds, weekendDutyIds, weekend }) {
   if (actorRole === 'owner') return { allowed: true, reason: 'owner' };
   if (actorEmployeeId === PRIVILEGED_EMPLOYEE_ID) return { allowed: true, reason: 'employee_8994' };
   if (education9DIds?.has(actorEmployeeId)) return { allowed: true, reason: 'education_9d' };
+  if (weekend === true && weekendDutyIds?.has(actorEmployeeId)) return { allowed: true, reason: 'weekend_duty' };
   return { allowed: false, reason: 'not_authorized' };
 }
 
@@ -1312,6 +1331,7 @@ function createEducatorHubHandler({
     const actor = await resolvePreviewActor(payload, context, realActor, action);
     let coverageDocs = null;
     let education9DIds = new Set();
+    let weekendDutyIds = new Set();
     const needsCoverage = actor.employeeId !== PRIVILEGED_EMPLOYEE_ID
       && (actor.viewAsPreview || actor.role !== 'owner');
     let operationalLocks = null;
@@ -1322,13 +1342,16 @@ function createEducatorHubHandler({
       ]);
       const effectiveDutySnapshot = applyOperationalLocksToDutySnapshot(buildDutyRosterSnapshot(coverageDocs), operationalLocks, canonicalEmployeeId);
       education9DIds = collectEducation9DIdsFromDutySnapshot(effectiveDutySnapshot, canonicalEmployeeId, isEducation9DCode);
+      if (isRiyadhWeekendDate(actor.todayDateKey)) weekendDutyIds = collectWeekendDutyIdsFromDutySnapshot(effectiveDutySnapshot, canonicalEmployeeId);
     }
     const decision = resolveAccessDecision({
       actorRole: actor.viewAsPreview ? '' : actor.role,
       actorEmployeeId: actor.employeeId,
       education9DIds,
+      weekendDutyIds,
+      weekend: isRiyadhWeekendDate(actor.todayDateKey),
     });
-    if (!decision.allowed) throw new HttpsError('permission-denied', 'Educator Hub is available to today\'s 9D Education staff, Owner, and employee 8994.');
+    if (!decision.allowed) throw new HttpsError('permission-denied', 'Educator Hub is available to today\'s 9D Education staff, Owner, employee 8994, and approved weekend duty codes.');
     return { ...actor, accessReason: decision.reason, coverageDocs, operationalLocks };
   }
 
@@ -1694,6 +1717,7 @@ function createEducatorHubHandler({
       const existing = await transaction.get(ref);
       const current = existing.exists ? (existing.data() || {}) : null;
       if (requestedEventId && !existing.exists) throw new HttpsError('not-found', 'Trainee Event was not found.');
+      if (clean(current?.source, 80) === 'trainee_attendance' || current?.immutableProjection === true) throw new HttpsError('failed-precondition', 'Attendance-linked Early Leave is managed from Trainee Attendance.');
       if (current && clean(current.directoryId, 300) !== trainee.directoryId) throw new HttpsError('permission-denied', 'Trainee Event belongs to another trainee.');
       if (current && clean(current.status, 40).toLowerCase() === 'cancelled') throw new HttpsError('failed-precondition', 'Cancelled Trainee Events cannot be edited.');
       const expectedRevision = Number(payload?.expectedRevision || 0);
@@ -1785,6 +1809,7 @@ function createEducatorHubHandler({
       const snap = await transaction.get(ref);
       if (!snap.exists) throw new HttpsError('not-found', 'Trainee Event was not found.');
       const current = snap.data() || {};
+      if (clean(current.source, 80) === 'trainee_attendance' || current.immutableProjection === true) throw new HttpsError('failed-precondition', 'Attendance-linked Early Leave is managed from Trainee Attendance.');
       if (clean(current.status, 40).toLowerCase() === 'cancelled') throw new HttpsError('failed-precondition', 'Trainee Event is already cancelled.');
       const expectedRevision = Number(payload?.expectedRevision || 0);
       if (expectedRevision && Number(current.revision || 1) !== expectedRevision) throw new HttpsError('aborted', 'Trainee Event changed. Refresh before cancelling.');
@@ -2453,6 +2478,8 @@ module.exports = {
   submitFingerprint,
   collectEducation9DIds,
   collectEducation9DIdsFromDutySnapshot,
+  collectWeekendDutyIdsFromDutySnapshot,
+  isRiyadhWeekendDate,
   buildDutyRosterSnapshot,
   applyOperationalEventsToDutySnapshot,
   applyOperationalLocksToDutySnapshot,

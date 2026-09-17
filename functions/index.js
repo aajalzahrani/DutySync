@@ -87,6 +87,7 @@ const {
 } = require('./eventNotificationContract');
 const { createEducationalActivitiesFunctions } = require('./educationalActivities');
 const { createEducatorHubCallable, createEducatorHubHandler } = require('./educatorHub');
+const { createTraineeAttendanceCallable, createTraineeAttendanceHandler } = require('./traineeAttendance');
 const { createEducatorSummativeCallable, createEducatorSummativeHandler } = require('./educatorSummative');
 const { createAppControlHandlers } = require('./appControl');
 const { createOperationsPulseReadModel } = require('./operationsPulseReadModel');
@@ -139,6 +140,22 @@ const educatorHubHandler = createEducatorHubHandler({
 });
 const educatorHubCallable = createEducatorHubCallable({
   handler: educatorHubHandler,
+  normalizeCallableInvocation,
+});
+
+const traineeAttendanceHandler = createTraineeAttendanceHandler({
+  admin,
+  db,
+  HttpsError: functions.https.HttpsError,
+  resolveAuthenticatedEmployee: (...args) => resolveAuthenticatedEmployee(...args),
+  normalizeRole,
+  canonicalEmployeeId,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+  createNotificationOnce,
+});
+const traineeAttendanceCallable = createTraineeAttendanceCallable({
+  handler: traineeAttendanceHandler,
   normalizeCallableInvocation,
 });
 
@@ -288,6 +305,7 @@ Object.entries(educationalActivityFunctions).forEach(([name, handler]) => {
 
 exports.educatorHubApi = functions.https.onCall(educatorHubCallable);
 exports.educatorSummativeApi = functions.https.onCall(educatorSummativeCallable);
+exports.traineeAttendanceApi = functions.https.onCall(traineeAttendanceCallable);
 
 Object.entries(planBaselineService.exports).forEach(([name, handler]) => {
   exports[name] = handler;

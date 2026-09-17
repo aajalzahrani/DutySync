@@ -65,7 +65,12 @@ The legitimate roots are `Login`, `MainTabs`, `HomeTab`, `RequestsTab`, `Booking
 | SwapRequest | `SwapRequestScreen` | Root Stack | Guarded form | Yes | Same component, local Shift Swap | Enabled | beforeRemove | Yes | Approved |
 | SwapInbox | `SwapInboxScreen` | Root Stack | Child / deep link | Yes | Same component, local Shift Swap | Enabled | Stack pop | No | Approved |
 | SwapApprovals | `SwapApprovalsScreen` | Root Stack | Child / deep link | Yes | Same component, local Shift Swap | Enabled | Stack pop | No | Approved |
+| TraineeAttendance | `TraineeAttendanceScreen` | Root Stack | Child | Yes | Read-only in employee View As | Enabled | Stack pop / Home fallback | No | Approved |
+| TraineeAttendanceQrDisplay | `TraineeAttendanceQrDisplayScreen` | Root Stack | Child | Yes | Not exposed during View As mutation guard | Enabled | Stack pop / Attendance fallback | No | Approved |
+| TraineeAttendanceQrScanner | `TraineeAttendanceQrScannerScreen` | Root Stack | Camera child | Yes | Not exposed during View As mutation guard | Enabled | Stack pop / Attendance fallback | No | Approved |
 | EducatorHub | `EducatorHubScreen` | Root Stack | Child | Yes | Not exposed in Showcase/View As | Enabled | Stack pop | No | Approved |
+| EducatorAttendanceControl | `EducatorHubScreen` | Root Stack | Child | Yes | Not exposed in Showcase/View As | Enabled | Stack pop / EducatorHub fallback | No | Approved |
+| EducatorTraineeEvents | `EducatorHubScreen` | Root Stack | Child | Yes | Not exposed in Showcase/View As | Enabled | Stack pop / EducatorHub fallback | No | Approved |
 | EducatorSpotCheckCenter | `EducatorHubScreen` | Root Stack | Child | Yes | Not exposed in Showcase; employee View As keeps Progress hidden | Enabled | Stack pop / EducatorHub fallback | No | Approved |
 | EducatorTraineeProfile | `EducatorTraineeProfileScreen` | Root Stack | Child | Yes | Not exposed in Showcase/View As | Enabled | Stack pop | No | Approved |
 | EducatorSpotCheck | `EducatorSpotCheckScreen` | Root Stack | Guarded form | Yes | Not exposed in Showcase/View As | Enabled | beforeRemove | Yes | Approved |
@@ -105,4 +110,3 @@ The legitimate roots are `Login`, `MainTabs`, `HomeTab`, `RequestsTab`, `Booking
 `navigation-back-gesture-smoke.ts` and `navigation-route-coverage-smoke.ts` validate registration, route-matrix parity, root exceptions, shared edge-swipe options, Android stack behavior, modal dismissal, unsaved-form handling, Demo route coverage, and absence of custom full-screen pan handlers.
 
 Physical iOS edge-swipe, Android predictive Back, and nested gesture interaction remain device acceptance checks.
-

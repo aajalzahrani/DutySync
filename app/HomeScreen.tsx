@@ -71,6 +71,7 @@ import { loadTraineeEventHome } from './educatorHub/educatorHubService';
 import type { TraineeEventHomeData } from './educatorHub/educatorHubTypes';
 import MyEvaluationsHomeCard from './educatorHub/MyEvaluationsHomeCard';
 import TraineeReviewsHomeCard from './educatorHub/TraineeReviewsHomeCard';
+import TraineeAttendanceHomeCard from './traineeAttendance/TraineeAttendanceHomeCard';
 import { isViewAsEmployeePreview } from './viewAs/viewAsRuntime';
 import { scheduleChangeAffectsEmployee, subscribeToScheduleChanges } from './scheduleChangeSignal';
 
@@ -622,24 +623,8 @@ export default function HomeScreen({ navigation, route }: any) {
               onAlerts={() => navigation.navigate('Alerts', { user })}
             />
 
-            {!showcase && !isOrientee && (
-              <TimeBalanceEntryCard
-                variant="home"
-                onPress={() => navigation.navigate('TimeBalance', { user })}
-              />
-            )}
-
-            {!showcase && (!session.isViewAsActive || isViewAsEmployeePreview()) && !isDemoUser(user) && educatorHubHomeAccess.allowed && (
-              <EducatorHubHomeCard
-                onPress={() => {
-                  const rootNavigation = navigation.getParent?.();
-                  if (rootNavigation?.navigate) {
-                    rootNavigation.navigate('EducatorHub', { user });
-                    return;
-                  }
-                  navigation.navigate('EducatorHub', { user });
-                }}
-              />
+            {!showcase && (!session.isViewAsActive || isViewAsEmployeePreview()) && !isDemoUser(user) && (
+              <TraineeAttendanceHomeCard user={user} navigation={navigation} />
             )}
 
             {!showcase && !isOrientee && (!session.isViewAsActive || isViewAsEmployeePreview()) && !isDemoUser(user) && session.verificationStatus === 'verified' && (
@@ -657,12 +642,19 @@ export default function HomeScreen({ navigation, route }: any) {
               />
             )}
 
-          {!showcase && !isDemoUser(user) && isOrientee && (
-            <MyEvaluationsHomeCard
-              cacheIdentity={String(employeeId || '')}
-              onPress={() => navigation.navigate('MyEvaluations')}
-            />
-          )}
+            {!showcase && !isDemoUser(user) && isOrientee && (
+              <MyEvaluationsHomeCard
+                cacheIdentity={String(employeeId || '')}
+                onPress={() => navigation.navigate('MyEvaluations')}
+              />
+            )}
+
+            {!showcase && !isOrientee && (
+              <TimeBalanceEntryCard
+                variant="home"
+                onPress={() => navigation.navigate('TimeBalance', { user })}
+              />
+            )}
 
             {(!showcase || showcaseFeatures?.education === true) && (
               <EducationalHomeCard
@@ -680,6 +672,20 @@ export default function HomeScreen({ navigation, route }: any) {
                 onManage={() => navigation.navigate('EducationalActivityManagement', { user })}
               />
             )}
+
+            {!showcase && (!session.isViewAsActive || isViewAsEmployeePreview()) && !isDemoUser(user) && educatorHubHomeAccess.allowed && (
+              <EducatorHubHomeCard
+                onPress={() => {
+                  const rootNavigation = navigation.getParent?.();
+                  if (rootNavigation?.navigate) {
+                    rootNavigation.navigate('EducatorHub', { user });
+                    return;
+                  }
+                  navigation.navigate('EducatorHub', { user });
+                }}
+              />
+            )}
+
 
             <AdaptiveGrid minItemWidth={104} maxColumns={3} gap={10} style={s.homeInstrumentGrid} testID="home-shift-grid">
               <MiniShiftCard title="Next Duty" item={homeTodaySnapshot.nextShift} empty="No upcoming shift" tone="purple" graphic="next" />

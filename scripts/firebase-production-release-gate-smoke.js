@@ -5,6 +5,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const os = require('os');
 const gate = require('./firebase-production-release-gate');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -23,10 +24,15 @@ function check(condition, message) {
 
 check(contract.projectId === 'staff-request-app', 'production project is pinned to staff-request-app');
 check(contract.databaseId === '(default)', 'default Firestore database is pinned');
-check(contract.expectedFunctions.length === 140, 'function architecture contract contains 140 reviewed Functions including Personnel File platform functions, employee authority mutation and employee directory read');
+check(contract.expectedFunctions.length === 141, 'function architecture contract contains 141 reviewed Functions including Trainee Attendance, Personnel File platform functions, employee authority mutation and employee directory read');
 check(new Set(contract.expectedFunctions.map((item) => item.name)).size === contract.expectedFunctions.length, 'function architecture contract has no duplicate names');
+check(contract.expectedRuntime.functionsNode === '22', 'authoritative Functions runtime contract requires Node 22');
+check(contract.expectedFunctions.every((item) => item.runtime === 'nodejs22'), 'all 141 contracted Functions require nodejs22');
+check(contract.requiredSmokeChecks.some((item) => item.label === 'Node 22 runtime compatibility' && item.command === 'node' && item.args?.[0] === 'scripts/node-runtime-22-smoke.js'), 'Node 22 runtime compatibility is part of every reviewed Firebase release');
+check(typeof contract.protectedFiles['scripts/firebase-production-release-gate.js'] === 'string' && typeof contract.protectedFiles['scripts/node-runtime-22-smoke.js'] === 'string', 'release gate and Node 22 proof are byte-for-byte protected');
 check(contract.expectedFunctions.some((item) => item.name === 'educatorHubApi' && item.version === 'v2' && item.trigger === 'callable'), 'Educator Hub callable is explicitly contracted');
 check(contract.expectedFunctions.some((item) => item.name === 'educatorSummativeApi' && item.version === 'v2' && item.trigger === 'callable'), 'Educator Summative callable is explicitly contracted');
+check(contract.expectedFunctions.some((item) => item.name === 'traineeAttendanceApi' && item.version === 'v2' && item.trigger === 'callable'), 'Trainee Attendance callable is explicitly contracted');
 check(contract.expectedFunctions.some((item) => item.name === 'mutateEmployeeDirectory' && item.version === 'v2' && item.trigger === 'callable'), 'employee authority mutation callable is explicitly contracted');
 check(contract.expectedFunctions.some((item) => item.name === 'readEmployeeDirectory' && item.version === 'v2' && item.trigger === 'callable'), 'employee directory read callable is explicitly contracted');
 check(!contract.expectedFunctions.some((item) => item.name === 'syncDashboardRequestsSummaryOnRequestWrite'), 'retired Dashboard Request summary trigger is absent from the production topology contract');
@@ -69,6 +75,109 @@ const gateSource = fs.readFileSync(path.join(__dirname, 'firebase-production-rel
 check(gateSource.includes("mode === 'offline' || !productionDiscoveryAvailable"), 'function parity does not cascade false missing-inventory errors after discovery failure');
 check(gateSource.includes('discovery.deployedIndexesAvailable !== false') && gateSource.includes('discovery.indexStatesAvailable !== false'), 'index parity/readiness do not cascade false NOT_FOUND errors after discovery failure');
 
+function transitionReport() {
+  const rows = [];
+  return {
+    rows,
+    pass(label, detail = '') { rows.push({ status: 'PASS', label, detail }); },
+    fail(label, detail = '') { rows.push({ status: 'FAIL', label, detail }); },
+  };
+}
+
+const transitionContract = {
+  projectId: 'staff-request-app',
+  expectedRuntime: { functionsNode: '22' },
+  expectedFunctions: [
+    { name: 'runtimeCompleted', version: 'v2', trigger: 'callable', location: 'us-central1', memory: '256', runtime: 'nodejs22' },
+    { name: 'runtimeNext', version: 'v1', trigger: 'callable', location: 'us-central1', memory: '256', runtime: 'nodejs22' },
+    { name: 'runtimePending', version: 'v2', trigger: 'scheduled', location: 'us-central1', memory: '512', runtime: 'nodejs22' },
+  ],
+};
+const transitionLocal = [
+  { name: 'runtimeCompleted', version: 'v2', triggerClass: 'callable' },
+  { name: 'runtimeNext', version: 'v1', triggerClass: 'callable' },
+  { name: 'runtimePending', version: 'v2', triggerClass: 'scheduled' },
+];
+const transitionDeployed = [
+  { name: 'runtimeCompleted', version: 'v2', trigger: 'callable', location: 'us-central1', memory: '256', runtime: 'nodejs22' },
+  { name: 'runtimeNext', version: 'v1', trigger: 'callable', location: 'us-central1', memory: '256', runtime: 'nodejs20' },
+  { name: 'runtimePending', version: 'v2', trigger: 'scheduled', location: 'us-central1', memory: '512', runtime: 'nodejs20' },
+];
+const previousRuntimeTransition = process.env.DUTYSYNC_RELEASE_GATE_ALLOW_RUNTIME_TRANSITION;
+const previousRuntimeManifest = process.env.DUTYSYNC_RELEASE_GATE_RUNTIME_MANIFEST;
+const previousDeployTargets = process.env.DUTYSYNC_RELEASE_GATE_DEPLOY_TARGETS;
+const rolloutTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'dutysync-runtime-rollout-'));
+const rolloutManifestPath = path.join(rolloutTemp, 'batch.json');
+const transitionNames = transitionContract.expectedFunctions.map((item) => item.name).sort();
+function writeRolloutManifest(overrides = {}) {
+  fs.writeFileSync(rolloutManifestPath, `${JSON.stringify({
+    schemaVersion: 1,
+    projectId: 'staff-request-app',
+    fromRuntime: 'nodejs20',
+    toRuntime: 'nodejs22',
+    functionCount: transitionNames.length,
+    functionNamesSha256: gate.sha256(transitionNames.join('\n')),
+    completedFunctions: ['runtimeCompleted'],
+    pendingFunctions: ['runtimeNext', 'runtimePending'],
+    nextBatch: ['runtimeNext'],
+    ...overrides,
+  }, null, 2)}\n`, 'utf8');
+}
+try {
+  delete process.env.DUTYSYNC_RELEASE_GATE_ALLOW_RUNTIME_TRANSITION;
+  process.env.DUTYSYNC_RELEASE_GATE_RUNTIME_MANIFEST = rolloutManifestPath;
+  process.env.DUTYSYNC_RELEASE_GATE_DEPLOY_TARGETS = 'runtimeNext';
+  writeRolloutManifest();
+
+  const predeployTransitionReport = transitionReport();
+  gate.compareFunctionContract(transitionContract, transitionLocal, transitionDeployed, 'predeploy', predeployTransitionReport, true);
+  check(!predeployTransitionReport.rows.some((row) => row.status === 'FAIL'), 'per-Function nodejs20-to-nodejs22 rollout manifest accepts only the declared production state');
+
+  const randomMixtureReport = transitionReport();
+  gate.compareFunctionContract(transitionContract, transitionLocal, transitionDeployed.map((item) => item.name === 'runtimePending' ? { ...item, runtime: 'nodejs22' } : item), 'predeploy', randomMixtureReport, true);
+  check(randomMixtureReport.rows.some((row) => row.status === 'FAIL' && row.label === 'Production Function generation/runtime contract'), 'rollout manifest rejects an undeclared nodejs22 Function');
+
+  const thirdRuntimeReport = transitionReport();
+  gate.compareFunctionContract(transitionContract, transitionLocal, transitionDeployed.map((item) => item.name === 'runtimeNext' ? { ...item, runtime: 'nodejs18' } : item), 'predeploy', thirdRuntimeReport, true);
+  check(thirdRuntimeReport.rows.some((row) => row.status === 'FAIL' && row.label === 'Production Function generation/runtime contract'), 'rollout manifest rejects every runtime other than the per-Function nodejs20/nodejs22 expectation');
+
+  process.env.DUTYSYNC_RELEASE_GATE_DEPLOY_TARGETS = 'runtimePending';
+  const targetMismatchReport = transitionReport();
+  gate.compareFunctionContract(transitionContract, transitionLocal, transitionDeployed, 'predeploy', targetMismatchReport, true);
+  check(targetMismatchReport.rows.some((row) => row.status === 'FAIL' && row.label === 'Production runtime rollout manifest'), 'rollout manifest requires deploy targets to exactly match nextBatch');
+
+  process.env.DUTYSYNC_RELEASE_GATE_DEPLOY_TARGETS = 'runtimeNext';
+  writeRolloutManifest({ pendingFunctions: ['runtimeNext'] });
+  const partitionReport = transitionReport();
+  gate.compareFunctionContract(transitionContract, transitionLocal, transitionDeployed, 'predeploy', partitionReport, true);
+  check(partitionReport.rows.some((row) => row.status === 'FAIL' && row.label === 'Production runtime rollout manifest'), 'rollout manifest requires a complete disjoint Function partition');
+
+  writeRolloutManifest();
+  process.env.DUTYSYNC_RELEASE_GATE_ALLOW_RUNTIME_TRANSITION = 'nodejs20->nodejs22';
+  const legacyReport = transitionReport();
+  gate.compareFunctionContract(transitionContract, transitionLocal, transitionDeployed, 'predeploy', legacyReport, true);
+  check(legacyReport.rows.some((row) => row.status === 'FAIL' && row.label === 'Production runtime rollout manifest'), 'legacy broad runtime allowance is rejected');
+  delete process.env.DUTYSYNC_RELEASE_GATE_ALLOW_RUNTIME_TRANSITION;
+
+  const strictTransitionReport = transitionReport();
+  gate.compareFunctionContract(transitionContract, transitionLocal, transitionDeployed, 'strict', strictTransitionReport, true);
+  check(strictTransitionReport.rows.some((row) => row.status === 'FAIL' && row.label === 'Production runtime rollout manifest'), 'strict production verification rejects a rollout manifest');
+
+  delete process.env.DUTYSYNC_RELEASE_GATE_RUNTIME_MANIFEST;
+  delete process.env.DUTYSYNC_RELEASE_GATE_DEPLOY_TARGETS;
+  const strictFinalReport = transitionReport();
+  gate.compareFunctionContract(transitionContract, transitionLocal, transitionContract.expectedFunctions, 'strict', strictFinalReport, true);
+  check(!strictFinalReport.rows.some((row) => row.status === 'FAIL'), 'strict production verification accepts only the fully completed nodejs22 inventory');
+} finally {
+  fs.rmSync(rolloutTemp, { recursive: true, force: true });
+  if (previousRuntimeTransition === undefined) delete process.env.DUTYSYNC_RELEASE_GATE_ALLOW_RUNTIME_TRANSITION;
+  else process.env.DUTYSYNC_RELEASE_GATE_ALLOW_RUNTIME_TRANSITION = previousRuntimeTransition;
+  if (previousRuntimeManifest === undefined) delete process.env.DUTYSYNC_RELEASE_GATE_RUNTIME_MANIFEST;
+  else process.env.DUTYSYNC_RELEASE_GATE_RUNTIME_MANIFEST = previousRuntimeManifest;
+  if (previousDeployTargets === undefined) delete process.env.DUTYSYNC_RELEASE_GATE_DEPLOY_TARGETS;
+  else process.env.DUTYSYNC_RELEASE_GATE_DEPLOY_TARGETS = previousDeployTargets;
+}
+
 
 const windowsNode = gate.prepareSpawn('node', ['example.js'], 'win32', { ComSpec: 'cmd.exe' });
 check(windowsNode.executable === 'node' && windowsNode.args[0] === 'example.js', 'Windows node executable remains a direct spawn');
@@ -82,6 +191,7 @@ check(tsxSmokeChecks.length === 7, 'all seven TypeScript smoke regressions use t
 check(tsxSmokeChecks.every((item) => item.command === 'node'), 'TypeScript smoke regressions bypass npx/npm shell resolution');
 check(!contract.requiredSmokeChecks.some((item) => item.command === 'npx'), 'release-gate regression contract contains no npx commands');
 check(contract.requiredSmokeChecks.some((item) => item.label === 'Time Balance + Coverage' && item.args?.[0] === 'scripts/time-balance-production-regression-smoke.js'), 'Time Balance + Coverage regression is part of every reviewed Firebase release');
+check(contract.requiredSmokeChecks.some((item) => item.label === 'Trainee Attendance + Early Leave QR' && item.args?.[0] === 'scripts/trainee-attendance-wave-smoke.js'), 'Trainee Attendance regression is part of every reviewed Firebase release');
 
 const canonical = gate.canonicalIndex({
   collectionGroup: 'shiftEvents',

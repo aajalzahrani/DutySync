@@ -53,6 +53,20 @@ type Tone = {
 
 const AlertContext = createContext<AlertContextValue | null>(null);
 
+// Keep an immutable reference to React Native's native Alert before
+// AppAlertProvider replaces Alert.alert with DutySync's custom modal.
+// Native alerts can safely be presented above an already-open RN Modal.
+const systemAlert = Alert.alert.bind(Alert);
+
+export function showSystemAlert(
+  title: string,
+  message?: string,
+  buttons?: AlertButton[],
+  options?: AlertOptions,
+) {
+  systemAlert(title, message, buttons as any, options as any);
+}
+
 const TONES: Record<AlertToneName, Tone> = {
   success: {
     name: 'success',
@@ -101,7 +115,7 @@ export function useAppAlert() {
   if (!value) {
     return {
       showAlert: (title: string, message?: string, buttons?: AlertButton[], options?: AlertOptions) =>
-        Alert.alert(title, message, buttons as any, options as any),
+        showSystemAlert(title, message, buttons, options),
     };
   }
   return value;

@@ -7,9 +7,17 @@ import { colors } from '../theme';
 import { roleKey } from '../DutySyncUI';
 import { buildDashboardTimeContext } from '../dashboard/dashboardContext';
 import { canonicalEmployeeId } from '../employeeAccess';
-import { isEducation9DCode } from '../scheduleCodeContract';
+import { isEducation9DCode, normalizeScheduleCode } from '../scheduleCodeContract';
 import type { RosterItem } from '../useRoster';
 import type { EducatorHubAccessReason } from './educatorHubTypes';
+
+const WEEKEND_EDUCATOR_HUB_CODES = new Set(['DS', 'NS', 'AD', 'GDS', 'GNS', 'PD', 'PN', 'AN']);
+
+function isWeekendDateKey(dateKey: string) {
+  const parsed = new Date(`${dateKey}T12:00:00+03:00`);
+  const day = parsed.getUTCDay();
+  return day === 5 || day === 6;
+}
 
 export function canUseEducatorHubFromHomeContext(input: {
   user: any;
@@ -27,11 +35,13 @@ export function canUseEducatorHubFromHomeContext(input: {
   }
   if (employeeId === '8994') return { allowed: true, reason: 'employee_8994' };
   const todayDateKey = buildDashboardTimeContext(input.now || new Date()).riyadhCalendarDateKey;
-  const hasEducationDuty = (input.rosterItems || []).some((item) =>
-    item.date === todayDateKey && isEducation9DCode(item.shiftCode),
-  );
-  return hasEducationDuty
-    ? { allowed: true, reason: 'education_9d' }
+  const todayRows = (input.rosterItems || []).filter((item) => item.date === todayDateKey);
+  const hasEducationDuty = todayRows.some((item) => isEducation9DCode(item.shiftCode));
+  if (hasEducationDuty) return { allowed: true, reason: 'education_9d' };
+  const hasWeekendDuty = isWeekendDateKey(todayDateKey)
+    && todayRows.some((item) => WEEKEND_EDUCATOR_HUB_CODES.has(normalizeScheduleCode(item.shiftCode)));
+  return hasWeekendDuty
+    ? { allowed: true, reason: 'weekend_duty' }
     : { allowed: false, reason: null };
 }
 

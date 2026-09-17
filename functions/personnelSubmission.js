@@ -1183,6 +1183,8 @@ function publicSubmission(doc) {
     requirementName: cleanText(data.requirementName, 140),
     status: cleanText(data.status, 40),
     expiryDate: data.expiryDate || null,
+    detectedExpiryDate: data.detectedExpiryDate || null,
+    expiryOverride: data.expiryOverride === true,
     bookingDate: data.bookingDate || null,
     fileName: cleanText(data.fileName, 140),
     contentType: cleanText(data.contentType, 80),
@@ -1191,6 +1193,8 @@ function publicSubmission(doc) {
     verification: data.verification && typeof data.verification === "object" ? data.verification : null,
     precheck: data.precheck || null,
     submittedAt: data.submittedAt || null,
+    submittedByEmployeeId: cleanText(data.submittedByEmployeeId, 100),
+    submittedOnBehalf: data.submittedOnBehalf === true,
     reviewedAt: data.reviewedAt || null,
     reviewReason: cleanText(data.reviewReason, 500),
     storageAvailable: !!data.storagePath,
@@ -1305,7 +1309,7 @@ function createPersonnelSubmissionService(options) {
     return { requirements, submissions };
   }
 
-  async function resolveRequirement(actor, rawKey) {
+  async function resolveRequirement(actor, rawKey, options = {}) {
     const key = requirementKey(rawKey);
     if (!key) throw new HttpsError("invalid-argument", "Requirement is required.");
     const [catalog, assignments, fileSnap] = await Promise.all([
@@ -1319,7 +1323,7 @@ function createPersonnelSubmissionService(options) {
     const current = (Array.isArray(file.items) ? file.items : []).find((item) => itemKey(item) === key) || null;
     const builtin = !!builtinRequirements[key];
     const assigned = assignments[key]?.assigned === true;
-    if (!builtin && !assigned && !current) throw new HttpsError("permission-denied", "This Personnel File requirement is not assigned to your account.");
+    if (!options.allowUnassigned && !builtin && !assigned && !current) throw new HttpsError("permission-denied", "This Personnel File requirement is not assigned to your account.");
     return { key, requirement, current, assigned, file };
   }
 
@@ -1348,8 +1352,8 @@ function createPersonnelSubmissionService(options) {
     return { buffer, detected, pdfPageCount, maxPages };
   }
 
-  async function inspectSubmissionEvidence(payload, actor) {
-    const { key, requirement } = await resolveRequirement(actor, payload.requirementKey);
+  async function inspectSubmissionEvidence(payload, actor, allowUnassigned = false) {
+    const { key, requirement } = await resolveRequirement(actor, payload.requirementKey, { allowUnassigned });
     const { buffer, detected, pdfPageCount, maxPages } = validateEvidenceForRequirement(payload, requirement);
     const verificationSource = await loadVerificationSource(key);
     const ocrText = cleanText(payload.ocrText, MAX_OCR_CHARS);
@@ -1380,9 +1384,11 @@ function createPersonnelSubmissionService(options) {
     };
   }
 
-  async function submit(payload, actor, submissionKind) {
-    const { key, requirement, current } = await resolveRequirement(actor, payload.requirementKey);
-    if (submissionKind === "credential" && current && !submissionAllowedForStatus(current?.status || current?.employeeVisibleStatus, true)) {
+  async function submit(payload, actor, submissionKind, controlActor = null) {
+    const submittedOnBehalf = !!controlActor;
+    const submittingActor = controlActor || actor;
+    const { key, requirement, current } = await resolveRequirement(actor, payload.requirementKey, { allowUnassigned: submittedOnBehalf });
+    if (!submittedOnBehalf && submissionKind === "credential" && current && !submissionAllowedForStatus(current?.status || current?.employeeVisibleStatus, true)) {
       throw new HttpsError("failed-precondition", "This credential is current and is not yet eligible for replacement.");
     }
     if (submissionKind === "booking" && requirement.bookingPolicy !== "bookable" && requirement.bookable !== true) {
@@ -1428,14 +1434,15 @@ function createPersonnelSubmissionService(options) {
         verification: null,
         precheck: null,
         submittedAt,
-        submittedByUid: cleanText(actor.callerUid, 180),
-        submittedByEmployeeId: actor.employeeId,
+        submittedByUid: cleanText(submittingActor.callerUid, 180),
+        submittedByEmployeeId: submittingActor.employeeId,
+        submittedOnBehalf,
         updatedAt: submittedAt,
       });
-      await audit(actor, "booking_date_submitted", {
+      await audit(submittingActor, "booking_date_submitted", {
         targetEmployeeId: actor.employeeId,
         requirementKey: key,
-        source: "personnel_self_service",
+        source: submittedOnBehalf ? "personnel_control_center" : "personnel_self_service",
         safeDetails: { submissionId: ref.id, bookingDate },
       });
       return { submission: publicSubmission({
@@ -1469,13 +1476,22 @@ function createPersonnelSubmissionService(options) {
       : null;
 
     let expiryDate = null;
+    let detectedExpiryDate = null;
     let expirySource = "";
+    let expiryOverrideApplied = false;
     const bookingDate = null;
     if (requirement.expiryRequired !== false) {
       const automaticExpiry = isoDateKey(verification?.expiryDate || facts.expiryDate);
       const manualFallback = isoDateKey(payload.expiryDate);
-      expiryDate = automaticExpiry || manualFallback;
-      expirySource = automaticExpiry ? cleanText(verification?.expirySource || "document", 40) : (manualFallback ? "manual" : "");
+      const requestedOverride = submittedOnBehalf && payload.expiryOverride === true && !!manualFallback;
+      detectedExpiryDate = automaticExpiry || null;
+      expiryOverrideApplied = requestedOverride && manualFallback !== automaticExpiry;
+      expiryDate = requestedOverride ? manualFallback : (automaticExpiry || manualFallback);
+      expirySource = expiryOverrideApplied
+        ? "control_override"
+        : automaticExpiry
+          ? cleanText(verification?.expirySource || "document", 40)
+          : (manualFallback ? "manual" : "");
       if (!expiryDate) throw new HttpsError("invalid-argument", "DutySync could not read the credential expiry date. Confirm it manually and try again.");
       if (expiryDate < today) throw new HttpsError("invalid-argument", "The replacement credential expiry date cannot be in the past.");
     }
@@ -1514,6 +1530,8 @@ function createPersonnelSubmissionService(options) {
       requirementName: cleanText(requirement.displayName || key, 140),
       status: "uploading",
       expiryDate,
+      detectedExpiryDate,
+      expiryOverride: expiryOverrideApplied,
       expirySource,
       bookingDate,
       fileName,
@@ -1531,8 +1549,9 @@ function createPersonnelSubmissionService(options) {
       verification,
       precheck,
       submittedAt,
-      submittedByUid: cleanText(actor.callerUid, 180),
-      submittedByEmployeeId: actor.employeeId,
+      submittedByUid: cleanText(submittingActor.callerUid, 180),
+      submittedByEmployeeId: submittingActor.employeeId,
+      submittedOnBehalf,
       updatedAt: submittedAt,
     });
 
@@ -1546,6 +1565,7 @@ function createPersonnelSubmissionService(options) {
           metadata: {
             dutysyncKind: "personnel_submission",
             employeeId: actor.employeeId,
+            submittedByEmployeeId: submittingActor.employeeId,
             requirementKey: key,
             submissionId: ref.id,
           },
@@ -1558,13 +1578,24 @@ function createPersonnelSubmissionService(options) {
       throw error;
     }
 
-    await audit(actor, submissionKind === "booking" ? "booking_evidence_submitted" : "credential_replacement_submitted", {
+    await audit(submittingActor, submittedOnBehalf ? "credential_update_submitted_on_behalf" : (submissionKind === "booking" ? "booking_evidence_submitted" : "credential_replacement_submitted"), {
       targetEmployeeId: actor.employeeId,
       requirementKey: key,
-      source: "personnel_self_service",
-      safeDetails: { submissionId: ref.id, contentType: detected.contentType, byteSize: buffer.length, precheck: precheck.outcome, verificationStatus: cleanText(verification?.status, 60), verificationProvider: cleanText(verification?.provider, 40), expirySource },
+      source: submittedOnBehalf ? "personnel_control_center" : "personnel_self_service",
+      safeDetails: {
+        submissionId: ref.id,
+        contentType: detected.contentType,
+        byteSize: buffer.length,
+        precheck: precheck.outcome,
+        verificationStatus: cleanText(verification?.status, 60),
+        verificationProvider: cleanText(verification?.provider, 40),
+        expirySource,
+        detectedExpiryDate,
+        expiryOverrideApplied,
+        submittedByEmployeeId: submittingActor.employeeId,
+      },
     });
-    return { submission: publicSubmission({ id: ref.id, ...({ submissionKind, requirementKey: key, requirementName: requirement.displayName, status: "needs_review", expiryDate, bookingDate, fileName, contentType: detected.contentType, byteSize: buffer.length, verificationUrl: cleanText(verification?.directUrl || verificationUrl?.href || "", 1500), verification, precheck }) }) };
+    return { submission: publicSubmission({ id: ref.id, ...({ submissionKind, requirementKey: key, requirementName: requirement.displayName, status: "needs_review", expiryDate, detectedExpiryDate, expiryOverride: expiryOverrideApplied, bookingDate, fileName, contentType: detected.contentType, byteSize: buffer.length, verificationUrl: cleanText(verification?.directUrl || verificationUrl?.href || "", 1500), verification, precheck, submittedByEmployeeId: submittingActor.employeeId, submittedOnBehalf }) }) };
   }
 
   async function locateOwnSubmission(actor, submissionId, submissionKind) {
@@ -1894,7 +1925,8 @@ function createPersonnelSubmissionService(options) {
         restrictions: recalculated.restrictions,
         updatedAt: FieldValue.serverTimestamp(),
         sourceUpdatedAt: FieldValue.serverTimestamp(),
-        lastSelfServiceReviewAt: FieldValue.serverTimestamp(),
+        lastPersonnelReviewAt: FieldValue.serverTimestamp(),
+        ...(freshSubmission.submittedOnBehalf === true ? {} : { lastSelfServiceReviewAt: FieldValue.serverTimestamp() }),
       }, { merge: true });
       transaction.set(ref, {
         status: "approved",
@@ -1966,6 +1998,14 @@ function createPersonnelSubmissionService(options) {
     return { submissionsDeleted: docs.length };
   }
 
+  async function inspectCredentialForEmployee(payload, targetActor) {
+    return inspectSubmissionEvidence(payload, targetActor, true);
+  }
+
+  async function submitCredentialForEmployee(payload, targetActor, controlActor) {
+    return submit(payload, targetActor, "credential", controlActor);
+  }
+
   async function handleSelf(action, payload, actor) {
     if (action === "portal_state") return portalState(actor);
     if (action === "inspect_submission_evidence") return inspectSubmissionEvidence(payload, actor);
@@ -1995,6 +2035,8 @@ function createPersonnelSubmissionService(options) {
     handleControl,
     listReviewQueue,
     listLifecycleIssues,
+    inspectCredentialForEmployee,
+    submitCredentialForEmployee,
     purgeEmployee,
   };
 }

@@ -70,9 +70,9 @@ check(!center.includes("firebase/firestore"), "Control Center adds no direct Fir
 check(!center.match(/\b(getDocs|getDoc|collection|query|where|onSnapshot)\s*\(/), "Control Center adds no direct Firestore read/listener sites");
 
 check(service.includes("httpsCallable(cloudFunctions, 'personnelFileControlApi')"), "Control Center service reuses the existing callable topology");
-check(service.includes("fileContentBase64") && !service.includes("expo-file-system/legacy"), "Evidence preview uses the reviewed submission payload directly without extra storage plumbing");
-check(service.includes("expo-print") && service.includes("Print.printAsync({ uri })"), "PDF review reuses existing Expo Print capability on iOS and Android");
-check(service.includes("data:application/pdf;base64") && !service.includes("getContentUriAsync") && !service.includes("expo-intent-launcher"), "PDF review uses in-memory base64 preview without a new native dependency");
+check(service.includes("fileContentBase64") && service.includes("FileSystem.writeAsStringAsync"), "Evidence preview writes the reviewed callable payload to a bounded cache file");
+check(service.includes("expo-sharing") && service.includes("Sharing.shareAsync(uri"), "PDF review uses the existing file/share path on iOS and Android");
+check(!service.includes("expo-print") && !service.includes("getContentUriAsync") && !service.includes("expo-intent-launcher"), "PDF review avoids printer and Android intent plumbing");
 check(!service.includes("expo-camera"), "Patch 3 does not reintroduce Camera/KFMC capture");
 check(!service.includes("firebase/firestore"), "Control Center service adds no direct Firestore path");
 
@@ -89,7 +89,7 @@ check(crypto.createHash("sha256").update(protectedBlock).digest("hex").length ==
 
 check(firestoreRules.includes("match /personnelCredentialSubmissions/{document=**}") && firestoreRules.includes("allow read, write: if false;"), "Personnel submission collections remain client fail-closed in Firestore Rules");
 check(storageRules.includes("match /personnel-submissions/{document=**}") && storageRules.includes("allow read, write: if false;"), "Personnel Storage remains client fail-closed");
-check(!service.includes("expo-sharing"), "Patch 3 adds no expo-sharing import or runtime dependency");
+check(service.includes("expo-sharing") && packageJson.includes('"expo-sharing"'), "PDF review uses the existing declared expo-sharing dependency");
 check(center.includes("new Map<string, PersonnelVerificationSource>()") && center.includes("(sources as PersonnelVerificationSource[]).forEach"), "Verification-source map retains explicit PersonnelVerificationSource typing");
 
 console.log(`DUTYSYNC PERSONNEL PLATFORM PATCH 3 SMOKE: ${checks} checks passed`);

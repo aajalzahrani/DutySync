@@ -99,7 +99,7 @@ async function main() {
     await denied(setDoc(doc(clientDb, 'employeeDirectory', 'forged'), { employeeId: '9999' }), 'clients cannot create safe directory documents');
     await denied(updateDoc(directoryRef, { role: 'owner' }), 'clients cannot update safe directory documents');
     await denied(deleteDoc(directoryRef), 'clients cannot delete safe directory documents');
-    await allowed(getDoc(employeeRef), 'Wave A preserves temporary P0-A cross-employee read compatibility');
+    await denied(getDoc(employeeRef), 'safe directory access does not reopen private cross-employee records');
 
     await signOut(clientAuth);
     await denied(getDoc(directoryRef), 'signed-out users cannot read safe directory documents');

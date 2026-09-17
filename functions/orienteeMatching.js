@@ -267,15 +267,20 @@ function evaluateEducationMatches({ coverageDocs = [], manualAssignments = [], d
 
 module.exports = {
   collectEducationOrientees,
+  collectTrainerPool,
   educationReminderDedupeKey,
   evaluateEducationMatches,
+  findManualAssignment,
+  findTrainerForManualAssignment,
   findUniqueTrainerMatch,
   isEducation9DCode,
   isOrienteeCode,
   normalizeArea,
   normalizeCode,
   normalizeShift,
+  orienteeKey,
   orienteeMatchesTrainer,
   resolveTargetContext,
+  trainerIdentityKey,
   trainerMatchesShift,
 };

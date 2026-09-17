@@ -89,7 +89,7 @@ async function main() {
     ]);
 
     await allowed(getDoc(ownRef), 'employee read required for session remains allowed');
-    await allowed(getDoc(otherRef), 'temporary cross-employee directory read remains allowed');
+    await denied(getDoc(otherRef), 'strict self-only employee reads deny cross-employee access');
 
     await denied(updateDoc(ownRef, { role: 'owner' }), 'normal employee cannot change own role to owner');
     await denied(updateDoc(ownRef, { role: 'supervisor' }), 'normal employee cannot change own role to supervisor');
@@ -146,16 +146,16 @@ async function main() {
     await allowed(updateDoc(ownRef, { leaveBalances: { annual: { total: 21 } } }), 'own leave balance compatibility update remains allowed');
     await denied(updateDoc(otherRef, { policyAcceptedVersion: 'v1' }), 'self-service fields cannot be written to another employee');
 
-    await allowed(getDoc(doc(clientDb, 'employeeAccessPrincipals', credential.user.uid)), 'access-principal reads remain compatible');
+    await denied(getDoc(doc(clientDb, 'employeeAccessPrincipals', credential.user.uid)), 'access-principal client reads are denied');
     await denied(setDoc(doc(clientDb, 'employeeAccessPrincipals', credential.user.uid), { role: 'owner' }, { merge: true }), 'access-principal client writes are denied');
-    await allowed(getDoc(doc(clientDb, 'employeeAccessScopes', '1001')), 'access-scope reads remain compatible');
+    await denied(getDoc(doc(clientDb, 'employeeAccessScopes', '1001')), 'access-scope client reads are denied');
     await denied(setDoc(doc(clientDb, 'employeeAccessScopes', '1001'), { managedEmployeeIds: ['9999'] }, { merge: true }), 'access-scope client writes are denied');
     await denied(getDoc(doc(clientDb, 'employeeAuthUidBindings', credential.user.uid)), 'UID binding registry client reads are denied');
     await denied(getDocs(collection(clientDb, 'employeeAuthUidBindings')), 'UID binding registry client queries are denied');
     await denied(setDoc(doc(clientDb, 'employeeAuthUidBindings', 'forged'), { employeeDocumentId: 'employee-own', employeeId: '1001' }), 'UID binding registry client creates are denied');
     await denied(updateDoc(doc(clientDb, 'employeeAuthUidBindings', credential.user.uid), { employeeDocumentId: 'employee-other' }), 'UID binding registry client updates are denied');
     await denied(deleteDoc(doc(clientDb, 'employeeAuthUidBindings', credential.user.uid)), 'UID binding registry client deletes are denied');
-    await allowed(getDoc(doc(clientDb, 'shiftEventOperationalLocks', 'lock')), 'operational-lock reads remain compatible');
+    await denied(getDoc(doc(clientDb, 'shiftEventOperationalLocks', 'lock')), 'operational-lock client reads are denied');
     await denied(setDoc(doc(clientDb, 'shiftEventOperationalLocks', 'forged'), { code: 'DS' }), 'operational-lock client writes are denied');
 
     await signOut(clientAuth);

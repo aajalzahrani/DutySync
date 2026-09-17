@@ -10,8 +10,8 @@ import {
   where,
 } from 'firebase/firestore';
 
-import { db } from '../firebaseConfig';
-import { setDoc } from '../viewAs/guardedFirestore';
+import { cloudFunctions, db } from '../firebaseConfig';
+import { httpsCallable } from '../viewAs/guardedFunctions';
 import {
   educationOrienteeKeyForEntry,
   educationOrienteeManualDocId,
@@ -95,23 +95,24 @@ export async function loadOrienteeManualAssignmentsForDate(
 }
 
 export async function saveOrienteeManualAssignmentVerified(
-  documentId: string,
+  _documentId: string,
   assignment: OrienteeManualAssignment,
 ): Promise<OrienteeManualAssignment> {
-  const assignmentRef = doc(db, 'orienteeManualAssignments', documentId);
-  await setDoc(assignmentRef, assignment, { merge: true });
-
-  const persistedAssignmentSnap = await getDoc(assignmentRef);
-  if (!persistedAssignmentSnap.exists()) {
+  const { assignedAt: _assignedAt, ...serializableAssignment } = assignment as OrienteeManualAssignment & { assignedAt?: unknown };
+  const callable = httpsCallable(cloudFunctions, 'traineeAttendanceApi');
+  const result: any = await callable({
+    action: 'save_manual_assignment',
+    assignment: serializableAssignment,
+    expectedRevision: Number((assignment as any)?.revision || 0),
+    clientRequestId: `trainer_assignment_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
+  });
+  const persisted = result?.data?.assignment;
+  if (!persisted?.id) {
     const verificationError: any = new Error('Trainer assignment could not be verified after save.');
     verificationError.code = 'trainer-assignment/readback-missing';
     throw verificationError;
   }
-
-  return {
-    id: persistedAssignmentSnap.id,
-    ...(persistedAssignmentSnap.data() as any),
-  } as OrienteeManualAssignment;
+  return persisted as OrienteeManualAssignment;
 }
 
 export function educationManualAssignmentServerTimestamp() {

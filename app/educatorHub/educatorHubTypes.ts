@@ -1,4 +1,4 @@
-export type EducatorHubAccessReason = 'owner' | 'employee_8994' | 'education_9d';
+export type EducatorHubAccessReason = 'owner' | 'employee_8994' | 'education_9d' | 'weekend_duty';
 export type SpotCheckResponseState = 'done' | 'review';
 export type SpotCheckDecision = 'approved' | 'rejected';
 export type SpotCheckStatus = 'pending_trainee_review' | 'pending_final_approval' | 'finalized';

@@ -36,10 +36,13 @@ assert.strictEqual(platform.isPersonnel9QCode(" 9q12 "), true);
 assert.strictEqual(platform.isPersonnel9QCode("19Q12"), false);
 assert.strictEqual(platform.isPersonnel9QCode("9D12"), false);
 
-for (const key of ["bls_certificate", "acls_certificate", "pals_certificate", "nrp_certificate", "scfhs_license"]) {
+for (const key of ["bls_certificate", "acls_certificate", "pals_certificate", "nrp_certificate"]) {
   assert.strictEqual(platform.BUILTIN_REQUIREMENTS[key].officialVerificationEligible, true, `${key} must be official-verification eligible`);
   assert.strictEqual(platform.BUILTIN_REQUIREMENTS[key].warningDays, 60, `${key} must use the 60-day threshold`);
 }
+assert.strictEqual(platform.BUILTIN_REQUIREMENTS.scfhs_license.officialVerificationEligible, false, "SCFHS must remain internal-review only");
+assert.strictEqual(platform.BUILTIN_REQUIREMENTS.scfhs_license.verificationMode, "internal", "SCFHS must not expose an online verifier");
+assert.strictEqual(platform.BUILTIN_REQUIREMENTS.scfhs_license.warningDays, 60, "SCFHS must retain the 60-day threshold");
 assert.strictEqual(platform.BUILTIN_REQUIREMENTS.fire_response_certificate.bookable, true);
 assert.strictEqual(platform.BUILTIN_REQUIREMENTS.scfhs_license.bookable, false);
 assert.strictEqual(platform.BUILTIN_REQUIREMENTS.medical_malpractice_insurance.maxPages, 5);

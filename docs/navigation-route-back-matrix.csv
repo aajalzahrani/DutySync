@@ -52,7 +52,12 @@ EducationalActivityEditor,EducationalActivityEditorScreen,Root Stack,Educational
 EducationalActivityManagementDetails,EducationalActivityManagementDetailsScreen,Root Stack,"Management list; Speaker Activities",Stack detail,Accessible custom back,Enabled,Pop one route,No,EducationalActivities,Approved
 EducationalActivityQrScanner,EducationalActivityQrScannerScreen,Root Stack,Educational Activity details,Camera detail,Accessible close,Enabled,Pop one route,No,EducationalActivities,Approved
 EducationalActivityQrDisplay,EducationalActivityQrDisplayScreen,Root Stack,Assigned session management,Stack detail,Accessible custom back,Enabled,Pop one route,No,EducationalActivities,Approved
+TraineeAttendance,TraineeAttendanceScreen,Root Stack,Home Attendance card,Stack detail,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Approved
+TraineeAttendanceQrDisplay,TraineeAttendanceQrDisplayScreen,Root Stack,Trainee Attendance trainer action,Stack detail,Accessible custom back,Enabled,Pop one route,No,TraineeAttendance,Approved
+TraineeAttendanceQrScanner,TraineeAttendanceQrScannerScreen,Root Stack,Trainee Attendance trainee action,Camera detail,Accessible custom back,Enabled,Pop one route,No,TraineeAttendance,Approved
 EducatorHub,EducatorHubScreen,Root Stack,Home Educator Hub card,Stack detail,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Approved
+EducatorAttendanceControl,EducatorHubScreen,Root Stack,Educator Hub Attendance Control card,Stack detail,Accessible custom back,Enabled,Pop one route,No,EducatorHub,Approved
+EducatorTraineeEvents,EducatorHubScreen,Root Stack,Educator Hub Trainee Events card,Stack detail,Accessible custom back,Enabled,Pop one route,No,EducatorHub,Approved
 EducatorSpotCheckCenter,EducatorHubScreen,Root Stack,Educator Hub Spot Check card,Stack detail,Accessible custom back,Enabled,Pop one route,No,EducatorHub,Approved
 EducatorTraineeProfile,EducatorTraineeProfileScreen,Root Stack,Educator Hub trainee card,Stack detail,Accessible custom back,Enabled,Pop one route,No,EducatorHub,Approved
 EducatorSpotCheck,EducatorSpotCheckScreen,Root Stack,Educator Hub or trainee profile,Form with unsaved data,Accessible custom back,Enabled through beforeRemove,Pop through beforeRemove,Yes,EducatorHub,Approved guarded form

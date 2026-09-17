@@ -41,6 +41,10 @@ const SUMMATIVE_VIEW_AS_READ_ACTIONS = new Set([
   'my_summary', 'my_list', 'my_details',
 ]);
 
+const TRAINEE_ATTENDANCE_VIEW_AS_READ_ACTIONS = new Set([
+  'trainer_home', 'trainee_home',
+]);
+
 function educatorHubAction(data: any) {
   return String(data && typeof data === 'object' && !Array.isArray(data) ? data.action || '' : '').trim().toLowerCase();
 }
@@ -55,6 +59,12 @@ function isSummativeViewAsRead(name: string, data: any) {
   return isViewAsEmployeePreview()
     && name === 'educatorSummativeApi'
     && SUMMATIVE_VIEW_AS_READ_ACTIONS.has(educatorHubAction(data));
+}
+
+function isTraineeAttendanceViewAsRead(name: string, data: any) {
+  return isViewAsEmployeePreview()
+    && name === 'traineeAttendanceApi'
+    && TRAINEE_ATTENDANCE_VIEW_AS_READ_ACTIONS.has(educatorHubAction(data));
 }
 
 
@@ -84,13 +94,15 @@ function assertCallableAllowed(name: unknown, data?: any) {
   if (VIEW_AS_READ_ONLY_CALLABLES.has(callableName)) return;
   if (isEducatorHubViewAsRead(callableName, data)) return;
   if (isSummativeViewAsRead(callableName, data)) return;
+  if (isTraineeAttendanceViewAsRead(callableName, data)) return;
   assertViewAsMutationAllowed(`Cloud Function ${callableName || 'call'}`);
 }
 
 function previewPayload(name: string, data: any) {
   const educatorRead = isEducatorHubViewAsRead(name, data);
   const summativeRead = isSummativeViewAsRead(name, data);
-  if (!isViewAsActive() || (!VIEW_AS_CONTEXT_CALLABLES.has(name) && !educatorRead && !summativeRead)) return data;
+  const attendanceRead = isTraineeAttendanceViewAsRead(name, data);
+  if (!isViewAsActive() || (!VIEW_AS_CONTEXT_CALLABLES.has(name) && !educatorRead && !summativeRead && !attendanceRead)) return data;
   const preview = educationalViewAsRequest();
   if (!preview) return data;
   const base = data && typeof data === 'object' && !Array.isArray(data) ? data : {};

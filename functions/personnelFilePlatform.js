@@ -404,6 +404,7 @@ function createPersonnelFilePlatform(options) {
     return {
       canReview: true,
       canViewCompliance: true,
+      canManageCredentials: true,
       canAssignRequirements: true,
       canConfigureRequirements: configRole,
       canConfigureVerificationSources: configRole,
@@ -616,6 +617,20 @@ function createPersonnelFilePlatform(options) {
     return { id: snapshot.id, data, employeeId };
   }
 
+  async function resolveCredentialControlTarget(payload, actor) {
+    const target = await resolveTargetEmployee(payload);
+    if (target.data?.isActive === false) throw new HttpsError("failed-precondition", "Inactive employees cannot receive Personnel File credential updates.");
+    return {
+      id: target.id,
+      data: target.data,
+      employeeId: target.employeeId,
+      role: normalizeRole(target.data?.role),
+      callerUid: actor.callerUid,
+      todayDateKey: actor.todayDateKey,
+      accessReason: "personnel_control_target",
+    };
+  }
+
   async function loadEmployeeRequirements(payload) {
     const target = await resolveTargetEmployee(payload);
     const snap = await db.collection(REQUIREMENT_ASSIGNMENTS).doc(target.employeeId).get();
@@ -706,6 +721,14 @@ function createPersonnelFilePlatform(options) {
       return submissionService.handleSelf(action, payload, selfActor);
     }
     const actor = await resolveControlActor(payload, context);
+    if (action === "inspect_credential_for_employee") {
+      const targetActor = await resolveCredentialControlTarget(payload, actor);
+      return submissionService.inspectCredentialForEmployee(payload, targetActor);
+    }
+    if (action === "submit_credential_for_employee") {
+      const targetActor = await resolveCredentialControlTarget(payload, actor);
+      return submissionService.submitCredentialForEmployee(payload, targetActor, actor);
+    }
     if (submissionService.controlActions.has(action)) {
       if (action === "upsert_verification_source") requireConfigurationActor(actor, "Verification source configuration");
       return submissionService.handleControl(action, payload, actor);

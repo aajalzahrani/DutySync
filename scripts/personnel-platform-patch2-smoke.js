@@ -81,7 +81,7 @@ const screen = fs.readFileSync(path.join(root, "app", "PersonnelFileScreen.tsx")
 const firestoreRules = fs.readFileSync(path.join(root, "firestore.rules"), "utf8");
 const storageRules = fs.readFileSync(path.join(root, "storage.rules"), "utf8");
 
-check(platform.includes('documentType: kfmcId ? "image_or_pdf" : "pdf"'), "KFMC ID uses image/PDF upload instead of camera capture");
+check(platform.includes('const imageOrPdf = kfmcId || HEART_IMAGE_REQUIREMENT_KEYS.has(key)') && platform.includes('documentType: imageOrPdf ? "image_or_pdf" : "pdf"'), "KFMC ID uses image/PDF upload instead of camera capture");
 check(!screen.includes("expo-camera"), "Personnel File screen still has no camera capture UI");
 check(client.includes("expo-camera") && client.includes("Camera.scanFromURLAsync"), "Existing expo-camera is used only for static uploaded-image QR/barcode inspection");
 check(!client.includes("CameraView") && !client.includes("requestCameraPermissions") && !client.includes("requestCameraPermissionsAsync"), "Personnel evidence flow introduces no live camera capture or camera permission path");

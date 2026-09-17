@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "wave": "DUTYSYNC_TRAINEE_ATTENDANCE_CONTROL_WEEKEND_HUB",
+  "productionProject": "staff-request-app",
+  "baselineHead": "8d82487acacee9e6059ada701b55c6014c53b6e1",
+  "executed": false,
+  "firebase": {
+    "functionCreates": [
+      "traineeAttendanceApi"
+    ],
+    "functionUpdates": [
+      "educatorHubApi",
+      "traineeAttendanceApi"
+    ],
+    "rulesDeployRequired": true,
+    "indexesDeployRequired": false,
+    "indexChanges": [],
+    "newCollections": [
+      "traineeAttendance",
+      "traineeAttendanceAudits",
+      "traineeAttendanceSecrets",
+      "traineeAttendanceQrApprovals",
+      "orienteeManualAssignmentAudits"
+    ],
+    "existingCollectionsWrittenByServer": [
+      "orienteeManualAssignments",
+      "systemSignals/scheduleChanges",
+      "educatorHub/traineeEvents/events"
+    ]
+  },
+  "client": {
+    "easOtaRequired": true,
+    "runtimeVersionChangeRequired": false,
+    "appVersionChangeRequired": false,
+    "nativeBuildRequired": false,
+    "nativeDependencyChanges": [],
+    "nativePermissionChanges": []
+  },
+  "releaseOrder": [
+    "Deploy the reviewed traineeAttendanceApi and educatorHubApi updates.",
+    "Publish the reviewed JS/TS EAS OTA update to the current compatible runtime.",
+    "If the original Attendance Wave rules have not yet been deployed, deploy the already-reviewed firestore.rules from that wave.",
+    "Run the strict production release gate again."
+  ],
+  "preReleaseValidation": [
+    "node scripts/trainee-attendance-wave-smoke.js",
+    "node scripts/trainee-attendance-control-weekend-smoke.js",
+    "node scripts/firebase-production-release-gate-smoke.js",
+    "node scripts/firebase-production-release-gate.js --mode offline",
+    "node scripts/firebase-production-release-gate.js --mode strict"
+  ],
+  "notExecutedInThisWave": [
+    "firebase deploy",
+    "eas update",
+    "eas build",
+    "expo prebuild",
+    "app version bump",
+    "runtime version bump"
+  ],
+  "attendanceControl": {
+    "access": [
+      "current education 9D staff",
+      "employee 8994"
+    ],
+    "weekendHubCodes": [
+      "DS",
+      "NS",
+      "AD",
+      "GDS",
+      "GNS",
+      "PD",
+      "PN",
+      "AN"
+    ],
+    "weekendDays": [
+      "Friday",
+      "Saturday"
+    ],
+    "checkInQr": "scheduled start - 30 minutes through shift end (end-exclusive)",
+    "normalCheckoutQr": "opens at scheduled shift end; 30-minute post-shift grace",
+    "earlyLeave": "scheduled start through shift end (end-exclusive), trainer-specific QR, mandatory note",
+    "manualCorrection": "callable-only, mandatory note, revision-guarded, immutable before/after audit"
+  }
+}

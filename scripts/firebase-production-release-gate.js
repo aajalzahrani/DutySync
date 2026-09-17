@@ -406,6 +406,7 @@ function compareFunctionContract(contract, localRows, deployedRows, mode, report
   if (mode === 'offline' || !productionDiscoveryAvailable) return;
 
   const allowedPendingCreate = new Set(String(process.env.DUTYSYNC_RELEASE_GATE_ALLOW_PENDING_CREATE || '').split(',').map((v) => v.trim()).filter(Boolean));
+  const runtimeRollout = loadRuntimeRolloutManifest(contract, mode, report);
   const missingDeployed = [...expected.keys()].filter((name) => !deployed.has(name) && !allowedPendingCreate.has(name));
   const extraDeployed = [...deployed.keys()].filter((name) => !expected.has(name));
   if (missingDeployed.length || extraDeployed.length) {
@@ -420,11 +421,94 @@ function compareFunctionContract(contract, localRows, deployedRows, mode, report
     const actual = deployed.get(name);
     if (!actual) continue;
     for (const field of ['version', 'trigger', 'location', 'memory', 'runtime']) {
-      if (String(actual[field]) !== String(expectedItem[field])) drift.push(`${name}.${field}: ${actual[field]} != ${expectedItem[field]}`);
+      if (field === 'runtime' && runtimeRollout) {
+        const expectedRuntime = runtimeRollout.completed.has(name) ? runtimeRollout.to : runtimeRollout.from;
+        if (String(actual[field]) !== expectedRuntime) drift.push(`${name}.runtime: ${actual[field]} != manifest ${expectedRuntime}`);
+        continue;
+      }
+      if (String(actual[field]) === String(expectedItem[field])) continue;
+      drift.push(`${name}.${field}: ${actual[field]} != ${expectedItem[field]}`);
     }
   }
   if (drift.length) report.fail('Production Function generation/runtime contract', drift.slice(0, 15).join('; '));
-  else report.pass('Production Function generation/runtime contract', 'version/trigger/location/memory/runtime all match');
+  else if (runtimeRollout) {
+    report.pass('Production Function generation/runtime contract', `all non-runtime fields match; manifest pins ${runtimeRollout.completed.size} ${runtimeRollout.to} and ${runtimeRollout.pending.size} ${runtimeRollout.from}`);
+  } else {
+    report.pass('Production Function generation/runtime contract', 'version/trigger/location/memory/runtime all match');
+  }
+}
+
+function loadRuntimeRolloutManifest(contract, mode, report) {
+  const legacyAllowance = String(process.env.DUTYSYNC_RELEASE_GATE_ALLOW_RUNTIME_TRANSITION || '').trim();
+  const manifestPath = String(process.env.DUTYSYNC_RELEASE_GATE_RUNTIME_MANIFEST || '').trim();
+  const deployTargets = String(process.env.DUTYSYNC_RELEASE_GATE_DEPLOY_TARGETS || '').split(',').map((value) => value.trim()).filter(Boolean);
+  if (legacyAllowance) {
+    report.fail('Production runtime rollout manifest', 'DUTYSYNC_RELEASE_GATE_ALLOW_RUNTIME_TRANSITION is not accepted; use the per-Function rollout manifest');
+  }
+  if (!manifestPath) {
+    if (deployTargets.length) report.fail('Production runtime rollout manifest', 'deploy targets were provided without DUTYSYNC_RELEASE_GATE_RUNTIME_MANIFEST');
+    return null;
+  }
+  if (mode !== 'predeploy') {
+    report.fail('Production runtime rollout manifest', 'DUTYSYNC_RELEASE_GATE_RUNTIME_MANIFEST is valid only in predeploy mode');
+    return null;
+  }
+  const errors = [];
+  if (!path.isAbsolute(manifestPath)) errors.push('manifest path must be absolute');
+  let manifest = null;
+  try {
+    manifest = readJson(manifestPath);
+  } catch (error) {
+    errors.push(`manifest could not be read: ${error.message}`);
+  }
+  if (!manifest) {
+    report.fail('Production runtime rollout manifest', errors.join('; '));
+    return null;
+  }
+
+  const expectedNames = contract.expectedFunctions.map((item) => item.name).sort();
+  const expectedNameSet = new Set(expectedNames);
+  const completedList = Array.isArray(manifest.completedFunctions) ? manifest.completedFunctions.map(String) : [];
+  const pendingList = Array.isArray(manifest.pendingFunctions) ? manifest.pendingFunctions.map(String) : [];
+  const nextBatch = Array.isArray(manifest.nextBatch) ? manifest.nextBatch.map(String) : [];
+  const completed = new Set(completedList);
+  const pending = new Set(pendingList);
+  const next = new Set(nextBatch);
+  const expectedTarget = `nodejs${contract.expectedRuntime?.functionsNode || ''}`;
+  const expectedDigest = sha256(expectedNames.join('\n'));
+
+  if (manifest.schemaVersion !== 1) errors.push('schemaVersion must be 1');
+  if (manifest.projectId !== contract.projectId) errors.push(`projectId ${manifest.projectId || ''} != ${contract.projectId}`);
+  if (manifest.fromRuntime !== 'nodejs20') errors.push(`fromRuntime ${manifest.fromRuntime || ''} != nodejs20`);
+  if (manifest.toRuntime !== expectedTarget) errors.push(`toRuntime ${manifest.toRuntime || ''} != ${expectedTarget}`);
+  if (manifest.fromRuntime === manifest.toRuntime) errors.push('fromRuntime and toRuntime must differ');
+  if (Number(manifest.functionCount) !== expectedNames.length) errors.push(`functionCount ${manifest.functionCount} != ${expectedNames.length}`);
+  if (manifest.functionNamesSha256 !== expectedDigest) errors.push('functionNamesSha256 does not match the authoritative Function inventory');
+  if (completed.size !== completedList.length) errors.push('completedFunctions contains duplicates');
+  if (pending.size !== pendingList.length) errors.push('pendingFunctions contains duplicates');
+  if (next.size !== nextBatch.length) errors.push('nextBatch contains duplicates');
+  if (!nextBatch.length || nextBatch.length > 10) errors.push('nextBatch must contain 1 to 10 Functions');
+
+  const unknown = [...new Set([...completed, ...pending])].filter((name) => !expectedNameSet.has(name)).sort();
+  const overlap = [...completed].filter((name) => pending.has(name)).sort();
+  const missing = expectedNames.filter((name) => !completed.has(name) && !pending.has(name));
+  const nextOutsidePending = [...next].filter((name) => !pending.has(name)).sort();
+  if (unknown.length) errors.push(`unknown Functions=[${unknown.join(', ')}]`);
+  if (overlap.length) errors.push(`completed/pending overlap=[${overlap.join(', ')}]`);
+  if (missing.length) errors.push(`unclassified Functions=[${missing.join(', ')}]`);
+  if (nextOutsidePending.length) errors.push(`nextBatch not pending=[${nextOutsidePending.join(', ')}]`);
+
+  const normalizedTargets = [...deployTargets].sort();
+  const normalizedNext = [...next].sort();
+  if (normalizedTargets.length !== deployTargets.length) errors.push('DUTYSYNC_RELEASE_GATE_DEPLOY_TARGETS contains duplicates');
+  if (normalizedTargets.join('\n') !== normalizedNext.join('\n')) errors.push('DUTYSYNC_RELEASE_GATE_DEPLOY_TARGETS must exactly match nextBatch');
+
+  if (errors.length) {
+    report.fail('Production runtime rollout manifest', errors.join('; '));
+    return null;
+  }
+  report.pass('Production runtime rollout manifest', `${completed.size} completed; ${pending.size} pending; next batch ${nextBatch.length}`);
+  return { from: manifest.fromRuntime, to: manifest.toRuntime, completed, pending, nextBatch };
 }
 
 function loadLocalIndexConfig() {
@@ -716,9 +800,11 @@ if (require.main === module) {
 
 module.exports = {
   canonicalIndex,
+  compareFunctionContract,
   computeQuerySurface,
   deployedTriggerClass,
   indexKey,
+  loadRuntimeRolloutManifest,
   localTriggerClass,
   parseFunctionsList,
   querySiteKey,
