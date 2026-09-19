@@ -522,7 +522,9 @@ async function main() {
     assert.match(screen, /<FlatList/);
     assert.match(screen, /keyExtractor=\{\(row\) => row\.key\}/);
     assert.match(screen, /<OperationalSlotHeader slot=\{row\.slot\} relation=\{row\.relation\} section=\{section\} \/>/);
-    assert.match(screen, /disabled=\{saving \|\| !draftValidation\.valid\}/);
+    assert.match(screen, /const traineeCoverageBlocked = traineeCoverageLoading \|\| !!traineeCoverageError \|\| \(traineeCoverage\?\.required === true && !traineeCoverageComplete\);/);
+    assert.match(screen, /const submitBlocked = saving \|\| !draftValidation\.valid \|\| traineeCoverageBlocked;/);
+    assert.match(screen, /disabled=\{submitBlocked\}/);
     assert.match(screen, /InlineFieldError/);
     assert.doesNotMatch(screen, /type ShiftEvent\s*=/);
     assert.doesNotMatch(screen, /const EVENT_TYPES\s*=/);

@@ -87,7 +87,7 @@ const {
 } = require('./eventNotificationContract');
 const { createEducationalActivitiesFunctions } = require('./educationalActivities');
 const { createEducatorHubCallable, createEducatorHubHandler } = require('./educatorHub');
-const { createTraineeAttendanceCallable, createTraineeAttendanceHandler } = require('./traineeAttendance');
+const { createTraineeAttendanceAutoCheckoutFunctions, createTraineeAttendanceCallable, createTraineeAttendanceHandler } = require('./traineeAttendance');
 const { createEducatorSummativeCallable, createEducatorSummativeHandler } = require('./educatorSummative');
 const { createAppControlHandlers } = require('./appControl');
 const { createOperationsPulseReadModel } = require('./operationsPulseReadModel');
@@ -111,6 +111,11 @@ const {
 const { createEmployeeAuthorityMutationHandler } = require('./employeeAuthorityMutation');
 const { createEmployeeDirectoryReadHandler } = require('./employeeDirectoryRead');
 const { claimEmployeeAuthUidBinding } = require('./employeeAuthUidBinding');
+const {
+  DeviceAccountBindingError,
+  claimDeviceAccountBinding,
+  releaseDeviceAccountBindingsForAuthUid,
+} = require('./deviceAccountBinding');
 
 admin.initializeApp();
 
@@ -143,6 +148,19 @@ const educatorHubCallable = createEducatorHubCallable({
   normalizeCallableInvocation,
 });
 
+async function enqueueTraineeAttendanceAutoCheckoutTask({ sessionId, dueAtMs }) {
+  const cleanSessionId = String(sessionId || '').trim();
+  const scheduledAtMs = Number(dueAtMs || 0);
+  if (!cleanSessionId || !Number.isFinite(scheduledAtMs) || scheduledAtMs <= Date.now()) {
+    throw new Error('Trainee Attendance Auto Checkout schedule is invalid.');
+  }
+  const queue = getFunctions().taskQueue('processTraineeAttendanceAutoCheckoutTask');
+  await queue.enqueue(
+    { sessionId: cleanSessionId, dueAtMs: scheduledAtMs },
+    { scheduleTime: new Date(scheduledAtMs), dispatchDeadlineSeconds: 120 },
+  );
+}
+
 const traineeAttendanceHandler = createTraineeAttendanceHandler({
   admin,
   db,
@@ -153,10 +171,17 @@ const traineeAttendanceHandler = createTraineeAttendanceHandler({
   evaluateEmployeeAccess,
   todayIsoRiyadh,
   createNotificationOnce,
+  scheduleAutoCheckoutTask: enqueueTraineeAttendanceAutoCheckoutTask,
 });
 const traineeAttendanceCallable = createTraineeAttendanceCallable({
   handler: traineeAttendanceHandler,
   normalizeCallableInvocation,
+});
+const traineeAttendanceAutoCheckout = createTraineeAttendanceAutoCheckoutFunctions({
+  admin,
+  db,
+  getFunctions,
+  createNotificationOnce,
 });
 
 const educatorSummativeHandler = createEducatorSummativeHandler({
@@ -250,6 +275,7 @@ const mutateEmployeeDirectoryHandler = createEmployeeAuthorityMutationHandler({
   evaluateEmployeeAccess,
   todayIsoRiyadh,
   HttpsError: functions.https.HttpsError,
+  releaseDeviceAccountBindingsForAuthUid,
 });
 
 const readEmployeeDirectoryHandler = createEmployeeDirectoryReadHandler({
@@ -306,6 +332,10 @@ Object.entries(educationalActivityFunctions).forEach(([name, handler]) => {
 exports.educatorHubApi = functions.https.onCall(educatorHubCallable);
 exports.educatorSummativeApi = functions.https.onCall(educatorSummativeCallable);
 exports.traineeAttendanceApi = functions.https.onCall(traineeAttendanceCallable);
+exports.processTraineeAttendanceAutoCheckoutTask = functionsV1.tasks.taskQueue({
+  retryConfig: { maxAttempts: 5, minBackoffSeconds: 30 },
+  rateLimits: { maxConcurrentDispatches: 10 },
+}).onDispatch(traineeAttendanceAutoCheckout.onTask);
 
 Object.entries(planBaselineService.exports).forEach(([name, handler]) => {
   exports[name] = handler;
@@ -751,6 +781,23 @@ async function resolveAuthenticatedEmployee(context, payload = {}) {
   throw new functions.https.HttpsError('permission-denied', 'Employee profile is not linked to this account.');
 }
 
+function mapDeviceAccountBindingError(error) {
+  if (!(error instanceof DeviceAccountBindingError)) return error;
+  if (error.code === 'device-account-conflict') {
+    return new functions.https.HttpsError('permission-denied', error.message, { reason: 'device-account-conflict' });
+  }
+  if (error.code === 'employee-access-blocked' || error.code === 'employee-auth-mismatch') {
+    return new functions.https.HttpsError('permission-denied', error.message, { reason: error.code });
+  }
+  if (error.code === 'device-identity-unavailable') {
+    return new functions.https.HttpsError('failed-precondition', error.message, { reason: error.code });
+  }
+  if (['invalid-device-platform', 'invalid-device-identifier', 'invalid-application-id', 'invalid-device-binding-actor', 'unsupported-device-binding-schema'].includes(error.code)) {
+    return new functions.https.HttpsError('invalid-argument', error.message, { reason: error.code });
+  }
+  return new functions.https.HttpsError('internal', 'Device verification failed.');
+}
+
 function mapNotificationDeviceError(error) {
   const code = String(error?.message || error || '');
   if (code === 'invalid_device_id' || code === 'invalid_expo_push_token') {
@@ -922,6 +969,34 @@ exports.closeStartedSwapRequests = functionsV1.pubsub
     return null;
   });
 
+exports.claimCurrentDeviceAccountBinding = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  const employee = await resolveAuthenticatedEmployee(context, payload);
+  let employeeId = '';
+  try {
+    employeeId = canonicalEmployeeId(employee.data.employeeIdNormalized || employee.data.employeeId || employee.id);
+  } catch {
+    throw new functions.https.HttpsError('failed-precondition', 'Employee ID is invalid.');
+  }
+  const access = evaluateEmployeeAccess(employee.data, todayIsoRiyadh());
+  try {
+    return await claimDeviceAccountBinding({
+      db,
+      admin,
+      actor: {
+        uid: employee.callerUid,
+        linkedAuthUid: String(employee.data.authUid || ''),
+        employeeId,
+        employeeDocumentId: employee.id,
+        accessAllowed: access.allowed === true,
+      },
+      payload,
+    });
+  } catch (error) {
+    throw mapDeviceAccountBindingError(error);
+  }
+});
+
 exports.registerNotificationDevice = functions.https.onCall(async (requestOrData, responseOrContext) => {
   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   const employee = await resolveAuthenticatedEmployee(context, payload);
@@ -989,13 +1064,28 @@ exports.syncNotificationDevicesOnEmployeeAccessChange = functionsV1.firestore
     const after = change.after.exists ? change.after.data() || {} : null;
     const wasBlocked = before.isActive === false || before.accessApproved === false || before.manuallyDisabled === true;
     const isBlocked = !after || after.isActive === false || after.accessApproved === false || after.manuallyDisabled === true;
-    if (!isBlocked || wasBlocked) return null;
     const employeeId = String(after?.employeeIdNormalized || after?.employeeId || before.employeeIdNormalized || before.employeeId || change.before.id || '').trim();
+
+    if (!after) {
+      await disableAllNotificationDevicesForEmployee({
+        db,
+        admin,
+        employeeId,
+        reason: 'AccountDeleted',
+      });
+      await releaseDeviceAccountBindingsForAuthUid({
+        db,
+        authUid: String(before.authUid || '').trim(),
+      });
+      return null;
+    }
+
+    if (!isBlocked || wasBlocked) return null;
     await disableAllNotificationDevicesForEmployee({
       db,
       admin,
       employeeId,
-      reason: after ? 'AccountDisabled' : 'AccountDeleted',
+      reason: 'AccountDisabled',
     });
     return null;
   });

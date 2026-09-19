@@ -141,7 +141,6 @@ const eventCases = [
   { name: 'booking exclusion', fixture: fixtures[21], events: [event('BOOKING-1', { employeeId: 'EMP-020', employeeIdNormalized: 'EMP020' })] },
   { name: 'active shift event exclusion', fixture: fixtures[22], events: [event('EVENT-1', { employeeId: 'EMP-021', employeeIdNormalized: 'EMP021', shift: 'night', area: 'gc' })] },
   { name: 'inactive event ignored', fixture: fixtures[23], events: [event('EVENT-2', { employeeId: 'EMP-022', employeeIdNormalized: 'EMP022', status: 'inactive', area: 'er' })] },
-  { name: 'code change impact', fixture: fixtures[24], events: [event('EVENT-3', { employeeId: 'EMP-023', employeeIdNormalized: 'EMP023', eventType: 'code_change', eventTypeLabel: 'Code Change', newShiftCode: 'D40', area: 'er' })] },
   { name: 'support event impact', fixture: fixtures[8], events: [event('EVENT-4', { employeeId: 'EMP-024', employeeIdNormalized: 'EMP024', employeeName: 'TEST SUPPORT', eventType: 'overtime', eventTypeLabel: 'Overtime', code: 'N5', shift: 'night', area: 'cc' })] },
 ];
 
@@ -153,6 +152,39 @@ eventCases.forEach((eventCase) => {
     compare(selectCoverageDayWithEventImpacts(day, events), legacyApplyEventImpacts(day, events), eventCase.name);
     compare(selectCoverageDayWithEventImpacts(day, events), selectCoverageDayWithEventImpacts(day, events), `${eventCase.name} deterministic`);
   });
+});
+
+test('code change to D40 moves the employee to ER duty without retaining a stale coverage category', () => {
+  const fixture = fixtures[24];
+  const day = selectCoverageDayFromDocuments(deepFreeze({
+    date: fixture.date || DATE,
+    docs: fixture.docs,
+    forcedShift: fixture.forcedShift,
+    currentSlot,
+  }));
+  const events = deepFreeze([
+    event('EVENT-3', {
+      employeeId: 'EMP-023',
+      employeeIdNormalized: 'EMP023',
+      eventType: 'code_change',
+      eventTypeLabel: 'Code Change',
+      newShiftCode: 'D40',
+      area: 'er',
+    }),
+  ]);
+  const actual = selectCoverageDayWithEventImpacts(day, events);
+  const member = actual.onDutyStaffDay[0];
+
+  assert.equal(actual.ccDay, 0);
+  assert.equal(actual.erDay, 1);
+  assert.equal(actual.dayShift, 1);
+  assert.equal(actual.coverageStaff.length, 0);
+  assert.equal(member?.area, 'er');
+  assert.equal(member?.areaLabel, 'ER');
+  assert.equal(member?.shiftCode, 'D40');
+  assert.equal(member?.category, undefined);
+  assert.equal(member?.categoryLabel, undefined);
+  compare(actual, selectCoverageDayWithEventImpacts(day, events), 'code change impact deterministic');
 });
 
 test('manual adjustment exclude/add/transfer parity', () => {

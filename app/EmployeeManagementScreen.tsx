@@ -30,6 +30,7 @@ import {
   loadActiveEmployeeAuthorityExportRecords,
   lookupEmployeeAuthorityRecords,
   resolveEmployeeAuthorityManagerName,
+  releaseEmployeeDeviceBindings,
   searchEmployeeAuthorityRecords,
   setEmployeeShowcaseAuthority,
   upsertEmployeeAuthorityRecords,
@@ -158,6 +159,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
   const [edit, setEdit] = useState<EditForm | null>(null);
   const [saving, setSaving] = useState(false);
   const [savingShowcase, setSavingShowcase] = useState(false);
+  const [releasingDevices, setReleasingDevices] = useState(false);
   const [showcaseEnabled, setShowcaseEnabled] = useState(false);
   const [showcaseConfig, setShowcaseConfig] = useState<ExecutiveShowcaseConfig>(() => normalizeExecutiveShowcaseConfig(null));
   const [deleting, setDeleting] = useState(false);
@@ -610,6 +612,41 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
     }
   }
 
+  async function releaseSelectedEmployeeDevices() {
+    if (!isPrimaryOwner || !selected || selectedIsPrimaryOwner || selectedIsCurrentAccount) {
+      Alert.alert('Not allowed', 'Only the Primary Owner can release another employee device registration.');
+      return;
+    }
+    Alert.alert(
+      'Release registered devices?',
+      `Use this only when ${selected.fullName || selected.employeeId || 'this employee'} is handing a device to another person. Their DutySync devices will register again automatically the next time they sign in.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Release',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setReleasingDevices(true);
+              const result = await releaseEmployeeDeviceBindings(selected._docId);
+              Alert.alert(
+                'Device registration released',
+                result.released > 0
+                  ? `${result.released} registered device${result.released === 1 ? '' : 's'} released.`
+                  : 'No registered devices were found for this employee.',
+              );
+            } catch (error: any) {
+              console.log('Release employee device registration error:', error);
+              Alert.alert('Release failed', error?.message || 'Could not release the registered devices.');
+            } finally {
+              setReleasingDevices(false);
+            }
+          },
+        },
+      ],
+    );
+  }
+
   async function deleteSelectedEmployee() {
     if (!isOwner || !selected) {
       Alert.alert('Not allowed', 'Only Owner can delete employees.');
@@ -882,6 +919,13 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
               <TouchableOpacity style={[s.button, saving && { opacity: 0.6 }]} onPress={saveEmployeeEdits} disabled={saving} activeOpacity={0.88}>
                 {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>{selectedSourceView && (selectedSourceView.hasStaffSource || selectedSourceView.hasOrienteeSource) ? 'Save Overrides & Access' : 'Save Employee Changes'}</Text>}
               </TouchableOpacity>
+
+              {isPrimaryOwner && selected && selected.hasAuthUid && !selectedIsPrimaryOwner && !selectedIsCurrentAccount && (
+                <TouchableOpacity style={[s.secondaryButton, releasingDevices && { opacity: 0.6 }]} onPress={releaseSelectedEmployeeDevices} disabled={releasingDevices} activeOpacity={0.88}>
+                  {releasingDevices ? <ActivityIndicator color={colors.coral} /> : <Ionicons name="phone-portrait-outline" size={18} color={colors.coral} />}
+                  <Text style={s.secondaryText}>Release Registered Devices</Text>
+                </TouchableOpacity>
+              )}
 
               {isOwner && selected && (
                 <TouchableOpacity style={[s.deleteButton, deleting && { opacity: 0.6 }]} onPress={deleteSelectedEmployee} disabled={deleting} activeOpacity={0.88}>

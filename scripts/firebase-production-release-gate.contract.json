@@ -1159,18 +1159,19 @@
     "functions/educatorSummativeTemplateV1.js": "2112022DC3FC19CA95CED1252FD8293B17E5123A5EF50835D98CD47408256B1C",
     "scripts/firebase-production-release-gate.js": "D3881902FC95DC27E8AFC1CC2BAE0D6BBC395EF2B793BEA182FB382F98B16DED",
     "scripts/firebase-production-release-gate-smoke.js": "E48E8C8DE999F7BB9A02A799839928E5BE399CB79E8CCDC5290FF2358AA3CAE2",
-    "scripts/node-runtime-22-smoke.js": "162DB437FB12AAC9032ECDF59552D0225A513A2E3DB52DE661A3C7B1A6C04D0B",
+    "scripts/node-runtime-22-smoke.js": "D770399F07A83175B3148CEF6DF4E6D7E97E71C9FD3CB1950A2F8E2809FE9AE8",
     "functions/educatorHub.js": "61584681E877BA974A4394740AA8E64A2F1BEB1BD76E7CD02B66B66C844449F9",
-    "functions/traineeAttendance.js": "1EC35370089313C138B837EAD58A49E3511E0E7EA7885353B25DD699DE0CC3A3",
+    "functions/traineeAttendance.js": "330F1BB07DEA4335698B856CAF1213DB9651C766827BEF31B039159BC64AE906",
     "scripts/trainee-attendance-wave-smoke.js": "73C24DEAF1B8D552F092555493FA8DB542D185D4948F3023DF08D071CEA3DF4B",
     "functions/traineeReviewProjection.js": "851E34ACFF734064E3A5E75911FE57606F2A0A9F2279F5F4778187719D6DCBDD",
     "functions/notificationContract.js": "C630A2B04CC12EE7A0E27F9D69566188770EDB967FDC26C8E968940ECEE7E32A",
     "scripts/educator-hub-spot-delete-v166-smoke.js": "06FBABA0388DBAC59AD24264CF2CAD0F7FEDE09A6A0D9C4976CECFB5D40235A8",
     "scripts/educator-hub-trainee-events-v170-smoke.js": "7DA04900FED53CC7603E2DFFE530EE604F5ED73E67F4EC4AF69BEB5F50E307AA",
-    "scripts/trainee-attendance-control-weekend-smoke.js": "0060BCE19EA7D7323C2F14118D54F885D0E607BD98ADC7A4EDB5397C38313F12",
+    "scripts/trainee-attendance-control-weekend-smoke.js": "CC2B16F817B7FB825BEC935346C1ED2960DB108DA3485D6D67DB2085D6842BD7",
+    "scripts/trainee-attendance-attempt-monitor-smoke.js": "44769A72C73E0F12469D05554056FA74529CD2CEB3CB020E4A0B31950C56BBE5",
     "functions/deviceAccountBinding.js": "30E7FD21B01275DF69C76EB2590BF649F8202F66EA3DE6C036E3D5833856DE27",
     "functions/employeeAuthorityMutation.js": "3155B816E0A854A24A88C3F65BE37B761DC4851AB414156166A6417AD87762B5",
-    "scripts/device-account-binding-smoke.js": "65BF8157677FA0D629111BD8DB46A7659C1E548CB5F3EF5D38CD1C2D6005AE8B",
+    "scripts/device-account-binding-smoke.js": "D959B38C89880B197A2B74528F79F555C0D9A29C6CF686FFBDAB56DAD9E14165",
     "functions/shiftEventMutation.js": "B0C319520E25330EF6905018229B197E8A35212EF79A773EF3CB0A48ABD7E61A",
     "functions/eventTraineeCoverage.js": "CB2B9AD5468C780172B922C267C79B30D398BC413BC0F59E7526BCDBAA2A71F2",
     "scripts/event-trainee-coverage-v101-smoke.js": "32A41960866ADE53513CCE7F110D7129145C8DF1B446CA90B3DD884180EFCC1E"
@@ -1265,7 +1266,7 @@
     }
   ],
   "querySurface": {
-    "overallSha256": "8552EAAD3DDD1DFE9C811F3910A0DAC4A01A4F26A6602ADDC21031BE3C35B6CA",
+    "overallSha256": "B36F34EA4830AD33BD808E440A8E5EF5C0BBE370D00207C99DB701C5686405E3",
     "fileCount": 66,
     "files": {
       "app/AccessRequestsScreen.tsx": "E81E41B90962E6FF5D8E6F8098600595019181B2CD48FFB207B9C0EEE826232A",
@@ -1333,7 +1334,7 @@
       "functions/swapDecision.js": "23B7FF119F2BB118AE844916FF5D6676F654F61EE85FB37F53085DB9285D2FED",
       "functions/swapDerivedScheduleSync.js": "FC36AD615816B2A4DD6BB0CD7401536A7318CE81760D6D088A0FDA2B47409F9A",
       "functions/timeBalance.js": "BB5B50D67EF9036C4DFFBB5C8407F32983A49B5DC77CBB94A40BD8DB39B62D2C",
-      "functions/traineeAttendance.js": "51C0BDE88F19D9291C78F3BCCE7A47B7C103C88D097B75A98E2D4052D78AFEA4"
+      "functions/traineeAttendance.js": "8F2D7B8929EC8BC1F3C8185163A4F13D61D6CE8C4FAE475432BA7244475A6B18"
     }
   },
   "requiredTaskQueueIamBindings": [
@@ -1524,6 +1525,13 @@
       ]
     },
     {
+      "label": "Trainee Attendance Attempt Monitor",
+      "command": "node",
+      "args": [
+        "scripts/trainee-attendance-attempt-monitor-smoke.js"
+      ]
+    },
+    {
       "label": "Device Account Binding",
       "command": "node",
       "args": [
@@ -1532,10 +1540,10 @@
     }
   ],
   "lastReviewedChange": {
-    "id": "attendance-lifecycle-auto-checkout-trainee-events-v1.1.0",
-    "scope": "Advance Trainee Attendance on top of the approved Device Account Binding, Attendance Lateness, and Event trainee coverage current source. Attendance now resolves the seven Trainee Events into effective expected attendance, supports explicit Code Change effective Day/Night shifts, extends normal checkout through Shift End + 60 minutes, closes checked-in sessions through a dedicated Cloud Task without inventing a physical checkout time, derives no-show Absence without creating empty attendance documents, preserves Auto Checkout occurrence through manual correction, and exposes event-aware daily and trainee reports. Early Leave and Lateness review authority remain unchanged.",
-    "queryReview": "Reviewed Firestore impact on the current 66-file query surface. Trainee Attendance adds one bounded Trainee Event affected-date query to the existing attendance authority load and one bounded per-trainee Trainee Event history query for explicit on-demand reports. No listeners, polling, persistent summary documents, or new multi-range query are introduced. Query surface remains 66 files with reviewed fingerprint 8552EAAD3DDD1DFE9C811F3910A0DAC4A01A4F26A6602ADDC21031BE3C35B6CA.",
-    "functionsIndexReview": "Function topology intentionally advances to exactly 143 Functions: 41 Gen1 and 102 Gen2, all on Node 22. The only new export is processTraineeAttendanceAutoCheckoutTask, a Gen1 taskQueue worker. traineeAttendanceApi and educatorHubApi remain their existing callable exports; Device Account Binding and Event trainee coverage exports are preserved.",
+    "id": "trainee-attendance-attempt-monitor-v1.0.0",
+    "scope": "Add privacy-bounded, immutable check-in attempt evidence to the existing Trainee Attendance callable and surface it in the existing Attendance Control daily report. The attendance state machine, QR contract, authority checks, Auto Checkout behavior, correction behavior, notification behavior, and existing attendance records remain unchanged. Attempt telemetry is best effort and cannot block attendance.",
+    "queryReview": "Reviewed Firestore impact on the current 66-file query surface. Attendance Control adds one bounded date-scoped Admin query against traineeAttendanceAudits, limited to 440 documents and used only when the daily control report loads. No listener, polling, client query, persistent summary document, composite index, or multi-range query is introduced. Query surface remains 66 files with reviewed fingerprint B36F34EA4830AD33BD808E440A8E5EF5C0BBE370D00207C99DB701C5686405E3.",
+    "functionsIndexReview": "Function topology remains exactly 143 Functions: 41 Gen1 and 102 Gen2, all on Node 22. No export is added or removed. The existing traineeAttendanceApi callable contains the attempt-monitor implementation and processTraineeAttendanceAutoCheckoutTask remains unchanged.",
     "firestoreIndexesChanged": false,
     "firestoreIndexReview": "No Firestore composite index is added by the Attendance Lifecycle wave. The existing 45-index reviewed configuration is preserved; Attendance report generation continues to use bounded existing reads and in-memory reconciliation.",
     "nodeRuntimeSmokeReview": "Node 22 remains authoritative for all 143 Production Functions. The Functions JavaScript module count remains 45; topology changes only by adding the reviewed Gen1 Auto Checkout taskQueue export. Dependency declarations, native app configuration, Firebase project configuration, Rules, and the 45-index Firestore configuration remain unchanged."

@@ -13,7 +13,12 @@ const {
   resolveTargetContext,
   trainerMatchesShift,
 } = require("./orienteeMatching");
-const { isEducation9DCode } = require("./shared/domain/scheduleCodes");
+const { classifyScheduleCode, isEducation9DCode, isOrienteeCode, normalizeScheduleCode } = require("./shared/domain/scheduleCodes");
+const {
+  TRAINEE_EVENT_COVERAGE_COLLECTION,
+  coverageDocumentId,
+  resolveEventCoverageRelationship,
+} = require("./eventTraineeCoverage");
 const viewAsConfig = require("./shared/viewAsConfig.json");
 
 const QR_NAMESPACE = "DSTA1";
@@ -22,19 +27,31 @@ const QR_TOKEN_MS = 15 * 1000;
 const QR_TOKEN_OVERLAP_MS = 0;
 const QR_BUNDLE_SIZE = 6;
 const CONFIRMATION_TOKEN_MS = 90 * 1000;
+const LATE_CHECK_IN_THRESHOLD_MS = 60 * 1000;
+const LATE_CHECK_IN_CONFIRMATION_MS = 10 * 60 * 1000;
 const CHECK_IN_QR_EARLY_MINUTES = 30;
 // Normal checkout opens at the scheduled shift end and remains available for this bounded grace period.
-const NORMAL_CHECKOUT_WINDOW_MINUTES = 30;
+const NORMAL_CHECKOUT_WINDOW_MINUTES = 60;
 const TRAINER_HOME_LIMIT = 80;
 const CONTROL_REPORT_LIMIT = 220;
+const CONTROL_ATTEMPT_LIMIT = 440;
+const CONTROL_SEARCH_LIMIT = 20;
+const TRAINEE_HISTORY_LIMIT = 400;
+const TRAINEE_HISTORY_MAX_DAYS = 366;
 const MANUAL_CORRECTION_PADDING_HOURS = 12;
 const ATTENDANCE_CONTROL_EMPLOYEE_ID = "8994";
 const MANUAL_ASSIGNMENT_LIMIT = 200;
 const OPERATIONAL_LOCK_LIMIT = 320;
+const EVENT_TRAINER_COVERAGE_LIMIT = 80;
+const TRAINEE_EVENT_DAY_LIMIT = 200;
+const TRAINEE_EVENT_REPORT_LIMIT = 500;
+const TRAINEE_EVENT_UNAVAILABLE_TYPES = new Set(["sick_leave", "emergency_leave", "death_leave", "absence"]);
+const TRAINEE_EVENT_TIMING_TYPES = new Set(["early_leave", "late_coming"]);
 const MANAGEMENT_ASSIGNMENT_ROLES = new Set(["owner", "operation", "line_manager", "supervisor"]);
 const ACTIONS = new Set(["check_in", "check_out", "early_leave"]);
 const ATTENDANCE_VIEW_AS_READ_ACTIONS = new Set(["trainer_home", "trainee_home"]);
-const FINAL_STATUSES = new Set(["CHECKED_OUT", "EARLY_LEAVE_APPROVED"]);
+const FINAL_STATUSES = new Set(["CHECKED_OUT", "EARLY_LEAVE_APPROVED", "AUTO_CHECKED_OUT"]);
+const LATENESS_REVIEW_STATUSES = new Set(["PENDING", "ACCEPTED", "REJECTED", "NOT_LATE"]);
 const RIYADH_OFFSET = "+03:00";
 const QR_ACTION_CODES = Object.freeze({ check_in: 1, check_out: 2, early_leave: 3 });
 const QR_ACTION_NAMES = Object.freeze({ 1: "check_in", 2: "check_out", 3: "early_leave" });
@@ -50,6 +67,105 @@ function clean(value, max = 500) {
 
 function cleanEmail(value) {
   return clean(value, 320).toLowerCase();
+}
+
+function normalizeCheckInAttemptErrorCode(error) {
+  const value = clean(error?.code || error?.details?.code, 80)
+    .toLowerCase()
+    .replace(/^functions\//, "")
+    .replace(/[^a-z0-9_-]/g, "");
+  const allowed = new Set([
+    "aborted",
+    "already-exists",
+    "cancelled",
+    "deadline-exceeded",
+    "failed-precondition",
+    "internal",
+    "invalid-argument",
+    "not-found",
+    "permission-denied",
+    "resource-exhausted",
+    "unauthenticated",
+    "unavailable",
+    "unknown",
+  ]);
+  return allowed.has(value) ? value : "unknown";
+}
+
+function classifyCheckInAttemptFailure(error) {
+  const errorCode = normalizeCheckInAttemptErrorCode(error);
+  if (["deadline-exceeded", "internal", "resource-exhausted", "unavailable", "unknown"].includes(errorCode)) {
+    return { failureKind: "technical", errorCode };
+  }
+  if (["aborted", "cancelled", "failed-precondition"].includes(errorCode)) {
+    return { failureKind: "retry_required", errorCode };
+  }
+  return { failureKind: "not_completed", errorCode };
+}
+
+function emptyCheckInAttemptSummary() {
+  return {
+    status: "NONE",
+    attemptCount: 0,
+    lastAttemptAtMs: 0,
+    lastServerReceivedAtMs: 0,
+    failureKind: "",
+    errorCode: "",
+  };
+}
+
+function mergeCheckInAttemptsIntoSessions(sessions, records) {
+  const bySession = new Map();
+  for (const raw of Array.isArray(records) ? records : []) {
+    if (!raw || clean(raw.recordType, 80) !== "trainee_attendance_attempt") continue;
+    const action = clean(raw.action, 80);
+    if (action !== "check_in_attempt_received" && action !== "check_in_attempt_failed") continue;
+    const sessionId = clean(raw.attendanceSessionId, 100);
+    const clientRequestId = clean(raw.clientRequestId, 200);
+    if (!sessionId || !clientRequestId) continue;
+    if (!bySession.has(sessionId)) bySession.set(sessionId, new Map());
+    const requests = bySession.get(sessionId);
+    const request = requests.get(clientRequestId) || { received: null, failed: null };
+    const key = action === "check_in_attempt_received" ? "received" : "failed";
+    const rawTime = Number(raw.attemptedAtMs || raw.failedAtMs || raw.changedAtMs || 0);
+    const existingTime = Number(request[key]?.attemptedAtMs || request[key]?.failedAtMs || request[key]?.changedAtMs || 0);
+    if (!request[key] || rawTime >= existingTime) request[key] = raw;
+    requests.set(clientRequestId, request);
+  }
+
+  return (Array.isArray(sessions) ? sessions : []).map((session) => {
+    const requests = bySession.get(clean(session?.sessionId, 100));
+    if (!requests?.size) return { ...session, checkInAttempt: emptyCheckInAttemptSummary() };
+    const attempts = [...requests.values()].map((request) => {
+      const receivedAtMs = Number(request.received?.attemptedAtMs || request.failed?.attemptedAtMs || 0);
+      const capturedAtMs = Number(request.received?.capturedCheckInAtMs || request.failed?.capturedCheckInAtMs || 0);
+      const failedAtMs = Number(request.failed?.failedAtMs || 0);
+      return {
+        ...request,
+        receivedAtMs,
+        capturedAtMs,
+        sortAtMs: receivedAtMs || capturedAtMs || failedAtMs,
+      };
+    }).sort((left, right) => right.sortAtMs - left.sortAtMs);
+    const latest = attempts[0];
+    const failed = latest?.failed;
+    let status = "RECEIVED";
+    if (Number(session?.checkInAtMs || 0) > 0) status = "COMPLETED";
+    else if (clean(failed?.failureKind, 40) === "technical") status = "TECHNICAL_FAILURE";
+    else if (clean(failed?.failureKind, 40) === "retry_required") status = "RETRY_REQUIRED";
+    else if (failed) status = "NOT_COMPLETED";
+    return {
+      ...session,
+      checkInAttempt: {
+        status,
+        attemptCount: attempts.length,
+        lastAttemptAtMs: Number(latest?.capturedAtMs || latest?.receivedAtMs || latest?.sortAtMs || 0),
+        lastServerReceivedAtMs: Number(latest?.receivedAtMs || 0),
+        failureKind: clean(failed?.failureKind, 40),
+        errorCode: failed ? normalizeCheckInAttemptErrorCode({ code: failed.errorCode }) : "",
+      },
+    };
+  });
 }
 
 const VIEW_AS_OWNER_EMAIL = cleanEmail(viewAsConfig.ownerEmail);
@@ -227,6 +343,81 @@ function traineeDisplayName(entry) {
   return clean(entry?.employeeName || entry?.orienteeName || entry?.traineeName || entry?.fullName || entry?.displayName || entry?.name, 250);
 }
 
+function traineeEventImpactKind(raw) {
+  const type = clean(raw?.eventType, 80).toLowerCase();
+  if (TRAINEE_EVENT_UNAVAILABLE_TYPES.has(type)) return "unavailable";
+  if (type === "code_change") return "code_change";
+  if (TRAINEE_EVENT_TIMING_TYPES.has(type)) return "timing";
+  return clean(raw?.impactKind, 40).toLowerCase() || "other";
+}
+
+function normalizeTraineeEvent(id, raw) {
+  const startDate = clean(raw?.startDate, 20);
+  return {
+    id: clean(id || raw?.id, 180),
+    eventType: clean(raw?.eventType, 80).toLowerCase(),
+    eventTypeLabel: clean(raw?.eventTypeLabel || raw?.eventType || "Trainee Event", 160),
+    impactKind: traineeEventImpactKind(raw),
+    status: clean(raw?.status, 40).toLowerCase(),
+    orienteeId: clean(raw?.orienteeId, 120),
+    directoryId: clean(raw?.directoryId, 300),
+    traineeEmail: cleanEmail(raw?.traineeEmail),
+    startDate,
+    endDate: clean(raw?.endDate || startDate, 20),
+    affectedDates: Array.isArray(raw?.affectedDates) ? raw.affectedDates.map((value) => clean(value, 20)).filter(Boolean) : [],
+    originalShiftCode: clean(raw?.originalShiftCode, 80),
+    newShiftCode: clean(raw?.newShiftCode, 80).toUpperCase(),
+    shift: normalizeShift(raw?.shift),
+    newShift: normalizeShift(raw?.newShift),
+    area: normalizeArea(raw?.area),
+    hours: Math.max(0, Number(raw?.hours || 0)),
+    reason: clean(raw?.reason, 500),
+    revision: Math.max(1, Number(raw?.revision || 1)),
+    createdAtMs: Math.max(0, Number(raw?.createdAtMs || 0)),
+    updatedAtMs: Math.max(0, Number(raw?.updatedAtMs || 0)),
+    source: clean(raw?.source, 80),
+  };
+}
+
+function traineeEventMatchesEntry(event, entry, canonicalEmployeeId) {
+  if (!event || event.status !== "active") return false;
+  const eventId = normalizedEmployeeId(event.orienteeId, canonicalEmployeeId);
+  const entryId = traineeId(entry, canonicalEmployeeId);
+  if (eventId && entryId && eventId === entryId) return true;
+  const identities = identityValues(entry);
+  if (event.directoryId && identities.includes(event.directoryId.toLowerCase())) return true;
+  if (event.traineeEmail && identities.includes(event.traineeEmail)) return true;
+  return false;
+}
+
+function traineeEventPriority(event) {
+  const weights = { unavailable: 4, code_change: 3, timing: 2, support: 1, other: 0 };
+  return weights[event?.impactKind] || 0;
+}
+
+function orderedTraineeEvents(events) {
+  return [...(events || [])].sort((left, right) => traineeEventPriority(right) - traineeEventPriority(left)
+    || Number(right?.updatedAtMs || right?.createdAtMs || 0) - Number(left?.updatedAtMs || left?.createdAtMs || 0)
+    || clean(left?.id, 180).localeCompare(clean(right?.id, 180), "en"));
+}
+
+function publicTraineeEvent(event) {
+  if (!event) return null;
+  return {
+    id: event.id,
+    eventType: event.eventType,
+    eventTypeLabel: event.eventTypeLabel,
+    impactKind: event.impactKind,
+    revision: event.revision,
+    originalShiftCode: event.originalShiftCode,
+    newShiftCode: event.newShiftCode,
+    shift: event.shift,
+    newShift: event.newShift,
+    hours: event.hours,
+    reason: event.reason,
+  };
+}
+
 function lockShift(value) {
   const shift = normalizeShift(value);
   return shift === "day" || shift === "night" ? shift : "";
@@ -242,7 +433,7 @@ function effectiveTrainerPool(coverageDocs, locks, canonicalEmployeeId) {
     if (!id || !current) continue; // Operational locks never synthesize trainer authority.
     const shift = lockShift(lock?.shift);
     if (shift && !trainerMatchesShift(current, shift)) continue;
-    if (lock?.conflicted === true || clean(lock?.removeEventId, 180) || !clean(lock?.reservedCode, 80)) {
+    if (lock?.conflicted === true || lock?.traineeCoverageUnavailable === true || clean(lock?.removeEventId, 180) || !clean(lock?.reservedCode, 80)) {
       byIdentity.delete(id);
       continue;
     }
@@ -283,34 +474,79 @@ function assignmentDocumentId(date, key) {
   return `${date}_${suffix}`;
 }
 
-function resolveRelationships({ coverageDocs, manualAssignments, locks, dateKey, canonicalEmployeeId }) {
+function resolveRelationships({ coverageDocs, manualAssignments, locks, dateKey, canonicalEmployeeId, traineeEvents = [] }) {
   const entries = collectEducationOrientees(coverageDocs, dateKey);
   const pool = effectiveTrainerPool(coverageDocs, locks, canonicalEmployeeId);
-  return entries.map((entry) => {
-    const selectedShift = normalizeShift(entry?.targetShift || entry?.trainerShift || entry?.sourceShift) || "day";
-    const context = resolveTargetContext(entry, dateKey, selectedShift, entry?.sourceRosterType || entry?.rosterType || entry?.targetArea);
-    const manual = findManualAssignment(entry, context, manualAssignments);
+  return entries.map((baseEntry) => {
+    const selectedShift = normalizeShift(baseEntry?.targetShift || baseEntry?.trainerShift || baseEntry?.sourceShift) || "day";
+    const baseContext = resolveTargetContext(baseEntry, dateKey, selectedShift, baseEntry?.sourceRosterType || baseEntry?.rosterType || baseEntry?.targetArea);
+    const matchingEvents = orderedTraineeEvents((traineeEvents || []).filter((event) => traineeEventMatchesEntry(event, baseEntry, canonicalEmployeeId)));
+    const primaryTraineeEvent = matchingEvents[0] || null;
+    const codeChangeEvent = matchingEvents.find((event) => event.impactKind === "code_change" && event.newShiftCode) || null;
+    const unavailableEvent = matchingEvents.find((event) => event.impactKind === "unavailable") || null;
+    const effectiveShift = codeChangeEvent?.newShift === "day" || codeChangeEvent?.newShift === "night"
+      ? codeChangeEvent.newShift
+      : baseContext.targetShift || selectedShift;
+    const effectiveEntry = codeChangeEvent ? {
+      ...baseEntry,
+      orienteeCode: codeChangeEvent.newShiftCode,
+      shiftCode: codeChangeEvent.newShiftCode,
+      code: codeChangeEvent.newShiftCode,
+      sourceShift: effectiveShift,
+      shift: effectiveShift,
+      targetArea: "",
+      targetShift: "",
+      targetDurationHours: 0,
+      derivedTargetTrainerCode: "",
+      trainerNumber: "",
+      targetResolutionType: "",
+      startTime: "",
+      endTime: "",
+    } : baseEntry;
+    const context = resolveTargetContext(effectiveEntry, dateKey, effectiveShift, baseContext.sourceArea || baseEntry?.sourceRosterType || baseEntry?.rosterType);
+    const manual = findManualAssignment(baseEntry, baseContext, manualAssignments);
     const manualTrainer = findTrainerForManualAssignment(manual, pool, context.targetShift);
-    const automaticTrainer = manual ? null : findUniqueTrainerMatch(pool, entry, context.targetArea, context.targetShift);
+    const automaticTrainer = manual ? null : findUniqueTrainerMatch(pool, effectiveEntry, context.targetArea, context.targetShift);
     const trainer = manualTrainer || automaticTrainer;
-    const key = orienteeKey(entry, context);
+    const key = orienteeKey(baseEntry, baseContext);
     return {
-      entry,
+      entry: effectiveEntry,
+      baseEntry,
       context,
+      baseContext,
       orienteeKey: key,
       assignmentDocumentId: clean(manual?.id, 180) || assignmentDocumentId(dateKey, key),
       manual: manual || null,
       trainer: trainer || null,
       trainerEmployeeId: trainerId(trainer, canonicalEmployeeId),
-      traineeEmployeeId: traineeId(entry, canonicalEmployeeId),
+      traineeEmployeeId: traineeId(baseEntry, canonicalEmployeeId),
       status: relationshipStatus(manual, manualTrainer, automaticTrainer),
-      sessionId: sessionIdentity(entry, context, canonicalEmployeeId),
+      sessionId: sessionIdentity(baseEntry, baseContext, canonicalEmployeeId),
       authorityRevision: manual ? Math.max(1, Number(manual.revision || 1)) : 0,
+      traineeEvents: matchingEvents,
+      primaryTraineeEvent,
+      codeChangeEvent,
+      unavailableEvent,
+      attendanceExpected: !unavailableEvent,
+      eventAttendanceOutcome: unavailableEvent?.eventType === "absence" ? "ABSENT" : unavailableEvent ? "EVENT_ADJUSTED" : "",
     };
   });
 }
 
-function scheduleTimes(relationship) {
+function scheduleTimes(relationship, attendance = null) {
+  const storedStartMs = Number(attendance?.scheduledStartMs || 0);
+  const storedEndMs = Number(attendance?.scheduledEndMs || 0);
+  if (Number.isFinite(storedStartMs) && Number.isFinite(storedEndMs) && storedStartMs > 0 && storedEndMs > storedStartMs) {
+    const timeInRiyadh = (value) => new Date(value + 3 * 60 * 60 * 1000).toISOString().slice(11, 16);
+    return {
+      startTime: timeInRiyadh(storedStartMs),
+      endTime: timeInRiyadh(storedEndMs),
+      startMs: storedStartMs,
+      endMs: storedEndMs,
+      scheduledStart: clean(attendance?.scheduledStart, 80) || new Date(storedStartMs).toISOString(),
+      scheduledEnd: clean(attendance?.scheduledEnd, 80) || new Date(storedEndMs).toISOString(),
+    };
+  }
   const entry = relationship.entry || {};
   const shift = normalizeShift(relationship.context?.targetShift || entry.targetShift || entry.sourceShift);
   const duration = Number(relationship.context?.targetDurationHours || entry.targetDurationHours || 0);
@@ -320,6 +556,43 @@ function scheduleTimes(relationship) {
   let endMs = Date.parse(`${relationship.context.date}T${endTime}:00${RIYADH_OFFSET}`);
   if (endMs <= startMs) endMs += 24 * 60 * 60 * 1000;
   return { startTime, endTime, startMs, endMs, scheduledStart: new Date(startMs).toISOString(), scheduledEnd: new Date(endMs).toISOString() };
+}
+
+function checkInLateness(startMs, checkInAtMs) {
+  const captured = Number(checkInAtMs || 0);
+  const scheduled = Number(startMs || 0);
+  const isLate = Number.isFinite(captured) && Number.isFinite(scheduled) && captured >= scheduled + LATE_CHECK_IN_THRESHOLD_MS;
+  return {
+    isLate,
+    actualLateMinutes: isLate ? Math.max(1, Math.floor((captured - scheduled) / 60000)) : 0,
+  };
+}
+
+function latenessState(attendance, scheduledStartMs) {
+  const lateness = checkInLateness(scheduledStartMs, Number(attendance?.checkInAtMs || 0));
+  if (!lateness.isLate) {
+    return {
+      actualLateMinutes: 0,
+      countedLateMinutes: 0,
+      reviewStatus: "NOT_LATE",
+      justification: "",
+    };
+  }
+  const rawStatus = clean(attendance?.latenessReviewStatus, 40).toUpperCase();
+  const reviewStatus = LATENESS_REVIEW_STATUSES.has(rawStatus) && rawStatus !== "NOT_LATE" ? rawStatus : "PENDING";
+  return {
+    actualLateMinutes: lateness.actualLateMinutes,
+    countedLateMinutes: reviewStatus === "REJECTED" ? lateness.actualLateMinutes : 0,
+    reviewStatus,
+    justification: clean(attendance?.lateJustification, 500),
+  };
+}
+
+function attendanceDateSpanDays(fromDate, toDate) {
+  const start = Date.parse(`${clean(fromDate, 20)}T00:00:00Z`);
+  const end = Date.parse(`${clean(toDate, 20)}T00:00:00Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return 0;
+  return Math.floor((end - start) / 86400000) + 1;
 }
 
 function addIsoDays(dateKey, count) {
@@ -341,7 +614,7 @@ function relationshipWindowScore(relationship, nowMs) {
 function effectiveEarlyLeaveRequestStatus(relationship, attendance = null, nowMs = Date.now()) {
   const raw = clean(attendance?.earlyLeaveRequestStatus, 60).toUpperCase();
   if (!raw) return "";
-  const times = scheduleTimes(relationship);
+  const times = scheduleTimes(relationship, attendance);
   if ((raw === "PENDING" || raw === "APPROVED_WAITING_SCAN") && nowMs >= times.endMs) return "EXPIRED";
   if (raw === "APPROVED_WAITING_SCAN"
     && clean(attendance?.earlyLeaveDecisionByEmployeeId, 120) !== relationship.trainerEmployeeId) {
@@ -369,42 +642,78 @@ function publicEarlyLeaveRequest(relationship, attendance = null, nowMs = Date.n
 }
 
 function publicSession(relationship, attendance = null, nowMs = Date.now()) {
-  const times = scheduleTimes(relationship);
-  const status = clean(attendance?.status, 50) || "NOT_CHECKED_IN";
+  const times = scheduleTimes(relationship, attendance);
+  const storedStatus = clean(attendance?.status, 50);
+  const checkInAtMs = Number(attendance?.checkInAtMs || 0);
+  const autoCheckoutOccurred = attendance?.autoCheckoutOccurred === true || storedStatus === "AUTO_CHECKED_OUT";
+  const lifecycleCutoffMs = times.endMs + NORMAL_CHECKOUT_WINDOW_MINUTES * 60 * 1000;
+  const derivedStatus = !relationship.attendanceExpected
+    ? (relationship.eventAttendanceOutcome || "EVENT_ADJUSTED")
+    : nowMs >= lifecycleCutoffMs ? "ABSENT" : "NOT_CHECKED_IN";
+  const status = storedStatus || derivedStatus;
+  const lateness = latenessState(attendance, times.startMs);
+  const storedEventContext = attendance?.eventContext && typeof attendance.eventContext === "object" ? attendance.eventContext : null;
+  const storedEventContexts = Array.isArray(attendance?.eventContexts) ? attendance.eventContexts : null;
+  const eventContext = storedEventContext || publicTraineeEvent(relationship.primaryTraineeEvent);
+  const eventContexts = storedEventContexts || (relationship.traineeEvents || []).map(publicTraineeEvent);
+  const attendanceOutcome = checkInAtMs > 0
+    ? "PRESENT"
+    : status === "ABSENT" ? "ABSENT"
+      : status === "EVENT_ADJUSTED" ? "EVENT_ADJUSTED"
+        : "PENDING";
   return {
     sessionId: relationship.sessionId,
     date: relationship.context.date,
     traineeEmployeeId: relationship.traineeEmployeeId,
     traineeName: traineeDisplayName(relationship.entry),
-    area: normalizeArea(relationship.context.targetArea),
-    shift: normalizeShift(relationship.context.targetShift),
-    shiftCode: clean(relationship.entry?.orienteeCode || relationship.entry?.shiftCode, 80),
+    area: normalizeArea(attendance?.targetArea || relationship.context.targetArea),
+    shift: normalizeShift(attendance?.shift || relationship.context.targetShift),
+    shiftCode: clean(attendance?.shiftCode || relationship.entry?.orienteeCode || relationship.entry?.shiftCode, 80),
+    baseShiftCode: clean(attendance?.baseShiftCode || relationship.baseEntry?.orienteeCode || relationship.baseEntry?.shiftCode || relationship.entry?.orienteeCode || relationship.entry?.shiftCode, 80),
     scheduledStart: times.scheduledStart,
     scheduledEnd: times.scheduledEnd,
     scheduledStartMs: times.startMs,
     scheduledEndMs: times.endMs,
+    lifecycleCutoffMs,
     checkInQrOpensAtMs: times.startMs - CHECK_IN_QR_EARLY_MINUTES * 60 * 1000,
     checkInQrClosesAtMs: times.endMs,
     normalCheckoutOpensAtMs: times.endMs,
-    normalCheckoutClosesAtMs: times.endMs + NORMAL_CHECKOUT_WINDOW_MINUTES * 60 * 1000,
+    normalCheckoutClosesAtMs: lifecycleCutoffMs,
     startTime: times.startTime,
     endTime: times.endTime,
     trainerEmployeeId: relationship.trainerEmployeeId,
     trainerName: trainerDisplayName(relationship.trainer),
     authorityStatus: relationship.status,
+    attendanceExpected: relationship.attendanceExpected !== false,
+    attendanceOutcome,
     status,
     revision: Number(attendance?.revision || 0),
-    checkInAtMs: Number(attendance?.checkInAtMs || 0),
+    checkInAtMs,
     checkOutAtMs: Number(attendance?.checkOutAtMs || 0),
     checkInMethod: clean(attendance?.checkInMethod, 80),
     checkoutMethod: clean(attendance?.checkoutMethod, 80),
+    autoCheckoutOccurred,
+    autoCheckoutDueAtMs: Number(attendance?.autoCheckoutDueAtMs || 0),
+    autoCheckoutAtMs: Number(attendance?.autoCheckoutAtMs || 0),
+    autoCheckoutReason: clean(attendance?.autoCheckoutReason, 80),
+    actualLateMinutes: lateness.actualLateMinutes,
+    countedLateMinutes: lateness.countedLateMinutes,
+    latenessReviewStatus: lateness.reviewStatus,
+    lateJustification: lateness.justification,
+    latenessReviewedAtMs: Number(attendance?.latenessReviewedAtMs || 0),
+    latenessReviewedByEmployeeId: clean(attendance?.latenessReviewedByEmployeeId, 120),
+    latenessReviewedByName: clean(attendance?.latenessReviewedByName, 250),
     earlyLeaveMinutes: Number(attendance?.earlyLeaveMinutes || 0),
     earlyLeaveNote: clean(attendance?.earlyLeaveReason, 500),
     earlyLeaveRequest: publicEarlyLeaveRequest(relationship, attendance, nowMs),
+    eventContext,
+    eventContexts,
+    eventAdjusted: !!eventContext && ["unavailable", "code_change"].includes(clean(eventContext.impactKind, 40)),
     lastManualCorrectionAtMs: Number(attendance?.lastManualCorrectionAtMs || 0),
     lastManualCorrectionByEmployeeId: clean(attendance?.lastManualCorrectionByEmployeeId, 120),
     lastManualCorrectionByName: clean(attendance?.lastManualCorrectionByName, 250),
     lastManualCorrectionNote: clean(attendance?.lastManualCorrectionNote, 500),
+    checkInAttempt: emptyCheckInAttemptSummary(),
   };
 }
 
@@ -418,9 +727,13 @@ function tokenIdentity(secret, value) {
 
 function attendanceStateAllows(action, attendance, relationship, nowMs, HttpsError) {
   const status = clean(attendance?.status, 50) || "NOT_CHECKED_IN";
-  const times = scheduleTimes(relationship);
+  const times = scheduleTimes(relationship, attendance);
   const checkInOpensAtMs = times.startMs - CHECK_IN_QR_EARLY_MINUTES * 60 * 1000;
   const checkoutClosesAtMs = times.endMs + NORMAL_CHECKOUT_WINDOW_MINUTES * 60 * 1000;
+  if (relationship.attendanceExpected === false && !Number(attendance?.checkInAtMs || 0)) {
+    const eventLabel = clean(relationship.unavailableEvent?.eventTypeLabel, 160) || "Trainee Event";
+    throw new HttpsError("failed-precondition", `${eventLabel} is active for this duty. Attendance scanning is not required.`);
+  }
   if (action === "check_in") {
     if (status === "CHECKED_IN" || FINAL_STATUSES.has(status)) return "idempotent";
     if (status !== "NOT_CHECKED_IN") throw new HttpsError("failed-precondition", "Attendance is not available for this session state.");
@@ -432,11 +745,11 @@ function attendanceStateAllows(action, attendance, relationship, nowMs, HttpsErr
     if (FINAL_STATUSES.has(status)) return "idempotent";
     if (status !== "CHECKED_IN") throw new HttpsError("failed-precondition", "Check in before checking out.");
     if (nowMs < times.endMs) throw new HttpsError("failed-precondition", "Normal check-out opens when the shift ends. Leaving early requires trainer approval.");
-    if (nowMs > checkoutClosesAtMs) throw new HttpsError("failed-precondition", "The normal check-out window has closed. Contact Education for an attendance correction.");
+    if (nowMs >= checkoutClosesAtMs) throw new HttpsError("failed-precondition", "The normal check-out window has closed. Contact Education for an attendance correction.");
     return;
   }
   if (action === "early_leave") {
-    if (status === "EARLY_LEAVE_APPROVED" || status === "CHECKED_OUT") return "idempotent";
+    if (FINAL_STATUSES.has(status)) return "idempotent";
     if (status !== "CHECKED_IN") throw new HttpsError("failed-precondition", "Check in before completing Early Leave.");
     if (nowMs < times.startMs) throw new HttpsError("failed-precondition", "Early Leave is available only after the shift starts.");
     if (nowMs >= times.endMs) throw new HttpsError("failed-precondition", "The shift has ended. Use normal check-out while its window is open.");
@@ -445,19 +758,134 @@ function attendanceStateAllows(action, attendance, relationship, nowMs, HttpsErr
   throw new HttpsError("invalid-argument", "Unsupported attendance action.");
 }
 
-function attendancePreview(action, relationship, attendance, nowMs) {
+function attendancePreview(action, relationship, attendance, nowMs, capturedCheckInAtMs = 0, confirmationExpiresAtMs = 0) {
   const session = publicSession(relationship, attendance, nowMs);
-  const times = scheduleTimes(relationship);
+  const times = scheduleTimes(relationship, attendance);
+  const captured = action === "check_in" ? Number(capturedCheckInAtMs || nowMs) : 0;
+  const captureLateness = action === "check_in" ? checkInLateness(times.startMs, captured) : { isLate: false, actualLateMinutes: 0 };
   return {
     ...session,
     action,
     serverNow: new Date(nowMs).toISOString(),
     serverNowMs: nowMs,
+    capturedCheckInAtMs: captured,
+    requiresLateJustification: captureLateness.isLate,
+    actualLateMinutes: action === "check_in" ? captureLateness.actualLateMinutes : session.actualLateMinutes,
+    confirmationExpiresAtMs: Number(confirmationExpiresAtMs || 0),
     earlyLeaveMinutes: action === "early_leave" ? Math.max(0, Math.ceil((times.endMs - nowMs) / 60000)) : 0,
   };
 }
 
-function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenticatedEmployee, normalizeRole, canonicalEmployeeId, evaluateEmployeeAccess, todayIsoRiyadh, createNotificationOnce = null, now = () => Date.now() }) {
+function createTraineeAttendanceAutoCheckoutFunctions({ admin, db, getFunctions, createNotificationOnce = null, now = () => Date.now() }) {
+  if (!admin || !db || typeof getFunctions !== "function") throw new Error("Trainee Attendance Auto Checkout requires Firebase Admin, Firestore, and Cloud Tasks.");
+
+  async function notifyAutoCheckout(record, sessionId, dueAtMs) {
+    if (typeof createNotificationOnce !== "function") return;
+    const recipientEmployeeId = clean(record?.traineeEmployeeId, 120);
+    if (!recipientEmployeeId) return;
+    const eventKey = `attendance:auto_checkout:${sessionId}:${dueAtMs}`;
+    try {
+      await createNotificationOnce({
+        db,
+        admin,
+        eventKey,
+        recipientEmployeeId,
+        type: "attendance",
+        title: "Shift Closed Automatically",
+        body: "Your shift was closed automatically because no checkout was recorded.",
+        pushTitle: "Shift Closed Automatically",
+        pushBody: "Your shift was closed automatically because no checkout was recorded.",
+        entityType: "trainee_attendance",
+        entityId: sessionId,
+        targetRoute: "TraineeAttendance",
+        data: {
+          sessionId,
+          relatedId: sessionId,
+          status: "AUTO_CHECKED_OUT",
+          category: "trainee_attendance",
+          delivery: { inApp: true, push: true },
+          shouldPush: true,
+        },
+      });
+    } catch (error) {
+      console.log("Trainee Attendance Auto Checkout notification error:", eventKey, error);
+      throw error;
+    }
+  }
+
+  async function onTask(payload = {}) {
+    const sessionId = clean(payload?.sessionId, 100);
+    if (!sessionId) return { skipped: "invalid_task" };
+    const recordRef = db.collection("traineeAttendance").doc(sessionId);
+    const taskNowMs = now();
+    const result = await db.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(recordRef);
+      if (!snapshot.exists) return { skipped: "missing_record" };
+      const existing = snapshot.data() || {};
+      const dueAtMs = Number(existing.autoCheckoutDueAtMs || (Number(existing.scheduledEndMs || 0) + NORMAL_CHECKOUT_WINDOW_MINUTES * 60 * 1000));
+      if (!Number.isFinite(dueAtMs) || dueAtMs <= 0) return { skipped: "missing_due_time" };
+      if (taskNowMs < dueAtMs) return { rescheduleAtMs: dueAtMs, record: existing, dueAtMs };
+      const status = clean(existing.status, 50);
+      if (status !== "CHECKED_IN" || Number(existing.checkOutAtMs || 0) > 0) {
+        return { skipped: status === "AUTO_CHECKED_OUT" ? "already_auto_checked_out" : "attendance_already_closed", record: existing, dueAtMs };
+      }
+      const revisionBefore = Math.max(0, Number(existing.revision || 0));
+      const revision = revisionBefore + 1;
+      const auditId = `auto_checkout_${sha256(`${sessionId}|${dueAtMs}`).slice(0, 40)}`;
+      const auditDocument = db.collection("traineeAttendanceAudits").doc(auditId);
+      const update = {
+        status: "AUTO_CHECKED_OUT",
+        revision,
+        checkOutAtMs: 0,
+        checkoutMethod: "system_auto",
+        autoCheckoutOccurred: true,
+        autoCheckoutDueAtMs: dueAtMs,
+        autoCheckoutAtMs: taskNowMs,
+        autoCheckoutAt: admin.firestore.FieldValue.serverTimestamp(),
+        autoCheckoutReason: "NO_CHECKOUT_SCAN",
+        lastAction: "auto_checkout",
+        updatedAtMs: taskNowMs,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+      transaction.set(recordRef, update, { merge: true });
+      transaction.set(auditDocument, {
+        schemaVersion: ATTENDANCE_SCHEMA_VERSION,
+        recordType: "trainee_attendance_audit",
+        action: "auto_checkout",
+        attendanceSessionId: sessionId,
+        traineeEmployeeId: clean(existing.traineeEmployeeId, 120),
+        revisionBefore,
+        revisionAfter: revision,
+        scheduledEndMs: Number(existing.scheduledEndMs || 0),
+        autoCheckoutDueAtMs: dueAtMs,
+        autoCheckoutAtMs: taskNowMs,
+        physicalCheckoutRecorded: false,
+        reason: "NO_CHECKOUT_SCAN",
+        changedByEmployeeId: "SYSTEM",
+        changedByName: "DutySync",
+        changedAtMs: taskNowMs,
+        changedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: false });
+      return { updated: true, record: { ...existing, ...update }, dueAtMs };
+    });
+    if (result?.rescheduleAtMs) {
+      const queue = getFunctions().taskQueue("processTraineeAttendanceAutoCheckoutTask");
+      await queue.enqueue(
+        { sessionId, dueAtMs: result.rescheduleAtMs },
+        { scheduleTime: new Date(result.rescheduleAtMs), dispatchDeadlineSeconds: 120 },
+      );
+      return { rescheduled: true };
+    }
+    if (result?.record?.autoCheckoutOccurred === true || result?.updated) {
+      await notifyAutoCheckout(result.record, sessionId, Number(result.dueAtMs || result.record?.autoCheckoutDueAtMs || 0));
+    }
+    return result?.updated ? { ok: true, status: "AUTO_CHECKED_OUT" } : { skipped: result?.skipped || "no_change" };
+  }
+
+  return { onTask };
+}
+
+function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenticatedEmployee, normalizeRole, canonicalEmployeeId, evaluateEmployeeAccess, todayIsoRiyadh, createNotificationOnce = null, scheduleAutoCheckoutTask = null, now = () => Date.now() }) {
   if (!admin || !db || typeof HttpsError !== "function" || typeof resolveAuthenticatedEmployee !== "function") {
     throw new Error("Trainee Attendance requires Firebase Admin, Firestore, authentication, and HttpsError dependencies.");
   }
@@ -466,6 +894,36 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
   const auditRef = (id) => db.collection("traineeAttendanceAudits").doc(id);
   const signingKeyRef = () => db.collection("traineeAttendanceSecrets").doc("current");
   const qrApprovalRef = (id) => db.collection("traineeAttendanceQrApprovals").doc(id);
+
+  async function writeCheckInAttemptAudit({ action, relationship, currentActor, clientRequestId, capturedCheckInAtMs, attemptedAtMs, failure = null }) {
+    const id = attendanceAuditId(relationship.sessionId, action, clientRequestId, currentActor.uid);
+    const failed = action === "check_in_attempt_failed";
+    const failureDetails = failed ? classifyCheckInAttemptFailure(failure) : null;
+    try {
+      await auditRef(id).create({
+        schemaVersion: ATTENDANCE_SCHEMA_VERSION,
+        recordType: "trainee_attendance_attempt",
+        action,
+        outcome: failed ? "FAILED" : "RECEIVED",
+        date: relationship.context.date,
+        attendanceSessionId: relationship.sessionId,
+        traineeEmployeeId: relationship.traineeEmployeeId,
+        clientRequestId,
+        capturedCheckInAtMs,
+        attemptedAtMs,
+        ...(failed ? {
+          failureKind: failureDetails.failureKind,
+          errorCode: failureDetails.errorCode,
+          failedAtMs: now(),
+        } : {}),
+        changedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    } catch (error) {
+      const code = clean(error?.code, 80).toLowerCase();
+      if (Number(error?.code) === 6 || code === "already-exists" || code === "6") return;
+      console.log("Trainee Attendance attempt telemetry write error:", action, normalizeCheckInAttemptErrorCode(error));
+    }
+  }
 
   async function notifyAttendance({
     eventKey,
@@ -571,17 +1029,36 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
   async function loadAuthorityData(dateKey) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) throw new HttpsError("invalid-argument", "A valid attendance date is required.");
     const coverageRefs = ["cc", "gc", "ambulatory", "admin"].map((area) => db.collection("rosterDailyCoverage").doc(`${dateKey}_${area}`));
-    const [coverageSnapshots, assignmentSnapshot, lockSnapshot] = await Promise.all([
+    const traineeEventQuery = db.collection("educatorHub").doc("traineeEvents").collection("events")
+      .where("affectedDates", "array-contains", dateKey)
+      .limit(TRAINEE_EVENT_DAY_LIMIT + 1);
+    const [coverageSnapshots, assignmentSnapshot, lockSnapshot, eventCoverageSnapshot, traineeEventSnapshot] = await Promise.all([
       Promise.all(coverageRefs.map((ref) => ref.get())),
       db.collection("orienteeManualAssignments").where("date", "==", dateKey).limit(MANUAL_ASSIGNMENT_LIMIT + 1).get(),
       db.collection("shiftEventOperationalLocks").where("date", "==", dateKey).limit(OPERATIONAL_LOCK_LIMIT + 1).get(),
+      db.collection(TRAINEE_EVENT_COVERAGE_COLLECTION).where("date", "==", dateKey).limit(EVENT_TRAINER_COVERAGE_LIMIT + 1).get(),
+      traineeEventQuery.get(),
     ]);
     if (assignmentSnapshot.size > MANUAL_ASSIGNMENT_LIMIT) throw new HttpsError("resource-exhausted", "Trainer assignment scope exceeded the reviewed safety bound.");
     if (lockSnapshot.size > OPERATIONAL_LOCK_LIMIT) throw new HttpsError("resource-exhausted", "Operational duty scope exceeded the reviewed safety bound.");
+    if (eventCoverageSnapshot.size > EVENT_TRAINER_COVERAGE_LIMIT) throw new HttpsError("resource-exhausted", "Trainer coverage scope exceeded the reviewed safety bound.");
+    if (traineeEventSnapshot.size > TRAINEE_EVENT_DAY_LIMIT) throw new HttpsError("resource-exhausted", "Trainee Event scope exceeded the reviewed attendance safety bound.");
     const coverageDocs = coverageSnapshots.filter((item) => item.exists).map((item) => ({ id: item.id, ...(item.data() || {}) }));
     const manualAssignments = assignmentSnapshot.docs.map((item) => ({ id: item.id, ...(item.data() || {}) })).filter((item) => clean(item.status, 40).toLowerCase() !== "inactive");
     const locks = lockSnapshot.docs.map((item) => ({ id: item.id, ...(item.data() || {}) }));
-    return { coverageDocs, manualAssignments, locks, relationships: resolveRelationships({ coverageDocs, manualAssignments, locks, dateKey, canonicalEmployeeId }) };
+    const traineeEvents = traineeEventSnapshot.docs
+      .map((item) => normalizeTraineeEvent(item.id, item.data() || {}))
+      .filter((item) => item.status === "active");
+    const coverageStateById = new Map(eventCoverageSnapshot.docs.map((item) => [item.id, item.data() || {}]));
+    const baseRelationships = resolveRelationships({ coverageDocs, manualAssignments, locks: [], dateKey, canonicalEmployeeId, traineeEvents });
+    const trainerPool = effectiveTrainerPool(coverageDocs, locks, canonicalEmployeeId);
+    const relationships = baseRelationships.map((relationship) => resolveEventCoverageRelationship({
+      relationship,
+      state: coverageStateById.get(coverageDocumentId(dateKey, relationship.orienteeKey)) || null,
+      trainerPool,
+      canonicalEmployeeId,
+    }));
+    return { coverageDocs, manualAssignments, locks, traineeEvents, trainerPool, relationships };
   }
 
   function assertResolved(relationship) {
@@ -619,10 +1096,32 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
     return { reason: "education_9d" };
   }
 
-  async function reportAttendanceMap(relationships) {
-    if ((relationships || []).length > CONTROL_REPORT_LIMIT) throw new HttpsError("resource-exhausted", "Attendance report scope exceeded the reviewed safety bound.");
-    const snapshots = await Promise.all((relationships || []).map((item) => attendanceRef(item.sessionId).get()));
-    return new Map(snapshots.filter((item) => item.exists).map((item) => [item.id, item.data() || {}]));
+  async function reportAttendanceMap(dateKey) {
+    const snapshot = await db.collection("traineeAttendance")
+      .where("date", "==", dateKey)
+      .limit(CONTROL_REPORT_LIMIT + 1)
+      .get();
+    if (snapshot.size > CONTROL_REPORT_LIMIT) throw new HttpsError("resource-exhausted", "Attendance report scope exceeded the reviewed safety bound.");
+    return new Map(snapshot.docs.map((item) => [item.id, item.data() || {}]));
+  }
+
+  async function reportCheckInAttemptRecords(dateKey) {
+    try {
+      const snapshot = await db.collection("traineeAttendanceAudits")
+        .where("date", "==", dateKey)
+        .limit(CONTROL_ATTEMPT_LIMIT)
+        .get();
+      return {
+        available: true,
+        truncated: snapshot.size >= CONTROL_ATTEMPT_LIMIT,
+        records: snapshot.docs
+          .map((item) => ({ id: item.id, ...(item.data() || {}) }))
+          .filter((item) => item.recordType === "trainee_attendance_attempt"),
+      };
+    } catch (error) {
+      console.log("Trainee Attendance attempt report unavailable:", normalizeCheckInAttemptErrorCode(error));
+      return { available: false, truncated: false, records: [] };
+    }
   }
 
   async function handleAttendanceReportDay(payload, currentActor) {
@@ -630,19 +1129,38 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
     const dateKey = clean(payload?.dateKey, 20) || todayIsoRiyadh();
     const authority = await loadAuthorityData(dateKey);
     if (authority.relationships.length > CONTROL_REPORT_LIMIT) throw new HttpsError("resource-exhausted", "Attendance report scope exceeded the reviewed safety bound.");
-    const records = await reportAttendanceMap(authority.relationships);
+    const [records, attemptReport] = await Promise.all([
+      reportAttendanceMap(dateKey),
+      reportCheckInAttemptRecords(dateKey),
+    ]);
     const serverNowMs = now();
-    const rows = authority.relationships
+    const sessions = authority.relationships
       .map((relationship) => publicSession(relationship, records.get(relationship.sessionId), serverNowMs))
       .sort((left, right) => left.startTime.localeCompare(right.startTime) || left.traineeName.localeCompare(right.traineeName, "en"));
+    const rows = mergeCheckInAttemptsIntoSessions(sessions, attemptReport.records);
     const summary = {
       expected: rows.length,
+      scheduled: rows.length,
+      present: rows.filter((row) => row.attendanceOutcome === "PRESENT").length,
+      absent: rows.filter((row) => row.attendanceOutcome === "ABSENT").length,
+      autoCheckout: rows.filter((row) => row.autoCheckoutOccurred).length,
+      eventAdjusted: rows.filter((row) => row.eventAdjusted).length,
       checkedIn: rows.filter((row) => row.status === "CHECKED_IN").length,
-      completed: rows.filter((row) => row.status === "CHECKED_OUT" || row.status === "EARLY_LEAVE_APPROVED").length,
+      completed: rows.filter((row) => FINAL_STATUSES.has(row.status)).length,
       earlyLeave: rows.filter((row) => row.status === "EARLY_LEAVE_APPROVED").length,
       pending: rows.filter((row) => row.status === "NOT_CHECKED_IN").length,
+      attempted: rows.filter((row) => row.checkInAttempt.attemptCount > 0).length,
+      technicalFailures: rows.filter((row) => row.checkInAttempt.status === "TECHNICAL_FAILURE").length,
     };
-    return { dateKey, serverNowMs, accessReason: control.reason, summary, rows };
+    return {
+      dateKey,
+      serverNowMs,
+      accessReason: control.reason,
+      attemptMonitorAvailable: attemptReport.available,
+      attemptMonitorTruncated: attemptReport.truncated,
+      summary,
+      rows,
+    };
   }
 
   async function handleAttendanceManualCorrection(payload, currentActor) {
@@ -663,13 +1181,6 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
     const authority = await loadAuthorityData(dateKey);
     const relationship = authority.relationships.find((item) => item.sessionId === sessionId);
     if (!relationship) throw new HttpsError("not-found", "The authoritative trainee duty could not be found for this correction.");
-    const times = scheduleTimes(relationship);
-    const paddingMs = MANUAL_CORRECTION_PADDING_HOURS * 60 * 60 * 1000;
-    if (checkInAtMs < times.startMs - paddingMs || checkInAtMs > times.endMs + paddingMs
-      || (checkOutAtMs && (checkOutAtMs < times.startMs - paddingMs || checkOutAtMs > times.endMs + paddingMs))) {
-      throw new HttpsError("invalid-argument", "Corrected attendance time falls outside the reviewed duty correction window.");
-    }
-
     const recordRef = attendanceRef(sessionId);
     const auditId = attendanceAuditId(sessionId, "manual_correction", clientRequestId, currentActor.uid);
     const correctionAtMs = now();
@@ -681,25 +1192,55 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
         transaction.get(linkedEventRef),
       ]);
       const existing = recordSnapshot.exists ? recordSnapshot.data() || {} : null;
+      const times = scheduleTimes(relationship, existing);
+      const paddingMs = MANUAL_CORRECTION_PADDING_HOURS * 60 * 60 * 1000;
+      if (checkInAtMs < times.startMs - paddingMs || checkInAtMs > times.endMs + paddingMs
+        || (checkOutAtMs && (checkOutAtMs < times.startMs - paddingMs || checkOutAtMs > times.endMs + paddingMs))) {
+        throw new HttpsError("invalid-argument", "Corrected attendance time falls outside the reviewed duty correction window.");
+      }
       if (auditSnapshot.exists || clean(existing?.lastClientRequestId, 200) === clientRequestId) {
         return { idempotent: true, record: existing };
       }
       const currentRevision = Math.max(0, Number(existing?.revision || 0));
       if (currentRevision !== expectedRevision) throw new HttpsError("aborted", "Attendance changed. Refresh before saving the correction.");
+      if (!existing && correctionAtMs >= times.endMs + NORMAL_CHECKOUT_WINDOW_MINUTES * 60 * 1000 && !checkOutAtMs) {
+        throw new HttpsError("invalid-argument", "Check-out time is required when correcting a completed attendance lifecycle.");
+      }
       const existingStatus = clean(existing?.status, 50) || "NOT_CHECKED_IN";
-      if ((existingStatus === "CHECKED_OUT" || existingStatus === "EARLY_LEAVE_APPROVED") && !checkOutAtMs) {
+      if (FINAL_STATUSES.has(existingStatus) && !checkOutAtMs) {
         throw new HttpsError("invalid-argument", "Check-out time is required for completed attendance.");
       }
       const preserveEarlyLeave = existingStatus === "EARLY_LEAVE_APPROVED";
       const status = preserveEarlyLeave ? "EARLY_LEAVE_APPROVED" : checkOutAtMs ? "CHECKED_OUT" : "CHECKED_IN";
       const revision = currentRevision + 1;
       const earlyLeaveMinutes = preserveEarlyLeave && checkOutAtMs ? Math.max(0, Math.ceil((times.endMs - checkOutAtMs) / 60000)) : 0;
+      const beforeLateness = latenessState(existing, times.startMs);
+      const correctedLateness = checkInLateness(times.startMs, checkInAtMs);
+      const priorReviewStatus = beforeLateness.reviewStatus;
+      const latenessReviewStatus = correctedLateness.isLate
+        ? (beforeLateness.actualLateMinutes === correctedLateness.actualLateMinutes && (priorReviewStatus === "ACCEPTED" || priorReviewStatus === "REJECTED") ? priorReviewStatus : "PENDING")
+        : "NOT_LATE";
+      const countedLateMinutes = latenessReviewStatus === "REJECTED" ? correctedLateness.actualLateMinutes : 0;
       const before = {
         checkInAtMs: Number(existing?.checkInAtMs || 0),
         checkOutAtMs: Number(existing?.checkOutAtMs || 0),
         status: existingStatus,
+        actualLateMinutes: beforeLateness.actualLateMinutes,
+        countedLateMinutes: beforeLateness.countedLateMinutes,
+        latenessReviewStatus: beforeLateness.reviewStatus,
+        autoCheckoutOccurred: existing?.autoCheckoutOccurred === true || existingStatus === "AUTO_CHECKED_OUT",
+        autoCheckoutAtMs: Number(existing?.autoCheckoutAtMs || 0),
       };
-      const after = { checkInAtMs, checkOutAtMs, status };
+      const after = {
+        checkInAtMs,
+        checkOutAtMs,
+        status,
+        actualLateMinutes: correctedLateness.actualLateMinutes,
+        countedLateMinutes,
+        latenessReviewStatus,
+        autoCheckoutOccurred: existing?.autoCheckoutOccurred === true || existingStatus === "AUTO_CHECKED_OUT",
+        autoCheckoutAtMs: Number(existing?.autoCheckoutAtMs || 0),
+      };
       const update = {
         schemaVersion: ATTENDANCE_SCHEMA_VERSION,
         sessionId: relationship.sessionId,
@@ -707,9 +1248,12 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
         traineeEmployeeId: relationship.traineeEmployeeId,
         traineeName: traineeDisplayName(relationship.entry),
         orienteeKey: relationship.orienteeKey,
-        shift: normalizeShift(relationship.context.targetShift),
-        shiftCode: clean(relationship.entry?.orienteeCode || relationship.entry?.shiftCode, 80),
-        targetArea: normalizeArea(relationship.context.targetArea),
+        shift: normalizeShift(existing?.shift || relationship.context.targetShift),
+        shiftCode: clean(existing?.shiftCode || relationship.entry?.orienteeCode || relationship.entry?.shiftCode, 80),
+        baseShiftCode: clean(existing?.baseShiftCode || relationship.baseEntry?.orienteeCode || relationship.baseEntry?.shiftCode || relationship.entry?.orienteeCode || relationship.entry?.shiftCode, 80),
+        targetArea: normalizeArea(existing?.targetArea || relationship.context.targetArea),
+        eventContext: existing?.eventContext && typeof existing.eventContext === "object" ? existing.eventContext : publicTraineeEvent(relationship.primaryTraineeEvent),
+        eventContexts: Array.isArray(existing?.eventContexts) ? existing.eventContexts : (relationship.traineeEvents || []).map(publicTraineeEvent),
         scheduledStart: times.scheduledStart,
         scheduledEnd: times.scheduledEnd,
         scheduledStartMs: times.startMs,
@@ -719,8 +1263,19 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
         checkInAtMs,
         checkInAt: admin.firestore.Timestamp.fromMillis(checkInAtMs),
         checkInMethod: clean(existing?.checkInMethod, 80) || "manual_correction",
+        actualLateMinutes: correctedLateness.actualLateMinutes,
+        countedLateMinutes,
+        latenessReviewStatus,
+        lateJustification: clean(existing?.lateJustification, 500),
+        latenessReviewedAtMs: (latenessReviewStatus === "ACCEPTED" || latenessReviewStatus === "REJECTED") ? Number(existing?.latenessReviewedAtMs || 0) : 0,
+        latenessReviewedByEmployeeId: (latenessReviewStatus === "ACCEPTED" || latenessReviewStatus === "REJECTED") ? clean(existing?.latenessReviewedByEmployeeId, 120) : "",
+        latenessReviewedByName: (latenessReviewStatus === "ACCEPTED" || latenessReviewStatus === "REJECTED") ? clean(existing?.latenessReviewedByName, 250) : "",
         checkOutAtMs: checkOutAtMs || 0,
-        checkoutMethod: checkOutAtMs ? (clean(existing?.checkoutMethod, 80) || "manual_correction") : "",
+        checkoutMethod: checkOutAtMs ? "manual_correction" : "",
+        autoCheckoutOccurred: existing?.autoCheckoutOccurred === true || existingStatus === "AUTO_CHECKED_OUT",
+        autoCheckoutDueAtMs: Number(existing?.autoCheckoutDueAtMs || (status === "CHECKED_IN" ? times.endMs + NORMAL_CHECKOUT_WINDOW_MINUTES * 60 * 1000 : 0)),
+        autoCheckoutAtMs: Number(existing?.autoCheckoutAtMs || 0),
+        autoCheckoutReason: clean(existing?.autoCheckoutReason, 80),
         lastAction: "manual_correction",
         lastClientRequestId: clientRequestId,
         lastManualCorrectionAtMs: correctionAtMs,
@@ -1038,14 +1593,16 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
     const serverNowMs = now();
     const recordRef = attendanceRef(sessionId);
     const assignmentRef = db.collection("orienteeManualAssignments").doc(relationship.assignmentDocumentId);
+    const eventCoverageRef = db.collection(TRAINEE_EVENT_COVERAGE_COLLECTION).doc(relationship.eventCoverageDocumentId || coverageDocumentId(dateKey, relationship.orienteeKey));
     const auditId = attendanceAuditId(sessionId, `early_leave_${decision}`, clientRequestId, currentActor.uid);
     const result = await db.runTransaction(async (transaction) => {
-      const [recordSnapshot, assignmentSnapshot, auditSnapshot] = await Promise.all([
+      const [recordSnapshot, assignmentSnapshot, eventCoverageSnapshot, auditSnapshot] = await Promise.all([
         transaction.get(recordRef),
         transaction.get(assignmentRef),
+        transaction.get(eventCoverageRef),
         transaction.get(auditRef(auditId)),
       ]);
-      assertAuthoritySnapshot(relationship, assignmentSnapshot);
+      assertAuthoritySnapshot(relationship, assignmentSnapshot, eventCoverageSnapshot);
       const existing = recordSnapshot.exists ? recordSnapshot.data() || {} : null;
       if (auditSnapshot.exists || clean(existing?.lastEarlyLeaveClientRequestId, 200) === clientRequestId) {
         return { idempotent: true, record: existing };
@@ -1152,7 +1709,7 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
       });
       if (!eligible.length) {
         if (action === "check_in") throw new HttpsError("failed-precondition", "Check-in QR is outside the allowed duty window.");
-        throw new HttpsError("failed-precondition", "Normal check-out opens when the shift ends and remains available for 30 minutes.");
+        throw new HttpsError("failed-precondition", "Normal check-out opens when the shift ends and remains available for 60 minutes.");
       }
     }
     const actionClosesAtMs = action === "check_in"
@@ -1253,6 +1810,12 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
     const validated = await validateQrForTrainee(payload, currentActor);
     const expectedPurpose = clean(payload?.expectedPurpose, 40).toLowerCase();
     if (expectedPurpose && expectedPurpose !== validated.action) throw new HttpsError("failed-precondition", "This code is for a different attendance action.");
+    const capturedCheckInAtMs = validated.action === "check_in" ? validated.serverNowMs : 0;
+    const checkInLate = validated.action === "check_in"
+      ? checkInLateness(scheduleTimes(validated.relationship, validated.attendance).startMs, capturedCheckInAtMs)
+      : { isLate: false, actualLateMinutes: 0 };
+    const confirmationTtlMs = checkInLate.isLate ? LATE_CHECK_IN_CONFIRMATION_MS : CONFIRMATION_TOKEN_MS;
+    const confirmationExpiresAtMs = validated.serverNowMs + confirmationTtlMs;
     const confirmation = {
       v: QR_NAMESPACE,
       typ: "confirm",
@@ -1265,24 +1828,30 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
       uh: tokenIdentity(validated.secret, currentActor.uid),
       rid: validated.action === "early_leave" ? validated.qr.jti : "",
       rr: validated.action === "early_leave" ? Number(validated.approval?.requestRevision || 0) : 0,
+      ci: capturedCheckInAtMs,
       nbf: validated.serverNowMs,
-      exp: validated.serverNowMs + CONFIRMATION_TOKEN_MS,
+      exp: confirmationExpiresAtMs,
     };
     return {
       confirmationToken: signPayload(validated.secret, confirmation),
-      preview: attendancePreview(validated.action, validated.relationship, validated.attendance, validated.serverNowMs),
+      preview: attendancePreview(validated.action, validated.relationship, validated.attendance, validated.serverNowMs, capturedCheckInAtMs, confirmationExpiresAtMs),
     };
   }
 
-  function assertAuthoritySnapshot(current, snapshot) {
+  function assertAuthoritySnapshot(current, snapshot, eventCoverageSnapshot) {
     const assignment = snapshot.exists ? snapshot.data() || {} : null;
+    const baseTrainerEmployeeId = normalizedEmployeeId(current.baseTrainerEmployeeId || current.trainerEmployeeId, canonicalEmployeeId);
     if (current.manual) {
       const id = normalizedEmployeeId(assignment?.trainerEmployeeIdNormalized || assignment?.trainerEmployeeId, canonicalEmployeeId);
-      if (!assignment || clean(assignment.status, 40).toLowerCase() === "inactive" || id !== current.trainerEmployeeId || Number(assignment.revision || 1) !== current.authorityRevision) {
+      if (!assignment || clean(assignment.status, 40).toLowerCase() === "inactive" || id !== baseTrainerEmployeeId || Number(assignment.revision || 1) !== current.authorityRevision) {
         throw new HttpsError("aborted", "Trainer assignment changed. Scan a new code from your current trainer.");
       }
     } else if (assignment && clean(assignment.status, 40).toLowerCase() !== "inactive") {
       throw new HttpsError("aborted", "Trainer assignment changed. Scan a new code from your current trainer.");
+    }
+    const latestCoverageRevision = eventCoverageSnapshot?.exists ? Math.max(0, Number(eventCoverageSnapshot.data()?.revision) || 0) : 0;
+    if (latestCoverageRevision !== Math.max(0, Number(current.eventCoverageRevision) || 0)) {
+      throw new HttpsError("aborted", "Trainer coverage changed. Scan a new code from your current trainer.");
     }
   }
 
@@ -1311,6 +1880,7 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
   async function handleConfirm(payload, currentActor) {
     if (currentActor.role !== "orientee" && currentActor.effectivePersonType !== "orientee") throw new HttpsError("permission-denied", "Attendance confirmation is available to trainees only.");
     const clientRequestId = clean(payload?.clientRequestId, 200);
+    const lateJustification = clean(payload?.lateJustification, 500);
     if (!clientRequestId) throw new HttpsError("invalid-argument", "Attendance confirmation request ID is required.");
     const secret = await signingKey();
     const serverNowMs = now();
@@ -1323,7 +1893,12 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
     if (!secureEqual(tokenIdentity(secret, relationship.trainerEmployeeId), confirmation.ih)) throw new HttpsError("permission-denied", "Trainer assignment changed. Scan a new code from your current trainer.");
     const effectiveTrainerAuthUid = await resolveTrainerAuthUid(relationship.trainerEmployeeId);
     if (!effectiveTrainerAuthUid || !secureEqual(tokenIdentity(secret, effectiveTrainerAuthUid), confirmation.iuh)) throw new HttpsError("permission-denied", "Trainer authorization changed. Scan a new code from your current trainer.");
-    const times = scheduleTimes(relationship);
+    const provisionalTimes = scheduleTimes(relationship);
+    const capturedCheckInAtMs = action === "check_in" ? Number(confirmation.ci || 0) : 0;
+    if (action === "check_in" && (!Number.isFinite(capturedCheckInAtMs) || capturedCheckInAtMs <= 0 || capturedCheckInAtMs !== Number(confirmation.nbf || 0))) {
+      throw new HttpsError("permission-denied", "This check-in capture is no longer valid. Scan the trainer QR again.");
+    }
+    const capturedLateness = action === "check_in" ? checkInLateness(provisionalTimes.startMs, capturedCheckInAtMs) : { isLate: false, actualLateMinutes: 0 };
     let earlyLeaveReason = "";
     let earlyLeaveApprovalRequestRevision = 0;
     if (action === "early_leave") {
@@ -1345,22 +1920,49 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
         throw new HttpsError("failed-precondition", "This Early Leave approval is incomplete.");
       }
     }
-    const directoryId = action === "early_leave" ? await resolveDirectoryIdentity(currentActor) : "";
-    const recordRef = attendanceRef(relationship.sessionId);
-    const assignmentRef = db.collection("orienteeManualAssignments").doc(relationship.assignmentDocumentId);
-    const auditId = attendanceAuditId(relationship.sessionId, action, clientRequestId, currentActor.uid);
-    const result = await db.runTransaction(async (transaction) => {
-      const [recordSnapshot, assignmentSnapshot, auditSnapshot] = await Promise.all([
+    if (action === "check_in" && capturedLateness.isLate && !lateJustification) {
+      throw new HttpsError("invalid-argument", "Justification is required for a late check-in.");
+    }
+    const checkInAttempt = action === "check_in" ? {
+      action: "check_in_attempt_received",
+      relationship,
+      currentActor,
+      clientRequestId,
+      capturedCheckInAtMs,
+      attemptedAtMs: serverNowMs,
+    } : null;
+    if (checkInAttempt) await writeCheckInAttemptAudit(checkInAttempt);
+    try {
+      if (action === "check_in" && typeof scheduleAutoCheckoutTask === "function") {
+      const dueAtMs = provisionalTimes.endMs + NORMAL_CHECKOUT_WINDOW_MINUTES * 60 * 1000;
+      if (!Number.isFinite(dueAtMs) || dueAtMs <= serverNowMs) throw new HttpsError("internal", "Auto checkout could not be scheduled safely.");
+      try {
+        await scheduleAutoCheckoutTask({ sessionId: relationship.sessionId, dueAtMs });
+      } catch (error) {
+        console.log("Trainee Attendance Auto Checkout scheduling error:", relationship.sessionId, error);
+        throw new HttpsError("unavailable", "Check-in could not be completed because automatic shift closure was unavailable. Please try again.");
+      }
+      }
+      const directoryId = action === "early_leave" ? await resolveDirectoryIdentity(currentActor) : "";
+      const recordRef = attendanceRef(relationship.sessionId);
+      const assignmentRef = db.collection("orienteeManualAssignments").doc(relationship.assignmentDocumentId);
+      const eventCoverageRef = db.collection(TRAINEE_EVENT_COVERAGE_COLLECTION).doc(relationship.eventCoverageDocumentId || coverageDocumentId(relationship.context.date, relationship.orienteeKey));
+      const auditId = attendanceAuditId(relationship.sessionId, action, clientRequestId, currentActor.uid);
+      const result = await db.runTransaction(async (transaction) => {
+      const [recordSnapshot, assignmentSnapshot, eventCoverageSnapshot, auditSnapshot] = await Promise.all([
         transaction.get(recordRef),
         transaction.get(assignmentRef),
+        transaction.get(eventCoverageRef),
         transaction.get(auditRef(auditId)),
       ]);
-      assertAuthoritySnapshot(relationship, assignmentSnapshot);
+      assertAuthoritySnapshot(relationship, assignmentSnapshot, eventCoverageSnapshot);
       const existing = recordSnapshot.exists ? recordSnapshot.data() || {} : null;
+      const times = scheduleTimes(relationship, existing);
       if (auditSnapshot.exists || clean(existing?.lastClientRequestId, 200) === clientRequestId) {
         return { idempotent: true, status: clean(existing?.status, 50) || "NOT_CHECKED_IN", record: existing };
       }
-      const lifecycle = attendanceStateAllows(action, existing, relationship, serverNowMs, HttpsError);
+      const lifecycleAtMs = action === "check_in" ? capturedCheckInAtMs : serverNowMs;
+      const lifecycle = attendanceStateAllows(action, existing, relationship, lifecycleAtMs, HttpsError);
       if (lifecycle === "idempotent") return { idempotent: true, status: clean(existing?.status, 50), record: existing };
       if (action === "early_leave") {
         const request = publicEarlyLeaveRequest(relationship, existing, serverNowMs);
@@ -1380,9 +1982,12 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
         traineeEmployeeId: relationship.traineeEmployeeId,
         traineeName: traineeDisplayName(relationship.entry),
         orienteeKey: relationship.orienteeKey,
-        shift: normalizeShift(relationship.context.targetShift),
-        shiftCode: clean(relationship.entry?.orienteeCode || relationship.entry?.shiftCode, 80),
-        targetArea: normalizeArea(relationship.context.targetArea),
+        shift: normalizeShift(existing?.shift || relationship.context.targetShift),
+        shiftCode: clean(existing?.shiftCode || relationship.entry?.orienteeCode || relationship.entry?.shiftCode, 80),
+        baseShiftCode: clean(existing?.baseShiftCode || relationship.baseEntry?.orienteeCode || relationship.baseEntry?.shiftCode || relationship.entry?.orienteeCode || relationship.entry?.shiftCode, 80),
+        targetArea: normalizeArea(existing?.targetArea || relationship.context.targetArea),
+        eventContext: existing?.eventContext && typeof existing.eventContext === "object" ? existing.eventContext : publicTraineeEvent(relationship.primaryTraineeEvent),
+        eventContexts: Array.isArray(existing?.eventContexts) ? existing.eventContexts : (relationship.traineeEvents || []).map(publicTraineeEvent),
         scheduledStart: times.scheduledStart,
         scheduledEnd: times.scheduledEnd,
         scheduledStartMs: times.startMs,
@@ -1398,9 +2003,20 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
         update = {
           ...base,
           status: "CHECKED_IN",
-          checkInAtMs: serverNowMs,
-          checkInAt: admin.firestore.FieldValue.serverTimestamp(),
+          checkInAtMs: capturedCheckInAtMs,
+          checkInAt: admin.firestore.Timestamp.fromMillis(capturedCheckInAtMs),
           checkInMethod: "trainer_qr",
+          autoCheckoutOccurred: false,
+          autoCheckoutDueAtMs: times.endMs + NORMAL_CHECKOUT_WINDOW_MINUTES * 60 * 1000,
+          autoCheckoutAtMs: 0,
+          autoCheckoutReason: "",
+          actualLateMinutes: capturedLateness.actualLateMinutes,
+          countedLateMinutes: 0,
+          latenessReviewStatus: capturedLateness.isLate ? "PENDING" : "NOT_LATE",
+          lateJustification: capturedLateness.isLate ? lateJustification : "",
+          latenessReviewedAtMs: 0,
+          latenessReviewedByEmployeeId: "",
+          latenessReviewedByName: "",
           checkInTrainerEmployeeId: relationship.trainerEmployeeId,
           checkInTrainerName: trainerDisplayName(relationship.trainer),
           checkInTrainerAuthUid: effectiveTrainerAuthUid,
@@ -1498,6 +2114,12 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
         effectiveTrainerName: trainerDisplayName(relationship.trainer),
         authorityMode: relationship.manual ? "manual" : "automatic",
         authorityRevision: relationship.authorityRevision,
+        ...(action === "check_in" ? {
+          capturedCheckInAtMs,
+          actualLateMinutes: capturedLateness.actualLateMinutes,
+          latenessReviewStatus: capturedLateness.isLate ? "PENDING" : "NOT_LATE",
+          lateJustification: capturedLateness.isLate ? lateJustification : "",
+        } : {}),
         ...(action === "early_leave" ? {
           earlyLeaveRequestRevisionBefore: earlyLeaveApprovalRequestRevision,
           earlyLeaveRequestRevisionAfter: Math.max(0, Number(update.earlyLeaveRequestRevision || 0)),
@@ -1506,18 +2128,423 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
         changedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
       return { idempotent: false, status: update.status, record: { ...(existing || {}), ...update } };
-    });
-    if (action === "early_leave" && !result.idempotent) {
-      await notifyAttendance({
-        eventKey: `attendance:early_leave:completed:${relationship.sessionId}:${Number(result.record?.earlyLeaveRequestRevision || 0)}`,
-        recipientEmployeeId: relationship.trainerEmployeeId,
-        sessionId: relationship.sessionId,
-        status: "COMPLETED",
-        title: "Early Leave Completed",
-        body: `${traineeDisplayName(relationship.entry)} completed Early Leave.`,
       });
+      if (action === "early_leave" && !result.idempotent) {
+        await notifyAttendance({
+          eventKey: `attendance:early_leave:completed:${relationship.sessionId}:${Number(result.record?.earlyLeaveRequestRevision || 0)}`,
+          recipientEmployeeId: relationship.trainerEmployeeId,
+          sessionId: relationship.sessionId,
+          status: "COMPLETED",
+          title: "Early Leave Completed",
+          body: `${traineeDisplayName(relationship.entry)} completed Early Leave.`,
+        });
+      }
+      return { ok: true, idempotent: result.idempotent, status: result.status, session: publicSession(relationship, result.record, serverNowMs) };
+    } catch (error) {
+      if (checkInAttempt) {
+        await writeCheckInAttemptAudit({
+          ...checkInAttempt,
+          action: "check_in_attempt_failed",
+          failure: error,
+        });
+      }
+      throw error;
     }
-    return { ok: true, idempotent: result.idempotent, status: result.status, session: publicSession(relationship, result.record, serverNowMs) };
+  }
+
+  async function handleLatenessDecision(payload, currentActor) {
+    const control = await assertAttendanceControlAccess(currentActor);
+    const sessionId = clean(payload?.sessionId, 100);
+    const dateKey = clean(payload?.dateKey, 20);
+    const decision = clean(payload?.decision, 30).toLowerCase();
+    const expectedRevision = Math.max(0, Number(payload?.expectedRevision || 0));
+    const clientRequestId = clean(payload?.clientRequestId, 200);
+    if (!sessionId || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) throw new HttpsError("invalid-argument", "Attendance session identity is required.");
+    if (!['accept', 'reject'].includes(decision)) throw new HttpsError("invalid-argument", "Choose Accept Lateness or Reject Lateness.");
+    if (!clientRequestId) throw new HttpsError("invalid-argument", "Lateness review request ID is required.");
+
+    const recordRef = attendanceRef(sessionId);
+    const auditId = attendanceAuditId(sessionId, `lateness_${decision}`, clientRequestId, currentActor.uid);
+    const reviewedAtMs = now();
+    const result = await db.runTransaction(async (transaction) => {
+      const recordSnapshot = await transaction.get(recordRef);
+      if (!recordSnapshot.exists) throw new HttpsError("not-found", "Attendance record was not found.");
+      const existing = recordSnapshot.data() || {};
+      if (clean(existing.date, 20) !== dateKey) throw new HttpsError("aborted", "Attendance changed. Refresh before reviewing lateness.");
+      if (clean(existing.lastLatenessDecisionClientRequestId, 200) === clientRequestId) {
+        return { idempotent: true, record: existing };
+      }
+      const currentRevision = Math.max(0, Number(existing.revision || 0));
+      if (currentRevision !== expectedRevision) throw new HttpsError("aborted", "Attendance changed. Refresh before reviewing lateness.");
+      const scheduledStartMs = Number(existing.scheduledStartMs || 0);
+      const currentLateness = latenessState(existing, scheduledStartMs);
+      if (currentLateness.actualLateMinutes <= 0) throw new HttpsError("failed-precondition", "This attendance record is not late.");
+      const nextStatus = decision === "accept" ? "ACCEPTED" : "REJECTED";
+      if (currentLateness.reviewStatus === nextStatus) return { idempotent: true, record: existing };
+      const revision = currentRevision + 1;
+      const countedLateMinutes = nextStatus === "REJECTED" ? currentLateness.actualLateMinutes : 0;
+      const update = {
+        revision,
+        actualLateMinutes: currentLateness.actualLateMinutes,
+        countedLateMinutes,
+        latenessReviewStatus: nextStatus,
+        latenessReviewedAtMs: reviewedAtMs,
+        latenessReviewedAt: admin.firestore.FieldValue.serverTimestamp(),
+        latenessReviewedByEmployeeId: currentActor.employeeId,
+        latenessReviewedByName: currentActor.name,
+        lastLatenessDecisionClientRequestId: clientRequestId,
+        updatedAtMs: reviewedAtMs,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+      transaction.set(recordRef, update, { merge: true });
+      transaction.create(auditRef(auditId), {
+        schemaVersion: ATTENDANCE_SCHEMA_VERSION,
+        recordType: "trainee_attendance_audit",
+        action: decision === "accept" ? "lateness_accepted" : "lateness_rejected",
+        attendanceSessionId: sessionId,
+        revisionBefore: currentRevision,
+        revisionAfter: revision,
+        actualLateMinutes: currentLateness.actualLateMinutes,
+        countedLateMinutesBefore: currentLateness.countedLateMinutes,
+        countedLateMinutesAfter: countedLateMinutes,
+        latenessReviewStatusBefore: currentLateness.reviewStatus,
+        latenessReviewStatusAfter: nextStatus,
+        lateJustification: currentLateness.justification,
+        clientRequestId,
+        changedByEmployeeId: currentActor.employeeId,
+        changedByAuthUid: currentActor.uid,
+        changedByName: currentActor.name,
+        changedAtMs: reviewedAtMs,
+        changedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      return { idempotent: false, record: { ...existing, ...update } };
+    });
+    const record = result.record || {};
+    const lateness = latenessState(record, Number(record.scheduledStartMs || 0));
+    return {
+      ok: true,
+      idempotent: result.idempotent,
+      accessReason: control.reason,
+      sessionId,
+      revision: Math.max(0, Number(record.revision || 0)),
+      actualLateMinutes: lateness.actualLateMinutes,
+      countedLateMinutes: lateness.countedLateMinutes,
+      latenessReviewStatus: lateness.reviewStatus,
+      lateJustification: lateness.justification,
+      latenessReviewedAtMs: Number(record.latenessReviewedAtMs || 0),
+      latenessReviewedByEmployeeId: clean(record.latenessReviewedByEmployeeId, 120),
+      latenessReviewedByName: clean(record.latenessReviewedByName, 250),
+    };
+  }
+
+  async function handleAttendanceControlSearch(payload, currentActor) {
+    const control = await assertAttendanceControlAccess(currentActor);
+    const term = clean(payload?.query, 160);
+    if (term.length < 2) throw new HttpsError("invalid-argument", "Enter at least 2 search characters.");
+    const lower = term.toLowerCase();
+    const normalized = normalizedEmployeeId(term, canonicalEmployeeId);
+    const found = new Map();
+    const add = (document) => {
+      if (document?.exists === false || !document?.id) return;
+      found.set(document.id, document);
+    };
+    const reads = [];
+    if (normalized) reads.push(db.collection("employees").where("employeeIdNormalized", "==", normalized).limit(2).get());
+    reads.push(db.collection("employees").orderBy("fullNameKey").startAt(lower).endAt(`${lower}\uf8ff`).limit(CONTROL_SEARCH_LIMIT).get());
+    const snapshots = await Promise.all(reads);
+    for (const snapshot of snapshots) {
+      if (snapshot && typeof snapshot.exists === "boolean") { if (snapshot.exists) add(snapshot); }
+      else snapshot?.docs?.forEach(add);
+    }
+    const results = Array.from(found.values()).map((document) => {
+      const data = document.data() || {};
+      return {
+        employeeId: normalizedEmployeeId(data.employeeIdNormalized || data.employeeId || document.id, canonicalEmployeeId),
+        employeeName: clean(data.fullName || data.employeeName || data.name || document.id, 250),
+        department: clean(data.department || data.workingArea || data.area || data.unit, 160),
+      };
+    }).filter((item) => item.employeeId).sort((left, right) => left.employeeName.localeCompare(right.employeeName, "en")).slice(0, CONTROL_SEARCH_LIMIT);
+    return { ok: true, accessReason: control.reason, results };
+  }
+
+  function rosterPeriodForDate(dateKey) {
+    const value = new Date(`${clean(dateKey, 20)}T12:00:00Z`);
+    if (Number.isNaN(value.getTime())) return null;
+    const periodLengthDays = 42;
+    const dayMs = 86400000;
+    const anchor = new Date(Date.UTC(2026, 0, 11, 12, 0, 0));
+    const index = Math.floor((value.getTime() - anchor.getTime()) / (periodLengthDays * dayMs));
+    const periodStart = new Date(anchor.getTime() + index * periodLengthDays * dayMs);
+    const year = periodStart.getUTCFullYear();
+    const jan1 = new Date(Date.UTC(year, 0, 1, 12, 0, 0));
+    const jan1Index = Math.floor((jan1.getTime() - anchor.getTime()) / (periodLengthDays * dayMs));
+    const jan1PeriodStart = new Date(anchor.getTime() + jan1Index * periodLengthDays * dayMs);
+    const firstIndexOfYear = jan1PeriodStart.getUTCFullYear() === year ? jan1Index : jan1Index + 1;
+    return { year, period: index - firstIndexOfYear + 1 };
+  }
+
+  function datesInAttendanceRange(fromDate, toDate) {
+    const dates = [];
+    for (let cursor = fromDate; cursor && cursor <= toDate; cursor = addIsoDays(cursor, 1)) dates.push(cursor);
+    return dates;
+  }
+
+  function rosterTypePriority(value) {
+    const type = clean(value, 40).toLowerCase();
+    if (type === "admin") return 1;
+    if (type === "cc") return 2;
+    if (type === "gc") return 3;
+    if (type === "ambulatory") return 4;
+    return 9;
+  }
+
+  async function loadTraineeRosterRows(employeeId, dates) {
+    const periods = Array.from(new Map(dates.map((dateKey) => {
+      const period = rosterPeriodForDate(dateKey);
+      return period ? [`${period.year}|${period.period}`, period] : null;
+    }).filter(Boolean)).values());
+    const rosterTypes = ["admin", "cc", "gc", "ambulatory"];
+    const refs = periods.flatMap((period) => rosterTypes.map((rosterType) => db.collection("employeeRosters").doc(`${rosterType}_${employeeId}_${period.year}_p${period.period}`)));
+    const snapshots = refs.length ? await db.getAll(...refs) : [];
+    const documents = snapshots.filter((item) => item.exists).map((item) => item.data() || {});
+    const result = new Map();
+    for (const dateKey of dates) {
+      const candidates = documents.flatMap((document) => {
+        const shift = document?.shifts?.[dateKey];
+        if (!shift) return [];
+        const code = normalizeScheduleCode(shift.code || shift.codeKey);
+        if (!isOrienteeCode(code)) return [];
+        const sourceRosterType = clean(shift.sourceRosterType || document.rosterType, 40).toLowerCase();
+        const sourceShift = normalizeShift(shift.sourceShift || shift.targetShift || shift.trainerShift);
+        const classified = classifyScheduleCode(code, {
+          rosterType: sourceRosterType,
+          sourceRosterType,
+          sourceSheetName: clean(shift.sourceSheetName, 200),
+          sourceShift,
+        });
+        const effectiveShift = classified.shift === "night" ? "night" : classified.shift === "day" ? "day" : sourceShift;
+        if (!effectiveShift) return [];
+        return [{
+          code,
+          employeeName: clean(document.employeeName, 250),
+          sourceRosterType,
+          rosterType: clean(shift.rosterType || sourceRosterType, 40).toLowerCase(),
+          shift: effectiveShift,
+          startTime: clean(shift.startTime, 5),
+          endTime: clean(shift.endTime, 5),
+          sourceSheetName: clean(shift.sourceSheetName, 200),
+        }];
+      }).sort((left, right) => rosterTypePriority(left.sourceRosterType) - rosterTypePriority(right.sourceRosterType));
+      if (candidates[0]) result.set(dateKey, candidates[0]);
+    }
+    return result;
+  }
+
+  async function loadTraineeEventsForReport(employeeId) {
+    const snapshot = await db.collection("educatorHub").doc("traineeEvents").collection("events")
+      .where("orienteeId", "==", employeeId)
+      .limit(TRAINEE_EVENT_REPORT_LIMIT + 1)
+      .get();
+    if (snapshot.size > TRAINEE_EVENT_REPORT_LIMIT) throw new HttpsError("resource-exhausted", "Trainee Event history exceeded the reviewed attendance report limit.");
+    return snapshot.docs
+      .map((item) => normalizeTraineeEvent(item.id, item.data() || {}))
+      .filter((item) => item.status === "active");
+  }
+
+  function eventAppliesOnDate(event, dateKey) {
+    if (event?.status !== "active") return false;
+    if (Array.isArray(event.affectedDates) && event.affectedDates.includes(dateKey)) return true;
+    return !!event.startDate && !!event.endDate && event.startDate <= dateKey && event.endDate >= dateKey;
+  }
+
+  function historicalRelationshipFromRoster({ dateKey, employeeId, employeeName, roster, traineeEvents }) {
+    const baseEntry = {
+      employeeId,
+      employeeIdNormalized: employeeId,
+      employeeName: employeeName || roster.employeeName || employeeId,
+      orienteeCode: roster.code,
+      shiftCode: roster.code,
+      sourceRosterType: roster.sourceRosterType,
+      rosterType: roster.sourceRosterType,
+      sourceShift: roster.shift,
+      startTime: roster.startTime,
+      endTime: roster.endTime,
+    };
+    const baseContext = resolveTargetContext(baseEntry, dateKey, roster.shift || "day", roster.sourceRosterType);
+    const matchingEvents = orderedTraineeEvents((traineeEvents || []).filter((event) => eventAppliesOnDate(event, dateKey)));
+    const primaryTraineeEvent = matchingEvents[0] || null;
+    const codeChangeEvent = matchingEvents.find((event) => event.impactKind === "code_change" && event.newShiftCode) || null;
+    const unavailableEvent = matchingEvents.find((event) => event.impactKind === "unavailable") || null;
+    const effectiveShift = codeChangeEvent?.newShift === "day" || codeChangeEvent?.newShift === "night"
+      ? codeChangeEvent.newShift
+      : baseContext.targetShift || roster.shift || "day";
+    const entry = codeChangeEvent ? {
+      ...baseEntry,
+      orienteeCode: codeChangeEvent.newShiftCode,
+      shiftCode: codeChangeEvent.newShiftCode,
+      sourceShift: effectiveShift,
+      shift: effectiveShift,
+      startTime: "",
+      endTime: "",
+      targetArea: "",
+      targetShift: "",
+      targetDurationHours: 0,
+    } : baseEntry;
+    const context = resolveTargetContext(entry, dateKey, effectiveShift, baseContext.sourceArea || roster.sourceRosterType);
+    return {
+      entry,
+      baseEntry,
+      context,
+      baseContext,
+      orienteeKey: orienteeKey(baseEntry, baseContext),
+      trainer: null,
+      trainerEmployeeId: "",
+      traineeEmployeeId: employeeId,
+      status: "history",
+      sessionId: sessionIdentity(baseEntry, baseContext, canonicalEmployeeId),
+      authorityRevision: 0,
+      traineeEvents: matchingEvents,
+      primaryTraineeEvent,
+      codeChangeEvent,
+      unavailableEvent,
+      attendanceExpected: !unavailableEvent,
+      eventAttendanceOutcome: unavailableEvent?.eventType === "absence" ? "ABSENT" : unavailableEvent ? "EVENT_ADJUSTED" : "",
+    };
+  }
+
+  function publicHistoryRow(id, record) {
+    const scheduledStartMs = Number(record?.scheduledStartMs || 0);
+    const lateness = latenessState(record, scheduledStartMs);
+    const status = clean(record?.status, 50) || "NOT_CHECKED_IN";
+    const eventContext = record?.eventContext && typeof record.eventContext === "object" ? record.eventContext : null;
+    return {
+      sessionId: clean(record?.sessionId || id, 100),
+      date: clean(record?.date, 20),
+      traineeEmployeeId: clean(record?.traineeEmployeeId, 120),
+      traineeName: clean(record?.traineeName, 250),
+      area: normalizeArea(record?.targetArea || record?.area),
+      shift: normalizeShift(record?.shift),
+      shiftCode: clean(record?.shiftCode, 80),
+      baseShiftCode: clean(record?.baseShiftCode || record?.shiftCode, 80),
+      scheduledStartMs,
+      scheduledEndMs: Number(record?.scheduledEndMs || 0),
+      checkInAtMs: Number(record?.checkInAtMs || 0),
+      checkOutAtMs: Number(record?.checkOutAtMs || 0),
+      status,
+      attendanceOutcome: Number(record?.checkInAtMs || 0) > 0 ? "PRESENT" : status === "ABSENT" ? "ABSENT" : status === "EVENT_ADJUSTED" ? "EVENT_ADJUSTED" : "PENDING",
+      autoCheckoutOccurred: record?.autoCheckoutOccurred === true || status === "AUTO_CHECKED_OUT",
+      autoCheckoutAtMs: Number(record?.autoCheckoutAtMs || 0),
+      autoCheckoutDueAtMs: Number(record?.autoCheckoutDueAtMs || 0),
+      autoCheckoutReason: clean(record?.autoCheckoutReason, 80),
+      actualLateMinutes: lateness.actualLateMinutes,
+      countedLateMinutes: lateness.countedLateMinutes,
+      latenessReviewStatus: lateness.reviewStatus,
+      lateJustification: lateness.justification,
+      earlyLeaveMinutes: Number(record?.earlyLeaveMinutes || 0),
+      earlyLeaveNote: clean(record?.earlyLeaveReason, 500),
+      eventContext,
+      eventAdjusted: !!eventContext && ["unavailable", "code_change"].includes(clean(eventContext.impactKind, 40)),
+      notes: clean(record?.lastManualCorrectionNote, 500),
+    };
+  }
+
+  function publicHistoryRowFromSession(session) {
+    return {
+      sessionId: session.sessionId,
+      date: session.date,
+      traineeEmployeeId: session.traineeEmployeeId,
+      traineeName: session.traineeName,
+      area: session.area,
+      shift: session.shift,
+      shiftCode: session.shiftCode,
+      baseShiftCode: session.baseShiftCode,
+      scheduledStartMs: session.scheduledStartMs,
+      scheduledEndMs: session.scheduledEndMs,
+      checkInAtMs: session.checkInAtMs,
+      checkOutAtMs: session.checkOutAtMs,
+      status: session.status,
+      attendanceOutcome: session.attendanceOutcome,
+      autoCheckoutOccurred: session.autoCheckoutOccurred,
+      autoCheckoutAtMs: session.autoCheckoutAtMs,
+      autoCheckoutDueAtMs: session.autoCheckoutDueAtMs,
+      autoCheckoutReason: session.autoCheckoutReason,
+      actualLateMinutes: session.actualLateMinutes,
+      countedLateMinutes: session.countedLateMinutes,
+      latenessReviewStatus: session.latenessReviewStatus,
+      lateJustification: session.lateJustification,
+      earlyLeaveMinutes: session.earlyLeaveMinutes,
+      earlyLeaveNote: session.earlyLeaveNote,
+      eventContext: session.eventContext,
+      eventAdjusted: session.eventAdjusted,
+      notes: session.lastManualCorrectionNote,
+    };
+  }
+
+  async function handleAttendanceTraineeReport(payload, currentActor) {
+    const control = await assertAttendanceControlAccess(currentActor);
+    const employeeId = normalizedEmployeeId(payload?.employeeId, canonicalEmployeeId);
+    const fromDate = clean(payload?.fromDate, 20);
+    const toDate = clean(payload?.toDate, 20);
+    const spanDays = attendanceDateSpanDays(fromDate, toDate);
+    if (!employeeId) throw new HttpsError("invalid-argument", "Select a trainee.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fromDate) || !/^\d{4}-\d{2}-\d{2}$/.test(toDate) || !spanDays) {
+      throw new HttpsError("invalid-argument", "Choose a valid report date range.");
+    }
+    if (spanDays > TRAINEE_HISTORY_MAX_DAYS) throw new HttpsError("invalid-argument", `Choose a report range of ${TRAINEE_HISTORY_MAX_DAYS} days or less.`);
+    const dates = datesInAttendanceRange(fromDate, toDate);
+    const [snapshot, rosterRows, traineeEvents, employeeSnapshot] = await Promise.all([
+      db.collection("traineeAttendance")
+        .where("traineeEmployeeId", "==", employeeId)
+        .where("date", ">=", fromDate)
+        .where("date", "<=", toDate)
+        .orderBy("date", "asc")
+        .limit(TRAINEE_HISTORY_LIMIT + 1)
+        .get(),
+      loadTraineeRosterRows(employeeId, dates),
+      loadTraineeEventsForReport(employeeId),
+      db.collection("employees").where("employeeIdNormalized", "==", employeeId).limit(2).get(),
+    ]);
+    if (snapshot.size > TRAINEE_HISTORY_LIMIT) throw new HttpsError("resource-exhausted", "Attendance history exceeded the reviewed report limit.");
+    if (employeeSnapshot.size > 1) throw new HttpsError("failed-precondition", "Trainee identity is not unique.");
+    const employeeData = employeeSnapshot.empty ? {} : employeeSnapshot.docs[0].data() || {};
+    const employeeName = clean(employeeData.fullName || employeeData.employeeName || employeeData.name, 250);
+    const records = new Map(snapshot.docs.map((document) => [document.id, document.data() || {}]));
+    const used = new Set();
+    const serverNowMs = now();
+    const rows = [];
+    for (const dateKey of dates) {
+      const roster = rosterRows.get(dateKey);
+      if (!roster) continue;
+      const matchingEvents = traineeEvents.filter((event) => eventAppliesOnDate(event, dateKey));
+      const relationship = historicalRelationshipFromRoster({ dateKey, employeeId, employeeName, roster, traineeEvents: matchingEvents });
+      const record = records.get(relationship.sessionId) || null;
+      if (record) used.add(relationship.sessionId);
+      rows.push(publicHistoryRowFromSession(publicSession(relationship, record, serverNowMs)));
+    }
+    for (const document of snapshot.docs) {
+      if (used.has(document.id)) continue;
+      rows.push(publicHistoryRow(document.id, document.data() || {}));
+    }
+    rows.sort((left, right) => left.date.localeCompare(right.date) || Number(left.scheduledStartMs || 0) - Number(right.scheduledStartMs || 0));
+    const lateRows = rows.filter((row) => row.actualLateMinutes > 0);
+    const earlyRows = rows.filter((row) => row.status === "EARLY_LEAVE_APPROVED");
+    const summary = {
+      scheduledShifts: rows.length,
+      present: rows.filter((row) => row.attendanceOutcome === "PRESENT").length,
+      absent: rows.filter((row) => row.attendanceOutcome === "ABSENT").length,
+      autoCheckouts: rows.filter((row) => row.autoCheckoutOccurred).length,
+      eventAdjustedShifts: rows.filter((row) => row.eventAdjusted).length,
+      attendedShifts: rows.filter((row) => row.checkInAtMs > 0).length,
+      lateOccurrences: lateRows.length,
+      actualLateMinutes: lateRows.reduce((sum, row) => sum + row.actualLateMinutes, 0),
+      acceptedLateness: lateRows.filter((row) => row.latenessReviewStatus === "ACCEPTED").length,
+      rejectedLateness: lateRows.filter((row) => row.latenessReviewStatus === "REJECTED").length,
+      pendingLateness: lateRows.filter((row) => row.latenessReviewStatus === "PENDING").length,
+      countedLateMinutes: lateRows.reduce((sum, row) => sum + row.countedLateMinutes, 0),
+      earlyLeaveOccurrences: earlyRows.length,
+      earlyLeaveMinutes: earlyRows.reduce((sum, row) => sum + row.earlyLeaveMinutes, 0),
+    };
+    return { ok: true, accessReason: control.reason, employeeId, fromDate, toDate, spanDays, summary, rows };
   }
 
   async function handleAssignmentSave(payload, currentActor) {
@@ -1616,6 +2643,9 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
     if (action === "confirm") return handleConfirm(payload, currentActor);
     if (action === "attendance_report_day") return handleAttendanceReportDay(payload, currentActor);
     if (action === "attendance_manual_correction") return handleAttendanceManualCorrection(payload, currentActor);
+    if (action === "attendance_lateness_decide") return handleLatenessDecision(payload, currentActor);
+    if (action === "attendance_control_search") return handleAttendanceControlSearch(payload, currentActor);
+    if (action === "attendance_trainee_report") return handleAttendanceTraineeReport(payload, currentActor);
     if (action === "save_manual_assignment") return handleAssignmentSave(payload, currentActor);
     throw new HttpsError("invalid-argument", "Unsupported Trainee Attendance action.");
   };
@@ -1632,19 +2662,28 @@ function createTraineeAttendanceCallable({ handler, normalizeCallableInvocation 
 module.exports = {
   ATTENDANCE_SCHEMA_VERSION,
   CHECK_IN_QR_EARLY_MINUTES,
+  CONTROL_ATTEMPT_LIMIT,
   CONFIRMATION_TOKEN_MS,
+  LATE_CHECK_IN_CONFIRMATION_MS,
+  LATE_CHECK_IN_THRESHOLD_MS,
   NORMAL_CHECKOUT_WINDOW_MINUTES,
   QR_BUNDLE_SIZE,
   QR_NAMESPACE,
   QR_TOKEN_MS,
   QR_TOKEN_OVERLAP_MS,
   assignmentDocumentId,
+  attendanceDateSpanDays,
   attendanceStateAllows,
+  checkInLateness,
+  classifyCheckInAttemptFailure,
+  createTraineeAttendanceAutoCheckoutFunctions,
   createTraineeAttendanceCallable,
   createTraineeAttendanceHandler,
   dateFromDays,
   effectiveEarlyLeaveRequestStatus,
   effectiveTrainerPool,
+  mergeCheckInAttemptsIntoSessions,
+  normalizeCheckInAttemptErrorCode,
   resolveRelationships,
   relationshipWindowScore,
   scheduleTimes,

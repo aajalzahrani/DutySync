@@ -140,7 +140,11 @@ import { EventsPeriodSelector } from './events/components/EventsPeriodSelector';
 import {
   amendOperationalShiftEvent,
   createOperationalShiftEvent,
+  previewOperationalTraineeCoverage,
   ShiftEventOperationalMutationError,
+  type TraineeCoverageCandidate,
+  type TraineeCoveragePreviewItem,
+  type TraineeCoveragePreviewResponse,
 } from './events/shiftEventMutation';
 
 type ShiftKey = 'day' | 'night';
@@ -1387,6 +1391,12 @@ function NewEventModal({
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [mutationConflict, setMutationConflict] = useState<ShiftEventOperationalMutationError | null>(null);
+  const [traineeCoverage, setTraineeCoverage] = useState<TraineeCoveragePreviewResponse | null>(null);
+  const [traineeCoverageLoading, setTraineeCoverageLoading] = useState(false);
+  const [traineeCoverageError, setTraineeCoverageError] = useState('');
+  const [traineeCoverageSelections, setTraineeCoverageSelections] = useState<Record<string, string>>({});
+  const [trainerPickerItemKey, setTrainerPickerItemKey] = useState('');
+  const [traineeCoverageRetryKey, setTraineeCoverageRetryKey] = useState(0);
   const [discardConfirmationVisible, setDiscardConfirmationVisible] = useState(false);
   const [touchedFields, setTouchedFields] = useState<Set<string>>(new Set());
   const appliedPrefillKey = useRef('');
@@ -1399,6 +1409,7 @@ function NewEventModal({
   const suggestionSequenceRef = useRef(0);
   const employeeLookupSequenceRef = useRef(0);
   const scheduleContextSequenceRef = useRef(0);
+  const traineeCoverageSequenceRef = useRef(0);
   const createCacheIdentityRef = useRef('');
 
   const isAmendMode = !!amendEvent?.id;
@@ -1459,7 +1470,16 @@ function NewEventModal({
   const fieldError = (field: string) => (
     touchedFields.has(field) || step === 4 ? draftValidation.errors[field] || '' : ''
   );
-
+  const traineeCoverageItems = traineeCoverage?.items || [];
+  const traineeCoverageSelectedCount = traineeCoverageItems.filter((item) => !!traineeCoverageSelections[item.itemKey]).length;
+  const traineeCoverageComplete = !traineeCoverage?.required
+    || (traineeCoverageItems.length > 0 && traineeCoverageSelectedCount === traineeCoverageItems.length);
+  const trainerPickerItem = traineeCoverageItems.find((item) => item.itemKey === trainerPickerItemKey) || null;
+  const commonCoverageCandidate = useMemo(() => {
+    if (traineeCoverageItems.length < 2) return null;
+    const first = traineeCoverageItems[0]?.candidates || [];
+    return first.find((candidate) => traineeCoverageItems.every((item) => item.candidates.some((option) => option.employeeId === candidate.employeeId))) || null;
+  }, [traineeCoverageItems]);
 
   useEffect(() => {
     if (mutationConflict) setMutationConflict(null);
@@ -1476,6 +1496,7 @@ function NewEventModal({
     suggestionSequenceRef.current += 1;
     employeeLookupSequenceRef.current += 1;
     scheduleContextSequenceRef.current += 1;
+    traineeCoverageSequenceRef.current += 1;
   }, [user?.employeeId]);
 
   useEffect(() => {
@@ -1644,6 +1665,86 @@ function NewEventModal({
   }, [visible, demo, selectedEmployee?.employeeId, selectedEmployee?.shiftCode, startIso, scheduleDates.join('|'), eventType, requiresShiftAvailability, isAmendMode, amendEvent?.id]);
 
   useEffect(() => {
+    const employeeId = String(selectedEmployee?.employeeId || '').trim();
+    if (!visible || demo || !employeeId || isSupportEvent) {
+      traineeCoverageSequenceRef.current += 1;
+      setTraineeCoverage(null);
+      setTraineeCoverageLoading(false);
+      setTraineeCoverageError('');
+      setTraineeCoverageSelections({});
+      setTrainerPickerItemKey('');
+      return;
+    }
+    if (step < 3) {
+      traineeCoverageSequenceRef.current += 1;
+      setTraineeCoverage(null);
+      setTraineeCoverageLoading(false);
+      setTraineeCoverageError('');
+      setTraineeCoverageSelections({});
+      setTrainerPickerItemKey('');
+      return;
+    }
+    if (step !== 3) return;
+
+    const sequence = ++traineeCoverageSequenceRef.current;
+    setTraineeCoverageLoading(true);
+    setTraineeCoverageError('');
+    const timer = setTimeout(() => {
+      const previewArea = area === 'all'
+        ? normalizeEventAreaKey(selectedEmployee?.area || 'other')
+        : area;
+      void previewOperationalTraineeCoverage({
+        event: {
+          employeeId,
+          employeeIdNormalized: normalizeCanonicalEmployeeId(employeeId),
+          eventType,
+          startDate: startIso,
+          durationDays: effectiveDurationDays,
+          affectedDates: eventDates,
+          shift,
+          area: previewArea,
+          originalShiftCode: originalShiftCode || selectedEmployee?.shiftCode || '',
+          newShiftCode,
+          code,
+          hours: Number(hours) || 0,
+        },
+        excludeEventId: isAmendMode ? String(amendEvent?.id || '').trim() : '',
+        actingSupervisor: !!actingSupervisorAccess,
+      })
+        .then((result) => {
+          if (sequence !== traineeCoverageSequenceRef.current) return;
+          setTraineeCoverage(result);
+          setTraineeCoverageSelections((current) => {
+            const existingByItem = new Map((Array.isArray(amendEvent?.traineeCoverageAssignments) ? amendEvent.traineeCoverageAssignments : [])
+              .map((item: any) => [String(item?.itemKey || '').trim(), String(item?.replacementTrainerEmployeeId || '').trim()]));
+            const next: Record<string, string> = {};
+            result.items.forEach((item) => {
+              const currentId = String(current[item.itemKey] || '').trim();
+              const amendId = String(existingByItem.get(item.itemKey) || '').trim();
+              const preferred = currentId || amendId;
+              if (preferred && item.candidates.some((candidate) => candidate.employeeId === preferred)) next[item.itemKey] = preferred;
+            });
+            return next;
+          });
+          if (!result.required) setTrainerPickerItemKey('');
+        })
+        .catch((error) => {
+          console.log('Trainee coverage preview error:', error);
+          if (sequence !== traineeCoverageSequenceRef.current) return;
+          setTraineeCoverage(null);
+          setTraineeCoverageSelections({});
+          setTrainerPickerItemKey('');
+          setTraineeCoverageError('Could not check trainee coverage. Try again.');
+        })
+        .finally(() => {
+          if (sequence === traineeCoverageSequenceRef.current) setTraineeCoverageLoading(false);
+        });
+    }, 260);
+
+    return () => clearTimeout(timer);
+  }, [visible, demo, step, selectedEmployee?.employeeId, selectedEmployee?.area, eventType, startIso, effectiveDurationDays, eventDates.join('|'), shift, area, originalShiftCode, newShiftCode, code, hours, isSupportEvent, isAmendMode, amendEvent?.id, actingSupervisorAccess, traineeCoverageRetryKey]);
+
+  useEffect(() => {
     if (!demo && !scheduleContext) return;
     const selectedCode = eventType === 'code_change' ? newShiftCode : isSupportEvent ? code : '';
     if (!selectedCode) return;
@@ -1766,6 +1867,19 @@ function NewEventModal({
     }
   }
 
+  function selectTraineeCoverageTrainer(itemKey: string, employeeId: string) {
+    setTraineeCoverageSelections((current) => ({ ...current, [itemKey]: employeeId }));
+    setTrainerPickerItemKey('');
+  }
+
+  function applyTrainerToAllCoverage(candidate: TraineeCoverageCandidate) {
+    const next: Record<string, string> = {};
+    traineeCoverageItems.forEach((item) => {
+      if (item.candidates.some((option) => option.employeeId === candidate.employeeId)) next[item.itemKey] = candidate.employeeId;
+    });
+    setTraineeCoverageSelections((current) => ({ ...current, ...next }));
+  }
+
   async function saveEvent() {
     if (saving) return;
     setMutationConflict(null);
@@ -1786,6 +1900,19 @@ function NewEventModal({
     if (!validation.valid || !validation.normalized) {
       const first = Object.values(validation.errors)[0] || 'Review the required Event fields.';
       Alert.alert('Review Event details', first);
+      return;
+    }
+    if (traineeCoverageLoading) {
+      Alert.alert('Checking trainee coverage', 'Available trainers are still being checked.');
+      return;
+    }
+    if (traineeCoverageError) {
+      Alert.alert('Coverage check needed', 'Try the trainee coverage check again before saving.');
+      return;
+    }
+    if (traineeCoverage?.required && !traineeCoverageComplete) {
+      Alert.alert('Choose trainee coverage', 'Select a trainer for every affected training day.');
+      setStep(3);
       return;
     }
     const initialWorkflow = initialEventWorkflowState(eventType);
@@ -1931,6 +2058,13 @@ function NewEventModal({
         } : {}),
         scheduleImpactStatus: 'active',
         followUpStatus: 'not_started',
+        traineeCoveragePlan: traineeCoverageItems.map((item) => ({
+          itemKey: item.itemKey,
+          date: item.date,
+          orienteeKey: item.orienteeKey,
+          traineeEmployeeId: item.traineeEmployeeId,
+          replacementTrainerEmployeeId: traineeCoverageSelections[item.itemKey] || '',
+        })),
       };
       const result = isAmendMode && amendEvent
         ? await amendOperationalShiftEvent({
@@ -1945,8 +2079,14 @@ function NewEventModal({
     } catch (err) {
       console.log('Shift event save error:', err);
       if (err instanceof ShiftEventOperationalMutationError) {
-        setMutationConflict(err);
-        setStep(4);
+        if (err.mutationCode === 'trainee_coverage_required' || err.mutationCode === 'replacement_trainer_unavailable' || err.mutationCode === 'trainee_coverage_scope_too_large') {
+          setMutationConflict(null);
+          setTraineeCoverageError(err.mutationCode === 'trainee_coverage_scope_too_large' ? 'Could not check trainee coverage. Try again.' : 'Coverage changed. Review the available trainers again.');
+          setStep(3);
+        } else {
+          setMutationConflict(err);
+          setStep(4);
+        }
       } else if (err instanceof Error && err.message === 'ACTING_SUPERVISOR_ACCESS_DENIED') {
         Alert.alert('Supervisor access ended', 'This event is outside your assigned/current or immediate next supervisor shift, or the access window has ended.');
       } else {
@@ -1985,6 +2125,13 @@ function NewEventModal({
     setNotes('');
     setDiscardConfirmationVisible(false);
     setMutationConflict(null);
+    traineeCoverageSequenceRef.current += 1;
+    setTraineeCoverage(null);
+    setTraineeCoverageLoading(false);
+    setTraineeCoverageError('');
+    setTraineeCoverageSelections({});
+    setTrainerPickerItemKey('');
+    setTraineeCoverageRetryKey(0);
     setTouchedFields(new Set());
   }
 
@@ -1996,6 +2143,12 @@ function NewEventModal({
   }
 
   const steps = ['Type', 'When', 'Employee', 'Details', 'Review'];
+  const amendmentCoverageBaseline = isAmendMode && Array.isArray(amendEvent?.traineeCoverageAssignments)
+    ? amendEvent.traineeCoverageAssignments.map((item: any) => `${String(item?.itemKey || '').trim()}:${String(item?.replacementTrainerEmployeeId || '').trim()}`).filter(Boolean).sort().join('|')
+    : '';
+  const amendmentCoverageCurrent = isAmendMode
+    ? traineeCoverageItems.map((item) => `${item.itemKey}:${String(traineeCoverageSelections[item.itemKey] || '').trim()}`).sort().join('|')
+    : '';
   const amendmentBaselineFingerprint = isAmendMode && amendEvent ? JSON.stringify({
     eventType: String(amendEvent.eventType || ''),
     startDate: String(amendEvent.startDate || ''),
@@ -2008,6 +2161,7 @@ function NewEventModal({
     hours: amendEvent.hours ? String(amendEvent.hours) : '',
     reason: String(amendEvent.reason || ''),
     notes: String(amendEvent.notes || ''),
+    traineeCoverage: amendmentCoverageBaseline,
   }) : '';
   const amendmentCurrentFingerprint = isAmendMode ? JSON.stringify({
     eventType,
@@ -2021,6 +2175,7 @@ function NewEventModal({
     hours: String(hours),
     reason,
     notes,
+    traineeCoverage: amendmentCoverageCurrent,
   }) : '';
   const isDirty = isAmendMode
     ? amendmentCurrentFingerprint !== amendmentBaselineFingerprint
@@ -2037,9 +2192,16 @@ function NewEventModal({
       || !!hours.trim()
       || !!reason.trim()
       || !!notes.trim();
+  const traineeCoverageBlocked = traineeCoverageLoading || !!traineeCoverageError || (traineeCoverage?.required === true && !traineeCoverageComplete);
+  const nextBlocked = step === 3 && traineeCoverageBlocked;
+  const submitBlocked = saving || !draftValidation.valid || traineeCoverageBlocked;
 
   function handleClose() {
     if (saving) return;
+    if (trainerPickerItemKey) {
+      setTrainerPickerItemKey('');
+      return;
+    }
     if (codePickerMode) {
       setCodePickerMode(null);
       return;
@@ -2063,6 +2225,20 @@ function NewEventModal({
       ['code', 'newShiftCode', 'hours'],
     ];
     setTouchedFields((current) => new Set([...current, ...(fieldsByStep[step] || [])]));
+    if (step === 3) {
+      if (traineeCoverageLoading) {
+        Alert.alert('Checking trainee coverage', 'Available trainers are still being checked.');
+        return;
+      }
+      if (traineeCoverageError) {
+        Alert.alert('Coverage check needed', 'Try the trainee coverage check again before continuing.');
+        return;
+      }
+      if (traineeCoverage?.required && !traineeCoverageComplete) {
+        Alert.alert('Choose trainee coverage', 'Select a trainer for every affected training day.');
+        return;
+      }
+    }
     goToStep(Math.min(4, step + 1));
   }
 
@@ -2311,6 +2487,16 @@ function NewEventModal({
                     <InlineFieldError message={fieldError('hours')} />
                   </>
                 )}
+                <TraineeCoverageCard
+                  loading={traineeCoverageLoading}
+                  error={traineeCoverageError}
+                  preview={traineeCoverage}
+                  selections={traineeCoverageSelections}
+                  commonCandidate={commonCoverageCandidate}
+                  onRetry={() => setTraineeCoverageRetryKey((value) => value + 1)}
+                  onChoose={(itemKey) => setTrainerPickerItemKey(itemKey)}
+                  onUseAll={applyTrainerToAllCoverage}
+                />
                 <Text style={s.inputLabel}>Reason <Text style={s.optionalLabel}>(optional)</Text></Text>
                 <TextInput style={[s.input, s.textArea]} value={reason} onChangeText={setReason} placeholder="Add context if helpful" placeholderTextColor={colors.mutedText} multiline />
                 <Text style={s.inputLabel}>Notes</Text>
@@ -2348,6 +2534,32 @@ function NewEventModal({
                   {!!draftValidation.normalized?.newShiftCode && <FieldRow label="New Code" value={draftValidation.normalized.newShiftCode} />}
                 </View>
 
+                {!!traineeCoverageItems.length && (
+                  <View style={s.reviewCoverageCard}>
+                    <View style={s.reviewCoverageHead}>
+                      <View style={s.reviewCoverageIcon}><Ionicons name="people" size={18} color={colors.sage} /></View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={s.reviewCoverageKicker}>TRAINEE COVERAGE</Text>
+                        <Text style={s.reviewCoverageTitle}>{traineeCoverageComplete ? 'Fully covered' : `${traineeCoverageSelectedCount} of ${traineeCoverageItems.length} covered`}</Text>
+                      </View>
+                      {traineeCoverageComplete && <Ionicons name="checkmark-circle" size={22} color={colors.sage} />}
+                    </View>
+                    {traineeCoverageItems.map((item) => {
+                      const selectedId = traineeCoverageSelections[item.itemKey];
+                      const trainer = item.candidates.find((candidate) => candidate.employeeId === selectedId);
+                      return (
+                        <View key={item.itemKey} style={s.reviewCoverageRow}>
+                          <Text style={s.reviewCoverageDate}>{formatHumanDate(item.date, { month: 'short', day: 'numeric' })}</Text>
+                          <View style={{ flex: 1, minWidth: 0 }}>
+                            <Text style={s.reviewCoverageTrainee} numberOfLines={1}>{item.traineeName}</Text>
+                            <Text style={s.reviewCoverageTrainer} numberOfLines={1}>{trainer?.employeeName || 'Trainer not selected'}</Text>
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+                )}
+
                 {!!mutationConflict && (
                   <OperationalMutationConflictCard error={mutationConflict} />
                 )}
@@ -2368,11 +2580,11 @@ function NewEventModal({
               <Text style={s.secondaryButtonText}>{step === 0 ? 'Cancel' : 'Back'}</Text>
             </TouchableOpacity>
             {step < 4 ? (
-              <TouchableOpacity style={s.primaryButton} onPress={advanceStep} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
-                <Text style={s.primaryButtonText}>Next</Text>
+              <TouchableOpacity style={[s.primaryButton, nextBlocked && s.buttonDisabled]} onPress={advanceStep} disabled={nextBlocked} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+                {step === 3 && traineeCoverageLoading ? <ActivityIndicator color="#fff" /> : <Text style={s.primaryButtonText}>Next</Text>}
               </TouchableOpacity>
             ) : (
-              <TouchableOpacity style={[s.primaryButton, (!draftValidation.valid || saving) && s.buttonDisabled]} onPress={saveEvent} disabled={saving || !draftValidation.valid} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+              <TouchableOpacity style={[s.primaryButton, submitBlocked && s.buttonDisabled]} onPress={saveEvent} disabled={submitBlocked} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
                 {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.primaryButtonText}>{isAmendMode ? 'Apply Amendment' : 'Submit Event'}</Text>}
               </TouchableOpacity>
             )}
@@ -2380,6 +2592,13 @@ function NewEventModal({
         </View>
 
         <ShiftCodePickerOverlay visible={!!codePickerMode} mode={codePickerMode || 'code_change'} targets={availableShiftTargets} selectedCode={codePickerMode === 'support' ? code : newShiftCode} selectedArea={area} shift={shift} dateCount={eventDates.length} onClose={() => setCodePickerMode(null)} onSelect={(target) => { setArea(target.area as AreaKey); if (codePickerMode === 'support') setCode(target.code); else setNewShiftCode(target.code); setCodePickerMode(null); }} />
+        <TrainerCoveragePickerOverlay
+          visible={!!trainerPickerItem}
+          item={trainerPickerItem}
+          selectedId={trainerPickerItem ? traineeCoverageSelections[trainerPickerItem.itemKey] || '' : ''}
+          onClose={() => setTrainerPickerItemKey('')}
+          onSelect={(candidate) => trainerPickerItem && selectTraineeCoverageTrainer(trainerPickerItem.itemKey, candidate.employeeId)}
+        />
 
         {discardConfirmationVisible && (
           <View style={[StyleSheet.absoluteFillObject, s.inlineModalOverlay, s.inlineModalOverlayTop]} accessibilityViewIsModal>
@@ -2409,6 +2628,182 @@ function NewEventModal({
 
 function ShiftCodeSelectionButton({ label, code, area, loading, disabled, onPress }: { label: string; code: string; area: string; loading: boolean; disabled: boolean; onPress: () => void }) {
   return <TouchableOpacity style={[s.shiftCodeSelector, disabled && s.buttonDisabled]} onPress={onPress} disabled={disabled} activeOpacity={0.88} hitSlop={HIT_SLOP_8}><View style={s.shiftCodeSelectorIcon}><Ionicons name="grid-outline" size={19} color={colors.purple} /></View><View style={{ flex: 1, minWidth: 0 }}><Text style={s.shiftCodeSelectorLabel}>{label}</Text><Text style={[s.shiftCodeSelectorValue, !code && s.shiftCodeSelectorPlaceholder]}>{loading ? 'Checking availability...' : code ? `${code} · ${shiftCodeAreaLabel(area)}` : 'Select an available shift code'}</Text></View>{loading ? <ActivityIndicator color={colors.coral} size="small" /> : <Ionicons name="chevron-forward" size={19} color={colors.mutedText} />}</TouchableOpacity>;
+}
+
+function coverageInitials(name: string) {
+  const words = String(name || '').trim().split(/\s+/).filter(Boolean);
+  return (words.slice(0, 2).map((word) => word.slice(0, 1).toUpperCase()).join('') || 'TR').slice(0, 2);
+}
+
+function TraineeCoverageCard({
+  loading,
+  error,
+  preview,
+  selections,
+  commonCandidate,
+  onRetry,
+  onChoose,
+  onUseAll,
+}: {
+  loading: boolean;
+  error: string;
+  preview: TraineeCoveragePreviewResponse | null;
+  selections: Record<string, string>;
+  commonCandidate: TraineeCoverageCandidate | null;
+  onRetry: () => void;
+  onChoose: (itemKey: string) => void;
+  onUseAll: (candidate: TraineeCoverageCandidate) => void;
+}) {
+  if (!loading && !error && !preview?.required) return null;
+  const items = preview?.items || [];
+  const selectedCount = items.filter((item) => !!selections[item.itemKey]).length;
+  const complete = items.length > 0 && selectedCount === items.length;
+  return (
+    <LinearGradient
+      colors={['#F8FBFF', '#F4F7FF']}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={s.traineeCoverageCard}
+    >
+      <View pointerEvents="none" style={s.traineeCoverageOrbOne} />
+      <View pointerEvents="none" style={s.traineeCoverageOrbTwo} />
+      <View style={s.traineeCoverageHead}>
+        <View style={s.traineeCoverageHeroIcon}>
+          <Ionicons name="people-outline" size={22} color={colors.purple} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={s.traineeCoverageKicker}>TRAINING COVERAGE</Text>
+          <Text style={s.traineeCoverageTitle}>{loading ? 'Checking trainee coverage' : error ? 'Coverage check needed' : 'Keep training covered'}</Text>
+          <Text style={s.traineeCoverageSub}>
+            {loading
+              ? 'Finding available trainers for the selected days.'
+              : error
+                ? 'Try again to see the available trainers.'
+                : `${preview?.traineeCount || 0} ${Number(preview?.traineeCount || 0) === 1 ? 'trainee' : 'trainees'} · ${preview?.affectedDays || 0} ${Number(preview?.affectedDays || 0) === 1 ? 'day' : 'days'} need coverage`}
+          </Text>
+        </View>
+        {!loading && !error && (
+          <View style={[s.traineeCoverageProgress, complete && s.traineeCoverageProgressDone]}>
+            <Text style={[s.traineeCoverageProgressText, complete && s.traineeCoverageProgressTextDone]}>{selectedCount}/{items.length}</Text>
+          </View>
+        )}
+      </View>
+
+      {loading && <View style={s.traineeCoverageLoading}><ActivityIndicator color={colors.purple} /><Text style={s.traineeCoverageLoadingText}>Looking across the selected shifts…</Text></View>}
+
+      {!!error && !loading && (
+        <TouchableOpacity style={s.traineeCoverageRetry} onPress={onRetry} activeOpacity={0.86} hitSlop={HIT_SLOP_8}>
+          <Ionicons name="refresh" size={17} color={colors.purple} />
+          <Text style={s.traineeCoverageRetryText}>Try again</Text>
+        </TouchableOpacity>
+      )}
+
+      {!loading && !error && !!commonCandidate && !complete && items.length > 1 && (
+        <TouchableOpacity style={s.traineeCoverageUseAll} onPress={() => onUseAll(commonCandidate)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+          <View style={s.traineeCoverageUseAllAvatar}><Text style={s.traineeCoverageUseAllAvatarText}>{coverageInitials(commonCandidate.employeeName)}</Text></View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={s.traineeCoverageUseAllLabel}>Available for every day</Text>
+            <Text style={s.traineeCoverageUseAllName} numberOfLines={1}>{commonCandidate.employeeName}</Text>
+          </View>
+          <View style={s.traineeCoverageUseAllAction}><Text style={s.traineeCoverageUseAllActionText}>Use for all</Text><Ionicons name="arrow-forward" size={14} color={colors.white} /></View>
+        </TouchableOpacity>
+      )}
+
+      {!loading && !error && items.map((item) => {
+        const selectedId = selections[item.itemKey] || '';
+        const selected = item.candidates.find((candidate) => candidate.employeeId === selectedId) || null;
+        const noCandidates = item.candidates.length === 0;
+        return (
+          <TouchableOpacity
+            key={item.itemKey}
+            style={[s.traineeCoverageRow, !!selected && s.traineeCoverageRowSelected, noCandidates && s.traineeCoverageRowUnavailable]}
+            onPress={() => onChoose(item.itemKey)}
+            activeOpacity={0.88}
+            hitSlop={HIT_SLOP_8}
+            accessibilityRole="button"
+            accessibilityLabel={`Choose trainer for ${item.traineeName} on ${formatHumanDate(item.date)}`}
+          >
+            <View style={[s.traineeCoverageAvatar, !!selected && s.traineeCoverageAvatarSelected]}>
+              <Text style={[s.traineeCoverageAvatarText, !!selected && s.traineeCoverageAvatarTextSelected]}>{coverageInitials(item.traineeName)}</Text>
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <View style={s.traineeCoverageRowTop}>
+                <Text style={s.traineeCoverageTrainee} numberOfLines={1}>{item.traineeName}</Text>
+                <Text style={s.traineeCoverageDate}>{formatHumanDate(item.date, { weekday: 'short', month: 'short', day: 'numeric' })}</Text>
+              </View>
+              <Text style={[s.traineeCoverageTrainer, !selected && s.traineeCoverageTrainerPending]} numberOfLines={1}>
+                {selected ? selected.employeeName : noCandidates ? 'No trainer available' : 'Choose trainer'}
+              </Text>
+              {!!selected && <Text style={s.traineeCoverageMeta}>{[selected.shiftCode, selected.area ? formatArea(selected.area) : ''].filter(Boolean).join(' · ')}</Text>}
+            </View>
+            <Ionicons name={selected ? 'checkmark-circle' : 'chevron-forward'} size={21} color={selected ? colors.sage : noCandidates ? colors.coral : colors.mutedText} />
+          </TouchableOpacity>
+        );
+      })}
+
+      {!loading && !error && complete && (
+        <View style={s.traineeCoverageComplete}>
+          <Ionicons name="checkmark-circle" size={18} color={colors.sage} />
+          <Text style={s.traineeCoverageCompleteText}>All affected training days are covered</Text>
+        </View>
+      )}
+    </LinearGradient>
+  );
+}
+
+function TrainerCoveragePickerOverlay({ visible, item, selectedId, onClose, onSelect }: {
+  visible: boolean;
+  item: TraineeCoveragePreviewItem | null;
+  selectedId: string;
+  onClose: () => void;
+  onSelect: (candidate: TraineeCoverageCandidate) => void;
+}) {
+  const [search, setSearch] = useState('');
+  useEffect(() => { if (!visible) setSearch(''); }, [visible]);
+  const candidates = item?.candidates || [];
+  const filtered = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    return needle ? candidates.filter((candidate) => `${candidate.employeeName} ${candidate.employeeId} ${candidate.shiftCode} ${candidate.area}`.toLowerCase().includes(needle)) : candidates;
+  }, [candidates, search]);
+  if (!visible || !item) return null;
+  return (
+    <View style={[StyleSheet.absoluteFillObject, s.codePickerOverlay, s.inlineModalOverlay]} accessibilityViewIsModal>
+      <SafeAreaView style={s.trainerPickerSheet} edges={['bottom']}>
+        <View style={s.codePickerHandle} />
+        <View style={s.trainerPickerHeader}>
+          <View style={s.trainerPickerHeroAvatar}><Text style={s.trainerPickerHeroAvatarText}>{coverageInitials(item.traineeName)}</Text></View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={s.codePickerKicker}>CHOOSE TRAINER</Text>
+            <Text style={s.trainerPickerTitle} numberOfLines={1}>{item.traineeName}</Text>
+            <Text style={s.codePickerSub}>{formatHumanDate(item.date, { weekday: 'short', month: 'short', day: 'numeric' })} · {capitalize(item.shift)}</Text>
+          </View>
+          <TouchableOpacity style={s.codePickerClose} onPress={onClose} hitSlop={HIT_SLOP_10}><Ionicons name="close" size={22} color={colors.text} /></TouchableOpacity>
+        </View>
+        <View style={s.codePickerSearch}>
+          <Ionicons name="search-outline" size={18} color={colors.mutedText} />
+          <TextInput value={search} onChangeText={setSearch} placeholder="Search available trainers" placeholderTextColor={colors.mutedText} style={s.codePickerSearchInput} />
+        </View>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }} keyboardShouldPersistTaps="handled">
+          {filtered.length ? filtered.map((candidate) => {
+            const active = candidate.employeeId === selectedId;
+            return (
+              <TouchableOpacity key={candidate.employeeId} style={[s.trainerPickerRow, active && s.trainerPickerRowActive]} onPress={() => onSelect(candidate)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+                <View style={[s.trainerPickerAvatar, active && s.trainerPickerAvatarActive]}><Text style={[s.trainerPickerAvatarText, active && s.trainerPickerAvatarTextActive]}>{coverageInitials(candidate.employeeName)}</Text></View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <View style={s.trainerPickerNameRow}>
+                    <Text style={s.trainerPickerName} numberOfLines={1}>{candidate.employeeName}</Text>
+                    {candidate.recommended && <View style={s.bestMatchBadge}><Ionicons name="sparkles" size={10} color={colors.purple} /><Text style={s.bestMatchBadgeText}>BEST MATCH</Text></View>}
+                  </View>
+                  <Text style={s.trainerPickerMeta}>{[candidate.shiftCode, candidate.area ? formatArea(candidate.area) : ''].filter(Boolean).join(' · ')}</Text>
+                </View>
+                <Ionicons name={active ? 'checkmark-circle' : 'chevron-forward'} size={21} color={active ? colors.sage : colors.mutedText} />
+              </TouchableOpacity>
+            );
+          }) : <EmptyBox title="No trainers available" subtitle="Try another date or adjust the Event before continuing." />}
+        </ScrollView>
+      </SafeAreaView>
+    </View>
+  );
 }
 
 function ShiftCodePickerOverlay({ visible, mode, targets, selectedCode, selectedArea, shift, dateCount, onClose, onSelect }: { visible: boolean; mode: 'code_change' | 'support'; targets: ShiftCodeTarget[]; selectedCode: string; selectedArea: string; shift: ShiftKey; dateCount: number; onClose: () => void; onSelect: (target: ShiftCodeTarget) => void }) {
@@ -3311,6 +3706,69 @@ const s = StyleSheet.create({
   codeTileActive: { borderColor: colors.sage, backgroundColor: colors.sageSoft },
   codeTileText: { color: colors.text, fontSize: 13, fontWeight: '900' },
   codeTileTextActive: { color: colors.sage },
+  traineeCoverageCard: { borderRadius: 24, borderWidth: 1, borderColor: 'rgba(102,81,199,0.16)', padding: 15, marginTop: 14, marginBottom: 6, overflow: 'hidden', ...shadow.soft },
+  traineeCoverageOrbOne: { position: 'absolute', width: 110, height: 110, borderRadius: 55, backgroundColor: 'rgba(102,81,199,0.055)', right: -32, top: -44 },
+  traineeCoverageOrbTwo: { position: 'absolute', width: 70, height: 70, borderRadius: 35, backgroundColor: 'rgba(75,164,135,0.055)', left: -24, bottom: -28 },
+  traineeCoverageHead: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  traineeCoverageHeroIcon: { width: 44, height: 44, borderRadius: 16, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center' },
+  traineeCoverageKicker: { color: colors.purple, fontSize: 9, fontWeight: '900', letterSpacing: 1.05 },
+  traineeCoverageTitle: { color: colors.text, fontSize: 18, lineHeight: 22, fontWeight: '900', marginTop: 2 },
+  traineeCoverageSub: { color: eventExperienceColors.mutedText, fontSize: 12, lineHeight: 17, fontWeight: '700', marginTop: 3 },
+  traineeCoverageProgress: { minWidth: 42, height: 32, borderRadius: 999, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 9 },
+  traineeCoverageProgressDone: { backgroundColor: colors.sageSoft },
+  traineeCoverageProgressText: { color: colors.purple, fontSize: 11, fontWeight: '900' },
+  traineeCoverageProgressTextDone: { color: colors.sage },
+  traineeCoverageLoading: { minHeight: 52, borderRadius: 17, backgroundColor: 'rgba(255,255,255,0.72)', flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 13, marginTop: 13 },
+  traineeCoverageLoadingText: { color: eventExperienceColors.mutedText, fontSize: 12, lineHeight: 17, fontWeight: '800' },
+  traineeCoverageRetry: { alignSelf: 'flex-start', minHeight: 44, borderRadius: 15, backgroundColor: '#fff', borderWidth: 1, borderColor: 'rgba(102,81,199,0.18)', flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 13, marginTop: 13 },
+  traineeCoverageRetryText: { color: colors.purple, fontSize: 12.5, fontWeight: '900' },
+  traineeCoverageUseAll: { minHeight: 70, borderRadius: 20, backgroundColor: '#fff', borderWidth: 1, borderColor: 'rgba(102,81,199,0.16)', flexDirection: 'row', alignItems: 'center', gap: 10, padding: 11, marginTop: 13 },
+  traineeCoverageUseAllAvatar: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center' },
+  traineeCoverageUseAllAvatarText: { color: colors.purple, fontSize: 13, fontWeight: '900' },
+  traineeCoverageUseAllLabel: { color: colors.mutedText, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.35, textTransform: 'uppercase' },
+  traineeCoverageUseAllName: { color: colors.text, fontSize: 13.5, lineHeight: 18, fontWeight: '900', marginTop: 2 },
+  traineeCoverageUseAllAction: { minHeight: 38, borderRadius: 13, backgroundColor: colors.purple, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 10 },
+  traineeCoverageUseAllActionText: { color: colors.white, fontSize: 10.5, fontWeight: '900' },
+  traineeCoverageRow: { minHeight: 72, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.86)', borderWidth: 1, borderColor: colors.lightBorder, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 11, marginTop: 9 },
+  traineeCoverageRowSelected: { borderColor: 'rgba(75,164,135,0.32)', backgroundColor: '#FBFFFD' },
+  traineeCoverageRowUnavailable: { borderColor: 'rgba(226,100,88,0.20)', backgroundColor: '#FFFDFC' },
+  traineeCoverageAvatar: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.cream2, alignItems: 'center', justifyContent: 'center' },
+  traineeCoverageAvatarSelected: { backgroundColor: colors.sageSoft },
+  traineeCoverageAvatarText: { color: colors.navy, fontSize: 12, fontWeight: '900' },
+  traineeCoverageAvatarTextSelected: { color: colors.sage },
+  traineeCoverageRowTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  traineeCoverageTrainee: { flex: 1, color: colors.text, fontSize: 13.5, lineHeight: 17, fontWeight: '900' },
+  traineeCoverageDate: { color: colors.mutedText, fontSize: 9.5, fontWeight: '900' },
+  traineeCoverageTrainer: { color: colors.sage, fontSize: 12.5, lineHeight: 17, fontWeight: '900', marginTop: 3 },
+  traineeCoverageTrainerPending: { color: colors.coral },
+  traineeCoverageMeta: { color: eventExperienceColors.mutedText, fontSize: 10.5, fontWeight: '700', marginTop: 2 },
+  traineeCoverageComplete: { minHeight: 42, borderRadius: 15, backgroundColor: colors.sageSoft, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, marginTop: 11 },
+  traineeCoverageCompleteText: { color: colors.sage, fontSize: 11.5, fontWeight: '900' },
+  trainerPickerSheet: { maxHeight: '88%', backgroundColor: colors.cream, borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingHorizontal: 16, paddingTop: 10, borderWidth: 1, borderColor: colors.lightBorder },
+  trainerPickerHeader: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  trainerPickerHeroAvatar: { width: 48, height: 48, borderRadius: 17, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center' },
+  trainerPickerHeroAvatarText: { color: colors.purple, fontSize: 14, fontWeight: '900' },
+  trainerPickerTitle: { color: colors.text, fontSize: 20, lineHeight: 24, fontWeight: '900', marginTop: 2 },
+  trainerPickerRow: { minHeight: 70, borderRadius: 20, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 11, marginBottom: 9 },
+  trainerPickerRowActive: { borderColor: 'rgba(75,164,135,0.34)', backgroundColor: '#FBFFFD' },
+  trainerPickerAvatar: { width: 44, height: 44, borderRadius: 15, backgroundColor: colors.cream2, alignItems: 'center', justifyContent: 'center' },
+  trainerPickerAvatarActive: { backgroundColor: colors.sageSoft },
+  trainerPickerAvatarText: { color: colors.navy, fontSize: 12, fontWeight: '900' },
+  trainerPickerAvatarTextActive: { color: colors.sage },
+  trainerPickerNameRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  trainerPickerName: { flexShrink: 1, color: colors.text, fontSize: 14, lineHeight: 18, fontWeight: '900' },
+  trainerPickerMeta: { color: eventExperienceColors.mutedText, fontSize: 11.5, lineHeight: 16, fontWeight: '700', marginTop: 3 },
+  bestMatchBadge: { flexDirection: 'row', alignItems: 'center', gap: 3, borderRadius: 999, backgroundColor: colors.purpleSoft, paddingHorizontal: 7, paddingVertical: 4 },
+  bestMatchBadgeText: { color: colors.purple, fontSize: 8, fontWeight: '900', letterSpacing: 0.45 },
+  reviewCoverageCard: { borderRadius: 22, backgroundColor: '#FBFFFD', borderWidth: 1, borderColor: 'rgba(75,164,135,0.24)', padding: 14, marginTop: 12 },
+  reviewCoverageHead: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
+  reviewCoverageIcon: { width: 38, height: 38, borderRadius: 14, backgroundColor: colors.sageSoft, alignItems: 'center', justifyContent: 'center' },
+  reviewCoverageKicker: { color: colors.sage, fontSize: 9, fontWeight: '900', letterSpacing: 0.75 },
+  reviewCoverageTitle: { color: colors.text, fontSize: 15.5, lineHeight: 20, fontWeight: '900', marginTop: 2 },
+  reviewCoverageRow: { flexDirection: 'row', alignItems: 'center', gap: 10, borderTopWidth: 1, borderTopColor: colors.lightBorder, paddingTop: 9, marginTop: 8 },
+  reviewCoverageDate: { minWidth: 52, color: colors.mutedText, fontSize: 10, fontWeight: '900' },
+  reviewCoverageTrainee: { color: colors.text, fontSize: 12.5, fontWeight: '900' },
+  reviewCoverageTrainer: { color: colors.sage, fontSize: 11.5, fontWeight: '800', marginTop: 2 },
   textArea: { minHeight: 86, paddingTop: 12, textAlignVertical: 'top' },
   segment: { flexDirection: 'row', gap: 10 },
   areaGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },

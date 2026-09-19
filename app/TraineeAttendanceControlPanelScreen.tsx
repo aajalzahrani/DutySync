@@ -24,10 +24,11 @@ import { useAppSession } from './session/AppSessionContext';
 import { isViewAsEmployeePreview } from './viewAs/viewAsRuntime';
 import { goBackOrFallback } from './navigation/navigationBackPolicy';
 import { AttendanceControlGraphic } from './traineeAttendance/AttendancePremiumVisuals';
-import { correctTraineeAttendance, formatAttendanceTime, loadTraineeAttendanceDayReport } from './traineeAttendance/traineeAttendanceService';
-import type { TraineeAttendanceDayReport, TraineeAttendanceSession } from './traineeAttendance/traineeAttendanceTypes';
+import { correctTraineeAttendance, decideTraineeAttendanceLateness, formatAttendanceTime, loadTraineeAttendanceDayReport, loadTraineeAttendanceHistoryReport, searchAttendanceControlTrainees } from './traineeAttendance/traineeAttendanceService';
+import type { AttendanceControlTraineeSearchResult, TraineeAttendanceDayReport, TraineeAttendanceHistoryReport, TraineeAttendanceHistoryRow, TraineeAttendanceSession } from './traineeAttendance/traineeAttendanceTypes';
 
 type TimePickerTarget = 'checkIn' | 'checkOut' | null;
+type WorkspaceMode = 'daily' | 'trainee';
 
 function riyadhDateKey(ms: number) {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(ms));
@@ -48,6 +49,9 @@ function statusLabel(status: string) {
   if (status === 'CHECKED_IN') return 'Checked in';
   if (status === 'CHECKED_OUT') return 'Completed';
   if (status === 'EARLY_LEAVE_APPROVED') return 'Early Leave';
+  if (status === 'AUTO_CHECKED_OUT') return 'Auto checkout';
+  if (status === 'ABSENT') return 'Absent';
+  if (status === 'EVENT_ADJUSTED') return 'Event adjusted';
   return 'Not checked in';
 }
 
@@ -81,6 +85,35 @@ function timeFromDate(value: Date) {
   return `${String(value.getHours()).padStart(2, '0')}:${String(value.getMinutes()).padStart(2, '0')}`;
 }
 
+function addDaysKey(value: string, delta: number) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day + delta, 12, 0, 0));
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
+}
+
+function rangeDaysInclusive(fromDate: string, toDate: string) {
+  const start = Date.parse(`${fromDate}T00:00:00Z`);
+  const end = Date.parse(`${toDate}T00:00:00Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return 0;
+  return Math.floor((end - start) / 86400000) + 1;
+}
+
+function latenessStatusLabel(status: string) {
+  if (status === 'ACCEPTED') return 'Accepted';
+  if (status === 'REJECTED') return 'Rejected';
+  if (status === 'PENDING') return 'Pending';
+  return 'On time';
+}
+
+function checkInAttemptPresentation(status: string) {
+  if (status === 'COMPLETED') return { title: 'QR check-in completed', icon: 'checkmark-circle-outline' as const, color: '#2B7655', background: '#EAF7EF' };
+  if (status === 'TECHNICAL_FAILURE') return { title: 'Technical check-in issue', icon: 'warning-outline' as const, color: '#B54539', background: '#FFF0ED' };
+  if (status === 'RETRY_REQUIRED' || status === 'NOT_COMPLETED') return { title: 'Check-in not completed', icon: 'refresh-circle-outline' as const, color: '#8F5A00', background: '#FFF7E5' };
+  if (status === 'NONE') return { title: 'No check-in attempt recorded', icon: 'remove-circle-outline' as const, color: '#65758A', background: '#F2F5F8' };
+  return { title: 'Check-in attempt received', icon: 'radio-button-on-outline' as const, color: '#345EA8', background: '#EDF4FF' };
+}
+
 export default function TraineeAttendanceControlPanelScreen({ navigation, route }: any) {
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
@@ -96,9 +129,24 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
   const [checkInText, setCheckInText] = useState('');
   const [checkOutText, setCheckOutText] = useState('');
   const [timePickerTarget, setTimePickerTarget] = useState<TimePickerTarget>(null);
+  const correctionRequiresCheckout = !!editing && ['CHECKED_OUT', 'EARLY_LEAVE_APPROVED', 'AUTO_CHECKED_OUT', 'ABSENT'].includes(editing.status);
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [editError, setEditError] = useState('');
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('daily');
+  const [latenessBusy, setLatenessBusy] = useState('');
+  const [latenessError, setLatenessError] = useState('');
+  const [searchText, setSearchText] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState('');
+  const [searchResults, setSearchResults] = useState<AttendanceControlTraineeSearchResult[]>([]);
+  const [selectedTrainee, setSelectedTrainee] = useState<AttendanceControlTraineeSearchResult | null>(null);
+  const [reportFromDate, setReportFromDate] = useState('');
+  const [reportToDate, setReportToDate] = useState('');
+  const [rangeCalendarOpen, setRangeCalendarOpen] = useState(false);
+  const [historyReport, setHistoryReport] = useState<TraineeAttendanceHistoryReport | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
 
   const load = useCallback(async (requestedDate: string | undefined = undefined, refresh = false) => {
     if (blocked) { setLoading(false); return; }
@@ -123,8 +171,102 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
     return () => unsubscribe?.();
   }, [dateKey, load, navigation]);
 
+  useEffect(() => {
+    if (!dateKey || reportToDate) return;
+    setReportToDate(dateKey);
+    setReportFromDate(addDaysKey(dateKey, -29));
+  }, [dateKey, reportToDate]);
+
   const summary = report?.summary;
   const rows = report?.rows || [];
+
+  async function reviewLateness(row: TraineeAttendanceSession, decision: 'accept' | 'reject') {
+    if (latenessBusy) return;
+    const key = `${row.sessionId}:${decision}`;
+    setLatenessBusy(key);
+    setLatenessError('');
+    try {
+      const result = await decideTraineeAttendanceLateness({
+        dateKey: row.date,
+        sessionId: row.sessionId,
+        expectedRevision: row.revision,
+        decision,
+        clientRequestId: `lateness_${decision}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
+      });
+      setReport((current) => current ? {
+        ...current,
+        rows: current.rows.map((item) => item.sessionId === result.sessionId ? {
+          ...item,
+          revision: result.revision,
+          actualLateMinutes: result.actualLateMinutes,
+          countedLateMinutes: result.countedLateMinutes,
+          latenessReviewStatus: result.latenessReviewStatus,
+          lateJustification: result.lateJustification,
+          latenessReviewedAtMs: result.latenessReviewedAtMs,
+          latenessReviewedByEmployeeId: result.latenessReviewedByEmployeeId,
+          latenessReviewedByName: result.latenessReviewedByName,
+        } : item),
+      } : current);
+      setHistoryReport((current) => current ? {
+        ...current,
+        summary: {
+          ...current.summary,
+          acceptedLateness: current.rows.filter((item) => item.sessionId === result.sessionId ? result.latenessReviewStatus === 'ACCEPTED' : item.latenessReviewStatus === 'ACCEPTED').length,
+          rejectedLateness: current.rows.filter((item) => item.sessionId === result.sessionId ? result.latenessReviewStatus === 'REJECTED' : item.latenessReviewStatus === 'REJECTED').length,
+          pendingLateness: current.rows.filter((item) => item.actualLateMinutes > 0 && (item.sessionId === result.sessionId ? result.latenessReviewStatus === 'PENDING' : item.latenessReviewStatus === 'PENDING')).length,
+          countedLateMinutes: current.rows.reduce((sum, item) => sum + (item.sessionId === result.sessionId ? result.countedLateMinutes : item.countedLateMinutes), 0),
+        },
+        rows: current.rows.map((item) => item.sessionId === result.sessionId ? { ...item, countedLateMinutes: result.countedLateMinutes, latenessReviewStatus: result.latenessReviewStatus, lateJustification: result.lateJustification } : item),
+      } : current);
+    } catch (actionError: any) {
+      setLatenessError(String(actionError?.message || 'Could not update lateness review.'));
+    } finally {
+      setLatenessBusy('');
+    }
+  }
+
+  async function runTraineeSearch() {
+    const query = searchText.trim();
+    if (query.length < 2 || searching) {
+      if (query.length < 2) setSearchError('Enter at least 2 characters.');
+      return;
+    }
+    setSearching(true);
+    setSearchError('');
+    setHistoryError('');
+    try {
+      const result = await searchAttendanceControlTrainees(query);
+      setSearchResults(result.results);
+      if (!result.results.length) setSearchError('No matching trainee found.');
+    } catch (searchFailure: any) {
+      setSearchResults([]);
+      setSearchError(String(searchFailure?.message || 'Could not search trainees.'));
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  async function generateTraineeReport() {
+    if (!selectedTrainee || historyLoading) return;
+    const days = rangeDaysInclusive(reportFromDate, reportToDate);
+    if (!days) { setHistoryError('Choose a valid date range.'); return; }
+    if (days > 366) { setHistoryError('Choose up to 366 days.'); return; }
+    setHistoryLoading(true);
+    setHistoryError('');
+    try {
+      const result = await loadTraineeAttendanceHistoryReport({
+        employeeId: selectedTrainee.employeeId,
+        fromDate: reportFromDate,
+        toDate: reportToDate,
+      });
+      setHistoryReport(result);
+    } catch (historyFailure: any) {
+      setHistoryReport(null);
+      setHistoryError(String(historyFailure?.message || 'Could not generate trainee report.'));
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
 
   function openEdit(row: TraineeAttendanceSession) {
     setEditing(row);
@@ -162,6 +304,7 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
     const checkInAtMs = parseClock(checkInDate, checkInText);
     const checkOutAtMs = checkOutText.trim() ? parseClock(checkOutDate, checkOutText) : 0;
     if (!checkInAtMs) { setEditError('Select a check-in time.'); return; }
+    if (correctionRequiresCheckout && !checkOutText.trim()) { setEditError('Select a check-out time for this completed attendance record.'); return; }
     if (checkOutText.trim() && !checkOutAtMs) { setEditError('Select a valid check-out time.'); return; }
     if (!note.trim()) { setEditError('Correction Note is required.'); return; }
     setSaving(true);
@@ -179,6 +322,8 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
       setEditing(null);
       setTimePickerTarget(null);
       setNote('');
+      setHistoryReport(null);
+      setHistoryError('');
       await load(dateKey, true);
     } catch (saveError: any) {
       setEditError(String(saveError?.message || 'Could not save attendance correction.'));
@@ -215,6 +360,18 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
           onBack={() => goBackOrFallback(navigation, fallback)}
         />
 
+        <View style={styles.workspaceTabs}>
+          <TouchableOpacity style={[styles.workspaceTab, workspaceMode === 'daily' && styles.workspaceTabActive]} onPress={() => setWorkspaceMode('daily')} activeOpacity={0.86}>
+            <Ionicons name="today-outline" size={16} color={workspaceMode === 'daily' ? '#FFFFFF' : colors.navy} />
+            <Text style={[styles.workspaceTabText, workspaceMode === 'daily' && styles.workspaceTabTextActive]}>Daily</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={[styles.workspaceTab, workspaceMode === 'trainee' && styles.workspaceTabActive]} onPress={() => setWorkspaceMode('trainee')} activeOpacity={0.86}>
+            <Ionicons name="analytics-outline" size={16} color={workspaceMode === 'trainee' ? '#FFFFFF' : colors.navy} />
+            <Text style={[styles.workspaceTabText, workspaceMode === 'trainee' && styles.workspaceTabTextActive]}>Trainee Report</Text>
+          </TouchableOpacity>
+        </View>
+
+        {workspaceMode === 'daily' ? <>
         <View style={styles.dateCard}>
           <TouchableOpacity style={styles.dateMain} onPress={() => setCalendarOpen(true)} activeOpacity={0.87} accessibilityRole="button" accessibilityLabel="Choose attendance report date">
             <View style={styles.dateIcon}><Ionicons name="calendar-outline" size={20} color={colors.coral} /></View>
@@ -247,12 +404,21 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
         ) : (
           <>
             <AdaptiveGrid minItemWidth={104} maxColumns={3} gap={8} style={styles.summaryGrid}>
-              <Metric label="Expected" value={summary?.expected || 0} tone="navy" />
-              <Metric label="On duty" value={summary?.checkedIn || 0} tone="blue" />
-              <Metric label="Completed" value={summary?.completed || 0} tone="sage" />
+              <Metric label="Scheduled" value={summary?.scheduled || summary?.expected || 0} tone="navy" />
+              <Metric label="Present" value={summary?.present || 0} tone="sage" />
+              <Metric label="Absent" value={summary?.absent || 0} tone="coral" />
+              <Metric label="Auto checkout" value={summary?.autoCheckout || 0} tone="amber" />
+              <Metric label="Event adjusted" value={summary?.eventAdjusted || 0} tone="blue" />
               <Metric label="Early Leave" value={summary?.earlyLeave || 0} tone="coral" />
-              <Metric label="Not checked in" value={summary?.pending || 0} tone="amber" />
+              <Metric label="Attempted" value={summary?.attempted || 0} tone="blue" />
+              <Metric label="Tech issues" value={summary?.technicalFailures || 0} tone="amber" />
             </AdaptiveGrid>
+
+            {report?.attemptMonitorAvailable === false ? (
+              <View style={styles.attemptMonitorNotice}><Ionicons name="cloud-offline-outline" size={16} color="#8F5A00" /><Text style={styles.attemptMonitorNoticeText}>Check-in attempts are temporarily unavailable.</Text></View>
+            ) : report?.attemptMonitorTruncated ? (
+              <View style={styles.attemptMonitorNotice}><Ionicons name="information-circle-outline" size={16} color="#8F5A00" /><Text style={styles.attemptMonitorNoticeText}>Check-in attempt history is limited for this date.</Text></View>
+            ) : null}
 
             <View style={styles.sectionHeading}>
               <View>
@@ -262,8 +428,28 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
               <View style={styles.sectionBadge}><Text style={styles.sectionBadgeText}>{rows.length}</Text></View>
             </View>
 
-            {rows.length ? rows.map((row) => <AttendanceRow key={row.sessionId} row={row} onEdit={() => openEdit(row)} />) : <EmptyBox title="No trainee duties" subtitle="No expected trainee attendance was found for this date." />}
+            {!!latenessError && <View style={styles.inlineError}><Ionicons name="alert-circle-outline" size={16} color="#B9443A" /><Text style={styles.inlineErrorText}>{latenessError}</Text></View>}
+            {rows.length ? rows.map((row) => <AttendanceRow key={row.sessionId} row={row} onEdit={() => openEdit(row)} onLatenessDecision={(decision) => void reviewLateness(row, decision)} latenessBusy={latenessBusy.startsWith(`${row.sessionId}:`)} />) : <EmptyBox title="No trainee duties" subtitle="No expected trainee attendance was found for this date." />}
           </>
+        )}
+        </> : (
+          <TraineeReportWorkspace
+            searchText={searchText}
+            onSearchTextChange={(value) => { setSearchText(value); setSearchError(''); }}
+            onSearch={() => void runTraineeSearch()}
+            searching={searching}
+            searchError={searchError}
+            searchResults={searchResults}
+            selectedTrainee={selectedTrainee}
+            onSelectTrainee={(item) => { setSelectedTrainee(item); setSearchResults([]); setHistoryReport(null); setHistoryError(''); }}
+            fromDate={reportFromDate}
+            toDate={reportToDate}
+            onOpenRange={() => setRangeCalendarOpen(true)}
+            onGenerate={() => void generateTraineeReport()}
+            loading={historyLoading}
+            error={historyError}
+            report={historyReport}
+          />
         )}
       </ScrollView>
 
@@ -290,6 +476,34 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
         </View>
       </Modal>
 
+      <Modal visible={rangeCalendarOpen} transparent animationType="fade" onRequestClose={() => setRangeCalendarOpen(false)}>
+        <View style={styles.calendarBackdrop}>
+          <View style={styles.calendarSheet}>
+            <DutySyncDateRangeCalendar
+              key={`attendance-trainee-range:${reportFromDate}:${reportToDate}`}
+              mode="range"
+              title="Trainee Report Range"
+              subtitle="Choose the reporting period."
+              startDate={reportFromDate ? dateFromKey(reportFromDate) : undefined}
+              endDate={reportToDate ? dateFromKey(reportToDate) : undefined}
+              fallbackDate={reportToDate ? dateFromKey(reportToDate) : new Date()}
+              initialField="start"
+              startLabel="From"
+              endLabel="To"
+              applyLabel="Apply Range"
+              onApplyRange={(startDate, endDate) => {
+                setReportFromDate(dateToKey(startDate));
+                setReportToDate(dateToKey(endDate));
+                setRangeCalendarOpen(false);
+                setHistoryReport(null);
+                setHistoryError('');
+              }}
+              onClose={() => setRangeCalendarOpen(false)}
+            />
+          </View>
+        </View>
+      </Modal>
+
       <Modal visible={!!editing} transparent animationType="fade" onRequestClose={closeEdit}>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
@@ -308,7 +522,7 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
             <Text style={styles.formSectionLabel}>CORRECTED TIMES</Text>
             <View style={styles.timeRow}>
               <TimePickerField label="Check in *" value={checkInText} icon="enter-outline" onPress={() => setTimePickerTarget('checkIn')} />
-              <TimePickerField label="Check out" value={checkOutText} icon="exit-outline" onPress={() => setTimePickerTarget('checkOut')} onClear={checkOutText ? () => { setCheckOutText(''); setEditError(''); } : undefined} />
+              <TimePickerField label={correctionRequiresCheckout ? "Check out *" : "Check out"} value={checkOutText} icon="exit-outline" onPress={() => setTimePickerTarget('checkOut')} onClear={!correctionRequiresCheckout && checkOutText ? () => { setCheckOutText(''); setEditError(''); } : undefined} />
             </View>
 
             {!!timePickerTarget && (
@@ -355,7 +569,7 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
 
             {!!editError && <View style={styles.editError}><Ionicons name="alert-circle-outline" size={16} color="#B9443A" /><Text style={styles.editErrorText}>{editError}</Text></View>}
 
-            <TouchableOpacity style={[styles.saveButton, (saving || !note.trim() || !checkInText) && styles.disabled]} onPress={() => void saveCorrection()} disabled={saving || !note.trim() || !checkInText}>
+            <TouchableOpacity style={[styles.saveButton, (saving || !note.trim() || !checkInText || (correctionRequiresCheckout && !checkOutText)) && styles.disabled]} onPress={() => void saveCorrection()} disabled={saving || !note.trim() || !checkInText || (correctionRequiresCheckout && !checkOutText)}>
               {saving ? <ActivityIndicator color="#FFFFFF" /> : <><Ionicons name="checkmark-circle-outline" size={18} color="#FFFFFF" /><Text style={styles.saveText}>Save Correction</Text></>}
             </TouchableOpacity>
             <TouchableOpacity style={styles.cancelButton} onPress={closeEdit} disabled={saving}><Text style={styles.cancelText}>Cancel</Text></TouchableOpacity>
@@ -429,8 +643,186 @@ function TimePickerField({ label, value, icon, onPress, onClear }: { label: stri
   );
 }
 
-function AttendanceRow({ row, onEdit }: { row: TraineeAttendanceSession; onEdit: () => void }) {
+function TraineeReportWorkspace({
+  searchText,
+  onSearchTextChange,
+  onSearch,
+  searching,
+  searchError,
+  searchResults,
+  selectedTrainee,
+  onSelectTrainee,
+  fromDate,
+  toDate,
+  onOpenRange,
+  onGenerate,
+  loading,
+  error,
+  report,
+}: {
+  searchText: string;
+  onSearchTextChange: (value: string) => void;
+  onSearch: () => void;
+  searching: boolean;
+  searchError: string;
+  searchResults: AttendanceControlTraineeSearchResult[];
+  selectedTrainee: AttendanceControlTraineeSearchResult | null;
+  onSelectTrainee: (item: AttendanceControlTraineeSearchResult) => void;
+  fromDate: string;
+  toDate: string;
+  onOpenRange: () => void;
+  onGenerate: () => void;
+  loading: boolean;
+  error: string;
+  report: TraineeAttendanceHistoryReport | null;
+}) {
+  const summary = report?.summary;
+  const rows = report?.rows || [];
+  return (
+    <View>
+      <LinearGradient colors={['#0B284D', '#2B315F', '#4A3971']} style={styles.reportHeroCard}>
+        <View pointerEvents="none" style={styles.reportHeroOrb} />
+        <View style={styles.reportHeroIcon}><Ionicons name="analytics-outline" size={21} color="#FFFFFF" /></View>
+        <Text style={styles.reportHeroKicker}>TRAINEE REPORT</Text>
+        <Text style={styles.reportHeroTitle}>Attendance at a glance</Text>
+        <Text style={styles.reportHeroSubtitle}>Search, choose a period, then generate the report.</Text>
+      </LinearGradient>
+
+      <View style={styles.searchCard}>
+        <Text style={styles.searchLabel}>Find trainee</Text>
+        <View style={styles.searchRow}>
+          <View style={styles.searchInputShell}>
+            <Ionicons name="search-outline" size={18} color={colors.mutedText} />
+            <TextInput
+              value={searchText}
+              onChangeText={onSearchTextChange}
+              onSubmitEditing={onSearch}
+              placeholder="Name or Employee ID"
+              placeholderTextColor={colors.mutedText}
+              style={styles.searchInput}
+              returnKeyType="search"
+              autoCapitalize="none"
+            />
+          </View>
+          <TouchableOpacity style={[styles.searchButton, (searching || searchText.trim().length < 2) && styles.disabled]} onPress={onSearch} disabled={searching || searchText.trim().length < 2} activeOpacity={0.86}>
+            {searching ? <ActivityIndicator color="#FFFFFF" size="small" /> : <Text style={styles.searchButtonText}>Search</Text>}
+          </TouchableOpacity>
+        </View>
+        {!!searchError && <Text style={styles.searchError}>{searchError}</Text>}
+        {!!searchResults.length && (
+          <View style={styles.searchResults}>
+            {searchResults.map((item) => (
+              <TouchableOpacity key={item.employeeId} style={styles.searchResultRow} onPress={() => onSelectTrainee(item)} activeOpacity={0.86}>
+                <View style={styles.searchResultAvatar}><Text style={styles.searchResultAvatarText}>{item.employeeName.slice(0, 1).toUpperCase()}</Text></View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.searchResultName}>{item.employeeName}</Text>
+                  <Text style={styles.searchResultMeta}>{item.employeeId}{item.department ? ` \u00B7 ${item.department}` : ''}</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={colors.mutedText} />
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+      </View>
+
+      {!!selectedTrainee && (
+        <View style={styles.selectedTraineeCard}>
+          <View style={styles.selectedTraineeAvatar}><Text style={styles.selectedTraineeAvatarText}>{selectedTrainee.employeeName.slice(0, 1).toUpperCase()}</Text></View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.selectedTraineeKicker}>SELECTED TRAINEE</Text>
+            <Text style={styles.selectedTraineeName}>{selectedTrainee.employeeName}</Text>
+            <Text style={styles.selectedTraineeMeta}>{selectedTrainee.employeeId}{selectedTrainee.department ? ` \u00B7 ${selectedTrainee.department}` : ''}</Text>
+          </View>
+          <Ionicons name="checkmark-circle" size={24} color={colors.sage} />
+        </View>
+      )}
+
+      <TouchableOpacity style={styles.rangeCard} onPress={onOpenRange} activeOpacity={0.86}>
+        <View style={styles.rangeIcon}><Ionicons name="calendar-outline" size={19} color={colors.coral} /></View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.rangeKicker}>REPORT PERIOD</Text>
+          <Text style={styles.rangeTitle}>{fromDate && toDate ? `${displayDate(fromDate)} \u2192 ${displayDate(toDate)}` : 'Choose date range'}</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={19} color={colors.mutedText} />
+      </TouchableOpacity>
+
+      <TouchableOpacity style={[styles.generateButton, (!selectedTrainee || !fromDate || !toDate || loading) && styles.disabled]} onPress={onGenerate} disabled={!selectedTrainee || !fromDate || !toDate || loading} activeOpacity={0.86}>
+        {loading ? <ActivityIndicator color="#FFFFFF" /> : <><Ionicons name="sparkles-outline" size={18} color="#FFFFFF" /><Text style={styles.generateButtonText}>Generate Report</Text></>}
+      </TouchableOpacity>
+
+      {!!error && <View style={styles.inlineError}><Ionicons name="alert-circle-outline" size={16} color="#B9443A" /><Text style={styles.inlineErrorText}>{error}</Text></View>}
+
+      {!!report && (
+        <>
+          <AdaptiveGrid minItemWidth={104} maxColumns={3} gap={8} style={styles.reportSummaryGrid}>
+            <ReportMetric label="Scheduled" value={summary?.scheduledShifts || 0} icon="calendar-outline" tone="navy" />
+            <ReportMetric label="Present" value={summary?.present || 0} icon="checkmark-circle-outline" tone="sage" />
+            <ReportMetric label="Absent" value={summary?.absent || 0} icon="close-circle-outline" tone="coral" />
+            <ReportMetric label="Auto checkout" value={summary?.autoCheckouts || 0} icon="time-outline" tone="amber" />
+            <ReportMetric label="Event adjusted" value={summary?.eventAdjustedShifts || 0} icon="swap-horizontal-outline" tone="purple" />
+            <ReportMetric label="Attended" value={summary?.attendedShifts || 0} icon="checkmark-circle-outline" tone="sage" />
+            <ReportMetric label="Late" value={summary?.lateOccurrences || 0} icon="time-outline" tone="coral" />
+            <ReportMetric label="Late min" value={summary?.actualLateMinutes || 0} icon="timer-outline" tone="amber" />
+            <ReportMetric label="Accepted" value={summary?.acceptedLateness || 0} icon="checkmark-done-outline" tone="sage" />
+            <ReportMetric label="Rejected" value={summary?.rejectedLateness || 0} icon="close-circle-outline" tone="coral" />
+            <ReportMetric label="Pending" value={summary?.pendingLateness || 0} icon="hourglass-outline" tone="amber" />
+            <ReportMetric label="Counted min" value={summary?.countedLateMinutes || 0} icon="calculator-outline" tone="navy" />
+            <ReportMetric label="Early Leave" value={summary?.earlyLeaveOccurrences || 0} icon="exit-outline" tone="purple" />
+            <ReportMetric label="Early Leave min" value={summary?.earlyLeaveMinutes || 0} icon="stopwatch-outline" tone="purple" />
+          </AdaptiveGrid>
+
+          <View style={styles.sectionHeading}>
+            <View><Text style={styles.sectionTitle}>Attendance history</Text><Text style={styles.sectionSubtitle}>{rows.length} recorded shift{rows.length === 1 ? '' : 's'}</Text></View>
+            <View style={styles.sectionBadge}><Text style={styles.sectionBadgeText}>{rows.length}</Text></View>
+          </View>
+          {rows.length ? rows.map((row) => <HistoryRow key={row.sessionId} row={row} />) : <EmptyBox title="No attendance records" subtitle="No attendance was recorded in this period." />}
+        </>
+      )}
+    </View>
+  );
+}
+
+function ReportMetric({ label, value, icon, tone }: { label: string; value: number; icon: any; tone: 'navy' | 'sage' | 'coral' | 'amber' | 'purple' }) {
+  const tones = {
+    navy: { bg: '#F4F7FB', fg: colors.navy },
+    sage: { bg: '#F0F8F3', fg: '#2B7655' },
+    coral: { bg: '#FFF4F0', fg: '#B54539' },
+    amber: { bg: '#FFF8EA', fg: '#8F5A00' },
+    purple: { bg: '#F5F2FF', fg: colors.purple },
+  };
+  const config = tones[tone];
+  return <View style={[styles.reportMetric, { backgroundColor: config.bg }]}><Ionicons name={icon} size={16} color={config.fg} /><Text style={[styles.reportMetricValue, { color: config.fg }]}>{value}</Text><Text style={styles.reportMetricLabel}>{label}</Text></View>;
+}
+
+function HistoryRow({ row }: { row: TraineeAttendanceHistoryRow }) {
+  const late = row.actualLateMinutes > 0;
+  const justification = String(row.lateJustification || '').trim();
+  return (
+    <View style={styles.historyCard}>
+      <View style={styles.historyTop}>
+        <View style={styles.historyDateIcon}><Ionicons name="calendar-outline" size={16} color={colors.purple} /></View>
+        <View style={{ flex: 1 }}><Text style={styles.historyDate}>{displayDate(row.date)}</Text><Text style={styles.historyMeta}>{row.area.toUpperCase()} {'·'} {row.shift === 'night' ? 'Night' : 'Day'}{row.shiftCode ? ` · ${row.shiftCode}` : ''}</Text></View>
+        {late ? <View style={[styles.lateStatusPill, row.latenessReviewStatus === 'ACCEPTED' && styles.lateStatusAccepted, row.latenessReviewStatus === 'REJECTED' && styles.lateStatusRejected]}><Text style={[styles.lateStatusText, row.latenessReviewStatus === 'ACCEPTED' && styles.lateStatusTextAccepted, row.latenessReviewStatus === 'REJECTED' && styles.lateStatusTextRejected]}>{latenessStatusLabel(row.latenessReviewStatus)}</Text></View> : null}
+      </View>
+      <View style={styles.historyStats}>
+        <TimeStat label="CHECK IN" value={row.checkInAtMs ? formatAttendanceTime(row.checkInAtMs) : '\u2014'} />
+        <TimeStat label="CHECK OUT" value={row.autoCheckoutOccurred && !row.checkOutAtMs ? 'Auto' : row.checkOutAtMs ? formatAttendanceTime(row.checkOutAtMs) : '\u2014'} />
+        <TimeStat label="LATE" value={late ? `${row.actualLateMinutes} min` : '\u2014'} />
+      </View>
+      {late ? <View style={styles.historyLateLine}><Text style={styles.historyLateKey}>Counted</Text><Text style={styles.historyLateValue}>{row.countedLateMinutes} min</Text><View style={styles.historyJustificationBlock}><Text style={styles.historyJustificationLabel}>Justification</Text><Text style={[styles.historyJustification, !justification && styles.historyJustificationEmpty]} numberOfLines={3}>{justification || 'No justification recorded'}</Text></View></View> : null}
+      {row.status === 'EARLY_LEAVE_APPROVED' ? <View style={styles.historyEarlyLine}><Ionicons name="exit-outline" size={15} color="#A65338" /><Text style={styles.historyEarlyText}>Early Leave {'·'} {row.earlyLeaveMinutes} min</Text></View> : null}
+      {row.autoCheckoutOccurred ? <View style={styles.historyEarlyLine}><Ionicons name="time-outline" size={15} color="#8F5A00" /><Text style={styles.historyEarlyText}>Auto checkout · No checkout scan recorded</Text></View> : null}
+      {!!row.eventContext ? <View style={styles.historyEarlyLine}><Ionicons name="calendar-outline" size={15} color={colors.purple} /><Text style={styles.historyEarlyText}>{row.eventContext.eventTypeLabel}{row.eventContext.impactKind === 'code_change' && row.baseShiftCode !== row.shiftCode ? ` · ${row.baseShiftCode} → ${row.shiftCode}` : ''}</Text></View> : null}
+    </View>
+  );
+}
+
+function AttendanceRow({ row, onEdit, onLatenessDecision, latenessBusy }: { row: TraineeAttendanceSession; onEdit: () => void; onLatenessDecision: (decision: 'accept' | 'reject') => void; latenessBusy: boolean }) {
   const early = row.status === 'EARLY_LEAVE_APPROVED';
+  const late = row.actualLateMinutes > 0;
+  const justification = String(row.lateJustification || '').trim();
+  const attempt = row.checkInAttempt || { status: 'NONE', attemptCount: 0, lastAttemptAtMs: 0 };
+  const attemptPresentation = checkInAttemptPresentation(attempt.status);
   return (
     <View style={styles.rowCard}>
       <View style={styles.rowTop}>
@@ -446,9 +838,53 @@ function AttendanceRow({ row, onEdit }: { row: TraineeAttendanceSession; onEdit:
       </View>
       <View style={styles.timeStrip}>
         <TimeStat label="CHECK IN" value={row.checkInAtMs ? formatAttendanceTime(row.checkInAtMs) : '\u2014'} />
-        <TimeStat label="CHECK OUT" value={row.checkOutAtMs ? formatAttendanceTime(row.checkOutAtMs) : '\u2014'} />
+        <TimeStat label="CHECK OUT" value={row.autoCheckoutOccurred && !row.checkOutAtMs ? 'Auto' : row.checkOutAtMs ? formatAttendanceTime(row.checkOutAtMs) : '\u2014'} />
         <TimeStat label="STATUS" value={statusLabel(row.status)} status={row.status} />
       </View>
+      <View style={[styles.attemptBox, { backgroundColor: attemptPresentation.background }]}>
+        <Ionicons name={attemptPresentation.icon} size={17} color={attemptPresentation.color} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={[styles.attemptTitle, { color: attemptPresentation.color }]}>{attemptPresentation.title}</Text>
+          {attempt.attemptCount > 0 ? (
+            <Text style={styles.attemptMeta}>
+              {attempt.lastAttemptAtMs ? `Last attempt ${formatAttendanceTime(attempt.lastAttemptAtMs)} · ` : ''}{attempt.attemptCount} attempt{attempt.attemptCount === 1 ? '' : 's'}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+      {row.autoCheckoutOccurred ? <View style={styles.historyEarlyLine}><Ionicons name="time-outline" size={15} color="#8F5A00" /><Text style={styles.historyEarlyText}>Auto checkout · No checkout scan recorded</Text></View> : null}
+      {!!row.eventContext ? <View style={styles.historyEarlyLine}><Ionicons name="calendar-outline" size={15} color={colors.purple} /><Text style={styles.historyEarlyText}>{row.eventContext.eventTypeLabel}{row.eventContext.impactKind === 'code_change' && row.baseShiftCode !== row.shiftCode ? ` · ${row.baseShiftCode} → ${row.shiftCode}` : ''}</Text></View> : null}
+      {late ? (
+        <View style={styles.latenessBox}>
+          <View style={styles.latenessHead}>
+            <View style={styles.latenessIcon}><Ionicons name="time-outline" size={17} color="#B54539" /></View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.latenessTitle}>{row.actualLateMinutes} min late</Text>
+              <Text style={styles.latenessMeta}>Counted {row.countedLateMinutes} min {'·'} {latenessStatusLabel(row.latenessReviewStatus)}</Text>
+            </View>
+            <View style={[styles.lateStatusPill, row.latenessReviewStatus === 'ACCEPTED' && styles.lateStatusAccepted, row.latenessReviewStatus === 'REJECTED' && styles.lateStatusRejected]}>
+              <Text style={[styles.lateStatusText, row.latenessReviewStatus === 'ACCEPTED' && styles.lateStatusTextAccepted, row.latenessReviewStatus === 'REJECTED' && styles.lateStatusTextRejected]}>{latenessStatusLabel(row.latenessReviewStatus)}</Text>
+            </View>
+          </View>
+          <View style={[styles.latenessReasonCard, !justification && styles.latenessReasonCardEmpty]}>
+            <View style={styles.latenessReasonHead}>
+              <View style={[styles.latenessReasonIcon, !justification && styles.latenessReasonIconEmpty]}>
+                <Ionicons name={justification ? 'document-text-outline' : 'information-circle-outline'} size={15} color={justification ? '#8F5A00' : colors.mutedText} />
+              </View>
+              <Text style={styles.latenessReasonLabel}>Justification</Text>
+            </View>
+            <Text style={[styles.latenessJustification, !justification && styles.latenessJustificationEmpty]}>{justification || 'No justification recorded'}</Text>
+          </View>
+          <View style={styles.latenessActions}>
+            <TouchableOpacity style={[styles.acceptLateButton, latenessBusy && styles.disabled]} onPress={() => onLatenessDecision('accept')} disabled={latenessBusy} activeOpacity={0.86}>
+              <Ionicons name="checkmark" size={16} color="#2B7655" /><Text style={styles.acceptLateText}>Accept Lateness</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.rejectLateButton, latenessBusy && styles.disabled]} onPress={() => onLatenessDecision('reject')} disabled={latenessBusy} activeOpacity={0.86}>
+              <Ionicons name="close" size={16} color="#B54539" /><Text style={styles.rejectLateText}>Reject Lateness</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      ) : null}
       {row.earlyLeaveRequest && ['PENDING', 'APPROVED_WAITING_SCAN'].includes(row.earlyLeaveRequest.status) ? (
         <View style={[styles.requestStateBox, row.earlyLeaveRequest.status === 'APPROVED_WAITING_SCAN' && styles.requestStateBoxApproved]}>
           <View style={styles.requestStateHead}>
@@ -475,7 +911,7 @@ function AttendanceRow({ row, onEdit }: { row: TraineeAttendanceSession; onEdit:
 }
 
 function TimeStat({ label, value, status }: { label: string; value: string; status?: string }) {
-  const statusColor = status === 'CHECKED_IN' ? '#345EA8' : status === 'CHECKED_OUT' || status === 'EARLY_LEAVE_APPROVED' ? '#2B7655' : colors.text;
+  const statusColor = status === 'CHECKED_IN' ? '#345EA8' : status === 'CHECKED_OUT' || status === 'EARLY_LEAVE_APPROVED' || status === 'AUTO_CHECKED_OUT' ? '#2B7655' : status === 'ABSENT' ? '#B54539' : status === 'EVENT_ADJUSTED' ? colors.purple : colors.text;
   return <View style={styles.timeStat}><Text style={styles.timeLabel}>{label}</Text><Text style={[styles.timeValue, status ? { color: statusColor } : null]} numberOfLines={2}>{value}</Text></View>;
 }
 
@@ -505,6 +941,11 @@ const styles = StyleSheet.create({
   heroSignalDivider: { width: 1, height: 24, backgroundColor: 'rgba(255,255,255,0.10)' },
   liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#70D59B' },
 
+  workspaceTabs: { flexDirection: 'row', gap: 6, padding: 4, borderRadius: 18, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, marginBottom: 12, ...shadow.soft },
+  workspaceTab: { flex: 1, minHeight: 44, borderRadius: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  workspaceTabActive: { backgroundColor: colors.navy },
+  workspaceTabText: { color: colors.navy, fontSize: 12.5, fontWeight: '900' },
+  workspaceTabTextActive: { color: '#FFFFFF' },
   dateCard: { minHeight: 78, borderRadius: 22, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 9, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 13, ...shadow.soft },
   dateMain: { flex: 1, minWidth: 0, minHeight: 58, borderRadius: 17, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 3 },
   dateIcon: { width: 44, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coralSoft },
@@ -525,6 +966,8 @@ const styles = StyleSheet.create({
   retryText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '900' },
 
   summaryGrid: { marginBottom: 9 },
+  attemptMonitorNotice: { minHeight: 42, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 9, marginBottom: 8, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFF7E5', borderWidth: 1, borderColor: '#F0D9A4' },
+  attemptMonitorNoticeText: { flex: 1, color: '#8F5A00', fontSize: 11.5, lineHeight: 16, fontWeight: '800' },
   metric: { minHeight: 96, borderRadius: 20, padding: 11, borderWidth: 1, borderColor: 'rgba(16,33,61,0.06)' },
   metricIcon: { width: 31, height: 31, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
   metricValue: { fontSize: 23, lineHeight: 27, fontWeight: '900', marginTop: 6 },
@@ -535,6 +978,64 @@ const styles = StyleSheet.create({
   sectionSubtitle: { color: colors.mutedText, fontSize: 11.5, lineHeight: 15, fontWeight: '700', marginTop: 2 },
   sectionBadge: { minWidth: 34, height: 34, borderRadius: 13, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.purpleSoft },
   sectionBadgeText: { color: colors.purple, fontSize: 13, fontWeight: '900' },
+
+  attemptBox: { minHeight: 51, borderRadius: 15, marginTop: 9, paddingHorizontal: 11, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 9 },
+  attemptTitle: { fontSize: 12.5, lineHeight: 16, fontWeight: '900' },
+  attemptMeta: { color: colors.mutedText, fontSize: 10.5, lineHeight: 14, fontWeight: '700', marginTop: 1 },
+
+  reportHeroCard: { minHeight: 150, borderRadius: 24, padding: 17, overflow: 'hidden', marginBottom: 12, ...shadow.soft },
+  reportHeroOrb: { position: 'absolute', width: 170, height: 170, borderRadius: 85, right: -54, top: -70, backgroundColor: 'rgba(255,111,97,0.11)' },
+  reportHeroIcon: { width: 42, height: 42, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.11)', alignItems: 'center', justifyContent: 'center' },
+  reportHeroKicker: { marginTop: 12, color: '#FFB2AA', fontSize: 9.5, fontWeight: '900', letterSpacing: 0.9 },
+  reportHeroTitle: { marginTop: 3, color: '#FFFFFF', fontSize: 22, fontWeight: '900' },
+  reportHeroSubtitle: { marginTop: 5, color: '#D9E7F7', fontSize: 12, lineHeight: 17, fontWeight: '700' },
+  searchCard: { borderRadius: 22, padding: 13, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, marginBottom: 10, ...shadow.soft },
+  searchLabel: { color: colors.text, fontSize: 12, fontWeight: '900', marginBottom: 8 },
+  searchRow: { flexDirection: 'row', gap: 8 },
+  searchInputShell: { flex: 1, minHeight: 50, borderRadius: 16, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: colors.cream, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  searchInput: { flex: 1, minHeight: 46, color: colors.text, fontSize: 13.5, fontWeight: '800', paddingVertical: 0 },
+  searchButton: { minWidth: 88, minHeight: 50, borderRadius: 16, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+  searchButtonText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '900' },
+  searchError: { marginTop: 8, color: '#B9443A', fontSize: 11.5, fontWeight: '800' },
+  searchResults: { marginTop: 10, gap: 7 },
+  searchResultRow: { minHeight: 60, borderRadius: 17, padding: 10, backgroundColor: '#F8FAFD', flexDirection: 'row', alignItems: 'center', gap: 9 },
+  searchResultAvatar: { width: 38, height: 38, borderRadius: 14, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center' },
+  searchResultAvatarText: { color: colors.purple, fontSize: 14, fontWeight: '900' },
+  searchResultName: { color: colors.text, fontSize: 13.5, fontWeight: '900' },
+  searchResultMeta: { marginTop: 2, color: colors.mutedText, fontSize: 10.5, fontWeight: '700' },
+  selectedTraineeCard: { minHeight: 76, borderRadius: 21, padding: 12, backgroundColor: '#F5F2FF', borderWidth: 1, borderColor: 'rgba(102,81,199,0.18)', flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
+  selectedTraineeAvatar: { width: 46, height: 46, borderRadius: 17, backgroundColor: '#E9E3FF', alignItems: 'center', justifyContent: 'center' },
+  selectedTraineeAvatarText: { color: colors.purple, fontSize: 17, fontWeight: '900' },
+  selectedTraineeKicker: { color: colors.purple, fontSize: 8.5, fontWeight: '900', letterSpacing: 0.7 },
+  selectedTraineeName: { marginTop: 2, color: colors.text, fontSize: 15.5, fontWeight: '900' },
+  selectedTraineeMeta: { marginTop: 2, color: colors.mutedText, fontSize: 10.5, fontWeight: '700' },
+  rangeCard: { minHeight: 72, borderRadius: 21, padding: 11, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10, ...shadow.soft },
+  rangeIcon: { width: 44, height: 44, borderRadius: 16, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
+  rangeKicker: { color: colors.coral, fontSize: 8.5, fontWeight: '900', letterSpacing: 0.7 },
+  rangeTitle: { marginTop: 3, color: colors.text, fontSize: 12.5, lineHeight: 17, fontWeight: '900' },
+  generateButton: { minHeight: 52, borderRadius: 17, backgroundColor: colors.coral, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, marginBottom: 10, ...shadow.soft },
+  generateButtonText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '900' },
+  inlineError: { marginBottom: 10, borderRadius: 14, padding: 10, backgroundColor: '#FFF0EE', flexDirection: 'row', alignItems: 'center', gap: 7 },
+  inlineErrorText: { flex: 1, color: '#B9443A', fontSize: 11.5, lineHeight: 15, fontWeight: '800' },
+  reportSummaryGrid: { marginTop: 2, marginBottom: 8 },
+  reportMetric: { minHeight: 94, borderRadius: 19, padding: 11, borderWidth: 1, borderColor: 'rgba(16,33,61,0.05)' },
+  reportMetricValue: { marginTop: 7, fontSize: 22, fontWeight: '900' },
+  reportMetricLabel: { marginTop: 2, color: '#53657B', fontSize: 10, lineHeight: 13, fontWeight: '800' },
+  historyCard: { marginBottom: 9, borderRadius: 21, padding: 12, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, ...shadow.soft },
+  historyTop: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  historyDateIcon: { width: 36, height: 36, borderRadius: 13, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center' },
+  historyDate: { color: colors.text, fontSize: 13.5, fontWeight: '900' },
+  historyMeta: { marginTop: 2, color: colors.mutedText, fontSize: 10.5, fontWeight: '700' },
+  historyStats: { marginTop: 10, flexDirection: 'row', gap: 7 },
+  historyLateLine: { marginTop: 9, minHeight: 38, borderRadius: 13, backgroundColor: '#FFF8EA', paddingHorizontal: 10, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
+  historyLateKey: { color: '#8F5A00', fontSize: 10, fontWeight: '900' },
+  historyLateValue: { color: colors.text, fontSize: 11, fontWeight: '900' },
+  historyJustificationBlock: { width: '100%', marginTop: 2 },
+  historyJustificationLabel: { color: '#8F5A00', fontSize: 8.5, lineHeight: 11, fontWeight: '900', letterSpacing: 0.45, textTransform: 'uppercase' },
+  historyJustification: { marginTop: 3, color: '#6A5B3A', fontSize: 10.5, lineHeight: 15, fontWeight: '700' },
+  historyJustificationEmpty: { color: colors.mutedText, fontStyle: 'italic', fontWeight: '700' },
+  historyEarlyLine: { marginTop: 8, borderRadius: 13, backgroundColor: '#FFF2EA', padding: 9, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  historyEarlyText: { color: '#A65338', fontSize: 10.5, fontWeight: '900' },
 
   rowCard: { marginBottom: 10, borderRadius: 22, padding: 13, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, ...shadow.soft },
   rowTop: { flexDirection: 'row', alignItems: 'center', gap: 9 },
@@ -548,6 +1049,30 @@ const styles = StyleSheet.create({
   timeStat: { flex: 1, minWidth: 0, minHeight: 60, borderRadius: 15, padding: 9, backgroundColor: '#F8FAFD', justifyContent: 'center' },
   timeLabel: { color: colors.mutedText, fontSize: 8.5, lineHeight: 11, fontWeight: '900', letterSpacing: 0.55 },
   timeValue: { marginTop: 4, color: colors.text, fontSize: 12, lineHeight: 15, fontWeight: '900' },
+  latenessBox: { marginTop: 10, borderRadius: 17, padding: 11, backgroundColor: '#FFF8EA', borderWidth: 1, borderColor: '#F0D9A7' },
+  latenessHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  latenessIcon: { width: 34, height: 34, borderRadius: 12, backgroundColor: '#FFE8D9', alignItems: 'center', justifyContent: 'center' },
+  latenessTitle: { color: '#8F4A32', fontSize: 12.5, fontWeight: '900' },
+  latenessMeta: { marginTop: 2, color: '#7B6B45', fontSize: 10.5, fontWeight: '700' },
+  latenessReasonCard: { marginTop: 10, borderRadius: 14, padding: 10, backgroundColor: '#FFFDF7', borderWidth: 1, borderColor: '#EED9AC' },
+  latenessReasonCardEmpty: { backgroundColor: '#FBFAF6', borderColor: '#E8E4D9' },
+  latenessReasonHead: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  latenessReasonIcon: { width: 28, height: 28, borderRadius: 10, backgroundColor: '#FFF0CD', alignItems: 'center', justifyContent: 'center' },
+  latenessReasonIconEmpty: { backgroundColor: '#F0F2F5' },
+  latenessReasonLabel: { color: '#7D5B18', fontSize: 9.5, lineHeight: 12, fontWeight: '900', letterSpacing: 0.55, textTransform: 'uppercase' },
+  latenessJustification: { marginTop: 7, color: colors.text, fontSize: 11.5, lineHeight: 17, fontWeight: '800' },
+  latenessJustificationEmpty: { color: colors.mutedText, fontStyle: 'italic', fontWeight: '700' },
+  latenessActions: { marginTop: 10, flexDirection: 'row', gap: 7 },
+  acceptLateButton: { flex: 1, minHeight: 42, borderRadius: 14, backgroundColor: '#EAF6EF', borderWidth: 1, borderColor: '#CBE6D6', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
+  acceptLateText: { color: '#2B7655', fontSize: 10.5, fontWeight: '900' },
+  rejectLateButton: { flex: 1, minHeight: 42, borderRadius: 14, backgroundColor: '#FFF0EE', borderWidth: 1, borderColor: '#F1C8C2', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
+  rejectLateText: { color: '#B54539', fontSize: 10.5, fontWeight: '900' },
+  lateStatusPill: { minHeight: 27, borderRadius: 999, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFF0CD' },
+  lateStatusAccepted: { backgroundColor: '#E2F2E8' },
+  lateStatusRejected: { backgroundColor: '#FFE5DD' },
+  lateStatusText: { color: '#8F5A00', fontSize: 8.5, fontWeight: '900' },
+  lateStatusTextAccepted: { color: '#2B7655' },
+  lateStatusTextRejected: { color: '#B54539' },
   requestStateBox: { marginTop: 10, borderRadius: 15, padding: 10, backgroundColor: '#FFF6F2', borderWidth: 1, borderColor: '#F2D3C9' },
   requestStateBoxApproved: { backgroundColor: '#EFF8F3', borderColor: '#CFE8D8' },
   requestStateHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },

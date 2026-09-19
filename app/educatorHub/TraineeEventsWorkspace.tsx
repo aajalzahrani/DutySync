@@ -126,7 +126,7 @@ function eventTone(item: Pick<TraineeEventItem, 'impactKind' | 'status'>) {
 function eventSubtitle(item: TraineeEventItem) {
   const range = item.startDate === item.endDate ? formatDate(item.startDate) : `${formatDate(item.startDate)} → ${formatDate(item.endDate)}`;
   const schedule = item.impactKind === 'code_change' && item.newShiftCode
-    ? `${item.originalShiftCode || 'Schedule'} → ${item.newShiftCode}`
+    ? `${item.originalShiftCode || 'Schedule'} ${String(item.shift || '').toLowerCase() === 'night' ? 'Night' : 'Day'} → ${item.newShiftCode} ${String(item.newShift || item.shift || '').toLowerCase() === 'night' ? 'Night' : 'Day'}`
     : item.hours > 0 ? `${item.hours}h` : `${item.durationDays} ${item.durationDays === 1 ? 'day' : 'days'}`;
   return `${range} · ${schedule}`;
 }
@@ -256,6 +256,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
   const [context, setContext] = useState<TraineeEventFormContext | null>(null);
   const [contextLoading, setContextLoading] = useState(false);
   const [newShiftCode, setNewShiftCode] = useState('');
+  const [newShift, setNewShift] = useState<'day' | 'night'>('day');
   const [hours, setHours] = useState(1);
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState('');
@@ -301,9 +302,13 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
       .then((result) => {
         if (!active) return;
         setContext(result);
-        if (!editing && eventType === 'code_change' && !newShiftCode) {
-          const firstAlternative = (result.schedule.codeSuggestions || []).find((code) => code !== result.schedule.shiftCode);
-          setNewShiftCode(firstAlternative || '');
+        if (!editing && eventType === 'code_change') {
+          if (!newShiftCode) {
+            const firstAlternative = (result.schedule.codeSuggestions || []).find((code) => code !== result.schedule.shiftCode);
+            setNewShiftCode(firstAlternative || '');
+          }
+          const scheduleShift = String(result.schedule.shift || '').toLowerCase();
+          if (scheduleShift === 'day' || scheduleShift === 'night') setNewShift(scheduleShift);
         }
       })
       .catch((loadError: any) => { if (active) setError(loadError?.message || 'Could not load trainee schedule context.'); })
@@ -355,6 +360,8 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
     setStartDate(editingItem?.startDate || today);
     setEndDate(editingItem?.endDate || today);
     setNewShiftCode(editingItem?.newShiftCode || '');
+    const editingShift = String(editingItem?.newShift || editingItem?.shift || '').toLowerCase();
+    setNewShift(editingShift === 'night' ? 'night' : 'day');
     setHours(editingItem?.hours > 0 ? editingItem.hours : 1);
     setReason(editingItem?.reason || '');
     setNotes(editingItem?.notes || '');
@@ -374,8 +381,13 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
   const usesHours = ['early_leave', 'late_coming'].includes(eventType);
   const selectedEventMeta = EVENT_TYPE_META.find((item) => item.key === eventType);
   const codeSuggestions = context?.schedule?.codeSuggestions || [];
+  const currentScheduleShift = String(context?.schedule?.shift || '').toLowerCase();
   const canSave = !!selected && !saving && !readOnly && reason.length <= 4000 && notes.length <= 4000
-    && (!isCodeChange || (!!newShiftCode && newShiftCode !== context?.schedule?.shiftCode))
+    && (!isCodeChange || (
+      !!newShiftCode
+      && (newShiftCode !== context?.schedule?.shiftCode || newShift !== currentScheduleShift)
+      && (newShift === 'day' || newShift === 'night')
+    ))
     && (!usesHours || hours > 0);
 
   async function commitSave() {
@@ -393,6 +405,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
           startDate,
           endDate: isCodeChange ? startDate : endDate,
           newShiftCode: isCodeChange ? newShiftCode : '',
+          newShift: isCodeChange ? newShift : '',
           code: usesHours ? selectedEventMeta?.label || '' : '',
           hours: usesHours ? hours : 0,
           reason,
@@ -539,6 +552,13 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
                       {!!codeSuggestions.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRail}>{codeSuggestions.map((code) => <TouchableOpacity key={code} style={[s.codeChip, newShiftCode === code && s.codeChipOn]} onPress={() => setNewShiftCode(code)}><Text style={[s.codeChipText, newShiftCode === code && s.codeChipTextOn]}>{code}</Text></TouchableOpacity>)}</ScrollView>}
                       <TextInput value={newShiftCode} onChangeText={(value) => setNewShiftCode(value.toUpperCase().replace(/\s+/g, ''))} placeholder="Orientee code" placeholderTextColor={colors.mutedText} style={s.textInput} autoCapitalize="characters" maxLength={20} />
                       {!!context?.schedule?.shiftCode && <Text style={s.helper}>Current: {context.schedule.shiftCode}</Text>}
+                      <Text style={s.fieldLabel}>Effective shift</Text>
+                      <View style={s.shiftChoiceRow}>
+                        {(['day', 'night'] as const).map((shiftOption) => {
+                          const active = newShift === shiftOption;
+                          return <TouchableOpacity key={shiftOption} style={[s.shiftChoice, active && s.shiftChoiceOn]} onPress={() => setNewShift(shiftOption)} activeOpacity={0.86} accessibilityRole="button" accessibilityState={{ selected: active }}><Ionicons name={shiftOption === 'night' ? 'moon-outline' : 'sunny-outline'} size={16} color={active ? '#FFFFFF' : colors.navy} /><Text style={[s.shiftChoiceText, active && s.shiftChoiceTextOn]}>{shiftOption === 'night' ? 'Night' : 'Day'}</Text></TouchableOpacity>;
+                        })}
+                      </View>
                     </View>
                   )}
 
@@ -628,7 +648,7 @@ const s = StyleSheet.create({
   dateButton: { minHeight: 66, borderRadius: 17, backgroundColor: '#FAF8F4', borderWidth: 1, borderColor: colors.lightBorder, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 11, marginTop: 12 }, dateIcon: { width: 38, height: 38, borderRadius: 13, backgroundColor: '#EEEAFE', alignItems: 'center', justifyContent: 'center' }, dateValue: { color: colors.navy, fontSize: 12.5, lineHeight: 17, fontWeight: '900' },
   stepperShell: { marginTop: 6 }, stepper: { minHeight: 52, borderRadius: 17, backgroundColor: '#F8F6F2', borderWidth: 1, borderColor: '#ECE5DB', flexDirection: 'row', alignItems: 'center' }, stepperButton: { width: 52, height: 50, alignItems: 'center', justifyContent: 'center' }, stepperValueWrap: { flex: 1, flexDirection: 'row', gap: 5, alignItems: 'baseline', justifyContent: 'center' }, stepperValue: { color: colors.navy, fontSize: 18, fontWeight: '900' }, stepperSuffix: { color: colors.mutedText, fontSize: 10.5, fontWeight: '800' },
   contextBox: { minHeight: 64, borderRadius: 17, backgroundColor: '#F3F9F5', borderWidth: 1, borderColor: '#DDEEE2', padding: 10, marginTop: 12 }, contextTop: { flexDirection: 'row', alignItems: 'center', gap: 8 }, contextIcon: { width: 36, height: 36, borderRadius: 13, backgroundColor: '#E4F3E9', alignItems: 'center', justifyContent: 'center' }, contextTitle: { color: colors.text, fontSize: 12.5, fontWeight: '900' }, contextSub: { color: colors.mutedText, fontSize: 10.8, lineHeight: 15, fontWeight: '700', marginTop: 2 },
-  codeChip: { minWidth: 56, minHeight: 40, borderRadius: 13, backgroundColor: '#F5F2EC', borderWidth: 1, borderColor: '#E8E2D9', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 }, codeChipOn: { backgroundColor: colors.purple, borderColor: colors.purple }, codeChipText: { color: colors.navy, fontSize: 11, fontWeight: '900' }, codeChipTextOn: { color: '#FFFFFF' }, textInput: { minHeight: 47, borderRadius: 15, backgroundColor: '#F8F6F2', borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 12, color: colors.text, fontSize: 13, fontWeight: '800', marginTop: 8 }, helper: { color: colors.mutedText, fontSize: 10.5, lineHeight: 14, fontWeight: '700', marginTop: 4 },
+  codeChip: { minWidth: 56, minHeight: 40, borderRadius: 13, backgroundColor: '#F5F2EC', borderWidth: 1, borderColor: '#E8E2D9', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 }, codeChipOn: { backgroundColor: colors.purple, borderColor: colors.purple }, codeChipText: { color: colors.navy, fontSize: 11, fontWeight: '900' }, codeChipTextOn: { color: '#FFFFFF' }, textInput: { minHeight: 47, borderRadius: 15, backgroundColor: '#F8F6F2', borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 12, color: colors.text, fontSize: 13, fontWeight: '800', marginTop: 8 }, helper: { color: colors.mutedText, fontSize: 10.5, lineHeight: 14, fontWeight: '700', marginTop: 4 }, shiftChoiceRow: { flexDirection: 'row', gap: 8 }, shiftChoice: { flex: 1, minHeight: 44, borderRadius: 14, backgroundColor: '#F5F2EC', borderWidth: 1, borderColor: '#E8E2D9', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }, shiftChoiceOn: { backgroundColor: colors.navy, borderColor: colors.navy }, shiftChoiceText: { color: colors.navy, fontSize: 11.5, fontWeight: '900' }, shiftChoiceTextOn: { color: '#FFFFFF' },
   longInput: { minHeight: 80, maxHeight: 150, borderRadius: 16, backgroundColor: '#F8F6F2', borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 10, color: colors.text, fontSize: 12.5, lineHeight: 18, fontWeight: '700' }, counter: { color: colors.mutedText, fontSize: 9.5, fontWeight: '800', textAlign: 'right', marginTop: 4 },
   saveButton: { minHeight: 52, borderRadius: 17, backgroundColor: colors.navy, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, marginTop: 14 }, saveText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '900' }, readOnly: { minHeight: 46, borderRadius: 15, backgroundColor: '#F0EDFF', flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 11, marginTop: 12 }, readOnlyText: { color: colors.purple, fontSize: 11.5, fontWeight: '800' }, cancelLink: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginTop: 10 }, cancelLinkText: { color: '#B54539', fontSize: 11.5, fontWeight: '900' }, cancelPanel: { borderRadius: 17, backgroundColor: '#FFF4F1', borderWidth: 1, borderColor: '#F3D5CF', padding: 11, marginTop: 5 }, cancelTitle: { color: '#A8433B', fontSize: 12.5, fontWeight: '900', marginBottom: 7 }, actionRow: { flexDirection: 'row', gap: 8, marginTop: 9 }, secondaryAction: { minHeight: 46, minWidth: 100, borderRadius: 15, backgroundColor: colors.cream2, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 11 }, secondaryActionText: { color: colors.navy, fontSize: 11.5, fontWeight: '900' }, dangerAction: { flex: 1, minHeight: 46, borderRadius: 15, backgroundColor: '#B54539', alignItems: 'center', justifyContent: 'center' }, dangerActionText: { color: '#fff', fontSize: 11.5, fontWeight: '900' },
   eventCard: { marginBottom: 9 }, eventTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 }, eventIcon: { width: 44, height: 44, borderRadius: 15, alignItems: 'center', justifyContent: 'center' }, eventCopy: { flex: 1, minWidth: 0 }, eventTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 7 }, eventTitle: { flex: 1, color: colors.text, fontSize: 14.5, fontWeight: '900' }, eventStatus: { minHeight: 25, borderRadius: 999, justifyContent: 'center', paddingHorizontal: 8 }, eventStatusText: { fontSize: 8.8, fontWeight: '900', letterSpacing: 0.45 }, eventMeta: { color: colors.mutedText, fontSize: 10.8, lineHeight: 15, fontWeight: '700', marginTop: 4 }, eventReason: { color: colors.text, fontSize: 11.5, lineHeight: 16, fontWeight: '700', marginTop: 10 }, eventFooter: { minHeight: 36, borderTopWidth: 1, borderTopColor: '#EEE9E2', marginTop: 10, paddingTop: 7, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }, smallAction: { minHeight: 34, borderRadius: 12, backgroundColor: '#F0EDFF', flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9 }, smallActionText: { color: colors.navy, fontSize: 10.5, fontWeight: '900' },

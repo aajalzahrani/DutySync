@@ -29,6 +29,18 @@ export type PresentationStatus =
 
 export type EventSection = 'events' | 'pending' | 'history';
 export type EventRangePreset = 'today' | 'this_week' | 'next_7' | 'next_30' | 'this_month' | 'previous_30' | 'custom';
+
+export type EventTraineeCoverageAssignment = {
+  itemKey: string;
+  date: string;
+  orienteeKey: string;
+  traineeEmployeeId: string;
+  traineeName: string;
+  coverageDocumentId: string;
+  displacedTrainerEmployeeId: string;
+  replacementTrainerEmployeeId: string;
+  replacementTrainerName: string;
+};
 export type EventTypeFilter = 'all' | 'leave' | string;
 export type DurationFilter = 'all' | '1' | '2_3' | '4_7' | '8_plus';
 
@@ -115,6 +127,8 @@ export type ShiftEvent = {
   lastAmendedAt?: any;
   lastAmendedBy?: string;
   lastAmendedByName?: string;
+  traineeCoverageRequired?: boolean;
+  traineeCoverageAssignments?: EventTraineeCoverageAssignment[];
 };
 
 export type EventFilters = {
@@ -327,5 +341,19 @@ export function normalizeEvent(id: string, raw: any): ShiftEvent {
     lastAmendedAt: raw?.lastAmendedAt,
     lastAmendedBy: String(raw?.lastAmendedBy || '').trim(),
     lastAmendedByName: String(raw?.lastAmendedByName || '').trim(),
+    traineeCoverageRequired: raw?.traineeCoverageRequired === true,
+    traineeCoverageAssignments: Array.isArray(raw?.traineeCoverageAssignments)
+      ? raw.traineeCoverageAssignments.map((item: any) => ({
+          itemKey: String(item?.itemKey || '').trim(),
+          date: String(item?.date || '').trim(),
+          orienteeKey: String(item?.orienteeKey || '').trim(),
+          traineeEmployeeId: String(item?.traineeEmployeeId || '').trim(),
+          traineeName: String(item?.traineeName || 'Trainee').trim(),
+          coverageDocumentId: String(item?.coverageDocumentId || '').trim(),
+          displacedTrainerEmployeeId: String(item?.displacedTrainerEmployeeId || '').trim(),
+          replacementTrainerEmployeeId: String(item?.replacementTrainerEmployeeId || '').trim(),
+          replacementTrainerName: String(item?.replacementTrainerName || '').trim(),
+        })).filter((item: EventTraineeCoverageAssignment) => item.itemKey && item.date && item.replacementTrainerEmployeeId)
+      : [],
   };
 }

@@ -30,6 +30,7 @@ import DutySyncAdBanner from './DutySyncAdBanner';
 import { respondToSwap } from './swapDecisionService';
 import { useAppSession } from './session/AppSessionContext';
 import { requestExperienceColors, REQUEST_TOUCH_HIT_SLOP } from './requests/requestExperienceTokens';
+import { swapTimelineNoteLabel } from './swapReviewReason';
 
 type SwapRow = {
   id: string;
@@ -448,7 +449,7 @@ function TimelineLog({ timeline }: { timeline: any[] }) {
           <View style={s.timelineCopy}>
             <Text style={s.timelineTitle}>{event.label || event.step || 'Updated'}</Text>
             <Text style={s.timelineMeta}>{formatDateTime(event.at)}{event.by ? `  •  ${event.by}` : ''}</Text>
-            {!!event.note && <Text style={s.timelineNote}>{event.note}</Text>}
+            {!!event.note && <Text style={s.timelineNote}>{swapTimelineNoteLabel(event.note)}</Text>}
           </View>
         </View>
       ))}

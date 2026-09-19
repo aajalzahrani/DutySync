@@ -22,10 +22,11 @@ import { colors, shadow } from './theme';
 import { PremiumCard, ui } from './DutySyncUI';
 import { canonicalEmployeeId, INVALID_EMPLOYEE_ID_MESSAGE } from './employeeAccess';
 import { useAppSession } from './session/AppSessionContext';
+import { deviceAccountBindingMessage, ensureCurrentDeviceAccountBinding } from './security/deviceAccountBinding';
 import { LOGIN_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 
 export default function ActivateAccountScreen({ navigation }: any) {
-  const { setSessionUser } = useAppSession();
+  const { setSessionUser, signOutSafely } = useAppSession();
   const [employeeId, setEmployeeId] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -78,12 +79,22 @@ export default function ActivateAccountScreen({ navigation }: any) {
 
       const canonicalId = canonicalEmployeeId(employee.employeeIdNormalized || employee.employeeId || employee.id);
       const sessionEmployee = { ...employee, employeeId: canonicalId, employeeIdNormalized: canonicalId };
+      try {
+        await ensureCurrentDeviceAccountBinding({ force: true });
+      } catch (error) {
+        await signOutSafely({ force: true });
+        throw error;
+      }
       await setSessionUser(sessionEmployee, 'verified');
       navigation.reset({ index: 0, routes: [{ name: 'PolicyScreen', params: { user: sessionEmployee, requireAccept: true } }] });
     } catch (error: any) {
       console.log('Activate account error:', error);
       const message = error?.message || 'Could not activate the account.';
-      Alert.alert('Activation failed', friendlyError(message));
+      if (String(error?.code || '').includes('device-account') || String(error?.details?.reason || '') === 'device-account-conflict') {
+        Alert.alert('Device already registered', deviceAccountBindingMessage(error));
+      } else {
+        Alert.alert('Activation failed', friendlyError(message));
+      }
     } finally {
       setLoading(false);
     }

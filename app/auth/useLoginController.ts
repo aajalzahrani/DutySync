@@ -8,6 +8,12 @@ import { hasAcceptedCurrentPolicy } from '../policy';
 import { DEMO_USER } from '../demoData';
 import { canonicalEmployeeId, evaluateEffectiveEmployeeAccess } from '../employeeAccess';
 import { useAppSession } from '../session/AppSessionContext';
+import {
+  deviceAccountBindingMessage,
+  ensureCurrentDeviceAccountBinding,
+  isDeviceAccountBindingConflict,
+  isDeviceIdentityUnavailable,
+} from '../security/deviceAccountBinding';
 import { getPostLoginDestination, normalizeLoginEmail } from './loginRouting';
 
 async function waitForAuthSessionReady(timeoutMs = 4000) {
@@ -94,6 +100,13 @@ export function useLoginController(navigation: any) {
         return;
       }
 
+      try {
+        await ensureCurrentDeviceAccountBinding({ force: true });
+      } catch (error) {
+        await signOutSafely({ force: true });
+        throw error;
+      }
+
       await setSessionUser(user, 'verified');
       if (user.mustChangePassword === true) {
         navigation.reset({ index: 0, routes: [{ name: 'ForceChangePassword', params: { user } }] });
@@ -121,6 +134,7 @@ export function useLoginController(navigation: any) {
 }
 
 function getLoginError(error: any) {
+  if (isDeviceAccountBindingConflict(error) || isDeviceIdentityUnavailable(error)) return deviceAccountBindingMessage(error);
   const code = String(error?.code || error?.message || '');
   if (code.includes('invalid-credential') || code.includes('wrong-password')) return 'Invalid email or password.';
   if (code.includes('user-not-found')) return 'No account was found for this email. Use First time login if your email was imported.';

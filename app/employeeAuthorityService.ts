@@ -32,6 +32,12 @@ export async function setEmployeeShowcaseAuthority(input: {
   return response.data as { ok: boolean; updated: number };
 }
 
+export async function releaseEmployeeDeviceBindings(targetDocumentId: string) {
+  const callable = httpsCallable(cloudFunctions, 'mutateEmployeeDirectory');
+  const response = await callable({ action: 'release_device_bindings', targetDocumentId });
+  return response.data as { ok: boolean; released: number };
+}
+
 export async function deleteEmployeeAuthorityRecord(employeeId: string) {
   if (!auth.currentUser) throw new Error('Authentication is required.');
   const idToken = await auth.currentUser.getIdToken(true);

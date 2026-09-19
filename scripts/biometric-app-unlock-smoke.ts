@@ -109,8 +109,20 @@ test('Security UI explains biometric-first secure unlock with device credential 
 });
 
 test('biometric preference adds no Firestore or Functions operations', () => {
-  const files = fs.readdirSync(path.join(root, 'app/security'));
-  const combined = files.map((file) => source(path.join('app/security', file))).join('\n');
+  const biometricFiles = fs.readdirSync(path.join(root, 'app/security'))
+    .filter((file) => /^biometric/i.test(file));
+  assert.deepEqual(
+    [...biometricFiles].sort(),
+    [
+      'BiometricLockContext.tsx',
+      'biometricPolicy.ts',
+      'biometricRuntime.native.ts',
+      'biometricRuntime.ts',
+      'biometricRuntime.web.ts',
+      'biometricTypes.ts',
+    ].sort(),
+  );
+  const combined = biometricFiles.map((file) => source(path.join('app/security', file))).join('\n');
   assert.doesNotMatch(combined, /firebase\/firestore|firebase\/functions|httpsCallable|setDoc|addDoc|updateDoc|deleteDoc|onSnapshot/);
 });
 

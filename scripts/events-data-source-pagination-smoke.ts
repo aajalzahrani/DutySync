@@ -335,6 +335,7 @@ async function run() {
     'status:ASCENDING|eventType:ASCENDING|createdAt:ASCENDING',
     'employeeIdNormalized:ASCENDING|status:ASCENDING|createdAt:ASCENDING',
     'employeeIdNormalized:ASCENDING|status:ASCENDING|eventType:ASCENDING|createdAt:ASCENDING',
+    'endDate:ASCENDING|startDate:ASCENDING',
   ].sort();
   assert.deepEqual(eventIndexes, expectedIndexes, 'final shiftEvents indexes must exactly cover production query plans');
   assertions += 1;

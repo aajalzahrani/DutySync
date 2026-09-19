@@ -85,11 +85,11 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
   }, []);
 
   const checkedIn = useMemo(() => sessions.filter((item) => item.status === 'CHECKED_IN'), [sessions]);
-  const completed = useMemo(() => sessions.filter((item) => item.status === 'CHECKED_OUT' || item.status === 'EARLY_LEAVE_APPROVED'), [sessions]);
+  const completed = useMemo(() => sessions.filter((item) => item.status === 'CHECKED_OUT' || item.status === 'EARLY_LEAVE_APPROVED' || item.status === 'AUTO_CHECKED_OUT'), [sessions]);
   const serverNowMs = clockNowMs + serverOffsetMs;
   const checkInQrAvailable = sessions.some((item) => item.status === 'NOT_CHECKED_IN' && serverNowMs >= item.checkInQrOpensAtMs && serverNowMs < item.checkInQrClosesAtMs);
   const nextCheckInOpen = sessions.filter((item) => item.status === 'NOT_CHECKED_IN' && serverNowMs < item.checkInQrOpensAtMs).sort((a, b) => a.checkInQrOpensAtMs - b.checkInQrOpensAtMs)[0];
-  const normalCheckoutAvailable = checkedIn.some((item) => serverNowMs >= item.normalCheckoutOpensAtMs && serverNowMs <= item.normalCheckoutClosesAtMs);
+  const normalCheckoutAvailable = checkedIn.some((item) => serverNowMs >= item.normalCheckoutOpensAtMs && serverNowMs < item.normalCheckoutClosesAtMs);
 
   function openQr(purpose: TraineeAttendanceAction, session?: TraineeAttendanceSession) {
     if (viewAsPreview) return;
@@ -426,7 +426,7 @@ function SessionCard({
   onShowQr: () => void;
 }) {
   const active = session.status === 'CHECKED_IN';
-  const complete = session.status === 'CHECKED_OUT' || session.status === 'EARLY_LEAVE_APPROVED';
+  const complete = session.status === 'CHECKED_OUT' || session.status === 'EARLY_LEAVE_APPROVED' || session.status === 'AUTO_CHECKED_OUT';
   const request = session.earlyLeaveRequest;
   const requestStatus = request
     && (request.status === 'PENDING' || request.status === 'APPROVED_WAITING_SCAN')
@@ -490,11 +490,14 @@ function SessionCard({
 }
 
 function StatusPill({ status }: { status: string }) {
-  const complete = status === 'CHECKED_OUT' || status === 'EARLY_LEAVE_APPROVED';
+  const complete = status === 'CHECKED_OUT' || status === 'EARLY_LEAVE_APPROVED' || status === 'AUTO_CHECKED_OUT';
   const active = status === 'CHECKED_IN';
-  const bg = complete ? '#E8F6EE' : active ? '#E7F6FD' : '#FFF1D9';
-  const fg = complete ? '#2B7655' : active ? '#345EA8' : '#8F5A00';
-  return <View style={[styles.statusPill, { backgroundColor: bg }]}><View style={[styles.statusPillDot, { backgroundColor: fg }]} /><Text style={[styles.statusPillText, { color: fg }]}>{complete ? 'DONE' : active ? 'ON DUTY' : 'WAITING'}</Text></View>;
+  const absent = status === 'ABSENT';
+  const eventAdjusted = status === 'EVENT_ADJUSTED';
+  const bg = complete ? '#E8F6EE' : active ? '#E7F6FD' : absent ? '#FFF0EE' : eventAdjusted ? '#F0EDFF' : '#FFF1D9';
+  const fg = complete ? '#2B7655' : active ? '#345EA8' : absent ? '#B54539' : eventAdjusted ? colors.purple : '#8F5A00';
+  const label = status === 'AUTO_CHECKED_OUT' ? 'AUTO' : absent ? 'ABSENT' : eventAdjusted ? 'EVENT' : complete ? 'DONE' : active ? 'ON DUTY' : 'WAITING';
+  return <View style={[styles.statusPill, { backgroundColor: bg }]}><View style={[styles.statusPillDot, { backgroundColor: fg }]} /><Text style={[styles.statusPillText, { color: fg }]}>{label}</Text></View>;
 }
 
 function TraineePanel({
@@ -516,17 +519,21 @@ function TraineePanel({
 }) {
   if (!session) return null;
   const checkedIn = session.status === 'CHECKED_IN';
-  const complete = session.status === 'CHECKED_OUT' || session.status === 'EARLY_LEAVE_APPROVED';
+  const autoCheckout = session.status === 'AUTO_CHECKED_OUT';
+  const absent = session.status === 'ABSENT';
+  const eventAdjusted = session.status === 'EVENT_ADJUSTED';
+  const complete = session.status === 'CHECKED_OUT' || session.status === 'EARLY_LEAVE_APPROVED' || autoCheckout;
+  const terminal = complete || absent || eventAdjusted;
   const request = session.earlyLeaveRequest;
   const requestStatus = request
     && (request.status === 'PENDING' || request.status === 'APPROVED_WAITING_SCAN')
     && serverNowMs >= session.scheduledEndMs
       ? 'EXPIRED'
       : request?.status || '';
-  const title = session.status === 'EARLY_LEAVE_APPROVED' ? 'Early Leave completed' : session.status === 'CHECKED_OUT' ? 'Shift complete' : checkedIn ? 'Checked in' : 'Ready to check in';
-  const timestamp = complete ? session.checkOutAtMs : session.checkInAtMs;
-  const tone = complete ? '#3C9B73' : checkedIn ? '#6651C7' : colors.coral;
-  const normalCheckoutOpen = checkedIn && serverNowMs >= session.normalCheckoutOpensAtMs && serverNowMs <= session.normalCheckoutClosesAtMs;
+  const title = session.status === 'EARLY_LEAVE_APPROVED' ? 'Early Leave completed' : autoCheckout ? 'Auto checkout' : session.status === 'CHECKED_OUT' ? 'Shift complete' : absent ? 'Absent' : eventAdjusted ? (session.eventContext?.eventTypeLabel || 'Schedule adjusted') : checkedIn ? 'Checked in' : 'Ready to check in';
+  const timestamp = autoCheckout ? session.autoCheckoutAtMs : complete ? session.checkOutAtMs : session.checkInAtMs;
+  const tone = complete ? '#3C9B73' : absent ? '#B54539' : eventAdjusted ? '#6651C7' : checkedIn ? '#6651C7' : colors.coral;
+  const normalCheckoutOpen = checkedIn && serverNowMs >= session.normalCheckoutOpensAtMs && serverNowMs < session.normalCheckoutClosesAtMs;
   const beforeShiftEnd = checkedIn && serverNowMs < session.scheduledEndMs;
   const earlyLeaveOpen = checkedIn && serverNowMs >= session.scheduledStartMs && serverNowMs < session.scheduledEndMs;
 
@@ -543,6 +550,8 @@ function TraineePanel({
         {!!timestamp && <Text style={styles.traineeStatusTime}>{formatAttendanceTime(timestamp)}</Text>}
         <Text style={styles.traineeStatusMeta}>{session.area.toUpperCase()} {'\u00B7'} {session.shift === 'night' ? 'Night Shift' : 'Day Shift'} {'\u00B7'} {session.startTime}{'\u2013'}{session.endTime}</Text>
         {session.status === 'EARLY_LEAVE_APPROVED' ? <Text style={styles.traineeStatusNote}>Scheduled until {formatAttendanceTime(session.scheduledEnd)}</Text> : null}
+        {autoCheckout ? <Text style={styles.traineeStatusNote}>No checkout scan recorded</Text> : null}
+        {!!session.eventContext ? <Text style={styles.traineeStatusNote}>{session.eventContext.eventTypeLabel}{session.eventContext.impactKind === 'code_change' && session.baseShiftCode !== session.shiftCode ? ` · ${session.baseShiftCode} → ${session.shiftCode}` : ''}</Text> : null}
       </View>
 
       {readOnly ? (
@@ -552,15 +561,15 @@ function TraineePanel({
         </View>
       ) : null}
 
-      {!complete && !checkedIn ? (
+      {!terminal && !checkedIn ? (
         <ActionButton label="Scan Check-in QR" icon="camera-outline" onPress={() => onScan('check_in')} disabled={readOnly} />
       ) : null}
 
-      {!complete && normalCheckoutOpen ? (
+      {!terminal && normalCheckoutOpen ? (
         <ActionButton label="Scan Check-out QR" icon="camera-outline" onPress={() => onScan('check_out')} disabled={readOnly} />
       ) : null}
 
-      {!complete && beforeShiftEnd && requestStatus === 'PENDING' && request ? (
+      {!terminal && beforeShiftEnd && requestStatus === 'PENDING' && request ? (
         <View style={styles.traineeRequestCard}>
           <View style={styles.traineeRequestHead}>
             <View style={styles.requestStateDot} />
@@ -575,7 +584,7 @@ function TraineePanel({
         </View>
       ) : null}
 
-      {!complete && beforeShiftEnd && requestStatus === 'APPROVED_WAITING_SCAN' && request ? (
+      {!terminal && beforeShiftEnd && requestStatus === 'APPROVED_WAITING_SCAN' && request ? (
         <View style={[styles.traineeRequestCard, styles.requestCardApproved]}>
           <View style={styles.traineeRequestHead}>
             <View style={[styles.requestStateDot, styles.requestStateDotApproved]} />
@@ -586,11 +595,11 @@ function TraineePanel({
         </View>
       ) : null}
 
-      {!complete && earlyLeaveOpen && !['PENDING', 'APPROVED_WAITING_SCAN'].includes(requestStatus) ? (
+      {!terminal && earlyLeaveOpen && !['PENDING', 'APPROVED_WAITING_SCAN'].includes(requestStatus) ? (
         <ActionButton label="Request Early Leave" icon="time-outline" onPress={onRequest} secondary disabled={readOnly || !!busy} />
       ) : null}
 
-      {!complete && checkedIn && serverNowMs > session.normalCheckoutClosesAtMs ? (
+      {!terminal && checkedIn && serverNowMs >= session.normalCheckoutClosesAtMs ? (
         <View style={styles.windowClosed}>
           <Ionicons name="information-circle-outline" size={18} color="#8F5A00" />
           <Text style={styles.windowClosedText}>Check-out window closed. Contact Education if correction is needed.</Text>

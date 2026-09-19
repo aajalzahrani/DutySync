@@ -11,6 +11,7 @@ import { StatusBar } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { httpsCallable } from './app/viewAs/guardedFunctions';
 import { collection, doc, getDocFromServer, getDocs, limit, query, where } from 'firebase/firestore';
+import { signOut } from 'firebase/auth';
 import * as Application from 'expo-application';
 
 import { colors, getRoleConfig } from './app/theme';
@@ -23,6 +24,7 @@ import { auth, cloudFunctions, db } from './app/firebaseConfig';
 import { preparePlatformAds } from './app/prepareAds';
 import { canonicalEmployeeId, evaluateEffectiveEmployeeAccess } from './app/employeeAccess';
 import { AppSessionProvider, useAppSession, type SessionVerificationStatus } from './app/session/AppSessionContext';
+import { ensureCurrentDeviceAccountBinding, isDeviceAccountBindingConflict } from './app/security/deviceAccountBinding';
 import { BiometricLockProvider } from './app/security/BiometricLockContext';
 import { NotificationProvider, useNotificationCenter } from './app/notifications/NotificationProvider';
 import { NotificationResponseCoordinator } from './app/notifications/NotificationResponseCoordinator';
@@ -494,6 +496,8 @@ async function revalidateCachedUser(cachedUser: any) {
     return { user: null, revoked: true };
   }
 
+  await ensureCurrentDeviceAccountBinding({ force: true });
+
   return {
     user: {
       ...cachedUser,
@@ -615,7 +619,14 @@ function DutySyncApp() {
             } catch (error) {
               revalidationPerformance.failure(error);
               console.log('Cached user revalidation warning:', error);
-              if (mounted) {
+              if (isDeviceAccountBindingConflict(error)) {
+                await signOut(auth).catch(() => null);
+                await AsyncStorage.removeItem('currentUser').catch(() => null);
+                if (mounted) {
+                  setInitialUser(null);
+                  setInitialSessionStatus('signed_out');
+                }
+              } else if (mounted) {
                 setInitialUser(parsedUser);
                 setInitialSessionStatus('stale_offline');
               }

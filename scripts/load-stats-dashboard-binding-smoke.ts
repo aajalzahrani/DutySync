@@ -207,7 +207,7 @@ async function main() {
     const editor = fs.readFileSync(path.join(process.cwd(), 'app', 'LoadStatsScreen.tsx'), 'utf8');
     assert.match(dashboard, /isValidDashboardLoadStatsSnapshot\(summary\.loadStatsSnapshot/);
     assert.match(dashboard, /createLoadStatsNavigationParams\(/);
-    assert.match(dashboard, /DASHBOARD_SUMMARY_CACHE_KEY = 'dutysync:dashboard:summary:v5'/);
+    assert.match(dashboard, /DASHBOARD_SUMMARY_CACHE_KEY = 'dutysync:dashboard:summary:v6'/);
     assert.match(dashboard, /DASHBOARD_COVERAGE_CACHE_KEY = `dutysync:dashboard:coverage:\$\{DASHBOARD_CACHE_SCHEMA_VERSION\}`/);
     assert.match(editor, /readLoadStatsSelectionFromRouteParams\(route\?\.params\)/);
     assert.doesNotMatch(dashboard, /doc\(db, ['"]loadStatsShifts['"]/);

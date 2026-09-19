@@ -1,6 +1,7 @@
 import { httpsCallable } from '../viewAs/guardedFunctions';
 import { cloudFunctions } from '../firebaseConfig';
 import type {
+  AttendanceControlTraineeSearchResult,
   TraineeAttendanceAction,
   TraineeAttendancePreview,
   TraineeAttendanceQrBundle,
@@ -8,6 +9,7 @@ import type {
   TraineeAttendanceDayReport,
   TraineeAttendanceTraineeHome,
   TraineeAttendanceTrainerHome,
+  TraineeAttendanceHistoryReport,
 } from './traineeAttendanceTypes';
 
 const API_NAME = 'traineeAttendanceApi';
@@ -66,13 +68,46 @@ export function previewTraineeAttendanceQr(qrToken: string, expectedPurpose: Tra
   return callAttendance<{ confirmationToken: string; preview: TraineeAttendancePreview }>('preview', { qrToken, expectedPurpose });
 }
 
-export function confirmTraineeAttendance(confirmationToken: string, clientRequestId: string) {
+export function confirmTraineeAttendance(confirmationToken: string, clientRequestId: string, lateJustification = '') {
   return callAttendance<{ ok: true; idempotent: boolean; status: string; session: TraineeAttendanceSession }>('confirm', {
     confirmationToken,
     clientRequestId,
+    lateJustification,
   });
 }
 
+
+
+export function decideTraineeAttendanceLateness(input: {
+  dateKey: string;
+  sessionId: string;
+  expectedRevision: number;
+  decision: 'accept' | 'reject';
+  clientRequestId: string;
+}) {
+  return callAttendance<{
+    ok: true;
+    idempotent: boolean;
+    accessReason: string;
+    sessionId: string;
+    revision: number;
+    actualLateMinutes: number;
+    countedLateMinutes: number;
+    latenessReviewStatus: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'NOT_LATE';
+    lateJustification: string;
+    latenessReviewedAtMs: number;
+    latenessReviewedByEmployeeId: string;
+    latenessReviewedByName: string;
+  }>('attendance_lateness_decide', input);
+}
+
+export function searchAttendanceControlTrainees(query: string) {
+  return callAttendance<{ ok: true; accessReason: string; results: AttendanceControlTraineeSearchResult[] }>('attendance_control_search', { query });
+}
+
+export function loadTraineeAttendanceHistoryReport(input: { employeeId: string; fromDate: string; toDate: string }) {
+  return callAttendance<TraineeAttendanceHistoryReport>('attendance_trainee_report', input);
+}
 
 export function loadTraineeAttendanceDayReport(dateKey: string) {
   return callAttendance<TraineeAttendanceDayReport>('attendance_report_day', { dateKey });
@@ -100,6 +135,9 @@ export function attendanceStatusLabel(status: string) {
   if (status === 'CHECKED_IN') return 'Checked in';
   if (status === 'CHECKED_OUT') return 'Checked out';
   if (status === 'EARLY_LEAVE_APPROVED') return 'Early leave approved';
+  if (status === 'AUTO_CHECKED_OUT') return 'Auto checkout';
+  if (status === 'ABSENT') return 'Absent';
+  if (status === 'EVENT_ADJUSTED') return 'Event adjusted';
   return 'Pending';
 }
 

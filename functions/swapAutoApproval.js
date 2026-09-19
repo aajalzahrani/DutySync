@@ -638,17 +638,29 @@ async function loadSwapValidationContext({ tx, db, swap, now = new Date() }) {
 }
 
 function isServerCreatedSmartSwap(swap) {
+  const requestMode = String(swap?.requestMode || "").trim().toLowerCase();
+  const creationChecks = swap?.autoApprovalEvaluationAtCreation?.checks || {};
+  const explicitVerification = swap?.serverValidatedSmartSwap === true;
+  const legacyVerification = swap?.serverValidatedSmartSwap == null && (
+    (creationChecks.smartSuggestionVerified === true && creationChecks.smartShiftGroupMatch !== false)
+    || (!swap?.autoApprovalEvaluationAtCreation && swap?.autoApprovalCandidate === true)
+  );
+
   return Number(swap?.workflowVersion || 0) >= SWAP_WORKFLOW_VERSION
-    && String(swap?.requestMode || "").trim().toLowerCase() === "smart"
+    && requestMode === "smart"
     && Boolean(String(swap?.createdByAuthUid || "").trim())
-    && swap?.autoApprovalCandidate === true;
+    && (explicitVerification || legacyVerification);
 }
 
 function autoApprovalDecision(swap, validation) {
   const settings = validation.settings;
+  const requestMode = String(swap?.requestMode || "manual").trim().toLowerCase() === "smart" ? "smart" : "manual";
   if (!settings.autoApprovalEnabled) return { approve: false, reason: "auto_approval_disabled" };
+  if (settings.smartSwapsOnly && requestMode !== "smart") {
+    return { approve: false, reason: "manual_swap_requires_operation" };
+  }
   if (settings.smartSwapsOnly && !isServerCreatedSmartSwap(swap)) {
-    return { approve: false, reason: "not_server_validated_smart_swap" };
+    return { approve: false, reason: "smart_swap_not_verified" };
   }
   if (!validation.eligible) return { approve: false, reason: validation.reasons[0] || "validation_failed" };
   return { approve: true, reason: "eligible" };

@@ -1,5 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -25,6 +25,7 @@ export default function TraineeAttendanceQrScannerScreen({ navigation, route }: 
   const [preview, setPreview] = useState<TraineeAttendancePreview | null>(null);
   const [confirmationToken, setConfirmationToken] = useState('');
   const [message, setMessage] = useState('');
+  const [lateJustification, setLateJustification] = useState('');
   const requestIdRef = useRef('');
   const close = () => goBackOrFallback(navigation, fallback);
 
@@ -35,6 +36,7 @@ export default function TraineeAttendanceQrScannerScreen({ navigation, route }: 
       const result = await previewTraineeAttendanceQr(event.data, expectedPurpose);
       setPreview(result.preview);
       setConfirmationToken(result.confirmationToken);
+      if (!result.preview.requiresLateJustification) setLateJustification('');
       setState('preview');
     } catch (error: any) {
       setMessage(String(error?.message || 'This attendance code could not be verified.'));
@@ -47,7 +49,7 @@ export default function TraineeAttendanceQrScannerScreen({ navigation, route }: 
     setState('confirming');
     if (!requestIdRef.current) requestIdRef.current = `attendance_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
     try {
-      const result = await confirmTraineeAttendance(confirmationToken, requestIdRef.current);
+      const result = await confirmTraineeAttendance(confirmationToken, requestIdRef.current, lateJustification.trim());
       setPreview((current) => current ? { ...current, ...result.session } : current);
       setState('success');
     } catch (error: any) {
@@ -70,7 +72,7 @@ export default function TraineeAttendanceQrScannerScreen({ navigation, route }: 
   }
 
   if (state === 'preview' || state === 'confirming') {
-    return <AttendancePreview preview={preview!} busy={state === 'confirming'} onConfirm={() => void confirm()} onCancel={() => { setPreview(null); setConfirmationToken(''); setState('camera'); }} />;
+    return <AttendancePreview preview={preview!} busy={state === 'confirming'} justification={lateJustification} onJustificationChange={setLateJustification} onConfirm={() => void confirm()} onCancel={() => { setPreview(null); setConfirmationToken(''); setLateJustification(''); setState('camera'); }} />;
   }
 
   if (state === 'success') {
@@ -134,35 +136,80 @@ function FrameCorner({ style }: { style: any }) {
   return <View style={[styles.corner, style]} />;
 }
 
-function AttendancePreview({ preview, busy, onConfirm, onCancel }: { preview: TraineeAttendancePreview; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
+function AttendancePreview({ preview, busy, justification, onJustificationChange, onConfirm, onCancel }: { preview: TraineeAttendancePreview; busy: boolean; justification: string; onJustificationChange: (value: string) => void; onConfirm: () => void; onCancel: () => void }) {
+  const late = preview.action === 'check_in' && preview.requiresLateJustification;
+  const [clockOffsetMs] = useState(() => Number(preview.serverNowMs || 0) - Date.now());
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  useEffect(() => {
+    if (!late || !preview.confirmationExpiresAtMs) return undefined;
+    const timer = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [late, preview.confirmationExpiresAtMs]);
+  const remainingSeconds = late && preview.confirmationExpiresAtMs
+    ? Math.max(0, Math.ceil((preview.confirmationExpiresAtMs - (nowTick + clockOffsetMs)) / 1000))
+    : 0;
+  const remainingLabel = `${Math.floor(remainingSeconds / 60)}:${String(remainingSeconds % 60).padStart(2, '0')}`;
+  const confirmDisabled = busy || (late && !justification.trim());
+  const title = late ? 'Late Check-in' : attendanceActionLabel(preview.action);
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
-      <View style={styles.previewShell}>
-        <LinearGradient colors={['#071C38', '#0B2B52', '#173B66']} style={styles.previewHero}>
-          <View pointerEvents="none" style={styles.previewOrb} />
-          <View style={styles.previewHeroTop}>
-            <View style={styles.reviewPill}><Ionicons name="shield-checkmark-outline" size={14} color="#C9F5DA" /><Text style={styles.reviewPillText}>REVIEW &amp; CONFIRM</Text></View>
-            <AttendanceQrSignalGraphic tone="coral" />
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView contentContainerStyle={styles.previewShell} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <LinearGradient colors={late ? ['#321D26', '#5A2B31', '#774039'] : ['#071C38', '#0B2B52', '#173B66']} style={styles.previewHero}>
+            <View pointerEvents="none" style={styles.previewOrb} />
+            <View style={styles.previewHeroTop}>
+              <View style={[styles.reviewPill, late && styles.reviewPillLate]}><Ionicons name={late ? 'time-outline' : 'shield-checkmark-outline'} size={14} color={late ? '#FFD5C8' : '#C9F5DA'} /><Text style={[styles.reviewPillText, late && styles.reviewPillTextLate]}>{late ? 'CHECK-IN CAPTURED' : 'REVIEW & CONFIRM'}</Text></View>
+              <AttendanceQrSignalGraphic tone="coral" />
+            </View>
+            <Text style={styles.previewKicker}>{late ? 'JUSTIFICATION REQUIRED' : 'ATTENDANCE PREVIEW'}</Text>
+            <Text style={styles.previewTitle}>{title}</Text>
+            <Text style={styles.previewSubtitle}>{late ? 'Add your justification to complete check-in.' : 'Check the details, then confirm.'}</Text>
+            {late ? (
+              <View style={styles.captureRail}>
+                <View style={styles.captureItem}><Text style={styles.captureLabel}>CAPTURED</Text><Text style={styles.captureValue}>{formatAttendanceTime(preview.capturedCheckInAtMs)}</Text></View>
+                <View style={styles.captureDivider} />
+                <View style={styles.captureItem}><Text style={styles.captureLabel}>LATE BY</Text><Text style={styles.captureValue}>{preview.actualLateMinutes} min</Text></View>
+                <View style={styles.captureDivider} />
+                <View style={styles.captureItem}><Text style={styles.captureLabel}>COMPLETE IN</Text><Text style={[styles.captureValue, remainingSeconds <= 60 && styles.captureValueUrgent]}>{remainingSeconds ? remainingLabel : '0:00'}</Text></View>
+              </View>
+            ) : null}
+          </LinearGradient>
+
+          <View style={styles.details}>
+            <Detail label="Trainee" value={preview.traineeName} icon="person-outline" />
+            <Detail label="Trainer" value={preview.trainerName} icon="school-outline" />
+            <Detail label="Placement" value={preview.area.toUpperCase()} icon="medical-outline" />
+            <Detail label="Shift" value={`${preview.shift === 'night' ? 'Night' : 'Day'} \u00B7 ${preview.startTime}\u2013${preview.endTime}`} icon="time-outline" />
+            <Detail label="Date" value={preview.date} icon="calendar-outline" last={preview.action !== 'early_leave'} />
+            {preview.action === 'early_leave' && preview.earlyLeaveRequest?.reason ? <Detail label="Reason" value={preview.earlyLeaveRequest.reason} icon="document-text-outline" /> : null}
+            {preview.action === 'early_leave' ? <Detail label="Leaving early" value={`${preview.earlyLeaveMinutes} minutes`} icon="exit-outline" /> : null}
+            {preview.action === 'early_leave' ? <Detail label="Scheduled end" value={formatAttendanceTime(preview.scheduledEnd)} icon="flag-outline" last /> : null}
           </View>
-          <Text style={styles.previewKicker}>ATTENDANCE PREVIEW</Text>
-          <Text style={styles.previewTitle}>{attendanceActionLabel(preview.action)}</Text>
-          <Text style={styles.previewSubtitle}>Check the details, then confirm.</Text>
-        </LinearGradient>
 
-        <View style={styles.details}>
-          <Detail label="Trainee" value={preview.traineeName} icon="person-outline" />
-          <Detail label="Trainer" value={preview.trainerName} icon="school-outline" />
-          <Detail label="Placement" value={preview.area.toUpperCase()} icon="medical-outline" />
-          <Detail label="Shift" value={`${preview.shift === 'night' ? 'Night' : 'Day'} \u00B7 ${preview.startTime}\u2013${preview.endTime}`} icon="time-outline" />
-          <Detail label="Date" value={preview.date} icon="calendar-outline" last={preview.action !== 'early_leave'} />
-          {preview.action === 'early_leave' && preview.earlyLeaveRequest?.reason ? <Detail label="Reason" value={preview.earlyLeaveRequest.reason} icon="document-text-outline" /> : null}
-          {preview.action === 'early_leave' ? <Detail label="Leaving early" value={`${preview.earlyLeaveMinutes} minutes`} icon="exit-outline" /> : null}
-          {preview.action === 'early_leave' ? <Detail label="Scheduled end" value={formatAttendanceTime(preview.scheduledEnd)} icon="flag-outline" last /> : null}
-        </View>
+          {late ? (
+            <View style={styles.justificationCard}>
+              <View style={styles.justificationHead}>
+                <View style={styles.justificationIcon}><Ionicons name="document-text-outline" size={18} color={colors.coral} /></View>
+                <View style={{ flex: 1 }}><Text style={styles.justificationLabel}>Justification *</Text><Text style={styles.justificationHint}>Required to complete check-in</Text></View>
+                <Text style={styles.justificationCount}>{justification.length}/500</Text>
+              </View>
+              <TextInput
+                value={justification}
+                onChangeText={onJustificationChange}
+                placeholder="Add a brief reason"
+                placeholderTextColor={colors.mutedText}
+                multiline
+                maxLength={500}
+                textAlignVertical="top"
+                style={styles.justificationInput}
+              />
+            </View>
+          ) : null}
 
-        <PrimaryButton label={busy ? 'Confirming...' : `Confirm ${attendanceActionLabel(preview.action)}`} icon="checkmark-circle-outline" onPress={onConfirm} disabled={busy} />
-        <PrimaryButton label="Cancel" icon="close" onPress={onCancel} secondary disabled={busy} />
-      </View>
+          <PrimaryButton label={busy ? 'Confirming...' : `Confirm ${attendanceActionLabel(preview.action)}`} icon="checkmark-circle-outline" onPress={onConfirm} disabled={confirmDisabled} />
+          <PrimaryButton label="Cancel" icon="close" onPress={onCancel} secondary disabled={busy} />
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -227,21 +274,36 @@ const styles = StyleSheet.create({
   processingText: { color: '#FFFFFF', fontWeight: '900', fontSize: 12.5 },
   instruction: { marginTop: 24, color: '#FFFFFF', fontSize: 14, fontWeight: '900', textAlign: 'center' },
 
-  previewShell: { flex: 1, width: '100%', maxWidth: 680, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 18, justifyContent: 'center' },
+  previewShell: { flexGrow: 1, width: '100%', maxWidth: 680, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 18, justifyContent: 'center' },
   previewHero: { minHeight: 210, borderRadius: 30, padding: 18, overflow: 'hidden', ...shadow.soft },
   previewOrb: { position: 'absolute', width: 220, height: 220, borderRadius: 110, right: -76, top: -90, backgroundColor: 'rgba(110,159,229,0.12)' },
   previewHeroTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   reviewPill: { minHeight: 30, borderRadius: 15, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
   reviewPillText: { color: '#C9F5DA', fontSize: 8.5, fontWeight: '900', letterSpacing: 0.45 },
+  reviewPillLate: { backgroundColor: 'rgba(255,168,143,0.12)', borderColor: 'rgba(255,206,190,0.20)' },
+  reviewPillTextLate: { color: '#FFD5C8' },
   previewKicker: { marginTop: -8, color: '#FFB2AA', fontSize: 9.5, fontWeight: '900', letterSpacing: 0.95 },
   previewTitle: { marginTop: 3, color: '#FFFFFF', fontSize: 25, lineHeight: 30, fontWeight: '900' },
   previewSubtitle: { marginTop: 5, maxWidth: 460, color: '#D9E7F7', fontSize: 12.5, lineHeight: 17, fontWeight: '700' },
+  captureRail: { minHeight: 54, borderRadius: 17, marginTop: 12, backgroundColor: 'rgba(255,255,255,0.09)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12 },
+  captureItem: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  captureLabel: { color: 'rgba(255,255,255,0.58)', fontSize: 8.5, fontWeight: '900', letterSpacing: 0.7 },
+  captureValue: { marginTop: 3, color: '#FFFFFF', fontSize: 16, fontWeight: '900' },
+  captureValueUrgent: { color: '#FFD5C8' },
+  captureDivider: { width: 1, height: 28, backgroundColor: 'rgba(255,255,255,0.12)' },
   details: { marginVertical: 11, borderRadius: 24, paddingHorizontal: 13, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, ...shadow.soft },
   detailRow: { minHeight: 58, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: 'rgba(16,33,61,0.08)' },
   detailRowLast: { borderBottomWidth: 0 },
   detailIcon: { width: 36, height: 36, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.purpleSoft },
   detailLabel: { color: colors.mutedText, fontSize: 9.5, lineHeight: 12, fontWeight: '900', letterSpacing: 0.45 },
   detailValue: { color: colors.text, fontSize: 13, lineHeight: 17, fontWeight: '900', marginTop: 2 },
+  justificationCard: { marginBottom: 4, borderRadius: 22, padding: 13, backgroundColor: '#FFF8F5', borderWidth: 1, borderColor: '#F2D7CE', ...shadow.soft },
+  justificationHead: { flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 10 },
+  justificationIcon: { width: 38, height: 38, borderRadius: 14, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
+  justificationLabel: { color: colors.text, fontSize: 13.5, fontWeight: '900' },
+  justificationHint: { color: colors.mutedText, fontSize: 10.5, fontWeight: '700', marginTop: 2 },
+  justificationCount: { color: colors.mutedText, fontSize: 10, fontWeight: '900' },
+  justificationInput: { minHeight: 98, borderRadius: 17, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: '#FFFFFF', paddingHorizontal: 12, paddingTop: 11, paddingBottom: 11, color: colors.text, fontSize: 13, lineHeight: 18, fontWeight: '700' },
 
   button: { minHeight: 52, marginTop: 8, borderRadius: 17, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18, flexDirection: 'row', gap: 7, ...shadow.soft },
   buttonSecondary: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, shadowOpacity: 0, elevation: 0 },

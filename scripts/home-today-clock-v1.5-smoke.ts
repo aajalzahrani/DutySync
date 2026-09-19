@@ -145,7 +145,7 @@ check(homeSource.includes('getMillisecondsUntilNextHomeBoundary(now)'), 'Home sc
 check(homeSource.includes("navigation?.addListener?.('focus', syncHomeClock)"), 'Home refreshes its clock on navigation focus.');
 check(homeSource.includes("if (state === 'active') syncHomeClock();"), 'Home refreshes its clock after returning from background.');
 check(homeSource.includes('calendarDateLabel={homeTodaySnapshot.calendarDateLabel}'), 'Hero receives a Riyadh calendar-date label independent of the roster service date.');
-check(homeSource.includes('<Text style={s.heroDate}>{calendarDateLabel}</Text>'), 'Hero renders the live calendar date rather than item.date.');
+check(/<Text style=\{s\.heroDate\}[^>]*>\{calendarDateLabel\}<\/Text>/.test(homeSource), 'Hero renders the live calendar date rather than item.date.');
 check(homeSource.includes("const shiftInfo = getHomeShiftInfo('this');"), 'Load Stats retains the original operational current-slot clock.');
 check(homeSource.includes('const shiftInfo = homeTodaySnapshot.rosterSlot;'), 'Trainer/trainee resolution follows the Home-visible duty slot.');
 check(homeSource.includes('todayShift: homeTodayShift'), 'Home roster linking receives the live Home-visible shift.');

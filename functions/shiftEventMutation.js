@@ -2,6 +2,17 @@
 
 const { classifyScheduleCode, normalizeScheduleCode } = require("./shared/domain/scheduleCodes");
 const { resolveActingSupervisorEffectiveAccess, slotAllowed } = require("./actingSupervisorAccess");
+const { effectiveTrainerPool, resolveRelationships } = require("./traineeAttendance");
+const {
+  TRAINEE_EVENT_COVERAGE_COLLECTION,
+  buildCoverageLayer,
+  candidateRows,
+  coverageDocumentId,
+  coverageItemKey,
+  eventNeedsTraineeCoverage,
+  nextCoverageState,
+  resolveEventCoverageRelationship,
+} = require("./eventTraineeCoverage");
 
 const ACTIVE_EVENT_STATUSES = new Set([
   "pending_operation_review",
@@ -64,6 +75,9 @@ const EVENT_LIFECYCLE_AUTOMATION_VERSION = "events_wave3_v1";
 const SYSTEM_ACTOR_ID = "system";
 const SYSTEM_ACTOR_NAME = "DutySync";
 const MAX_TRANSACTION_WRITES = 450;
+const TRAINEE_COVERAGE_ASSIGNMENT_LIMIT = 220;
+const TRAINEE_COVERAGE_LOCK_LIMIT = 320;
+const TRAINEE_EVENT_COVERAGE_STATE_LIMIT = 80;
 const ROSTER_COVERAGE_TYPES = Object.freeze(["admin", "cc", "gc", "ambulatory"]);
 const APPROVED_BOOKING_STATUSES = new Set(["approved", "confirmed", "accepted", "completed"]);
 const BLOCKED_BOOKING_STATUSES = new Set(["pending", "rejected", "cancelled", "canceled", "withdrawn", "draft", "deleted", "confirmationsent"]);
@@ -830,6 +844,7 @@ function changedEventFields(before, after) {
     "originalShiftCode", "newShiftCode", "code", "hours", "reason", "notes", "scheduleAssignment",
     "codeChangeSequence", "source", "coverageClaimId", "coverageOpportunityId", "coverageLinkMode",
     "approvalSource", "scheduleLinkedAt", "scheduleLinkedBy", "scheduleLinkedByName",
+    "traineeCoverageRequired", "traineeCoverageAssignments",
   ];
   return fields.filter((field) => fieldChanged(before, after, field));
 }
@@ -850,6 +865,7 @@ function sanitizeCreateEvent(raw, actor, serverTimestamp, canonicalEmployeeId) {
     "followUpCompletedAt", "followUpCompletedBy", "followUpCompletedByName",
     "autoClosedAt", "lastAutomatedAction", "lastAutomatedAt", "lastAutomatedBy", "lastAutomatedByName", "lastAutomatedReason",
     "lineManagerClosedAt", "lineManagerClosedBy", "lineManagerClosedByName",
+    "traineeCoverageRequired", "traineeCoverageAssignments", "traineeCoveragePlan",
   ].forEach((field) => delete event[field]);
   const eventType = normalizeEventType(event.eventType);
   const employeeId = cleanText(event.employeeId);
@@ -910,6 +926,8 @@ function sanitizeCreateEvent(raw, actor, serverTimestamp, canonicalEmployeeId) {
     newShiftCode: kind === "move" ? normalizeScheduleCode(event.newShiftCode) : "",
     code: kind === "add" ? normalizeScheduleCode(event.code) : "",
     hours: kind === "add" ? Number(event.hours) : 0,
+    traineeCoverageRequired: false,
+    traineeCoverageAssignments: [],
     scheduleImpactStatus: "active",
     operationalRevision: 1,
     amendmentCount: 0,
@@ -1695,6 +1713,7 @@ function applyEmployeeSlotLockPlan({ transaction, db, plan, actor, serverTimesta
     reservedGroup: state.effectiveReservedGroup,
     codeLockId: desiredCodeLockId,
     conflicted: state.hasConflict,
+    traineeCoverageUnavailable: state.relevant.some((event) => eventNeedsTraineeCoverage(event?.eventType)),
     updatedAt: serverTimestamp,
     updatedBy: actor.employeeId,
   }, { merge: true });
@@ -1757,6 +1776,315 @@ async function processDueEventLifecycle({ admin, db, now = new Date(), limit = 2
   return transitions;
 }
 
+
+function coveragePreviewEvent(raw, canonicalEmployeeId) {
+  const event = raw && typeof raw === "object" ? raw : {};
+  const eventType = normalizeEventType(event.eventType);
+  const employeeId = cleanText(event.employeeId);
+  const employeeIdNormalized = cleanText(canonicalEmployeeId ? canonicalEmployeeId(employeeId) : (event.employeeIdNormalized || employeeId));
+  const shift = normalizeShift(event.shift);
+  if (!employeeId || !employeeIdNormalized) throw new ShiftEventMutationError("invalid_employee", "Choose an employee first.");
+  if (!eventType || !RECOGNIZED_CREATE_EVENT_TYPES.has(eventType)) throw new ShiftEventMutationError("invalid_event_type", "Choose a recognized Shift Event type.");
+  if (!shift) throw new ShiftEventMutationError("invalid_shift", "Choose Day or Night shift.");
+  const dates = canonicalDraftDates(event, eventType);
+  return {
+    ...event,
+    employeeId,
+    employeeIdNormalized,
+    eventType,
+    shift,
+    startDate: dates.startDate,
+    endDate: dates.endDate,
+    durationDays: dates.durationDays,
+    affectedDates: dates.affectedDates,
+    area: cleanText(event.area).toLowerCase(),
+  };
+}
+
+function coverageLockBelongsToEvent(lock, eventId) {
+  const wanted = cleanText(eventId);
+  if (!wanted) return false;
+  return cleanText(lock?.assignmentEventId) === wanted
+    || cleanText(lock?.removeEventId) === wanted
+    || cleanText(lock?.eventId) === wanted;
+}
+
+async function readAuthoritySnapshot(source, refOrQuery) {
+  return source ? source.get(refOrQuery) : refOrQuery.get();
+}
+
+async function loadTraineeCoverageAuthorityForDate({ db, dateKey, canonicalEmployeeId, excludeEventId = "", transaction = null }) {
+  const coverageRefs = ROSTER_COVERAGE_TYPES.map((area) => db.collection("rosterDailyCoverage").doc(`${dateKey}_${area}`));
+  const assignmentQuery = db.collection("orienteeManualAssignments").where("date", "==", dateKey).limit(TRAINEE_COVERAGE_ASSIGNMENT_LIMIT + 1);
+  const lockQuery = db.collection(LOCK_COLLECTION).where("date", "==", dateKey).limit(TRAINEE_COVERAGE_LOCK_LIMIT + 1);
+  const eventCoverageQuery = db.collection(TRAINEE_EVENT_COVERAGE_COLLECTION).where("date", "==", dateKey).limit(TRAINEE_EVENT_COVERAGE_STATE_LIMIT + 1);
+  const [coverageSnapshots, assignmentSnapshot, lockSnapshot, eventCoverageSnapshot] = await Promise.all([
+    Promise.all(coverageRefs.map((ref) => readAuthoritySnapshot(transaction, ref))),
+    readAuthoritySnapshot(transaction, assignmentQuery),
+    readAuthoritySnapshot(transaction, lockQuery),
+    readAuthoritySnapshot(transaction, eventCoverageQuery),
+  ]);
+  if (assignmentSnapshot.size > TRAINEE_COVERAGE_ASSIGNMENT_LIMIT) {
+    throw new ShiftEventMutationError("trainee_coverage_scope_too_large", "Trainee coverage could not be checked for this day.");
+  }
+  if (lockSnapshot.size > TRAINEE_COVERAGE_LOCK_LIMIT) {
+    throw new ShiftEventMutationError("trainee_coverage_scope_too_large", "Trainer availability could not be checked for this day.");
+  }
+  if (eventCoverageSnapshot.size > TRAINEE_EVENT_COVERAGE_STATE_LIMIT) {
+    throw new ShiftEventMutationError("trainee_coverage_scope_too_large", "Trainee coverage could not be checked for this day.");
+  }
+  const coverageDocs = coverageSnapshots.filter((item) => item.exists).map((item) => ({ id: item.id, ...(item.data() || {}) }));
+  const manualAssignments = assignmentSnapshot.docs
+    .map((item) => ({ id: item.id, ...(item.data() || {}) }))
+    .filter((item) => cleanText(item.status).toLowerCase() !== "inactive");
+  const locks = lockSnapshot.docs
+    .map((item) => ({ id: item.id, ...(item.data() || {}) }))
+    .filter((item) => !coverageLockBelongsToEvent(item, excludeEventId));
+  const baseRelationships = resolveRelationships({ coverageDocs, manualAssignments, locks: [], dateKey, canonicalEmployeeId });
+  const trainerPool = effectiveTrainerPool(coverageDocs, locks, canonicalEmployeeId);
+  const coverageStateById = new Map(eventCoverageSnapshot.docs.map((item) => [item.id, { snapshot: item, state: item.data() || {} }]));
+  const stateRows = baseRelationships.map((relationship) => {
+    const documentId = coverageDocumentId(dateKey, relationship.orienteeKey);
+    const ref = db.collection(TRAINEE_EVENT_COVERAGE_COLLECTION).doc(documentId);
+    const stored = coverageStateById.get(documentId);
+    const state = stored?.state || null;
+    const resolved = resolveEventCoverageRelationship({
+      relationship,
+      state,
+      trainerPool,
+      canonicalEmployeeId,
+      excludeEventId,
+    });
+    return { documentId, ref, snapshot: stored?.snapshot || null, state, relationship: resolved };
+  });
+  return { dateKey, coverageDocs, manualAssignments, locks, trainerPool, stateRows };
+}
+
+function impactedTraineeCoverageRows(authority, event, canonicalEmployeeId) {
+  if (!eventNeedsTraineeCoverage(event?.eventType)) return [];
+  const targetEmployeeId = cleanText(canonicalEmployeeId ? canonicalEmployeeId(event?.employeeIdNormalized || event?.employeeId) : (event?.employeeIdNormalized || event?.employeeId));
+  const targetShift = normalizeShift(event?.shift);
+  if (!targetEmployeeId || !targetShift) return [];
+  return authority.stateRows
+    .filter((row) => normalizeShift(row.relationship?.context?.targetShift) === targetShift
+      && cleanText(row.relationship?.trainerEmployeeId) === targetEmployeeId)
+    .map((row) => ({
+      ...row,
+      itemKey: coverageItemKey(row.relationship),
+      candidates: candidateRows({
+        relationship: row.relationship,
+        trainerPool: authority.trainerPool,
+        canonicalEmployeeId,
+        excludedEmployeeId: targetEmployeeId,
+      }),
+    }));
+}
+
+function publicTraineeCoverageItem(row) {
+  const relationship = row.relationship;
+  return {
+    itemKey: row.itemKey,
+    date: cleanText(relationship?.context?.date),
+    orienteeKey: cleanText(relationship?.orienteeKey),
+    traineeEmployeeId: cleanText(relationship?.traineeEmployeeId),
+    traineeName: cleanText(relationship?.entry?.employeeName || relationship?.entry?.orienteeName || relationship?.entry?.traineeName || "Trainee"),
+    shift: normalizeShift(relationship?.context?.targetShift),
+    area: normalizeGroup(relationship?.context?.targetArea),
+    currentTrainerEmployeeId: cleanText(relationship?.trainerEmployeeId),
+    candidates: row.candidates.map((candidate) => ({
+      employeeId: candidate.employeeId,
+      employeeName: candidate.employeeName,
+      shiftCode: candidate.shiftCode,
+      area: candidate.area,
+      recommended: candidate.recommended === true,
+      sameArea: candidate.sameArea === true,
+    })),
+  };
+}
+
+async function buildTraineeCoveragePreview({ db, event, canonicalEmployeeId, excludeEventId = "", transaction = null }) {
+  if (!eventNeedsTraineeCoverage(event?.eventType)) return { required: false, items: [], affectedDays: 0, traineeCount: 0 };
+  const rows = [];
+  for (const dateKey of eventAffectedDates(event)) {
+    const authority = await loadTraineeCoverageAuthorityForDate({ db, dateKey, canonicalEmployeeId, excludeEventId, transaction });
+    rows.push(...impactedTraineeCoverageRows(authority, event, canonicalEmployeeId));
+  }
+  const items = rows.map(publicTraineeCoverageItem);
+  return {
+    required: items.length > 0,
+    items,
+    affectedDays: new Set(items.map((item) => item.date)).size,
+    traineeCount: new Set(items.map((item) => item.traineeEmployeeId || item.orienteeKey)).size,
+    _rows: rows,
+  };
+}
+
+function submittedCoverageSelectionMap(rawPlan, canonicalEmployeeId) {
+  const map = new Map();
+  for (const item of Array.isArray(rawPlan) ? rawPlan : []) {
+    const itemKey = cleanText(item?.itemKey);
+    const replacementTrainerEmployeeId = cleanText(canonicalEmployeeId
+      ? canonicalEmployeeId(item?.replacementTrainerEmployeeId || item?.trainerEmployeeId)
+      : (item?.replacementTrainerEmployeeId || item?.trainerEmployeeId));
+    if (itemKey && replacementTrainerEmployeeId) map.set(itemKey, replacementTrainerEmployeeId);
+  }
+  return map;
+}
+
+function existingCoverageAssignments(event) {
+  return (Array.isArray(event?.traineeCoverageAssignments) ? event.traineeCoverageAssignments : [])
+    .map((item) => ({
+      itemKey: cleanText(item?.itemKey),
+      date: cleanText(item?.date),
+      orienteeKey: cleanText(item?.orienteeKey),
+      traineeEmployeeId: cleanText(item?.traineeEmployeeId),
+      traineeName: cleanText(item?.traineeName),
+      coverageDocumentId: cleanText(item?.coverageDocumentId),
+      displacedTrainerEmployeeId: cleanText(item?.displacedTrainerEmployeeId),
+      replacementTrainerEmployeeId: cleanText(item?.replacementTrainerEmployeeId),
+      replacementTrainerName: cleanText(item?.replacementTrainerName),
+    }))
+    .filter((item) => item.coverageDocumentId);
+}
+
+async function prepareTraineeCoverageMutation({
+  transaction,
+  db,
+  current,
+  nextEvent,
+  action,
+  eventId,
+  revision,
+  rawPlan,
+  actor,
+  serverTimestamp,
+  canonicalEmployeeId,
+}) {
+  const previousAssignments = existingCoverageAssignments(current);
+  const shouldRebuild = action === "create" || action === "amend";
+  const nextIsActive = isImpactActiveAfterPatch(nextEvent);
+  let requiredRows = [];
+  let canonicalAssignments = shouldRebuild ? [] : existingCoverageAssignments(nextEvent);
+
+  if (shouldRebuild && nextIsActive && eventNeedsTraineeCoverage(nextEvent.eventType)) {
+    const preview = await buildTraineeCoveragePreview({
+      db,
+      event: nextEvent,
+      canonicalEmployeeId,
+      excludeEventId: action === "amend" ? eventId : "",
+      transaction,
+    });
+    requiredRows = preview._rows || [];
+    const selections = submittedCoverageSelectionMap(rawPlan, canonicalEmployeeId);
+    if (requiredRows.some((row) => !selections.get(row.itemKey))) {
+      throw new ShiftEventMutationError("trainee_coverage_required", "Choose a trainer for every affected trainee day before saving.", {
+        requiredCount: requiredRows.length,
+      });
+    }
+    canonicalAssignments = requiredRows.map((row) => {
+      const replacementId = selections.get(row.itemKey);
+      const selected = row.candidates.find((candidate) => candidate.employeeId === replacementId);
+      if (!selected) {
+        throw new ShiftEventMutationError("replacement_trainer_unavailable", "A selected trainer is no longer available. Choose another trainer and try again.", {
+          itemKey: row.itemKey,
+          date: cleanText(row.relationship?.context?.date),
+          traineeEmployeeId: cleanText(row.relationship?.traineeEmployeeId),
+        });
+      }
+      return {
+        itemKey: row.itemKey,
+        date: cleanText(row.relationship?.context?.date),
+        orienteeKey: cleanText(row.relationship?.orienteeKey),
+        traineeEmployeeId: cleanText(row.relationship?.traineeEmployeeId),
+        traineeName: cleanText(row.relationship?.entry?.employeeName || row.relationship?.entry?.orienteeName || row.relationship?.entry?.traineeName || "Trainee"),
+        coverageDocumentId: row.documentId,
+        displacedTrainerEmployeeId: cleanText(row.relationship?.trainerEmployeeId),
+        replacementTrainerEmployeeId: selected.employeeId,
+        replacementTrainerName: selected.employeeName,
+      };
+    });
+  }
+
+  if (shouldRebuild) {
+    nextEvent = {
+      ...nextEvent,
+      traineeCoverageRequired: canonicalAssignments.length > 0,
+      traineeCoverageAssignments: canonicalAssignments,
+    };
+  }
+
+  const shouldRemoveExisting = action === "amend"
+    || (action === "decision" && !nextIsActive);
+  const shouldWriteNew = shouldRebuild && nextIsActive && canonicalAssignments.length > 0;
+  if (!shouldRemoveExisting && !shouldWriteNew) {
+    return { nextEvent, writePlans: [], writeCount: 0 };
+  }
+
+  const documentIds = new Set();
+  if (shouldRemoveExisting) previousAssignments.forEach((item) => item.coverageDocumentId && documentIds.add(item.coverageDocumentId));
+  if (shouldWriteNew) canonicalAssignments.forEach((item) => item.coverageDocumentId && documentIds.add(item.coverageDocumentId));
+  const rowByDocumentId = new Map(requiredRows.map((row) => [row.documentId, row]));
+  const assignmentByDocumentId = new Map(canonicalAssignments.map((item) => [item.coverageDocumentId, item]));
+  const writePlans = [];
+
+  for (const documentId of documentIds) {
+    const ref = db.collection(TRAINEE_EVENT_COVERAGE_COLLECTION).doc(documentId);
+    const snapshot = await transaction.get(ref);
+    const existingState = snapshot.exists ? snapshot.data() || {} : null;
+    const row = rowByDocumentId.get(documentId);
+    const assignment = assignmentByDocumentId.get(documentId);
+    let layer = null;
+    let relationship = row?.relationship || null;
+    if (assignment && row) {
+      const candidate = row.candidates.find((item) => item.employeeId === assignment.replacementTrainerEmployeeId);
+      const trainerShape = candidate ? {
+        employeeId: candidate.employeeId,
+        employeeIdNormalized: candidate.employeeId,
+        employeeName: candidate.employeeName,
+        shiftCode: candidate.shiftCode,
+        rosterType: candidate.area,
+        area: candidate.area,
+      } : null;
+      if (!trainerShape) {
+        throw new ShiftEventMutationError(
+          "replacement_trainer_unavailable",
+          "A selected trainer is no longer available. Choose another trainer and try again.",
+        );
+      }
+      layer = buildCoverageLayer({ eventId, eventRevision: revision, event: nextEvent, relationship, replacementTrainer: trainerShape, canonicalEmployeeId });
+    }
+    if (!relationship) {
+      const previous = previousAssignments.find((item) => item.coverageDocumentId === documentId);
+      relationship = previous ? {
+        orienteeKey: previous.orienteeKey,
+        traineeEmployeeId: previous.traineeEmployeeId,
+        entry: { employeeName: previous.traineeName },
+        context: { date: previous.date },
+      } : null;
+    }
+    const nextState = nextCoverageState({
+      existingState,
+      date: cleanText(relationship?.context?.date || existingState?.date),
+      relationship,
+      eventId,
+      layer,
+      removeOnly: !assignment,
+      actor,
+      serverTimestamp,
+    });
+    writePlans.push({ ref, exists: snapshot.exists, nextState });
+  }
+
+  return { nextEvent, writePlans, writeCount: writePlans.length };
+}
+
+function applyTraineeCoverageWritePlans(transaction, plans) {
+  for (const plan of plans || []) {
+    if (plan.nextState) transaction.set(plan.ref, plan.nextState, { merge: false });
+    else if (plan.exists) transaction.delete(plan.ref);
+  }
+}
+
 function mapMutationError(functions, error) {
   if (error instanceof ShiftEventMutationError) {
     const failedPreconditionCodes = new Set([
@@ -1766,6 +2094,9 @@ function mapMutationError(functions, error) {
       "code_change_source_changed",
       "code_change_noop",
       "code_change_history_locked",
+      "trainee_coverage_required",
+      "replacement_trainer_unavailable",
+      "trainee_coverage_scope_too_large",
     ]);
     const code = error.code === "not_allowed" || error.code === "scope_denied" ? "permission-denied"
       : error.code === "not_found" ? "not-found"
@@ -1789,12 +2120,38 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
         name: cleanText(employee?.data?.fullName || employee?.data?.employeeName || employee?.data?.name || actorEmployeeIdRaw),
       };
       const action = cleanText(payload.action).toLowerCase();
-      if (!["create", "amend", "decision", "follow_up_complete"].includes(action)) {
+      if (!["create", "amend", "decision", "follow_up_complete", "trainer_coverage_preview"].includes(action)) {
         throw new ShiftEventMutationError("invalid_action", "Unsupported Shift Event mutation action.");
       }
       const managerScope = role === "line_manager"
         ? await resolveManagerScope(db, actor.employeeId, canonicalEmployeeId)
         : null;
+
+      if (action === "trainer_coverage_preview") {
+        const previewEvent = coveragePreviewEvent(payload.event || {}, canonicalEmployeeId);
+        await assertActorCanCreate({
+          db,
+          actor,
+          role,
+          event: previewEvent,
+          actingSupervisor: payload.actingSupervisor === true,
+          canonicalEmployeeId,
+          managerScope,
+        });
+        const preview = await buildTraineeCoveragePreview({
+          db,
+          event: previewEvent,
+          canonicalEmployeeId,
+          excludeEventId: cleanText(payload.excludeEventId),
+        });
+        return {
+          ok: true,
+          required: preview.required,
+          affectedDays: preview.affectedDays,
+          traineeCount: preview.traineeCount,
+          items: preview.items,
+        };
+      }
 
       const eventId = cleanText(payload.eventId);
       const eventRef = action === "create" ? db.collection("shiftEvents").doc() : db.collection("shiftEvents").doc(eventId);
@@ -2033,6 +2390,21 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
           }
         }
 
+        const traineeCoverageMutation = await prepareTraineeCoverageMutation({
+          transaction,
+          db,
+          current,
+          nextEvent,
+          action,
+          eventId: eventRef.id,
+          revision,
+          rawPlan: payload.event?.traineeCoveragePlan,
+          actor,
+          serverTimestamp,
+          canonicalEmployeeId,
+        });
+        nextEvent = traineeCoverageMutation.nextEvent;
+
         const proposedEvents = isImpactActiveAfterPatch(nextEvent)
           ? [...withoutCurrent, { id: eventRef.id, ...nextEvent }]
           : withoutCurrent;
@@ -2062,7 +2434,8 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
           }
         }
 
-        const plannedTransactionWrites = lockPlans.reduce((total, plan) => total + estimatedLockPlanWrites(plan), 0) + 6 + (coverageLinkContext ? 1 : 0);
+        const plannedTransactionWrites = lockPlans.reduce((total, plan) => total + estimatedLockPlanWrites(plan), 0)
+          + traineeCoverageMutation.writeCount + 6 + (coverageLinkContext ? 1 : 0);
         if (plannedTransactionWrites > MAX_TRANSACTION_WRITES) {
           throw new ShiftEventMutationError(
             "mutation_too_large",
@@ -2078,6 +2451,7 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
           actor,
           serverTimestamp,
         }));
+        applyTraineeCoverageWritePlans(transaction, traineeCoverageMutation.writePlans);
 
         if (action === "create") {
           transaction.create(eventRef, nextEvent);
@@ -2160,6 +2534,8 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
             scheduleLinkedAt: current.scheduleLinkedAt || null,
             scheduleLinkedBy: cleanText(current.scheduleLinkedBy),
             scheduleLinkedByName: cleanText(current.scheduleLinkedByName),
+            traineeCoverageRequired: current.traineeCoverageRequired === true,
+            traineeCoverageCount: existingCoverageAssignments(current).length,
           } : null,
           after: {
             eventType: normalizeEventType(nextEvent.eventType),
@@ -2186,6 +2562,8 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
             scheduleLinkedAt: nextEvent.scheduleLinkedAt || null,
             scheduleLinkedBy: cleanText(nextEvent.scheduleLinkedBy),
             scheduleLinkedByName: cleanText(nextEvent.scheduleLinkedByName),
+            traineeCoverageRequired: nextEvent.traineeCoverageRequired === true,
+            traineeCoverageCount: existingCoverageAssignments(nextEvent).length,
           },
           actorEmployeeId: actor.employeeId,
           actorName: actor.name,

@@ -510,7 +510,9 @@ async function run() {
     };
     const db = new MockFirestore(seed);
     const created = await create(db);
+    assert.equal(created.serverValidatedSmartSwap, true);
     assert.equal(created.autoApprovalCandidate, true);
+    assert.equal(db.data(`swaps/${created.swapId}`).serverValidatedSmartSwap, true);
     assert.equal(db.data(`swaps/${created.swapId}`).status, "pending_b");
     assert.equal(db.data(`swaps/${created.swapId}`).autoApprovalLeadHours, 12);
     assert.equal(db.data(`swaps/${created.swapId}`).closesAtShiftStart, true);
@@ -578,6 +580,7 @@ async function run() {
     seed["swapAvailabilityIndex/2026-08-13_cc_day"].candidates = [];
     const db = new MockFirestore(seed);
     const created = await create(db);
+    assert.equal(created.serverValidatedSmartSwap, false);
     assert.equal(created.autoApprovalCandidate, false);
     assert(db.data(`swaps/${created.swapId}`).autoApprovalEvaluationAtCreation.reasons.includes("smart_candidate_not_verified"));
     const accepted = await respondToSwapTransaction({
@@ -589,6 +592,10 @@ async function run() {
       now: NOW,
     });
     assert.equal(accepted.outcome, "pending_operation");
+    const stored = db.data(`swaps/${created.swapId}`);
+    assert.equal(stored.autoApprovalReason, "smart_swap_not_verified");
+    assert.equal(stored.operationReviewReason, "smart_candidate_not_verified");
+    assert(!String(stored.timeline.at(-1).note || "").includes("smart_candidate_not_verified"));
   }
 
   {
@@ -596,6 +603,7 @@ async function run() {
     delete seed["swapAvailabilityIndex/2026-08-12_cc_context"];
     const db = new MockFirestore(seed);
     const created = await create(db);
+    assert.equal(created.serverValidatedSmartSwap, true);
     assert.equal(created.autoApprovalCandidate, false);
     assert(db.data(`swaps/${created.swapId}`).autoApprovalEvaluationAtCreation.reasons.includes("availability_context_missing"));
     const accepted = await respondToSwapTransaction({
@@ -607,6 +615,7 @@ async function run() {
       now: NOW,
     });
     assert.equal(accepted.outcome, "pending_operation");
+    assert.equal(db.data(`swaps/${created.swapId}`).operationReviewReason, "availability_context_missing");
   }
 
   {
@@ -663,6 +672,80 @@ async function run() {
   }
 
   {
+    const seed = baseSeed(true);
+    seed["employeeRosters/cc_1001_2026_p8"].shifts["2026-08-14"] = shift("OFF");
+    const db = new MockFirestore(seed);
+    const created = await create(db);
+    assert.equal(created.serverValidatedSmartSwap, true);
+    assert.equal(created.autoApprovalCandidate, false);
+    assert(db.data(`swaps/${created.swapId}`).autoApprovalEvaluationAtCreation.reasons.includes("work_rest_pattern_invalid"));
+
+    db.patch("employeeRosters/cc_1001_2026_p8", { "shifts.2026-08-14": shift("D") });
+    const accepted = await respondToSwapTransaction({
+      db,
+      admin,
+      actor: actor("1002", "Receiver"),
+      swapId: created.swapId,
+      response: "accept",
+      now: NOW,
+    });
+    assert.equal(accepted.outcome, "auto_approved");
+    assert.equal(db.data(`swaps/${created.swapId}`).status, "approved");
+  }
+
+  {
+    const seed = baseSeed(true);
+    seed["settings/personnelFile"] = {
+      enabled: true,
+      enforcement: { enabled: true, blockSwap: true },
+      rules: { expiredBlocks: true, missingRequiredBlocks: true, nearlyExpiredBlocks: false, bookedDoesNotBlock: true },
+      blockingCertificateKeys: { bls_certificate: true },
+    };
+    seed["personnelFiles/1001"] = {
+      items: [{ certificateKey: "bls_certificate", status: "Expired", blocksSwap: true }],
+    };
+    const db = new MockFirestore(seed);
+    await assert.rejects(
+      () => create(db),
+      (error) => error && error.code === "failed-precondition" && /Personnel File requirements must be resolved/i.test(error.message)
+    );
+  }
+
+  {
+    const seed = baseSeed(true);
+    seed["settings/personnelFile"] = {
+      enabled: true,
+      enforcement: { enabled: true, blockSwap: true },
+      rules: { expiredBlocks: true, missingRequiredBlocks: true, nearlyExpiredBlocks: false, bookedDoesNotBlock: true },
+      blockingCertificateKeys: { bls_certificate: true },
+    };
+    seed["personnelFiles/1001"] = {
+      items: [{ certificateKey: "bls_certificate", status: "Active", blocksSwap: true }],
+    };
+    seed["personnelFiles/1002"] = {
+      items: [{ certificateKey: "bls_certificate", status: "Active", blocksSwap: true }],
+    };
+    const db = new MockFirestore(seed);
+    const created = await create(db);
+    db.patch("personnelFiles/1002", {
+      items: [{ certificateKey: "bls_certificate", status: "Missing Required", blocksSwap: true }],
+    });
+    const accepted = await respondToSwapTransaction({
+      db,
+      admin,
+      actor: actor("1002", "Receiver"),
+      swapId: created.swapId,
+      response: "accept",
+      now: NOW,
+    });
+    assert.equal(accepted.outcome, "pending_operation");
+    const stored = db.data(`swaps/${created.swapId}`);
+    assert.equal(stored.operationReviewReason, "personnel_file_blocked");
+    assert(stored.operationReviewHardReasons.includes("personnel_file_blocked"));
+    assert.match(String(stored.timeline.at(-1).note || ""), /Personnel File requirements must be resolved/i);
+  }
+
+  {
     const db = new MockFirestore(baseSeed(true));
     const created = await create(db, "manual");
     const accepted = await respondToSwapTransaction({
@@ -674,7 +757,12 @@ async function run() {
       now: NOW,
     });
     assert.equal(accepted.outcome, "pending_operation");
-    assert.equal(db.data(`swaps/${created.swapId}`).autoApprovalCandidate, false);
+    const stored = db.data(`swaps/${created.swapId}`);
+    assert.equal(stored.serverValidatedSmartSwap, false);
+    assert.equal(stored.autoApprovalCandidate, false);
+    assert.equal(stored.autoApprovalReason, "manual_swap_requires_operation");
+    assert.equal(stored.operationReviewReason, "manual_swap_requires_operation");
+    assert.match(String(stored.timeline.at(-1).note || ""), /Manual Swap requests require Operation approval/i);
   }
 
   {

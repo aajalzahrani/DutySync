@@ -338,6 +338,7 @@ export function EventDetailSections({ item }: { item: ShiftEvent }) {
         ))}
       </View>
 
+      <TraineeCoverageSummary item={item} />
 
       <View style={styles.detailCard}>
         <Text style={styles.sectionTitle}>Activity</Text>
@@ -355,6 +356,58 @@ export function EventDetailSections({ item }: { item: ShiftEvent }) {
         {!!item.cancelledAt && <TimelineRow label="Cancelled" value={`${formatDateTime(item.cancelledAt)}${item.cancelledByName ? ` by ${item.cancelledByName}` : ''}`} />}
       </View>
     </>
+  );
+}
+
+function TraineeCoverageSummary({ item }: { item: ShiftEvent }) {
+  const assignments = Array.isArray(item.traineeCoverageAssignments) ? item.traineeCoverageAssignments : [];
+  if (!assignments.length) return null;
+
+  const traineeCount = new Set(assignments.map((assignment) => assignment.traineeEmployeeId || assignment.orienteeKey).filter(Boolean)).size;
+  const dayCount = new Set(assignments.map((assignment) => assignment.date).filter(Boolean)).size;
+
+  return (
+    <View style={styles.coverageCard}>
+      <View pointerEvents="none" style={styles.coverageOrbLarge} />
+      <View pointerEvents="none" style={styles.coverageOrbSmall} />
+      <View style={styles.coverageHeader}>
+        <View style={styles.coverageIcon}>
+          <Ionicons name="people" size={20} color={colors.purple} />
+        </View>
+        <View style={styles.coverageHeaderCopy}>
+          <Text style={styles.coverageKicker}>TRAINEE COVERAGE</Text>
+          <Text style={styles.coverageTitle}>Training stays covered</Text>
+          <Text style={styles.coverageSubtitle}>
+            {`${dayCount} training day${dayCount === 1 ? '' : 's'} · ${traineeCount} trainee${traineeCount === 1 ? '' : 's'}`}
+          </Text>
+        </View>
+        <View style={styles.coverageReady}>
+          <Ionicons name="checkmark" size={14} color={colors.sage} />
+          <Text style={styles.coverageReadyText}>Covered</Text>
+        </View>
+      </View>
+
+      <View style={styles.coverageRows}>
+        {assignments.map((assignment, index) => (
+          <View
+            key={`${assignment.itemKey || assignment.coverageDocumentId || 'coverage'}-${index}`}
+            style={[styles.coverageRow, index === assignments.length - 1 && styles.coverageRowLast]}
+          >
+            <View style={styles.coverageDateBadge}>
+              <Ionicons name="calendar-outline" size={14} color={colors.navy} />
+            </View>
+            <View style={styles.coverageRowCopy}>
+              <Text style={styles.coverageTrainee} numberOfLines={1}>{assignment.traineeName || 'Trainee'}</Text>
+              <Text style={styles.coverageDate}>{formatHumanDate(assignment.date)}</Text>
+            </View>
+            <View style={styles.coverageTrainer}>
+              <Text style={styles.coverageTrainerLabel}>Trainer</Text>
+              <Text style={styles.coverageTrainerName} numberOfLines={1}>{assignment.replacementTrainerName || 'Assigned trainer'}</Text>
+            </View>
+          </View>
+        ))}
+      </View>
+    </View>
   );
 }
 
@@ -416,6 +469,27 @@ const styles = StyleSheet.create({
   detailIcon: { width: 30, height: 30, borderRadius: 10, backgroundColor: '#F0F6F3', alignItems: 'center', justifyContent: 'center' },
   detailLabel: { flex: 0.8, color: eventExperienceColors.mutedText, fontSize: 11.5, fontWeight: '900' },
   detailValue: { flex: 1.2, color: colors.text, fontSize: 12.5, lineHeight: 18, fontWeight: '800', textAlign: 'right' },
+  coverageCard: { backgroundColor: '#FBFAFF', borderRadius: 20, borderWidth: 1, borderColor: 'rgba(102,81,199,0.16)', padding: 12, marginBottom: 10, overflow: 'hidden', ...shadow.soft },
+  coverageOrbLarge: { position: 'absolute', width: 112, height: 112, borderRadius: 56, backgroundColor: 'rgba(102,81,199,0.045)', right: -38, top: -48 },
+  coverageOrbSmall: { position: 'absolute', width: 58, height: 58, borderRadius: 29, backgroundColor: 'rgba(75,164,135,0.05)', left: -22, bottom: -28 },
+  coverageHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
+  coverageIcon: { width: 38, height: 38, borderRadius: 14, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center' },
+  coverageHeaderCopy: { flex: 1, minWidth: 0 },
+  coverageKicker: { color: colors.purple, fontSize: 9.5, lineHeight: 12, fontWeight: '900', letterSpacing: 0.7 },
+  coverageTitle: { color: colors.text, fontSize: 14.5, lineHeight: 18, fontWeight: '900', letterSpacing: -0.18, marginTop: 1 },
+  coverageSubtitle: { color: eventExperienceColors.mutedText, fontSize: 11.5, lineHeight: 16, fontWeight: '700', marginTop: 1 },
+  coverageReady: { flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 999, backgroundColor: 'rgba(75,164,135,0.10)', paddingHorizontal: 8, paddingVertical: 5 },
+  coverageReadyText: { color: colors.sage, fontSize: 10.5, lineHeight: 13, fontWeight: '900' },
+  coverageRows: { marginTop: 2 },
+  coverageRow: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 9, borderBottomWidth: 1, borderBottomColor: 'rgba(20,42,55,0.07)' },
+  coverageRowLast: { borderBottomWidth: 0 },
+  coverageDateBadge: { width: 30, height: 30, borderRadius: 10, backgroundColor: '#F0F6F3', alignItems: 'center', justifyContent: 'center' },
+  coverageRowCopy: { flex: 1, minWidth: 0 },
+  coverageTrainee: { color: colors.text, fontSize: 12.5, lineHeight: 16, fontWeight: '900' },
+  coverageDate: { color: eventExperienceColors.mutedText, fontSize: 10.5, lineHeight: 14, fontWeight: '700', marginTop: 1 },
+  coverageTrainer: { flex: 1, minWidth: 0, alignItems: 'flex-end' },
+  coverageTrainerLabel: { color: eventExperienceColors.mutedText, fontSize: 9.5, lineHeight: 12, fontWeight: '800' },
+  coverageTrainerName: { color: colors.navy, fontSize: 11.5, lineHeight: 15, fontWeight: '900', marginTop: 1, textAlign: 'right' },
   timelineRow: { flexDirection: 'row', gap: 10, paddingVertical: 9 },
   timelineDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.coral, marginTop: 5 },
   timelineDotSystem: { backgroundColor: colors.purple },

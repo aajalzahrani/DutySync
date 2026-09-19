@@ -93,7 +93,9 @@ const expectedRoutes = [
   'StaffPersonnelFileLookupScreen', 'StaffDirectory', 'OrienteeDirectory', 'RespiratoryEquipment',
   'RespiratoryEquipmentAdmin', 'EducationalActivities', 'EducationalActivityDetails',
   'EducationalActivityManagement', 'EducationalActivityEditor', 'EducationalActivityManagementDetails',
-  'EducationalActivityQrScanner', 'EducationalActivityQrDisplay', 'EducatorHub', 'EducatorSpotCheckCenter', 'EducatorTraineeProfile',
+  'EducationalActivityQrScanner', 'EducationalActivityQrDisplay', 'TraineeAttendance',
+  'TraineeAttendanceQrDisplay', 'TraineeAttendanceQrScanner', 'EducatorHub',
+  'EducatorAttendanceControl', 'EducatorTraineeEvents', 'EducatorSpotCheckCenter', 'EducatorTraineeProfile',
   'EducatorSpotCheck', 'EducatorSpotCheckDetails', 'EducatorEvaluationCenter', 'EducatorSummative',
   'EducatorEvaluationDetails', 'EducatorTrainingDashboard', 'MyEvaluations', 'MyEvaluationDetails',
   'ScheduleBuilder', 'SchedulingMasterData',
@@ -332,9 +334,19 @@ test('Android receives no custom whole-screen pan-back handler', () => {
   assert.equal(buildStackGestureOptions('android', false, 'RequestDetails').gestureEnabled, false);
 });
 
-test('Android hardware/system back is not swallowed globally', () => {
-  assert.doesNotMatch(appSource, /BackHandler|hardwareBackPress/);
-  assert.equal((runtimeBackFiles.map(read).join('\n').match(/hardwareBackPress/g) || []).length, 1);
+test('Android hardware/system back is limited to audited coordinators', () => {
+  assert.doesNotMatch(appSource, /BackHandler\.addEventListener|hardwareBackPress/);
+  assert.equal((appSource.match(/useAndroidAppBackCoordinator\(navigationRef\);/g) || []).length, 1);
+  assert.equal((policySource.match(/BackHandler\.addEventListener\('hardwareBackPress'/g) || []).length, 2);
+  assert.equal((runtimeBackFiles.map(read).join('\n').match(/hardwareBackPress/g) || []).length, 2);
+  const scopedRuntimeListeners = runtimeBackFiles.filter((file) => /hardwareBackPress/.test(read(file)));
+  assert.deepEqual(scopedRuntimeListeners, [
+    'app/RespiratoryEquipmentScreen.tsx',
+    'app/StaffPersonnelFileLookupScreen.tsx',
+  ]);
+  assert.match(policySource, /return \(\) => subscription\.remove\(\)/);
+  assert.match(policySource, /if \(!focusedRef\.current\) return false/);
+  assert.match(policySource, /return false;\s*}\s*catch \{\s*return false;/);
 });
 
 test('screen-specific BackHandler listener is removed', () => {
@@ -345,6 +357,14 @@ test('screen-specific BackHandler listener is removed', () => {
 
 test('screen-specific BackHandler returns false when unhandled', () => {
   assert.match(read('app/RespiratoryEquipmentScreen.tsx'), /if \(mode !== 'menu'\)[\s\S]*?return true;[\s\S]*?return false;/);
+});
+
+test('Personnel control BackHandler is focus-scoped, defers normal history, and cleans up', () => {
+  const source = read('app/StaffPersonnelFileLookupScreen.tsx');
+  assert.match(source, /navigation\?\.canGoBack\?\.\(\) === true\) return false/);
+  assert.match(source, /navigation\?\.addListener\?\.\('focus', installBackHandler\)/);
+  assert.match(source, /navigation\?\.addListener\?\.\('blur', removeBackHandler\)/);
+  assert.match(source, /removeBackHandler\(\);[\s\S]*?focusUnsubscribe\?\.\(\);[\s\S]*?blurUnsubscribe\?\.\(\);/);
 });
 
 test('opening and closing the screen listener 100 times does not accumulate listeners', () => {
@@ -688,7 +708,7 @@ test('Home opens Educator Hub through the parent Root Stack so Android Back reta
   assert.doesNotMatch(source, /<EducatorHubHomeCard onPress=\{\(\) => navigation\.navigate\('EducatorHub', \{ user \}\)\} \/>/);
 });
 test('replace and reset remain limited to approved auth redirect and completion flows', () => {
-  const sources = ['App.tsx', 'app/ActivateAccountScreen.tsx', 'app/EducationalActivityEditorScreen.tsx', 'app/EducationalActivityManagementDetailsScreen.tsx', 'app/EducatorSpotCheckScreen.tsx', 'app/EducatorSummativeScreen.tsx', 'app/ForceChangePasswordScreen.tsx', 'app/LoginScreen.tsx', 'app/MobileSchedulingUnavailableScreen.tsx', 'app/OperationsPortalScreen.tsx', 'app/ProfileGroupDetailScreen.tsx', 'app/ProfileScreen.tsx', 'app/SwapRequestScreen.tsx'];
+  const sources = ['App.tsx', 'app/ActivateAccountScreen.tsx', 'app/EducationalActivityEditorScreen.tsx', 'app/EducationalActivityManagementDetailsScreen.tsx', 'app/EducatorSpotCheckScreen.tsx', 'app/EducatorSummativeScreen.tsx', 'app/ForceChangePasswordScreen.tsx', 'app/LoginScreen.tsx', 'app/MobileSchedulingUnavailableScreen.tsx', 'app/OperationsPortalScreen.tsx', 'app/ProfileGroupDetailScreen.tsx', 'app/ProfileScreen.tsx', 'app/StaffPersonnelFileLookupScreen.tsx', 'app/SwapRequestScreen.tsx'];
   const allOtherRuntime = runtimeBackFiles.filter((file) => !sources.includes(file)).map(read).join('\n');
   assert.doesNotMatch(allOtherRuntime, /navigation\.(replace|reset)\(/);
 });

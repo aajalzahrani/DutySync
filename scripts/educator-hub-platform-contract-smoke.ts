@@ -110,7 +110,8 @@ test('Educator client transport is guarded and adds no direct Firestore client d
 test('Home access gate consumes already-loaded roster items and Riyadh calendar date only', () => {
   assert.match(homeCard, /buildDashboardTimeContext\(input\.now \|\| new Date\(\)\)\.riyadhCalendarDateKey/);
   assert.match(homeCard, /input\.rosterItems/);
-  assert.match(homeCard, /item\.date === todayDateKey && isEducation9DCode\(item\.shiftCode\)/);
+  assert.match(homeCard, /const todayRows = \(input\.rosterItems \|\| \[\]\)\.filter\(\(item\) => item\.date === todayDateKey\)/);
+  assert.match(homeCard, /const hasEducationDuty = todayRows\.some\(\(item\) => isEducation9DCode\(item\.shiftCode\)\)/);
   assert.doesNotMatch(homeCard, /firebase|firestore|getDoc|getDocs|collection\(|query\(/i);
 });
 

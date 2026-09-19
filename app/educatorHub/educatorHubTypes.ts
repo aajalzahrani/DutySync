@@ -34,6 +34,7 @@ export type TraineeEventItem = {
   originalShiftCode: string;
   newShiftCode: string;
   shift: string;
+  newShift: string;
   area: string;
   code: string;
   hours: number;
@@ -119,6 +120,7 @@ export type SaveTraineeEventInput = {
   startDate: string;
   endDate: string;
   newShiftCode?: string;
+  newShift?: 'day' | 'night' | string;
   code?: string;
   hours?: number;
   reason?: string;

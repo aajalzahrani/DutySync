@@ -1,6 +1,32 @@
 export type TraineeAttendanceAction = 'check_in' | 'check_out' | 'early_leave';
-export type TraineeAttendanceStatus = 'NOT_CHECKED_IN' | 'CHECKED_IN' | 'CHECKED_OUT' | 'EARLY_LEAVE_APPROVED';
+export type TraineeAttendanceStatus = 'NOT_CHECKED_IN' | 'CHECKED_IN' | 'CHECKED_OUT' | 'EARLY_LEAVE_APPROVED' | 'AUTO_CHECKED_OUT' | 'ABSENT' | 'EVENT_ADJUSTED';
+export type TraineeAttendanceOutcome = 'PENDING' | 'PRESENT' | 'ABSENT' | 'EVENT_ADJUSTED';
 export type EarlyLeaveRequestStatus = 'PENDING' | 'APPROVED_WAITING_SCAN' | 'REJECTED' | 'CANCELLED' | 'COMPLETED' | 'EXPIRED';
+export type LatenessReviewStatus = 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'NOT_LATE';
+export type CheckInAttemptStatus = 'NONE' | 'RECEIVED' | 'TECHNICAL_FAILURE' | 'RETRY_REQUIRED' | 'NOT_COMPLETED' | 'COMPLETED';
+
+export type CheckInAttemptSummary = {
+  status: CheckInAttemptStatus;
+  attemptCount: number;
+  lastAttemptAtMs: number;
+  lastServerReceivedAtMs: number;
+  failureKind: string;
+  errorCode: string;
+};
+
+export type TraineeAttendanceEventContext = {
+  id: string;
+  eventType: string;
+  eventTypeLabel: string;
+  impactKind: string;
+  revision: number;
+  originalShiftCode: string;
+  newShiftCode: string;
+  shift: string;
+  newShift: string;
+  hours: number;
+  reason: string;
+};
 
 export type EarlyLeaveRequest = {
   status: EarlyLeaveRequestStatus;
@@ -24,10 +50,12 @@ export type TraineeAttendanceSession = {
   area: string;
   shift: string;
   shiftCode: string;
+  baseShiftCode: string;
   scheduledStart: string;
   scheduledEnd: string;
   scheduledStartMs: number;
   scheduledEndMs: number;
+  lifecycleCutoffMs: number;
   checkInQrOpensAtMs: number;
   checkInQrClosesAtMs: number;
   normalCheckoutOpensAtMs: number;
@@ -37,33 +65,59 @@ export type TraineeAttendanceSession = {
   trainerEmployeeId: string;
   trainerName: string;
   authorityStatus: string;
+  attendanceExpected: boolean;
+  attendanceOutcome: TraineeAttendanceOutcome;
   status: TraineeAttendanceStatus;
   revision: number;
   checkInAtMs: number;
   checkOutAtMs: number;
   checkInMethod: string;
   checkoutMethod: string;
+  autoCheckoutOccurred: boolean;
+  autoCheckoutDueAtMs: number;
+  autoCheckoutAtMs: number;
+  autoCheckoutReason: string;
+  actualLateMinutes: number;
+  countedLateMinutes: number;
+  latenessReviewStatus: LatenessReviewStatus;
+  lateJustification: string;
+  latenessReviewedAtMs: number;
+  latenessReviewedByEmployeeId: string;
+  latenessReviewedByName: string;
   earlyLeaveMinutes: number;
   earlyLeaveNote: string;
   earlyLeaveRequest: EarlyLeaveRequest | null;
+  eventContext: TraineeAttendanceEventContext | null;
+  eventContexts: TraineeAttendanceEventContext[];
+  eventAdjusted: boolean;
   lastManualCorrectionAtMs: number;
   lastManualCorrectionByEmployeeId: string;
   lastManualCorrectionByName: string;
   lastManualCorrectionNote: string;
+  checkInAttempt: CheckInAttemptSummary;
 };
 
 export type TraineeAttendanceReportSummary = {
   expected: number;
+  scheduled: number;
+  present: number;
+  absent: number;
+  autoCheckout: number;
+  eventAdjusted: number;
   checkedIn: number;
   completed: number;
   earlyLeave: number;
   pending: number;
+  attempted: number;
+  technicalFailures: number;
 };
 
 export type TraineeAttendanceDayReport = {
   dateKey: string;
   serverNowMs: number;
   accessReason: 'owner' | 'education_9d' | 'employee_8994';
+  attemptMonitorAvailable: boolean;
+  attemptMonitorTruncated: boolean;
   summary: TraineeAttendanceReportSummary;
   rows: TraineeAttendanceSession[];
 };
@@ -93,4 +147,71 @@ export type TraineeAttendancePreview = TraineeAttendanceSession & {
   action: TraineeAttendanceAction;
   serverNow: string;
   serverNowMs: number;
+  capturedCheckInAtMs: number;
+  requiresLateJustification: boolean;
+  confirmationExpiresAtMs: number;
+};
+
+export type AttendanceControlTraineeSearchResult = {
+  employeeId: string;
+  employeeName: string;
+  department: string;
+};
+
+export type TraineeAttendanceHistoryRow = {
+  sessionId: string;
+  date: string;
+  traineeEmployeeId: string;
+  traineeName: string;
+  area: string;
+  shift: string;
+  shiftCode: string;
+  baseShiftCode: string;
+  scheduledStartMs: number;
+  scheduledEndMs: number;
+  checkInAtMs: number;
+  checkOutAtMs: number;
+  status: TraineeAttendanceStatus;
+  attendanceOutcome: TraineeAttendanceOutcome;
+  autoCheckoutOccurred: boolean;
+  autoCheckoutDueAtMs: number;
+  autoCheckoutAtMs: number;
+  autoCheckoutReason: string;
+  actualLateMinutes: number;
+  countedLateMinutes: number;
+  latenessReviewStatus: LatenessReviewStatus;
+  lateJustification: string;
+  earlyLeaveMinutes: number;
+  earlyLeaveNote: string;
+  eventContext: TraineeAttendanceEventContext | null;
+  eventAdjusted: boolean;
+  notes: string;
+};
+
+export type TraineeAttendanceHistorySummary = {
+  scheduledShifts: number;
+  present: number;
+  absent: number;
+  autoCheckouts: number;
+  eventAdjustedShifts: number;
+  attendedShifts: number;
+  lateOccurrences: number;
+  actualLateMinutes: number;
+  acceptedLateness: number;
+  rejectedLateness: number;
+  pendingLateness: number;
+  countedLateMinutes: number;
+  earlyLeaveOccurrences: number;
+  earlyLeaveMinutes: number;
+};
+
+export type TraineeAttendanceHistoryReport = {
+  ok: true;
+  accessReason: 'owner' | 'education_9d' | 'employee_8994';
+  employeeId: string;
+  fromDate: string;
+  toDate: string;
+  spanDays: number;
+  summary: TraineeAttendanceHistorySummary;
+  rows: TraineeAttendanceHistoryRow[];
 };

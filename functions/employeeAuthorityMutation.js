@@ -168,7 +168,7 @@ function assertRecordAuthority({ actor, current, next, create, canonicalEmployee
   }
 }
 
-function createEmployeeAuthorityMutationHandler({ admin, db, canonicalEmployeeId, normalizeRole, evaluateEmployeeAccess, todayIsoRiyadh, HttpsError }) {
+function createEmployeeAuthorityMutationHandler({ admin, db, canonicalEmployeeId, normalizeRole, evaluateEmployeeAccess, todayIsoRiyadh, HttpsError, releaseDeviceAccountBindingsForAuthUid }) {
   async function resolveActor(context) {
     const uid = clean(context?.auth?.uid, 200);
     if (!uid) throw new HttpsError("unauthenticated", "Authentication is required.");
@@ -191,6 +191,26 @@ function createEmployeeAuthorityMutationHandler({ admin, db, canonicalEmployeeId
   return async function mutateEmployeeDirectory(payload = {}, context = {}) {
     const actor = await resolveActor(context);
     const action = clean(payload?.action, 80).toLowerCase();
+
+    if (action === "release_device_bindings") {
+      if (actor.role !== "owner" || !actorIsPrimaryOwner(actor, canonicalEmployeeId)) {
+        throw new HttpsError("permission-denied", "Only the primary Owner can release registered devices.");
+      }
+      if (typeof releaseDeviceAccountBindingsForAuthUid !== "function") {
+        throw new HttpsError("internal", "Device registration service is unavailable.");
+      }
+      const documentId = safeDocumentId(payload?.targetDocumentId, HttpsError);
+      const snapshot = await db.collection("employees").doc(documentId).get();
+      if (!snapshot.exists) throw new HttpsError("not-found", "Employee not found.");
+      const current = snapshot.data() || {};
+      if (targetIsPrimaryOwner(documentId, current, {}, canonicalEmployeeId) || clean(current.authUid) === actor.uid) {
+        throw new HttpsError("permission-denied", "The primary Owner device registration cannot be released here.");
+      }
+      const authUid = clean(current.authUid, 200);
+      if (!authUid) return { ok: true, released: 0 };
+      const result = await releaseDeviceAccountBindingsForAuthUid({ db, authUid });
+      return { ok: true, released: Number(result?.released || 0) };
+    }
 
     if (action === "set_showcase") {
       if (actor.role !== "owner" || !actorIsPrimaryOwner(actor, canonicalEmployeeId)) {

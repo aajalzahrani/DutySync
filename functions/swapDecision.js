@@ -430,34 +430,53 @@ async function closeSwapForShiftStart({ tx, db, admin, swapRef, swap, swapId, no
   return { outcome: "closed_shift_started", notificationCount: notificationSpecs.length };
 }
 
+const SWAP_REVIEW_REASON_LABELS = Object.freeze({
+  same_employee: "Swap participants must be different employees.",
+  invalid_date: "One or both swap dates are invalid.",
+  past_shift_date: "The earliest shift has already started.",
+  requester_inactive: "The requester account is not active.",
+  receiver_inactive: "The receiving employee account is not active.",
+  requester_shift_missing: "The requester shift could not be found.",
+  receiver_shift_missing: "The receiving employee shift could not be found.",
+  requester_other_date_assignment_missing: "The requester schedule assignment on the receiving date could not be found.",
+  receiver_other_date_assignment_missing: "The receiving employee schedule assignment on the requester date could not be found.",
+  requester_shift_not_working: "The requester date is not a working shift.",
+  receiver_shift_not_working: "The receiving employee date is not a working shift.",
+  requester_already_working_receiver_date: "The requester already works on the receiving employee date.",
+  receiver_already_working_requester_date: "The receiving employee already works on the requester date.",
+  schedule_changed_after_request: "The schedule changed after this swap was created.",
+  supervisor_shift_ineligible: "Supervisor-shift eligibility is not satisfied.",
+  personnel_file_blocked: "Personnel File requirements must be resolved before this swap can be approved.",
+  work_rest_pattern_invalid: "The resulting work/rest pattern requires Operation review.",
+  unsupported_shift_code: "One of the shift codes requires Operation review.",
+  smart_shift_group_mismatch: "Smart Shifter only matches employees in the same shift group.",
+  minimum_lead_time_not_met: "This request is inside the 12-hour Auto Approval cutoff.",
+  same_day_not_allowed: "Swaps between two shifts on the same date are not allowed.",
+  coverage_documents_missing: "Schedule coverage data requires synchronization before approval.",
+  availability_context_missing: "Smart Shifter availability data requires synchronization before approval.",
+  smart_candidate_not_verified: "The selected Smart Match could not be re-verified and requires Operation review.",
+  auto_approval_disabled: "Auto Approval is currently off, so this request requires Operation review.",
+  manual_swap_requires_operation: "Manual Swap requests require Operation approval.",
+  smart_swap_not_verified: "This Smart Swap could not be verified by DutySync and requires Operation review.",
+  validation_failed: "DutySync requires Operation review before this swap can proceed.",
+});
+
+function swapReviewReasonMessage(reason, fallback = "Manual review is required for this swap.") {
+  return SWAP_REVIEW_REASON_LABELS[String(reason || "").trim()] || fallback;
+}
+
+function operationReviewReason(validation, automaticReason) {
+  const hardReason = Array.isArray(validation?.hardReasons) ? validation.hardReasons[0] : "";
+  if (hardReason) return hardReason;
+  const validationReason = Array.isArray(validation?.reasons) ? validation.reasons[0] : "";
+  if (validationReason) return validationReason;
+  return String(automaticReason || "validation_failed").trim() || "validation_failed";
+}
+
 function validationFailureMessage(validation, fallback = "Swap validation failed.", hardOnly = false) {
   const source = hardOnly ? validation?.hardReasons : validation?.reasons;
   const reason = Array.isArray(source) ? source[0] : "";
-  const labels = {
-    same_employee: "Swap participants must be different employees.",
-    invalid_date: "One or both swap dates are invalid.",
-    past_shift_date: "The earliest shift has already started.",
-    requester_inactive: "The requester account is not active.",
-    receiver_inactive: "The receiving employee account is not active.",
-    requester_shift_missing: "The requester shift could not be found.",
-    receiver_shift_missing: "The receiving employee shift could not be found.",
-    requester_other_date_assignment_missing: "The requester schedule assignment on the receiving date could not be found.",
-    receiver_other_date_assignment_missing: "The receiving employee schedule assignment on the requester date could not be found.",
-    requester_shift_not_working: "The requester date is not a working shift.",
-    receiver_shift_not_working: "The receiving employee date is not a working shift.",
-    requester_already_working_receiver_date: "The requester already works on the receiving employee date.",
-    receiver_already_working_requester_date: "The receiving employee already works on the requester date.",
-    schedule_changed_after_request: "The schedule changed after this swap was created.",
-    supervisor_shift_ineligible: "Supervisor-shift eligibility is not satisfied.",
-    personnel_file_blocked: "Personnel File requirements block this swap.",
-    work_rest_pattern_invalid: "The swap would create an invalid work/rest pattern.",
-    unsupported_shift_code: "One of the shift codes is not supported for automatic approval.",
-    smart_shift_group_mismatch: "Smart Shifter only matches employees in the same shift group.",
-    minimum_lead_time_not_met: "The swap is too close to the scheduled shift for automatic approval.",
-    same_day_not_allowed: "Swaps between two shifts on the same date are not allowed.",
-    coverage_documents_missing: "Dashboard coverage is not synchronized for one or both swap dates.",
-  };
-  return labels[reason] || fallback;
+  return swapReviewReasonMessage(reason, fallback);
 }
 
 function responseTimelineEvent(step, label, by, nowIso, note = "") {
@@ -683,7 +702,10 @@ async function createSwapRequestTransaction({ db, admin, actor: rawActor, payloa
     const toUserName = employeeDisplayName(validation.toEmployee, toUserId);
     const fromUserIdStored = exactEmployeeId(validation.fromEmployee, actor.id);
     const toUserIdStored = exactEmployeeId(validation.toEmployee, payload.toUserId || toUserId);
-    const autoApprovalCandidate = requestMode === "smart" && validation.eligible;
+    const serverValidatedSmartSwap = requestMode === "smart"
+      && validation.checks?.smartSuggestionVerified === true
+      && validation.checks?.smartShiftGroupMatch === true;
+    const autoApprovalCandidate = serverValidatedSmartSwap && validation.eligible;
     const notificationSpecs = [{
       recipientEmployeeId: toUserId,
       eventKey: `swap:${swapId}:created:${toUserId}`,
@@ -712,8 +734,12 @@ async function createSwapRequestTransaction({ db, admin, actor: rawActor, payloa
       note,
       status: "pending_b",
       employeeBResponse: "",
+      serverValidatedSmartSwap,
       autoApprovalCandidate,
-      autoApprovalEvaluationAtCreation: validationAudit(validation, nowIso, { stage: "creation" }),
+      autoApprovalEvaluationAtCreation: validationAudit(validation, nowIso, {
+        stage: "creation",
+        serverValidatedSmartSwap,
+      }),
       shiftSnapshot: validation.currentSnapshot,
       earliestShiftStartAt: admin.firestore.Timestamp.fromDate(validation.earliestShiftStart),
       autoApprovalCutoffAt: admin.firestore.Timestamp.fromDate(validation.autoApprovalCutoffAt),
@@ -735,13 +761,14 @@ async function createSwapRequestTransaction({ db, admin, actor: rawActor, payloa
       updatedAt: timestamp,
     });
     writeNotificationPlan({ tx, admin, swapId, specs: notificationSpecs, plan: notificationPlan });
-    return { validation, autoApprovalCandidate };
+    return { validation, serverValidatedSmartSwap, autoApprovalCandidate };
   });
 
   const latest = await swapRef.get();
   return {
     ok: true,
     swapId,
+    serverValidatedSmartSwap: result.serverValidatedSmartSwap === true,
     autoApprovalCandidate: result.autoApprovalCandidate,
     swap: latest.exists ? serializeFirestoreValue({ id: latest.id, ...(latest.data() || {}) }) : { id: swapId },
   };
@@ -885,20 +912,27 @@ async function respondToSwapTransaction({ db, admin, actor: rawActor, swapId: ra
       ...managementNotificationSpecs({ swap, swapId, recipients: managementRecipients, onCallRecipient }),
     ];
     const notificationPlan = await notificationReadPlan(tx, db, notificationSpecs);
+    const reviewReason = operationReviewReason(validation, automatic.reason);
+    const reviewMessage = swapReviewReasonMessage(reviewReason);
     tx.update(swapRef, {
       status: "pending_supervisor",
       employeeBResponse: "Accepted",
       respondedByBAt: timestamp,
       autoApproved: false,
+      autoApprovalReason: automatic.reason,
+      operationReviewReason: reviewReason,
+      operationReviewReasons: Array.isArray(validation.reasons) ? validation.reasons : [],
+      operationReviewHardReasons: Array.isArray(validation.hardReasons) ? validation.hardReasons : [],
       autoApprovalEvaluation: validationAudit(validation, nowIso, {
         stage: "employee_acceptance",
         decision: "pending_operation",
         autoApprovalReason: automatic.reason,
+        operationReviewReason: reviewReason,
       }),
       updatedAt: timestamp,
       timeline: admin.firestore.FieldValue.arrayUnion(
         responseTimelineEvent("employee_accepted", "Employee Accepted", actor.displayName, nowIso),
-        responseTimelineEvent("auto_approval_deferred", "Sent to Operation", "DutySync", nowIso, automatic.reason)
+        responseTimelineEvent("auto_approval_deferred", "Sent to Operation", "DutySync", nowIso, reviewMessage)
       ),
     });
     writeNotificationPlan({ tx, admin, swapId, specs: notificationSpecs, plan: notificationPlan });

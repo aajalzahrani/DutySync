@@ -42,6 +42,7 @@ function run() {
     "app/swapDecisionService.ts",
     "app/useSwapSuggestions.ts",
     "app/useSwaps.ts",
+    "app/swapReviewReason.ts",
   ];
   tsFiles.forEach(parseTypeScript);
 
@@ -55,6 +56,9 @@ function run() {
   const portalWeb = read("app/portal/modules/PortalOperationalModule.web.tsx");
   const functionsIndex = read("functions/index.js");
   const derived = read("functions/swapDerivedScheduleSync.js");
+  const autoApproval = read("functions/swapAutoApproval.js");
+  const decision = read("functions/swapDecision.js");
+  const reviewReason = read("app/swapReviewReason.ts");
 
   assertIncludes(request, "createSwapRequest({", "Swap request callable integration");
   assert(!request.includes("addDoc(collection(db, 'swaps'"), "SwapRequestScreen must not write swaps directly");
@@ -66,6 +70,17 @@ function run() {
   assertIncludes(approvals, "presentation === 'web'", "Web presentation support");
   assertIncludes(approvals, "orderBy('updatedAt', 'desc')", "Recent operation history ordering");
   assertIncludes(approvals, "historyStatuses.includes(item.status)", "Operation history status filtering");
+  assertIncludes(approvals, "OperationReviewSummary", "Operation review reason card");
+  assertIncludes(approvals, "swapTimelineNoteLabel", "Operation timeline friendly reason mapping");
+  assertIncludes(read("app/SwapInboxScreen.tsx"), "swapTimelineNoteLabel", "Employee timeline friendly reason mapping");
+  assertIncludes(read("app/SwapRequestScreen.tsx"), "Expired or missing required items must be resolved first.", "Personnel File request UX");
+  assertIncludes(reviewReason, "work_rest_pattern_invalid", "Work/rest review UX mapping");
+  assertIncludes(reviewReason, "personnel_file_blocked", "Personnel File review UX mapping");
+  assertIncludes(reviewReason, "not_server_validated_smart_swap", "Legacy technical reason compatibility mapping");
+  assertIncludes(autoApproval, "serverValidatedSmartSwap", "Independent server Smart Swap verification marker");
+  assertIncludes(autoApproval, "manual_swap_requires_operation", "Manual swap operation routing reason");
+  assertIncludes(decision, "operationReviewReason", "Stored Operation review reason");
+  assertIncludes(decision, "swapReviewReasonMessage", "Server-side friendly review timeline message");
 
   assertIncludes(portalContracts, "SwapApprovalsScreen", "Portal swaps screen mapping");
   assertIncludes(portalContracts, "swaps", "Portal swaps capability");
@@ -81,7 +96,7 @@ function run() {
   assertIncludes(suggestions, "loadRequestRef", "Smart Suggestions stale-query guard");
   assertIncludes(request, "smartShiftType", "Smart Shifter roster-derived shift group");
   assertIncludes(request, "suggestionDate", "Smart Shifter query gating");
-  assertIncludes(read("functions/swapAutoApproval.js"), "smartShiftGroupMatch", "Server Smart Shifter same-shift guard");
+  assertIncludes(autoApproval, "smartShiftGroupMatch", "Server Smart Shifter same-shift guard");
 
   [
     "exports.createSwapRequest",

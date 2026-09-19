@@ -32,6 +32,11 @@ import {
 import { startPerformancePhase } from '../performance/performanceLogger';
 import { clearAppControlCache } from '../appControl/appControlService';
 import {
+  clearDeviceAccountBindingRuntimeCache,
+  ensureCurrentDeviceAccountBinding,
+  isDeviceAccountBindingConflict,
+} from '../security/deviceAccountBinding';
+import {
   createExecutiveShowcaseSession,
   normalizeExecutiveShowcaseConfig,
   type ExecutiveShowcaseConfig,
@@ -237,6 +242,7 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
       }
       setVerificationStatus((current) => current === 'verified' ? current : 'loading');
       try {
+        await ensureCurrentDeviceAccountBinding();
         const latest = await loadEmployeeForSession(cached, auth.currentUser.uid);
         if (!latest) {
           setVerificationStatus('blocked');
@@ -280,6 +286,15 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
       } catch (error) {
         performance.failure(error);
         console.log('Session revalidation warning:', error);
+        if (isDeviceAccountBindingConflict(error)) {
+          clearDeviceAccountBindingRuntimeCache();
+          await signOut(auth).catch(() => null);
+          latestUserRef.current = null;
+          setCurrentUser(null);
+          setVerificationStatus('signed_out');
+          await AsyncStorage.removeItem('currentUser').catch(() => null);
+          return null;
+        }
         const authenticatedUid = String(auth.currentUser?.uid || '').trim();
         const cachedAuthUid = String(cached?.authUid || '').trim();
         const sameAccount = Boolean(cached && authenticatedUid && cachedAuthUid === authenticatedUid);
@@ -321,6 +336,7 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
     await clearNotificationAccountState().catch(() => null);
     clearManagedEmployeeScopeCache();
     await signOut(auth).catch((error) => console.log('Sign out warning:', error));
+    clearDeviceAccountBindingRuntimeCache();
     await setSessionUser(null, 'signed_out');
   }, [clearShowcaseRuntime, exitViewAs, setSessionUser]);
 
@@ -337,6 +353,7 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
     await clearDeletedAccountLocalData(employeeId).catch(() => null);
     clearManagedEmployeeScopeCache();
     await signOut(auth).catch(() => null);
+    clearDeviceAccountBindingRuntimeCache();
     await setSessionUser(null, 'signed_out').catch(async () => {
       latestUserRef.current = null;
       setCurrentUser(null);

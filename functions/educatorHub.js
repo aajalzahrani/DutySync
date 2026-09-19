@@ -170,6 +170,7 @@ function traineeEventDto(id, raw) {
     originalShiftCode: clean(raw?.originalShiftCode, 80),
     newShiftCode: clean(raw?.newShiftCode, 80),
     shift: clean(raw?.shift, 40),
+    newShift: clean(raw?.newShift, 40).toLowerCase(),
     area: clean(raw?.area, 80),
     code: clean(raw?.code, 80),
     hours: Math.max(0, Number(raw?.hours || 0)),
@@ -211,11 +212,21 @@ function applyTraineeEventsToDutySnapshot(snapshot, events, canonicalEmployeeId)
     const activeEvent = primaryTraineeEvent(matching);
     if (!activeEvent) return row;
     if (activeEvent.impactKind !== 'code_change' || !activeEvent.newShiftCode) return { ...row, activeTraineeEvent: activeEvent };
+    const effectiveShift = ['day', 'night'].includes(clean(activeEvent.newShift, 40).toLowerCase())
+      ? clean(activeEvent.newShift, 40).toLowerCase()
+      : clean(row?.shift, 40).toLowerCase();
     return {
       ...row,
+      shift: effectiveShift || row?.shift,
       shiftCode: activeEvent.newShiftCode,
       activeTraineeEvent: activeEvent,
-      sourceMember: { ...(row?.sourceMember || {}), orienteeCode: activeEvent.newShiftCode, shiftCode: activeEvent.newShiftCode, code: activeEvent.newShiftCode },
+      sourceMember: {
+        ...(row?.sourceMember || {}),
+        orienteeCode: activeEvent.newShiftCode,
+        shiftCode: activeEvent.newShiftCode,
+        code: activeEvent.newShiftCode,
+        ...(effectiveShift ? { shift: effectiveShift, sourceShift: effectiveShift } : {}),
+      },
     };
   });
   return { ...(snapshot || {}), trainees };
@@ -1619,9 +1630,14 @@ function createEducatorHubHandler({
     const rawNotes = String(payload?.notes ?? '').trim();
     if (rawReason.length > MAX_TEXT || rawNotes.length > MAX_TEXT) throw new HttpsError('invalid-argument', `Reason and notes cannot exceed ${MAX_TEXT} characters.`);
     const newShiftCode = clean(payload?.newShiftCode, 80).toUpperCase().replace(/\s+/g, '');
+    const requestedNewShift = clean(payload?.newShift || schedule?.shift, 40).toLowerCase();
     if (eventType === 'code_change') {
       if (!newShiftCode || !isOrienteeCode(newShiftCode)) throw new HttpsError('invalid-argument', 'Choose a valid orientee schedule code for Code Change.');
-      if (schedule?.shiftCode && newShiftCode === clean(schedule.shiftCode, 80).toUpperCase()) throw new HttpsError('invalid-argument', 'New code must be different from the current trainee schedule code.');
+      if (!['day', 'night'].includes(requestedNewShift)) throw new HttpsError('invalid-argument', 'Choose Day or Night for the effective Code Change shift.');
+      const currentShift = clean(schedule?.shift, 40).toLowerCase();
+      if (schedule?.shiftCode && newShiftCode === clean(schedule.shiftCode, 80).toUpperCase() && requestedNewShift === currentShift) {
+        throw new HttpsError('invalid-argument', 'Choose a different code or effective shift.');
+      }
     }
     const numericHours = Number(payload?.hours || 0);
     const requiresHours = TRAINEE_EVENT_SUPPORT_TYPES.has(eventType) || TRAINEE_EVENT_TIMING_TYPES.has(eventType);
@@ -1640,7 +1656,8 @@ function createEducatorHubHandler({
       notes: rawNotes,
       newShiftCode: eventType === 'code_change' ? newShiftCode : '',
       originalShiftCode: clean(schedule?.shiftCode, 80),
-      shift: clean(schedule?.shift, 40),
+      shift: clean(schedule?.shift, 40).toLowerCase(),
+      newShift: eventType === 'code_change' ? requestedNewShift : '',
       area: clean(schedule?.area, 80),
       code: clean(payload?.code, 80),
       hours,
@@ -1757,6 +1774,7 @@ function createEducatorHubHandler({
         originalShiftCode: validated.originalShiftCode,
         newShiftCode: validated.newShiftCode,
         shift: validated.shift,
+        newShift: validated.newShift,
         area: validated.area,
         code: validated.code,
         hours: validated.hours,

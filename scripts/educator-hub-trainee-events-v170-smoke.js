@@ -167,9 +167,11 @@ check('Active Trainee Event badge follows the trainee across every Hub identity 
   assert.match(spotDetails, /TraineeEventBadge/); assert.match(spotScreen, /TraineeEventBadge/); assert.match(summativeScreen, /TraineeEventBadge/);
   assert.match(backend, /handleSpotProgress\(actor\)/); assert.match(backend, /handleTrainerReviewsList\(actor\)[\s\S]*activeEvent/);
 });
-check('Code Change defaults to the first smart alternative instead of requiring manual typing', () => {
-  assert.match(workspace, /codeSuggestions\.find\(\(code\) => code !== context\?\.schedule\?\.shiftCode\)/);
-  assert.match(workspace, /if \(nextCode\) setNewShiftCode\(nextCode\)/);
+check('Code Change defaults smart code and effective shift while still allowing an explicit Day/Night change', () => {
+  assert.match(workspace, /firstAlternative = \(result\.schedule\.codeSuggestions \|\| \[\]\)\.find\(\(code\) => code !== result\.schedule\.shiftCode\)/);
+  assert.match(workspace, /setNewShift\(scheduleShift\)/);
+  assert.match(workspace, /Effective shift/);
+  assert.match(workspace, /newShift: isCodeChange \? newShift : ''/);
 });
 check('Reporting is all-trainee by default, multi-period and exports the simplified overview', () => {
   assert.match(backend, /TRAINEE_EVENT_MAX_REPORT_PERIODS = 8/); assert.match(workspace, /MAX_PERIODS = 8/); assert.match(workspace, /loadTraineeEventOverviewReport/);
@@ -189,13 +191,14 @@ check('Code Change is canonical, single-day and schedule-aware', () => {
   assert.deepEqual(hub.enumerateIsoDates('2026-09-13','2026-09-15'),['2026-09-13','2026-09-14','2026-09-15']);
   const suggestions = hub.traineeEventCodeSuggestions('OC1','cc','Day');
   assert.ok(suggestions.includes('OC1')); assert.ok(suggestions.includes('OG1')); assert.ok(suggestions.includes('ONC1'));
-  assert.match(backend, /Code Change is limited to one day/); assert.match(backend, /New code must be different/);
+  assert.match(backend, /Code Change is limited to one day/); assert.match(backend, /Choose a different code or effective shift/); assert.match(backend, /Choose Day or Night for the effective Code Change shift/);
+  assert.match(types, /newShift\?: 'day' \| 'night' \| string/);
 });
-check('Trainee Event overlay updates code while preserving trainee identity', () => {
-  const snapshot = { trainees:[{ employeeId:'8001', identities:['8001'], shiftCode:'OC1', sourceMember:{ orienteeCode:'OC1' } }], staff:[] };
-  const event = { status:'active', orienteeId:'8001', impactKind:'code_change', newShiftCode:'OG1', updatedAtMs:2 };
+check('Trainee Event overlay updates code and effective shift while preserving trainee identity', () => {
+  const snapshot = { trainees:[{ employeeId:'8001', identities:['8001'], shift:'day', shiftCode:'OC1', sourceMember:{ orienteeCode:'OC1', shiftCode:'OC1', sourceShift:'day' } }], staff:[] };
+  const event = { status:'active', orienteeId:'8001', impactKind:'code_change', newShiftCode:'OG1', newShift:'night', updatedAtMs:2 };
   const next = hub.applyTraineeEventsToDutySnapshot(snapshot,[event],canonicalEmployeeId);
-  assert.equal(next.trainees[0].employeeId,'8001'); assert.equal(next.trainees[0].shiftCode,'OG1'); assert.equal(next.trainees[0].sourceMember.orienteeCode,'OG1');
+  assert.equal(next.trainees[0].employeeId,'8001'); assert.equal(next.trainees[0].shiftCode,'OG1'); assert.equal(next.trainees[0].shift,'night'); assert.equal(next.trainees[0].sourceMember.orienteeCode,'OG1'); assert.equal(next.trainees[0].sourceMember.sourceShift,'night');
 });
 async function createAuditLockSuite() {
   const db=baseOwnerDb(); const result=await createEvent(db,{clientRequestId:'create-1'}); const id=hub.deterministicTraineeEventId('owner-uid','create-1');
@@ -212,6 +215,12 @@ async function coexistSuite() {
   const db=baseOwnerDb(); const a=await createEvent(db,{clientRequestId:'timing-1',eventType:'early_leave',hours:1.25}); const b=await createEvent(db,{clientRequestId:'timing-2',eventType:'late_coming',hours:2.5});
   assert.ok(db.store.has(eventPath(a.eventId))); assert.ok(db.store.has(eventPath(b.eventId))); assert.equal(db.store.has(lockPath('trainee-doc')),false);
   assert.equal(db.store.get(eventPath(a.eventId)).hours,1.25); assert.equal(db.store.get(eventPath(b.eventId)).hours,2.5);
+}
+async function effectiveShiftCodeChangeSuite() {
+  const db=baseOwnerDb();
+  const result=await createEvent(db,{clientRequestId:'shift-only-code-change',eventType:'code_change',newShiftCode:'OC1',newShift:'night'});
+  const event=db.store.get(eventPath(result.eventId));
+  assert.equal(event.newShiftCode,'OC1'); assert.equal(event.shift,'day'); assert.equal(event.newShift,'night');
 }
 async function validationSuite() {
   const cases=[
@@ -314,6 +323,7 @@ async function formContextSuite() {
   await checkAsync('create writes event immutable audit and deterministic schedule lock atomically', createAuditLockSuite);
   await checkAsync('schedule-impact lock rejects overlapping unavailable/code-change events', conflictSuite);
   await checkAsync('Early Leave and Late Coming can coexist and preserve quarter-hour values', coexistSuite);
+  await checkAsync('Code Change may keep the orientee code while explicitly moving Day to Night', effectiveShiftCodeChangeSuite);
   await checkAsync('server validates duration code-change hours and 4000-character boundaries', validationSuite);
   await checkAsync('optimistic revision control rejects stale edit and audits valid update', updateRevisionSuite);
   await checkAsync('cancel is audited, releases locks and duplicate cancellation fails closed', cancelSuite);

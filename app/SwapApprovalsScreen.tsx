@@ -40,6 +40,7 @@ import { getDemoSwaps, isDemoUser } from './demoData';
 import { dispatchDemoAction } from './demo/demoStore';
 import { dataLoadErrorMessage } from './dataLoading/dataLoadingCore';
 import { startPerformancePhase } from './performance/performanceLogger';
+import { swapReviewPresentation, swapTimelineNoteLabel } from './swapReviewReason';
 
 type SwapRow = {
   id: string;
@@ -61,6 +62,13 @@ type SwapRow = {
   decisionByRole?: string;
   derivedScheduleSyncStatus?: string;
   orienteeReviewCount?: number;
+  requestMode?: string;
+  serverValidatedSmartSwap?: boolean;
+  autoApprovalReason?: string;
+  operationReviewReason?: string;
+  operationReviewReasons?: string[];
+  operationReviewHardReasons?: string[];
+  autoApprovalEvaluation?: any;
   orienteeReviewSummaries?: Array<{
     assignmentId: string;
     reason: string;
@@ -102,6 +110,13 @@ function normalizeSwap(id: string, raw: any): SwapRow {
     decisionByRole: String(raw?.decisionByRole || ''),
     derivedScheduleSyncStatus: String(raw?.derivedScheduleSyncStatus || ''),
     orienteeReviewCount: Number(raw?.orienteeReviewCount || 0),
+    requestMode: String(raw?.requestMode || 'manual'),
+    serverValidatedSmartSwap: raw?.serverValidatedSmartSwap === true,
+    autoApprovalReason: String(raw?.autoApprovalReason || ''),
+    operationReviewReason: String(raw?.operationReviewReason || ''),
+    operationReviewReasons: Array.isArray(raw?.operationReviewReasons) ? raw.operationReviewReasons.map((value: any) => String(value || '')).filter(Boolean) : [],
+    operationReviewHardReasons: Array.isArray(raw?.operationReviewHardReasons) ? raw.operationReviewHardReasons.map((value: any) => String(value || '')).filter(Boolean) : [],
+    autoApprovalEvaluation: raw?.autoApprovalEvaluation || null,
     orienteeReviewSummaries: Array.isArray(raw?.orienteeReviewSummaries)
       ? raw.orienteeReviewSummaries.map((item: any) => ({
           assignmentId: String(item?.assignmentId || ''),
@@ -426,6 +441,7 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
                   <Text style={s.note}>{item.note}</Text>
                 </View>
               )}
+              <OperationReviewSummary item={item} />
               <TimelineLog timeline={item.timeline || []} />
 
               <View style={s.actions}>
@@ -754,6 +770,33 @@ function ApprovalShiftSide({ eyebrow, name, shift, date, tone }: any) {
   );
 }
 
+function OperationReviewSummary({ item }: { item: SwapRow }) {
+  const presentation = swapReviewPresentation(item);
+  if (!presentation) return null;
+  const smartRequest = String(item.requestMode || '').toLowerCase() === 'smart';
+  const accent = presentation.tone === 'danger' ? requestExperienceColors.coralText : presentation.tone === 'info' ? colors.purple : colors.coral;
+  return (
+    <View style={s.reviewSummary}>
+      <View style={s.reviewSummaryHeader}>
+        <View style={[s.reviewSummaryIcon, { backgroundColor: `${accent}14` }]}>
+          <Ionicons name={presentation.tone === 'danger' ? 'alert-circle-outline' : 'information-circle-outline'} size={17} color={accent} />
+        </View>
+        <View style={s.reviewSummaryCopy}>
+          <Text style={s.reviewSummaryEyebrow}>WHY OPERATION REVIEW</Text>
+          <Text style={s.reviewSummaryTitle}>{presentation.title}</Text>
+        </View>
+        <View style={[s.reviewModeBadge, smartRequest ? s.reviewModeSmart : s.reviewModeManual]}>
+          <Text style={smartRequest ? s.reviewModeSmartText : s.reviewModeManualText}>{smartRequest ? 'SMART' : 'MANUAL'}</Text>
+        </View>
+      </View>
+      <Text style={s.reviewSummaryDetail}>{presentation.detail}</Text>
+      {presentation.code === 'personnel_file_blocked' && (
+        <Text style={s.reviewSummarySafety}>Personnel File enforcement remains active. Approval will be revalidated by the server.</Text>
+      )}
+    </View>
+  );
+}
+
 function TimelineLog({ timeline }: { timeline: any[] }) {
   if (!timeline.length) return null;
   return (
@@ -768,7 +811,7 @@ function TimelineLog({ timeline }: { timeline: any[] }) {
           <View style={s.timelineCopy}>
             <Text style={s.timelineTitle}>{event.label || event.step || 'Updated'}</Text>
             <Text style={s.timelineMeta}>{formatDateTime(event.at)}{event.by ? `  •  ${event.by}` : ''}</Text>
-            {!!event.note && <Text style={s.timelineNote}>{event.note}</Text>}
+            {!!event.note && <Text style={s.timelineNote}>{swapTimelineNoteLabel(event.note)}</Text>}
           </View>
         </View>
       ))}
@@ -839,6 +882,19 @@ const s = StyleSheet.create({
   exchangeNodeCircle: { width: 30, height: 30, borderRadius: 12, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center' },
   noteRow: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', marginTop: 11, paddingHorizontal: 3 },
   note: { flex: 1, color: requestExperienceColors.mutedText, fontSize: 13, fontWeight: '700', lineHeight: 18 },
+  reviewSummary: { marginTop: 12, borderRadius: 18, padding: 14, backgroundColor: 'rgba(255,247,237,0.92)', borderWidth: 1, borderColor: 'rgba(245,158,11,0.18)' },
+  reviewSummaryHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  reviewSummaryIcon: { width: 34, height: 34, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  reviewSummaryCopy: { flex: 1, minWidth: 0 },
+  reviewSummaryEyebrow: { color: requestExperienceColors.mutedText, fontSize: 10, fontWeight: '900', letterSpacing: 0.6 },
+  reviewSummaryTitle: { color: colors.text, fontSize: 13.5, lineHeight: 18, fontWeight: '900', marginTop: 2 },
+  reviewSummaryDetail: { color: requestExperienceColors.mutedText, fontSize: 12.5, lineHeight: 18, fontWeight: '700', marginTop: 9 },
+  reviewSummarySafety: { color: requestExperienceColors.coralText, fontSize: 11.5, lineHeight: 16, fontWeight: '800', marginTop: 7 },
+  reviewModeBadge: { borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5 },
+  reviewModeSmart: { backgroundColor: 'rgba(124,58,237,0.10)' },
+  reviewModeManual: { backgroundColor: 'rgba(100,116,139,0.10)' },
+  reviewModeSmartText: { color: colors.purple, fontSize: 10, fontWeight: '900', letterSpacing: 0.5 },
+  reviewModeManualText: { color: requestExperienceColors.mutedText, fontSize: 10, fontWeight: '900', letterSpacing: 0.5 },
   timelineBox: { marginTop: 11, borderTopWidth: 1, borderTopColor: 'rgba(16,33,61,0.07)', paddingTop: 10 },
   timelineHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
   timelineHeader: { color: colors.text, fontSize: 12.5, fontWeight: '900' },

@@ -128,6 +128,10 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /deviceAccountBindings/{document=**} {
+      allow read, write: if false;
+    }
+
     match /personnelFiles/{employeeId} {
       allow read: if canReadPersonnelFile(employeeId);
       allow write: if false;
@@ -167,6 +171,11 @@ service cloud.firestore {
     }
 
     match /shiftEventOperationalLocks/{document=**} {
+      allow read, write: if false;
+    }
+
+    // Event-scoped trainee coverage is attendance authority and is server-only.
+    match /traineeEventTrainerCoverage/{document=**} {
       allow read, write: if false;
     }
 
@@ -306,6 +315,7 @@ service cloud.firestore {
         && collectionId != 'employeeAccessPrincipals'
         && collectionId != 'employeeAccessScopes'
         && collectionId != 'employeeAuthUidBindings'
+        && collectionId != 'deviceAccountBindings'
         && collectionId != 'personnelFiles'
         && collectionId != 'settings'
         && collectionId != 'personnelRequirementCatalog'
@@ -316,6 +326,7 @@ service cloud.firestore {
         && collectionId != 'personnelBookingSubmissions'
         && collectionId != 'personnelVerificationSources'
         && collectionId != 'shiftEventOperationalLocks'
+        && collectionId != 'traineeEventTrainerCoverage'
         && collectionId != 'orienteeManualAssignments'
         && collectionId != 'orienteeManualAssignmentAudits'
         && collectionId != 'traineeAttendance'

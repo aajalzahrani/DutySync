@@ -340,7 +340,7 @@ export default function SwapRequestScreen({ navigation, route }: any) {
     try {
       const requesterPersonnelAllowed = await checkPersonnelFileRequestAllowed(user, 'swap');
       if (!requesterPersonnelAllowed.allowed) {
-        Alert.alert('Personnel File', 'This swap request cannot be submitted because one of the involved employees has expired Personnel File requirements.');
+        Alert.alert('Personnel File', 'This swap cannot be submitted because Personnel File requirements need attention for one of the involved employees. Expired or missing required items must be resolved first.');
         return;
       }
 
@@ -351,7 +351,7 @@ export default function SwapRequestScreen({ navigation, route }: any) {
         employeeIdNormalized: colleague.employeeId,
       }, 'swap');
       if (!colleaguePersonnelAllowed.allowed) {
-        Alert.alert('Personnel File', 'This swap request cannot be submitted because one of the involved employees has expired Personnel File requirements.');
+        Alert.alert('Personnel File', 'This swap cannot be submitted because Personnel File requirements need attention for one of the involved employees. Expired or missing required items must be resolved first.');
         return;
       }
 

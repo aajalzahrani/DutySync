@@ -1,0 +1,154 @@
+"use strict";
+
+const assert = require("assert");
+const fs = require("fs");
+const path = require("path");
+const {
+  candidateRows,
+  eventNeedsTraineeCoverage,
+  nextCoverageState,
+  resolveEventCoverageRelationship,
+} = require(path.join(__dirname, "..", "functions", "eventTraineeCoverage"));
+
+const canonical = (value) => String(value || "").trim().replace(/^0+/, "") || String(value || "").trim();
+const trainer = (employeeId, shiftCode, area) => ({ employeeId, employeeIdNormalized: employeeId, employeeName: `Trainer ${employeeId}`, shiftCode, rosterType: area, area });
+const relationship = {
+  orienteeKey: "trainee-101",
+  traineeEmployeeId: "101",
+  trainerEmployeeId: "A",
+  trainer: trainer("A", "D12", "cc"),
+  manual: true,
+  status: "manual",
+  entry: { employeeId: "101", employeeName: "Trainee 101", trainerCode: "D12" },
+  context: { date: "2026-09-20", targetShift: "day", targetArea: "cc" },
+};
+
+assert.equal(eventNeedsTraineeCoverage("annual_leave"), true);
+assert.equal(eventNeedsTraineeCoverage("code_change"), true);
+assert.equal(eventNeedsTraineeCoverage("early_leave"), true);
+assert.equal(eventNeedsTraineeCoverage("late_coming"), true);
+assert.equal(eventNeedsTraineeCoverage("overtime"), false);
+assert.equal(eventNeedsTraineeCoverage("time_owing"), false);
+console.log("PASS coverage-required Event policy");
+
+const stateAB = {
+  revision: 1,
+  layers: [{ sourceEventId: "EV-A", displacedTrainerEmployeeId: "A", replacementTrainerEmployeeId: "B", targetShift: "day", targetArea: "cc" }],
+};
+let result = resolveEventCoverageRelationship({ relationship, state: stateAB, trainerPool: [trainer("B", "D12", "cc")], canonicalEmployeeId: canonical });
+assert.equal(result.trainerEmployeeId, "B");
+assert.equal(result.status, "event_coverage");
+console.log("PASS A -> B temporary coverage");
+
+const stateABC = {
+  revision: 2,
+  layers: [
+    { sourceEventId: "EV-A", displacedTrainerEmployeeId: "A", replacementTrainerEmployeeId: "B", targetShift: "day", targetArea: "cc" },
+    { sourceEventId: "EV-B", displacedTrainerEmployeeId: "B", replacementTrainerEmployeeId: "C", targetShift: "day", targetArea: "cc" },
+  ],
+};
+result = resolveEventCoverageRelationship({ relationship, state: stateABC, trainerPool: [trainer("C", "D12", "cc")], canonicalEmployeeId: canonical });
+assert.equal(result.trainerEmployeeId, "C");
+assert.deepEqual(result.eventCoverageChain.map((item) => item.sourceEventId), ["EV-A", "EV-B"]);
+console.log("PASS nested A -> B -> C coverage when A and B are unavailable");
+
+result = resolveEventCoverageRelationship({ relationship, state: stateABC, trainerPool: [trainer("A", "D12", "cc"), trainer("B", "D12", "cc")], canonicalEmployeeId: canonical, excludeEventId: "EV-A" });
+assert.equal(result.trainerEmployeeId, "A");
+assert.equal(result.eventCoverageApplied, false);
+console.log("PASS amendment preview excludes its own existing layer");
+
+const conflicting = {
+  revision: 3,
+  layers: [
+    { sourceEventId: "EV-A1", displacedTrainerEmployeeId: "A", replacementTrainerEmployeeId: "B", targetShift: "day" },
+    { sourceEventId: "EV-A2", displacedTrainerEmployeeId: "A", replacementTrainerEmployeeId: "C", targetShift: "day" },
+  ],
+};
+result = resolveEventCoverageRelationship({ relationship, state: conflicting, trainerPool: [trainer("B", "D12", "cc"), trainer("C", "D12", "cc")], canonicalEmployeeId: canonical });
+assert.equal(result.status, "TRAINER_REASSIGNMENT_REQUIRED");
+assert.equal(result.trainerEmployeeId, "");
+console.log("PASS conflicting trainer coverage fails closed");
+
+const pool = [
+  trainer("A", "D12", "cc"),
+  trainer("101", "D12", "cc"),
+  trainer("B", "D12", "cc"),
+  trainer("C", "D12", "gc"),
+];
+const candidates = candidateRows({ relationship, trainerPool: pool, canonicalEmployeeId: canonical, excludedEmployeeId: "A" });
+assert.deepEqual(candidates.map((item) => item.employeeId), ["B", "C"]);
+assert.equal(candidates[0].sameArea, true);
+console.log("PASS candidate list excludes affected trainer and trainee, preserves same-shift options");
+
+const firstState = nextCoverageState({
+  existingState: null,
+  date: "2026-09-20",
+  relationship,
+  eventId: "EV-A",
+  layer: { sourceEventId: "EV-A", displacedTrainerEmployeeId: "A", replacementTrainerEmployeeId: "B" },
+  actor: { employeeId: "9000", name: "Operation" },
+  serverTimestamp: "SERVER_TIME",
+});
+assert.equal(firstState.layers.length, 1);
+const nestedState = nextCoverageState({
+  existingState: firstState,
+  date: "2026-09-20",
+  relationship,
+  eventId: "EV-B",
+  layer: { sourceEventId: "EV-B", displacedTrainerEmployeeId: "B", replacementTrainerEmployeeId: "C" },
+  actor: { employeeId: "9000", name: "Operation" },
+  serverTimestamp: "SERVER_TIME",
+});
+assert.equal(nestedState.layers.length, 2);
+const afterAEnds = nextCoverageState({
+  existingState: nestedState,
+  date: "2026-09-20",
+  relationship,
+  eventId: "EV-A",
+  layer: null,
+  removeOnly: true,
+  actor: { employeeId: "9000", name: "Operation" },
+  serverTimestamp: "SERVER_TIME",
+});
+assert.deepEqual(afterAEnds.layers.map((item) => item.sourceEventId), ["EV-B"]);
+console.log("PASS Event-owned layers add/remove independently");
+
+const root = path.join(__dirname, "..");
+const eventsUi = fs.readFileSync(path.join(root, "app", "EventsScreen.tsx"), "utf8");
+const attendance = fs.readFileSync(path.join(root, "functions", "traineeAttendance.js"), "utf8");
+const mutation = fs.readFileSync(path.join(root, "functions", "shiftEventMutation.js"), "utf8");
+const coverageModule = fs.readFileSync(path.join(root, "functions", "eventTraineeCoverage.js"), "utf8");
+const rules = fs.readFileSync(path.join(root, "firestore.rules"), "utf8");
+assert(eventsUi.includes("Keep training covered"));
+assert(eventsUi.includes("Use for all"));
+assert(eventsUi.includes("BEST MATCH"));
+assert(eventsUi.includes("previewOperationalTraineeCoverage"));
+assert(eventsUi.includes("if (step < 3)"));
+assert(eventsUi.includes("if (step !== 3) return;"));
+assert(attendance.includes('where("date", "==", dateKey).limit(EVENT_TRAINER_COVERAGE_LIMIT + 1)'));
+assert(attendance.includes('lock?.traineeCoverageUnavailable === true'));
+assert(mutation.includes('traineeCoverageUnavailable: state.relevant.some((event) => eventNeedsTraineeCoverage(event?.eventType))'));
+assert(!attendance.includes("Promise.all(baseRelationships.map((relationship) => db.collection(TRAINEE_EVENT_COVERAGE_COLLECTION)"));
+assert(mutation.includes('action === "trainer_coverage_preview"'));
+assert(mutation.includes("traineeCoveragePlan"));
+assert(!coverageModule.includes("sendPush"));
+assert(!coverageModule.includes("notifications"));
+assert(rules.includes("match /traineeEventTrainerCoverage/{document=**}"));
+assert(rules.includes("collectionId != 'traineeEventTrainerCoverage'"));
+console.log("PASS polished UX + step-scoped preview + no replacement notification + bounded server-only authority");
+
+const indexSource = fs.readFileSync(path.join(root, "functions", "index.js"), "utf8");
+const indexes = JSON.parse(fs.readFileSync(path.join(root, "firestore.indexes.json"), "utf8"));
+const contract = JSON.parse(fs.readFileSync(path.join(root, "scripts", "firebase-production-release-gate.contract.json"), "utf8"));
+assert.equal((contract.expectedFunctions || []).length, 143);
+assert((contract.expectedFunctions || []).some((item) => item.name === "processTraineeAttendanceAutoCheckoutTask" && item.version === "v1" && item.trigger === "taskQueue" && item.runtime === "nodejs22"));
+assert.equal((indexes.indexes || []).length, 45);
+assert.equal((indexes.indexes || []).filter((item) => item.collectionGroup === "traineeAttendance" && item.fields?.[0]?.fieldPath === "traineeEmployeeId" && item.fields?.[1]?.fieldPath === "date").length, 1);
+assert(indexSource.includes("exports.claimCurrentDeviceAccountBinding"));
+assert(!indexSource.includes("eventTraineeCoverage"));
+assert(rules.includes("match /deviceAccountBindings/{document=**}"));
+assert(attendance.includes("LATE_CHECK_IN_THRESHOLD_MS = 60 * 1000"));
+assert(attendance.includes('latenessReviewStatus: capturedLateness.isLate ? "PENDING" : "NOT_LATE"'));
+console.log("PASS rebase preserves Device Account Binding + Attendance Lateness while allowing only the reviewed Auto Checkout task topology addition / 45 indexes");
+
+console.log("EVENT TRAINEE COVERAGE v1.0.1 REBASE smoke passed: 9 groups.");
