@@ -24,15 +24,16 @@ function check(condition, message) {
 
 check(contract.projectId === 'staff-request-app', 'production project is pinned to staff-request-app');
 check(contract.databaseId === '(default)', 'default Firestore database is pinned');
-check(contract.expectedFunctions.length === 143, 'function architecture contract contains 143 reviewed Functions including Device Account Binding, Trainee Attendance Auto Checkout, Personnel File platform functions, employee authority mutation and employee directory read');
+check(contract.expectedFunctions.length === 144, 'function architecture contract contains 144 reviewed Functions including Device Account Binding, Trainee Attendance Auto Checkout, Personnel File platform functions, employee authority mutation and employee directory read');
 check(new Set(contract.expectedFunctions.map((item) => item.name)).size === contract.expectedFunctions.length, 'function architecture contract has no duplicate names');
 check(contract.expectedRuntime.functionsNode === '22', 'authoritative Functions runtime contract requires Node 22');
-check(contract.expectedFunctions.every((item) => item.runtime === 'nodejs22'), 'all 143 contracted Functions require nodejs22');
+check(contract.expectedFunctions.every((item) => item.runtime === 'nodejs22'), 'all 144 contracted Functions require nodejs22');
 check(contract.requiredSmokeChecks.some((item) => item.label === 'Node 22 runtime compatibility' && item.command === 'node' && item.args?.[0] === 'scripts/node-runtime-22-smoke.js'), 'Node 22 runtime compatibility is part of every reviewed Firebase release');
 check(typeof contract.protectedFiles['scripts/firebase-production-release-gate.js'] === 'string' && typeof contract.protectedFiles['scripts/node-runtime-22-smoke.js'] === 'string', 'release gate and Node 22 proof are byte-for-byte protected');
 check(contract.expectedFunctions.some((item) => item.name === 'educatorHubApi' && item.version === 'v2' && item.trigger === 'callable'), 'Educator Hub callable is explicitly contracted');
 check(contract.expectedFunctions.some((item) => item.name === 'educatorSummativeApi' && item.version === 'v2' && item.trigger === 'callable'), 'Educator Summative callable is explicitly contracted');
 check(contract.expectedFunctions.some((item) => item.name === 'traineeAttendanceApi' && item.version === 'v2' && item.trigger === 'callable'), 'Trainee Attendance callable is explicitly contracted');
+check(contract.expectedFunctions.some((item) => item.name === 'technicalSupportApi' && item.version === 'v2' && item.trigger === 'callable'), 'Technical Support callable is explicitly contracted');
 check(contract.expectedFunctions.some((item) => item.name === 'processTraineeAttendanceAutoCheckoutTask' && item.version === 'v1' && item.trigger === 'taskQueue' && item.runtime === 'nodejs22'), 'Trainee Attendance Auto Checkout Cloud Task worker is explicitly contracted on Node 22');
 const attendanceQueueIam = contract.requiredTaskQueueIamBindings.find((item) => item.id === 'trainee-attendance-auto-checkout-enqueuer');
 check(attendanceQueueIam?.queue === 'processTraineeAttendanceAutoCheckoutTask', 'Trainee Attendance Auto Checkout queue IAM is explicitly contracted');

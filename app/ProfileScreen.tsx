@@ -194,6 +194,13 @@ export default function ProfileScreen({ navigation, route }: any) {
         visible: ownerOnly,
       },
       {
+        key: 'contactUs',
+        title: 'Contact us',
+        subtitle: 'For technical issues related to DutySync only.',
+        icon: 'help-buoy-outline',
+        visible: !demo && !session.isViewAsActive && !showcase,
+      },
+      {
         key: 'resetDemo',
         title: showcase ? 'Reset Showcase Data' : 'Reset Demo Data',
         subtitle: showcase ? 'Restore the original local showcase records.' : 'Restore the original Demo records.',
@@ -236,7 +243,7 @@ export default function ProfileScreen({ navigation, route }: any) {
   const managementGroup = groupByKey.management?.visible ? groupByKey.management : null;
   const operationGroup = groupByKey.operation?.visible ? groupByKey.operation : null;
   const adminGroups = visibleGroups(['viewAs', 'schedulingEngine', 'owner']);
-  const supportGroups = visibleGroups(['resetDemo', 'policies', 'about']);
+  const supportGroups = visibleGroups(['contactUs', 'resetDemo', 'policies', 'about']);
 
   const displayName = user?.fullName || user?.employeeName || 'DutySync User';
   const employeeId = user?.employeeId || user?.employeeNumber || 'Not available';

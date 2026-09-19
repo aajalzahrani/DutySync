@@ -78,25 +78,25 @@ check("release contract requires Node 22 and firebase-functions 6.6.0", () => {
   assert.equal(contract.expectedRuntime?.firebaseFunctions, "6.6.0");
 });
 
-check("all 143 current contracted Functions use nodejs22", () => {
-  assert.equal(expectedFunctions.length, 143);
-  assert.deepEqual(countBy(expectedFunctions, "runtime"), { nodejs22: 143 });
+check("all 144 current contracted Functions use nodejs22", () => {
+  assert.equal(expectedFunctions.length, 144);
+  assert.deepEqual(countBy(expectedFunctions, "runtime"), { nodejs22: 144 });
   assert.equal(contract.expectedRuntime?.functionsNode, "22");
   assert.ok(expectedFunctions.every((item) => item.runtime !== "nodejs20"));
 });
 
 check("Function names match the current reviewed topology", () => {
   const digest = sha256(expectedFunctions.map((item) => item.name).sort().join("\n"));
-  assert.equal(digest, "44C93992BB8C6099E3192A614D23DF9203C0DDC7C50003832CBB14AFCF7B6ACC");
+  assert.equal(digest, "0168D0612EE8008DE1D6046EFA85C7E5F4221D452A2B3EC0CD32499223257939");
 });
 
-check("Function generations are 41 Gen1 and 102 Gen2", () => {
-  assert.deepEqual(countBy(expectedFunctions, "version"), { v1: 41, v2: 102 });
+check("Function generations are 41 Gen1 and 103 Gen2", () => {
+  assert.deepEqual(countBy(expectedFunctions, "version"), { v1: 41, v2: 103 });
 });
 
 check("Function trigger topology is unchanged", () => {
   assert.deepEqual(countBy(expectedFunctions, "trigger"), {
-    callable: 106,
+    callable: 107,
     https: 2,
     "providers/cloud.firestore/eventTypes/document.create": 3,
     "providers/cloud.firestore/eventTypes/document.update": 2,
@@ -107,19 +107,19 @@ check("Function trigger topology is unchanged", () => {
 });
 
 check("Function region and memory topology is unchanged", () => {
-  assert.deepEqual(countBy(expectedFunctions, "location"), { "us-central1": 143 });
-  assert.deepEqual(countBy(expectedFunctions, "memory"), { 256: 133, 512: 8, 1024: 2 });
+  assert.deepEqual(countBy(expectedFunctions, "location"), { "us-central1": 144 });
+  assert.deepEqual(countBy(expectedFunctions, "memory"), { 256: 134, 512: 8, 1024: 2 });
 });
 
 check("all non-runtime topology fields are unchanged", () => {
   const invariant = expectedFunctions.map(({ runtime, ...item }) => item);
-  assert.equal(sha256(JSON.stringify(invariant)), "DFDF50E327347705E9D06B3FFFEAF7D1E2D537F77F30A011F8577A27C208579A");
+  assert.equal(sha256(JSON.stringify(invariant)), "C989D1E7E67D84920460D0CA5FF1AF74110EB0DD8F477E0C746D2EE655E4D221");
 });
 
-check("Function implementation and explicit timeout/concurrency source matches the reviewed Attendance Attempt Monitor baseline", () => {
+check("Function implementation and explicit timeout/concurrency source matches the reviewed Technical Support baseline", () => {
   const source = functionJavaScriptDigest();
-  assert.equal(source.files.length, 45);
-  assert.equal(source.sha256, "3DB662E66D986269F74D85842B8B0D519A1219180F42F2BC6673661023739544");
+  assert.equal(source.files.length, 46);
+  assert.equal(source.sha256, "CE146FAF6060312926099B340F98F45435904FF34BB6CB47785A601DECCBBD62");
 });
 
 check("Functions dependency declarations remain unchanged", () => {
@@ -137,8 +137,8 @@ check("installed Functions dependency versions remain unchanged", () => {
   assert.equal(functionsLock.packages?.["node_modules/xlsx"]?.version, "0.18.5");
 });
 
-check("Firestore Rules match the reviewed Device Binding + Event trainee coverage authority contract", () => {
-  assert.equal(fileSha256("firestore.rules"), "337423AE4B616218618D5B260E060AF7C1C31DDB197D960498EC28C0A1B28CDB");
+check("Firestore Rules match the reviewed Technical Support callable-only authority contract", () => {
+  assert.equal(fileSha256("firestore.rules"), "A47A40031B899ADDEB704CF6DB69DD669DD17B13072168253FDAE92135443B4A");
 });
 
 check("Storage Rules are byte-for-byte unchanged", () => {
@@ -166,9 +166,9 @@ check("app and EAS native configuration are byte-for-byte unchanged", () => {
   assert.equal(easConfig.build?.production?.node, "20.19.4");
 });
 
-check("query surface preserves the reviewed Attendance Attempt Monitor index contract", () => {
-  assert.equal(contract.querySurface?.fileCount, 66);
-  assert.equal(contract.querySurface?.overallSha256, "B36F34EA4830AD33BD808E440A8E5EF5C0BBE370D00207C99DB701C5686405E3");
+check("query surface preserves the reviewed Technical Support index contract", () => {
+  assert.equal(contract.querySurface?.fileCount, 67);
+  assert.equal(contract.querySurface?.overallSha256, "7DA717801F0D0A24239B7DF8AF13A51647FD1B939777C1EEAF3624074CBCB551");
   assert.equal((readJson("firestore.indexes.json").indexes || []).length, 45);
 });
 

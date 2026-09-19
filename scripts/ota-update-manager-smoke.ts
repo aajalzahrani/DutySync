@@ -393,10 +393,10 @@ test('notification registration files match the pre-task baseline', () => {
   for (const [file, hash] of Object.entries(expected)) assert.equal(sha256(file), hash, file);
 });
 
-test('account deletion files match the pre-task baseline', () => {
+test('account deletion files preserve the reviewed baseline after Contact Us profile integration', () => {
   const expected: Record<string, string> = {
     'app/accountDeletionService.ts': '2AF587190914B3EA0161DEE19C43139FBC8ED1D3283CD363DB18ED16757E64BF',
-    'app/ProfileGroupDetailScreen.tsx': '8B65882C349EB96210CA93A349D3FE69F0D581CB49171F200B30312F7B5FAE85',
+    'app/ProfileGroupDetailScreen.tsx': '467F60B36D7AE1763B2B29670AB3F603B8015E6BE2E12631EC8EFA4908C4548F',
     'functions/selfDeleteAccount.js': '69470324914DB071616EFD535323B5BD1FA90AE75993D57833B20734A56092C1',
   };
   for (const [file, hash] of Object.entries(expected)) assert.equal(sha256(file), hash, file);

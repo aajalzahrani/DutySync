@@ -140,7 +140,8 @@ console.log("PASS polished UX + step-scoped preview + no replacement notificatio
 const indexSource = fs.readFileSync(path.join(root, "functions", "index.js"), "utf8");
 const indexes = JSON.parse(fs.readFileSync(path.join(root, "firestore.indexes.json"), "utf8"));
 const contract = JSON.parse(fs.readFileSync(path.join(root, "scripts", "firebase-production-release-gate.contract.json"), "utf8"));
-assert.equal((contract.expectedFunctions || []).length, 143);
+assert.equal((contract.expectedFunctions || []).length, 144);
+assert((contract.expectedFunctions || []).some((item) => item.name === "technicalSupportApi" && item.version === "v2" && item.trigger === "callable" && item.runtime === "nodejs22"));
 assert((contract.expectedFunctions || []).some((item) => item.name === "processTraineeAttendanceAutoCheckoutTask" && item.version === "v1" && item.trigger === "taskQueue" && item.runtime === "nodejs22"));
 assert.equal((indexes.indexes || []).length, 45);
 assert.equal((indexes.indexes || []).filter((item) => item.collectionGroup === "traineeAttendance" && item.fields?.[0]?.fieldPath === "traineeEmployeeId" && item.fields?.[1]?.fieldPath === "date").length, 1);

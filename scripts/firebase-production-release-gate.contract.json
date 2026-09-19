@@ -1076,6 +1076,14 @@
       "runtime": "nodejs22"
     },
     {
+      "name": "technicalSupportApi",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs22"
+    },
+    {
       "name": "traineeAttendanceApi",
       "version": "v2",
       "trigger": "callable",
@@ -1153,18 +1161,18 @@
     "firebaseFunctions": "6.6.0"
   },
   "protectedFiles": {
-    "firestore.rules": "337423AE4B616218618D5B260E060AF7C1C31DDB197D960498EC28C0A1B28CDB",
-    "functions/index.js": "CA950910FF31F78B3A7F110621021A85C957B60ADA053E992BF3E74507EA1CAE",
+    "firestore.rules": "A47A40031B899ADDEB704CF6DB69DD669DD17B13072168253FDAE92135443B4A",
+    "functions/index.js": "AE6BF976CE2EA894D822720E5973CEFAF0CAF7B91018F803331643D590E0F02F",
     "functions/educatorSummative.js": "7B8DF70B8F7B2CBDBCEB380090387B17CE636C26F0A7CD07C54D5908A2D4B831",
     "functions/educatorSummativeTemplateV1.js": "2112022DC3FC19CA95CED1252FD8293B17E5123A5EF50835D98CD47408256B1C",
     "scripts/firebase-production-release-gate.js": "D3881902FC95DC27E8AFC1CC2BAE0D6BBC395EF2B793BEA182FB382F98B16DED",
-    "scripts/firebase-production-release-gate-smoke.js": "E48E8C8DE999F7BB9A02A799839928E5BE399CB79E8CCDC5290FF2358AA3CAE2",
-    "scripts/node-runtime-22-smoke.js": "D770399F07A83175B3148CEF6DF4E6D7E97E71C9FD3CB1950A2F8E2809FE9AE8",
+    "scripts/firebase-production-release-gate-smoke.js": "D55210862AC9CB616FA7BC7EB8CD891A19C7AC5E35336CB8125B0AEDEEEEC1D3",
+    "scripts/node-runtime-22-smoke.js": "2048707CC3DC9403A9CC8FB4B907BEA39A2B58E63493A83E28B3348C62739448",
     "functions/educatorHub.js": "61584681E877BA974A4394740AA8E64A2F1BEB1BD76E7CD02B66B66C844449F9",
     "functions/traineeAttendance.js": "330F1BB07DEA4335698B856CAF1213DB9651C766827BEF31B039159BC64AE906",
     "scripts/trainee-attendance-wave-smoke.js": "73C24DEAF1B8D552F092555493FA8DB542D185D4948F3023DF08D071CEA3DF4B",
     "functions/traineeReviewProjection.js": "851E34ACFF734064E3A5E75911FE57606F2A0A9F2279F5F4778187719D6DCBDD",
-    "functions/notificationContract.js": "C630A2B04CC12EE7A0E27F9D69566188770EDB967FDC26C8E968940ECEE7E32A",
+    "functions/notificationContract.js": "369AD4863B3C7CEA84EF154FF911A3CA27EA78F9B7B30FEE62452C6B5CCBAA17",
     "scripts/educator-hub-spot-delete-v166-smoke.js": "06FBABA0388DBAC59AD24264CF2CAD0F7FEDE09A6A0D9C4976CECFB5D40235A8",
     "scripts/educator-hub-trainee-events-v170-smoke.js": "7DA04900FED53CC7603E2DFFE530EE604F5ED73E67F4EC4AF69BEB5F50E307AA",
     "scripts/trainee-attendance-control-weekend-smoke.js": "CC2B16F817B7FB825BEC935346C1ED2960DB108DA3485D6D67DB2085D6842BD7",
@@ -1174,7 +1182,9 @@
     "scripts/device-account-binding-smoke.js": "D959B38C89880B197A2B74528F79F555C0D9A29C6CF686FFBDAB56DAD9E14165",
     "functions/shiftEventMutation.js": "B0C319520E25330EF6905018229B197E8A35212EF79A773EF3CB0A48ABD7E61A",
     "functions/eventTraineeCoverage.js": "CB2B9AD5468C780172B922C267C79B30D398BC413BC0F59E7526BCDBAA2A71F2",
-    "scripts/event-trainee-coverage-v101-smoke.js": "32A41960866ADE53513CCE7F110D7129145C8DF1B446CA90B3DD884180EFCC1E"
+    "scripts/event-trainee-coverage-v101-smoke.js": "169D8A4B8903A8F54980F8D16FB706725103761424580E5F0CB1CD4465A04F0B",
+    "functions/technicalSupport.js": "9697ACB341CD11590EB84C50F86B7094C217C8D769F628DE1C7109025121B358",
+    "scripts/technical-support-contact-us-smoke.js": "93640254B6FEF43BE0AD9C2BB514EB6330262F8E5570C31D22664C6FA218474D"
   },
   "criticalQueryIndexes": [
     {
@@ -1266,8 +1276,8 @@
     }
   ],
   "querySurface": {
-    "overallSha256": "B36F34EA4830AD33BD808E440A8E5EF5C0BBE370D00207C99DB701C5686405E3",
-    "fileCount": 66,
+    "overallSha256": "7DA717801F0D0A24239B7DF8AF13A51647FD1B939777C1EEAF3624074CBCB551",
+    "fileCount": 67,
     "files": {
       "app/AccessRequestsScreen.tsx": "E81E41B90962E6FF5D8E6F8098600595019181B2CD48FFB207B9C0EEE826232A",
       "app/ActivateAccountScreen.tsx": "1C77097A5568F1B4C538F7FB35BBE7E6989F4302F1B334FCEDD72C003CA8A4CE",
@@ -1333,6 +1343,7 @@
       "functions/swapAutoApproval.js": "B182E5FDAFAD54F5C437118A7F047DDCE18DC3970B505CFCE7F751B05D0ECC2C",
       "functions/swapDecision.js": "23B7FF119F2BB118AE844916FF5D6676F654F61EE85FB37F53085DB9285D2FED",
       "functions/swapDerivedScheduleSync.js": "FC36AD615816B2A4DD6BB0CD7401536A7318CE81760D6D088A0FDA2B47409F9A",
+      "functions/technicalSupport.js": "A506F59EA3ACB3A94AE42EBC5A2A61EC853839CF0F7F3D07D743A986B136E2A4",
       "functions/timeBalance.js": "BB5B50D67EF9036C4DFFBB5C8407F32983A49B5DC77CBB94A40BD8DB39B62D2C",
       "functions/traineeAttendance.js": "8F2D7B8929EC8BC1F3C8185163A4F13D61D6CE8C4FAE475432BA7244475A6B18"
     }
@@ -1537,15 +1548,22 @@
       "args": [
         "scripts/device-account-binding-smoke.js"
       ]
+    },
+    {
+      "label": "Technical Support Contact Us",
+      "command": "node",
+      "args": [
+        "scripts/technical-support-contact-us-smoke.js"
+      ]
     }
   ],
   "lastReviewedChange": {
-    "id": "trainee-attendance-attempt-monitor-v1.0.0",
-    "scope": "Add privacy-bounded, immutable check-in attempt evidence to the existing Trainee Attendance callable and surface it in the existing Attendance Control daily report. The attendance state machine, QR contract, authority checks, Auto Checkout behavior, correction behavior, notification behavior, and existing attendance records remain unchanged. Attempt telemetry is best effort and cannot block attendance.",
-    "queryReview": "Reviewed Firestore impact on the current 66-file query surface. Attendance Control adds one bounded date-scoped Admin query against traineeAttendanceAudits, limited to 440 documents and used only when the daily control report loads. No listener, polling, client query, persistent summary document, composite index, or multi-range query is introduced. Query surface remains 66 files with reviewed fingerprint B36F34EA4830AD33BD808E440A8E5EF5C0BBE370D00207C99DB701C5686405E3.",
-    "functionsIndexReview": "Function topology remains exactly 143 Functions: 41 Gen1 and 102 Gen2, all on Node 22. No export is added or removed. The existing traineeAttendanceApi callable contains the attempt-monitor implementation and processTraineeAttendanceAutoCheckoutTask remains unchanged.",
+    "id": "technical-support-contact-us-v1.0.0",
+    "scope": "Add Profile Contact us for authenticated real users with one optional image up to 2 MiB, two request states only (In Process and Solved), exact primary-owner 7838 administration in Owner Space, and push notifications for new and solved requests. The client uses existing OTA-compatible dependencies; request data and attachments remain server-authoritative.",
+    "queryReview": "Reviewed query surface refreshed after Technical Support callable: 67 query-bearing files / 7DA717801F0D0A24239B7DF8AF13A51647FD1B939777C1EEAF3624074CBCB551. No composite index added; firestore.indexes.json remains at 45 reviewed indexes.",
+    "functionsIndexReview": "Function topology adds one reviewed Gen2 callable technicalSupportApi. Existing Functions keep their trigger, runtime, region, and memory contracts.",
     "firestoreIndexesChanged": false,
-    "firestoreIndexReview": "No Firestore composite index is added by the Attendance Lifecycle wave. The existing 45-index reviewed configuration is preserved; Attendance report generation continues to use bounded existing reads and in-memory reconciliation.",
-    "nodeRuntimeSmokeReview": "Node 22 remains authoritative for all 143 Production Functions. The Functions JavaScript module count remains 45; topology changes only by adding the reviewed Gen1 Auto Checkout taskQueue export. Dependency declarations, native app configuration, Firebase project configuration, Rules, and the 45-index Firestore configuration remain unchanged."
+    "firestoreIndexReview": "No composite Firestore index is added. Technical Support uses one single-field requester equality query and bounded owner reads; the existing 45-index reviewed configuration is preserved.",
+    "nodeRuntimeSmokeReview": "Node 22 remains authoritative for all 144 Production Functions. Technical Support baseline contains 46 reviewed JavaScript modules; root/native dependency declarations remain unchanged."
   }
 }

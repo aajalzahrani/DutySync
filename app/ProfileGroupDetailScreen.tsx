@@ -26,6 +26,9 @@ import { httpsCallable } from './viewAs/guardedFunctions';
 import { EmptyBox, FieldRow, PremiumCard, canUseDashboard, getInitials, roleKey, ui } from './DutySyncUI';
 import { auth, cloudFunctions, db } from './firebaseConfig';
 import { colors, shadow } from './theme';
+import { canonicalEmployeeId } from './employeeAccess';
+import TechnicalSupportPanel from './technicalSupport/TechnicalSupportPanel';
+import { listOwnerTechnicalSupportRequests } from './technicalSupport/technicalSupportService';
 import { ProfileDetailHeroGraphic, type ProfileDetailHeroKind } from './profile/ProfilePremiumVisuals';
 import RosterImport from './components/RosterImport';
 import {
@@ -55,6 +58,8 @@ type GroupKey =
   | 'management'
   | 'operation'
   | 'owner'
+  | 'contactUs'
+  | 'technicalSupportAdmin'
   | 'policies'
   | 'about'
   | 'broadcastNotification'
@@ -212,7 +217,7 @@ function normalizeRole(role: any) {
   return roleKey(role);
 }
 
-function GroupActionRow({ icon, title, subtitle, onPress, tone = colors.coral }: any) {
+function GroupActionRow({ icon, title, subtitle, onPress, tone = colors.coral, badge }: any) {
   return (
     <TouchableOpacity
       style={s.actionRow}
@@ -231,6 +236,7 @@ function GroupActionRow({ icon, title, subtitle, onPress, tone = colors.coral }:
         <Text style={s.actionTitle}>{title}</Text>
         {!!subtitle && <Text style={s.actionSubtitle}>{subtitle}</Text>}
       </View>
+      {!!badge && <View style={[s.actionBadge, { backgroundColor: `${tone}16`, borderColor: `${tone}28` }]}><Text style={[s.actionBadgeText, { color: tone }]}>{badge}</Text></View>}
       <View style={[s.actionArrow, { backgroundColor: `${tone}10` }]}>
         <Ionicons name="arrow-forward" size={17} color={tone} />
       </View>
@@ -274,6 +280,29 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
   const normalizedRole = normalizeRole(user?.role);
   const verifiedForManagement = demo || session.verificationStatus === 'verified';
   const ownerOnly = verifiedForManagement && normalizedRole === 'owner';
+  const primaryOwner = ownerOnly && (() => {
+    try { return canonicalEmployeeId(user?.employeeIdNormalized || user?.employeeId || user?.id) === '7838'; }
+    catch { return false; }
+  })();
+  const [technicalSupportInProcessCount, setTechnicalSupportInProcessCount] = useState(0);
+  useEffect(() => {
+    if (groupKey !== 'owner' || !primaryOwner || demo || session.isViewAsActive || session.isShowcaseActive) {
+      setTechnicalSupportInProcessCount(0);
+      return undefined;
+    }
+    let active = true;
+    const refresh = async () => {
+      try {
+        const requests = await listOwnerTechnicalSupportRequests();
+        if (active) setTechnicalSupportInProcessCount(requests.filter((item) => item.status === 'in_process').length);
+      } catch {
+        if (active) setTechnicalSupportInProcessCount(0);
+      }
+    };
+    void refresh();
+    const unsubscribe = navigation?.addListener?.('focus', () => { void refresh(); });
+    return () => { active = false; if (typeof unsubscribe === 'function') unsubscribe(); };
+  }, [demo, groupKey, navigation, primaryOwner, session.isShowcaseActive, session.isViewAsActive]);
   const ownerOrOperation = verifiedForManagement && ['owner', 'operation'].includes(normalizedRole);
   const canViewManagement = ownerOrOperation
     || canViewStaffPersonnelFiles(user?.role);
@@ -707,6 +736,8 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
       management: { title: 'Management', subtitle: 'People, schedules, and Personnel File access for your role.', eyebrow: 'WORKFORCE MANAGEMENT', tone: 'blue', kind: 'management' },
       operation: { title: 'Operations', subtitle: 'Operational workspaces, monitoring, imports, and controls.', eyebrow: 'OPERATIONS WORKSPACE', tone: 'coral', kind: 'operation' },
       owner: { title: 'Owner Space', subtitle: 'Protected owner-only controls and account administration.', eyebrow: 'OWNER CONTROL', tone: 'amber', kind: 'owner' },
+      contactUs: { title: 'Contact us', subtitle: 'Send and track technical support requests for DutySync.', eyebrow: 'DUTYSYNC SUPPORT', tone: 'teal', kind: 'notifications' },
+      technicalSupportAdmin: { title: 'Technical Support', subtitle: 'Review technical support requests and close resolved issues.', eyebrow: 'OWNER SUPPORT', tone: 'amber', kind: 'owner' },
       policies: { title: 'Policies', subtitle: 'DutySync privacy and user policy information.', eyebrow: 'POLICIES & PRIVACY', tone: 'lavender', kind: 'policies' },
       about: { title: 'About DutySync', subtitle: 'App version, role access, support, and product information.', eyebrow: 'APP INFORMATION', tone: 'blue', kind: 'about' },
       broadcastNotification: { title: 'Broadcast Notification', subtitle: 'Build, verify and send an exact recipient audience with confidence.', eyebrow: 'OWNER BROADCAST', tone: 'coral', kind: 'broadcast' },
@@ -927,7 +958,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
   }
 
 
-  function renderRowList(items: Array<{ key: string; title: string; subtitle: string; icon: keyof typeof Ionicons.glyphMap; onPress: () => void }>) {
+  function renderRowList(items: Array<{ key: string; title: string; subtitle: string; icon: keyof typeof Ionicons.glyphMap; onPress: () => void; badge?: string }>) {
     return (
       <PremiumCard style={s.actionListCard}>
         {items.map((item, index) => (
@@ -1276,6 +1307,14 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
             icon: 'key-outline',
             onPress: () => navigation.navigate('OwnerPasswordReset', { user }),
           },
+          ...(primaryOwner ? [{
+            key: 'technical-support',
+            title: 'Technical Support',
+            subtitle: 'Review new support requests and close resolved issues.',
+            icon: 'help-buoy-outline' as keyof typeof Ionicons.glyphMap,
+            badge: technicalSupportInProcessCount > 0 ? String(technicalSupportInProcessCount) : undefined,
+            onPress: () => navigation.navigate('ProfileGroupDetail', { groupKey: 'technicalSupportAdmin', user }),
+          }] : []),
           {
             key: 'personnel-controls',
             title: 'Personnel File Controls',
@@ -1284,6 +1323,12 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
             onPress: () => navigation.navigate('ProfileGroupDetail', { groupKey: 'personnelFileControls', user }),
           },
         ]);
+      case 'contactUs':
+        if (demo || session.isViewAsActive || session.isShowcaseActive) return <EmptyBox title="Support is unavailable in this mode." />;
+        return <TechnicalSupportPanel mode="requester" initialRequestId={String(route?.params?.requestId || '')} />;
+      case 'technicalSupportAdmin':
+        if (!primaryOwner || demo || session.isViewAsActive || session.isShowcaseActive) return <EmptyBox title="Access restricted" subtitle="This section is available to the primary Owner only." />;
+        return <TechnicalSupportPanel mode="owner" initialRequestId={String(route?.params?.requestId || '')} />;
       case 'policies':
         return renderRowList([
           {
@@ -2020,6 +2065,8 @@ const s = StyleSheet.create({
     marginTop: 4,
     lineHeight: 18,
   },
+  actionBadge: { minWidth: 30, height: 30, borderRadius: 15, paddingHorizontal: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  actionBadgeText: { fontSize: 11.5, fontWeight: '900' },
   actionArrow: {
     width: 34,
     height: 34,

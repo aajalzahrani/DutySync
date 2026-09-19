@@ -62,6 +62,7 @@ const {
 } = require('./swapAutoApproval');
 const { SwapDerivedScheduleError } = require('./swapDerivedScheduleSync');
 const { createSelfDeleteAccountHandler: createSelfDeleteAccountCoreHandler } = require('./selfDeleteAccount');
+const { createTechnicalSupportHandler } = require('./technicalSupport');
 
 function createSelfDeleteAccountHandler(options) {
   const handler = createSelfDeleteAccountCoreHandler(options);
@@ -309,6 +310,19 @@ const personnelFilePlatform = createPersonnelFilePlatform({
   todayIsoRiyadh,
 });
 
+const technicalSupportHandler = createTechnicalSupportHandler({
+  admin,
+  db,
+  HttpsError: functions.https.HttpsError,
+  resolveAuthenticatedEmployee,
+  canonicalEmployeeId,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+  createNotificationOnce,
+  assertPrimaryOwnerActor,
+  primaryOwnerEmployeeId: PRIMARY_OWNER_EMPLOYEE_ID,
+});
+
 Object.entries(timeBalanceService.callables).forEach(([name, handler]) => {
   exports[name] = functions.https.onCall(async (requestOrData, responseOrContext) => {
     const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
@@ -322,6 +336,10 @@ Object.entries(timeBalanceService.triggers).forEach(([name, handler]) => {
 exports.personnelFileControlApi = functions.https.onCall(async (requestOrData, responseOrContext) => {
   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   return personnelFilePlatform.handler(payload, context);
+});
+exports.technicalSupportApi = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return technicalSupportHandler(payload, context);
 });
 exports.purgeInactivePersonnelFileOnEmployeeInactive = personnelFilePlatform.inactiveTrigger;
 

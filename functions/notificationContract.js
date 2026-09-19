@@ -21,6 +21,7 @@ const CANONICAL_NOTIFICATION_TYPES = Object.freeze([
   "management",
   "broadcast",
   "load_stats_reminder",
+  "technical_support",
   "schedule_sync",
 ]);
 
@@ -57,6 +58,7 @@ const TYPE_ALIASES = Object.freeze({
   broadcast: "broadcast",
   load_stats_reminder: "load_stats_reminder",
   load_stats: "load_stats_reminder",
+  technical_support: "technical_support",
   schedule_sync: "schedule_sync",
   schedule_sync_log: "schedule_sync",
   roster_sync: "schedule_sync",
@@ -84,6 +86,7 @@ const ALLOWED_ROUTES_BY_TYPE = Object.freeze({
   management: ["EmployeeManagement", "Alerts"],
   broadcast: ["Alerts"],
   load_stats_reminder: ["LoadStats"],
+  technical_support: ["ProfileGroupDetail"],
   schedule_sync: [],
 });
 
@@ -160,6 +163,7 @@ function buildCanonicalNotificationFields({
     "educational_session_reminder",
     "attendance",
     "time_balance",
+    "technical_support",
   ]);
   if (!text(recipientEmployeeId)) throw new Error("Notification recipient is required.");
   if (entityRequired.has(canonicalType) && !canonicalEntityId) {

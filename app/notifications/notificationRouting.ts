@@ -19,6 +19,7 @@ export const CANONICAL_NOTIFICATION_TYPES = [
   'management',
   'broadcast',
   'load_stats_reminder',
+  'technical_support',
   'schedule_sync',
 ] as const;
 
@@ -36,6 +37,7 @@ export const NOTIFICATION_ROUTE_ALLOWLIST = [
   'TimeBalance',
   'EmployeeManagement',
   'LoadStats',
+  'ProfileGroupDetail',
   'MainTabs',
 ] as const;
 
@@ -72,6 +74,7 @@ const TYPE_ALIASES: Record<string, CanonicalNotificationType> = {
   broadcast: 'broadcast',
   load_stats_reminder: 'load_stats_reminder',
   load_stats: 'load_stats_reminder',
+  technical_support: 'technical_support',
   schedule_sync: 'schedule_sync',
   schedule_sync_log: 'schedule_sync',
   roster_sync: 'schedule_sync',
@@ -251,6 +254,23 @@ export function resolveNotificationRoute(raw: Partial<PendingNotificationRespons
       return alertFallback(data, canonicalType, 'This notification is not available for your account.', false);
     }
     return alertFallback(data, canonicalType);
+  }
+
+  if (canonicalType === 'technical_support') {
+    const requestId = firstId(data.requestId, data.entityId, data.targetId, data.relatedId);
+    if (!requestId) return alertFallback(data, canonicalType, 'This request is no longer available.');
+    const ownerTarget = data.entityType === 'technical_support_owner';
+    const currentEmployeeId = text(_employeeId).replace(/^0+(?=\d)/, '');
+    if (ownerTarget && (canonicalRole !== 'owner' || currentEmployeeId !== '7838')) {
+      return alertFallback(data, canonicalType, 'This notification is not available for your account.', false);
+    }
+    return {
+      route: 'ProfileGroupDetail',
+      params: { groupKey: ownerTarget ? 'technicalSupportAdmin' : 'contactUs', requestId },
+      sensitive: true,
+      authorized: true,
+      canonicalType,
+    };
   }
 
   if (canonicalType === 'access_request') {
