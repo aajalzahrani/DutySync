@@ -24,15 +24,24 @@ function check(condition, message) {
 
 check(contract.projectId === 'staff-request-app', 'production project is pinned to staff-request-app');
 check(contract.databaseId === '(default)', 'default Firestore database is pinned');
-check(contract.expectedFunctions.length === 141, 'function architecture contract contains 141 reviewed Functions including Trainee Attendance, Personnel File platform functions, employee authority mutation and employee directory read');
+check(contract.expectedFunctions.length === 143, 'function architecture contract contains 143 reviewed Functions including Device Account Binding, Trainee Attendance Auto Checkout, Personnel File platform functions, employee authority mutation and employee directory read');
 check(new Set(contract.expectedFunctions.map((item) => item.name)).size === contract.expectedFunctions.length, 'function architecture contract has no duplicate names');
 check(contract.expectedRuntime.functionsNode === '22', 'authoritative Functions runtime contract requires Node 22');
-check(contract.expectedFunctions.every((item) => item.runtime === 'nodejs22'), 'all 141 contracted Functions require nodejs22');
+check(contract.expectedFunctions.every((item) => item.runtime === 'nodejs22'), 'all 143 contracted Functions require nodejs22');
 check(contract.requiredSmokeChecks.some((item) => item.label === 'Node 22 runtime compatibility' && item.command === 'node' && item.args?.[0] === 'scripts/node-runtime-22-smoke.js'), 'Node 22 runtime compatibility is part of every reviewed Firebase release');
 check(typeof contract.protectedFiles['scripts/firebase-production-release-gate.js'] === 'string' && typeof contract.protectedFiles['scripts/node-runtime-22-smoke.js'] === 'string', 'release gate and Node 22 proof are byte-for-byte protected');
 check(contract.expectedFunctions.some((item) => item.name === 'educatorHubApi' && item.version === 'v2' && item.trigger === 'callable'), 'Educator Hub callable is explicitly contracted');
 check(contract.expectedFunctions.some((item) => item.name === 'educatorSummativeApi' && item.version === 'v2' && item.trigger === 'callable'), 'Educator Summative callable is explicitly contracted');
 check(contract.expectedFunctions.some((item) => item.name === 'traineeAttendanceApi' && item.version === 'v2' && item.trigger === 'callable'), 'Trainee Attendance callable is explicitly contracted');
+check(contract.expectedFunctions.some((item) => item.name === 'processTraineeAttendanceAutoCheckoutTask' && item.version === 'v1' && item.trigger === 'taskQueue' && item.runtime === 'nodejs22'), 'Trainee Attendance Auto Checkout Cloud Task worker is explicitly contracted on Node 22');
+const attendanceQueueIam = contract.requiredTaskQueueIamBindings.find((item) => item.id === 'trainee-attendance-auto-checkout-enqueuer');
+check(attendanceQueueIam?.queue === 'processTraineeAttendanceAutoCheckoutTask', 'Trainee Attendance Auto Checkout queue IAM is explicitly contracted');
+check(attendanceQueueIam?.role === 'roles/cloudtasks.enqueuer', 'Trainee Attendance callable requires the least-privilege Cloud Tasks Enqueuer role');
+check(attendanceQueueIam?.member === 'serviceAccount:440521834388-compute@developer.gserviceaccount.com', 'Trainee Attendance queue IAM is pinned to the deployed Gen2 runtime service account');
+check(gate.hasIamBinding({ bindings: [{ role: attendanceQueueIam.role, members: [attendanceQueueIam.member] }] }, attendanceQueueIam), 'queue IAM validator accepts the exact required binding');
+check(!gate.hasIamBinding({ bindings: [{ role: attendanceQueueIam.role, members: ['serviceAccount:other@example.iam.gserviceaccount.com'] }] }, attendanceQueueIam), 'queue IAM validator rejects the wrong principal');
+check(!gate.hasIamBinding({ bindings: [{ role: 'roles/cloudtasks.viewer', members: [attendanceQueueIam.member] }] }, attendanceQueueIam), 'queue IAM validator rejects a role without enqueue permission');
+check(contract.expectedFunctions.some((item) => item.name === 'claimCurrentDeviceAccountBinding' && item.version === 'v2' && item.trigger === 'callable'), 'Device Account Binding callable is explicitly contracted');
 check(contract.expectedFunctions.some((item) => item.name === 'mutateEmployeeDirectory' && item.version === 'v2' && item.trigger === 'callable'), 'employee authority mutation callable is explicitly contracted');
 check(contract.expectedFunctions.some((item) => item.name === 'readEmployeeDirectory' && item.version === 'v2' && item.trigger === 'callable'), 'employee directory read callable is explicitly contracted');
 check(!contract.expectedFunctions.some((item) => item.name === 'syncDashboardRequestsSummaryOnRequestWrite'), 'retired Dashboard Request summary trigger is absent from the production topology contract');
@@ -74,6 +83,7 @@ check(gate.databaseCliArgs('secondary').join('|') === '--database|secondary', 'n
 const gateSource = fs.readFileSync(path.join(__dirname, 'firebase-production-release-gate.js'), 'utf8');
 check(gateSource.includes("mode === 'offline' || !productionDiscoveryAvailable"), 'function parity does not cascade false missing-inventory errors after discovery failure');
 check(gateSource.includes('discovery.deployedIndexesAvailable !== false') && gateSource.includes('discovery.indexStatesAvailable !== false'), 'index parity/readiness do not cascade false NOT_FOUND errors after discovery failure');
+check(gateSource.includes("'tasks', 'queues', 'get-iam-policy'") && gateSource.includes('verifyTaskQueueIamBindings(contract, mode, report)'), 'live release gate validates required Cloud Tasks queue IAM before smoke execution');
 
 function transitionReport() {
   const rows = [];
@@ -191,7 +201,8 @@ check(tsxSmokeChecks.length === 7, 'all seven TypeScript smoke regressions use t
 check(tsxSmokeChecks.every((item) => item.command === 'node'), 'TypeScript smoke regressions bypass npx/npm shell resolution');
 check(!contract.requiredSmokeChecks.some((item) => item.command === 'npx'), 'release-gate regression contract contains no npx commands');
 check(contract.requiredSmokeChecks.some((item) => item.label === 'Time Balance + Coverage' && item.args?.[0] === 'scripts/time-balance-production-regression-smoke.js'), 'Time Balance + Coverage regression is part of every reviewed Firebase release');
-check(contract.requiredSmokeChecks.some((item) => item.label === 'Trainee Attendance + Early Leave QR' && item.args?.[0] === 'scripts/trainee-attendance-wave-smoke.js'), 'Trainee Attendance regression is part of every reviewed Firebase release');
+check(contract.requiredSmokeChecks.some((item) => item.label === 'Trainee Attendance Lifecycle + Trainee Events' && item.args?.[0] === 'scripts/trainee-attendance-wave-smoke.js'), 'Trainee Attendance lifecycle regression is part of every reviewed Firebase release');
+check(contract.requiredSmokeChecks.some((item) => item.label === 'Device Account Binding' && item.command === 'node' && item.args?.[0] === 'scripts/device-account-binding-smoke.js'), 'Device Account Binding regression is part of every reviewed Firebase release');
 
 const canonical = gate.canonicalIndex({
   collectionGroup: 'shiftEvents',
@@ -255,6 +266,9 @@ check(Array.isArray(typeScriptCheck.args) && typeScriptCheck.args.join('|') === 
 check(contract.requiredSmokeChecks.some((item) => item.label === 'Educator Trainee Reviews v1.3.1' && item.command === 'node' && item.args?.[0] === 'scripts/educator-trainee-reviews-v130-smoke.js'), 'Trainee Reviews v1.3.1 regression is part of every reviewed Firebase release');
 check(typeof contract.protectedFiles['functions/educatorHub.js'] === 'string', 'Educator Hub backend is release-gate protected');
 check(typeof contract.protectedFiles['functions/traineeReviewProjection.js'] === 'string', 'Trainer review projection backend is release-gate protected');
+check(typeof contract.protectedFiles['functions/deviceAccountBinding.js'] === 'string', 'Device Account Binding backend is release-gate protected');
+check(typeof contract.protectedFiles['functions/employeeAuthorityMutation.js'] === 'string', 'Device reset authorization path is release-gate protected');
+check(typeof contract.protectedFiles['scripts/device-account-binding-smoke.js'] === 'string', 'Device Account Binding smoke is release-gate protected');
 check(contract.requiredSmokeChecks.length >= 10, 'release gate includes broad authorization/runtime regression coverage');
 
 console.log(`\nFirebase production release gate smoke passed: ${assertions} assertions.`);

@@ -116,6 +116,14 @@
       "runtime": "nodejs22"
     },
     {
+      "name": "claimCurrentDeviceAccountBinding",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs22"
+    },
+    {
       "name": "clearScheduleSyncFailureAlerts",
       "version": "v2",
       "trigger": "callable",
@@ -644,6 +652,14 @@
       "runtime": "nodejs22"
     },
     {
+      "name": "processTraineeAttendanceAutoCheckoutTask",
+      "version": "v1",
+      "trigger": "taskQueue",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs22"
+    },
+    {
       "name": "publishAdvertisement",
       "version": "v2",
       "trigger": "callable",
@@ -1137,21 +1153,27 @@
     "firebaseFunctions": "6.6.0"
   },
   "protectedFiles": {
-    "firestore.rules": "28CEC453920D5C3C7DF3454E72DE840F3267DD2F7FAC2D02ECC85C139D5A57F4",
-    "functions/index.js": "DFA713F3A561A8F84B95655901ED6A12FC12566FB646136E43AB04531E647F2F",
+    "firestore.rules": "337423AE4B616218618D5B260E060AF7C1C31DDB197D960498EC28C0A1B28CDB",
+    "functions/index.js": "CA950910FF31F78B3A7F110621021A85C957B60ADA053E992BF3E74507EA1CAE",
     "functions/educatorSummative.js": "7B8DF70B8F7B2CBDBCEB380090387B17CE636C26F0A7CD07C54D5908A2D4B831",
     "functions/educatorSummativeTemplateV1.js": "2112022DC3FC19CA95CED1252FD8293B17E5123A5EF50835D98CD47408256B1C",
-    "scripts/firebase-production-release-gate.js": "58F7C6C45B8EE1CDB8E610A330E9F2445BF4FAA71855AA1537802ACA5BB17EBC",
-    "scripts/firebase-production-release-gate-smoke.js": "53421149A25F7F5FCF520E21C22F1BD5250B50CE447394EE68BF6CBE96EA4305",
-    "scripts/node-runtime-22-smoke.js": "BD99CCB6F9EA4847E02DA3CD26BDDD00BDE0BC5734D880AA5A25468583B02A73",
-    "functions/educatorHub.js": "549F3F3E662374D1B17D8A7C66F421E4E6D96AA0453D44755A2BCCF40043FA56",
-    "functions/traineeAttendance.js": "C39790AA8DCAEBD0FCAB38EDB2A2B725627A5F867652C93D3FFCE5955E26CA81",
-    "scripts/trainee-attendance-wave-smoke.js": "802B212130C9C0215B7883C8D5A8D651BFF49A0AEC4CB9C253B5FCB7A6A355A0",
+    "scripts/firebase-production-release-gate.js": "D3881902FC95DC27E8AFC1CC2BAE0D6BBC395EF2B793BEA182FB382F98B16DED",
+    "scripts/firebase-production-release-gate-smoke.js": "E48E8C8DE999F7BB9A02A799839928E5BE399CB79E8CCDC5290FF2358AA3CAE2",
+    "scripts/node-runtime-22-smoke.js": "162DB437FB12AAC9032ECDF59552D0225A513A2E3DB52DE661A3C7B1A6C04D0B",
+    "functions/educatorHub.js": "61584681E877BA974A4394740AA8E64A2F1BEB1BD76E7CD02B66B66C844449F9",
+    "functions/traineeAttendance.js": "1EC35370089313C138B837EAD58A49E3511E0E7EA7885353B25DD699DE0CC3A3",
+    "scripts/trainee-attendance-wave-smoke.js": "73C24DEAF1B8D552F092555493FA8DB542D185D4948F3023DF08D071CEA3DF4B",
     "functions/traineeReviewProjection.js": "851E34ACFF734064E3A5E75911FE57606F2A0A9F2279F5F4778187719D6DCBDD",
     "functions/notificationContract.js": "C630A2B04CC12EE7A0E27F9D69566188770EDB967FDC26C8E968940ECEE7E32A",
     "scripts/educator-hub-spot-delete-v166-smoke.js": "06FBABA0388DBAC59AD24264CF2CAD0F7FEDE09A6A0D9C4976CECFB5D40235A8",
-    "scripts/educator-hub-trainee-events-v170-smoke.js": "8C1CFA63CB7528B7341B835F8C622C4EC2DAA38714227351B8EBC6A3633BB5AF",
-    "scripts/trainee-attendance-control-weekend-smoke.js": "E52B109CEFBD633663F4A4F002A005E1D9E7A724FF1E5C2C05F67572FAD1683C"
+    "scripts/educator-hub-trainee-events-v170-smoke.js": "7DA04900FED53CC7603E2DFFE530EE604F5ED73E67F4EC4AF69BEB5F50E307AA",
+    "scripts/trainee-attendance-control-weekend-smoke.js": "0060BCE19EA7D7323C2F14118D54F885D0E607BD98ADC7A4EDB5397C38313F12",
+    "functions/deviceAccountBinding.js": "30E7FD21B01275DF69C76EB2590BF649F8202F66EA3DE6C036E3D5833856DE27",
+    "functions/employeeAuthorityMutation.js": "3155B816E0A854A24A88C3F65BE37B761DC4851AB414156166A6417AD87762B5",
+    "scripts/device-account-binding-smoke.js": "65BF8157677FA0D629111BD8DB46A7659C1E548CB5F3EF5D38CD1C2D6005AE8B",
+    "functions/shiftEventMutation.js": "B0C319520E25330EF6905018229B197E8A35212EF79A773EF3CB0A48ABD7E61A",
+    "functions/eventTraineeCoverage.js": "CB2B9AD5468C780172B922C267C79B30D398BC413BC0F59E7526BCDBAA2A71F2",
+    "scripts/event-trainee-coverage-v101-smoke.js": "32A41960866ADE53513CCE7F110D7129145C8DF1B446CA90B3DD884180EFCC1E"
   },
   "criticalQueryIndexes": [
     {
@@ -1243,8 +1265,8 @@
     }
   ],
   "querySurface": {
-    "overallSha256": "5E06415D63554B5CA3AE6AC9E3869A134E5F94D23309C04D62A534D86175E520",
-    "fileCount": 65,
+    "overallSha256": "8552EAAD3DDD1DFE9C811F3910A0DAC4A01A4F26A6602ADDC21031BE3C35B6CA",
+    "fileCount": 66,
     "files": {
       "app/AccessRequestsScreen.tsx": "E81E41B90962E6FF5D8E6F8098600595019181B2CD48FFB207B9C0EEE826232A",
       "app/ActivateAccountScreen.tsx": "1C77097A5568F1B4C538F7FB35BBE7E6989F4302F1B334FCEDD72C003CA8A4CE",
@@ -1289,6 +1311,7 @@
       "functions/actingSupervisorAccess.js": "DDD08A3A11F81E3B59663B88CBDEE9317738681AE315B54A1A104C576C0B16F9",
       "functions/appControl.js": "F9F946B5FC0475189AE815C8880DEE93A33F00D45514C6051DED35BAAD3AB236",
       "functions/broadcastAudience.js": "8DBD08757B3023E60E68E0BD20073C32681D5D9A486BA579DE4F26D09F176476",
+      "functions/deviceAccountBinding.js": "FB3563F88C9D6960792824F12D7310FBDC2C9A08DB822714D414ADEBEFB2BBF9",
       "functions/educationalActivities.js": "CEDA64F71054D19B9E896340431BB3B97567370810BDCD753904D7A212EE3408",
       "functions/educatorHub.js": "CDC89591E3C29CF590078E039A1249C817D2E220597E405F57CD455EF538630D",
       "functions/educatorSummative.js": "B5659B5F0C83AAD05E8B83BD12AC1103D62EF2C2D1E6B1206E9B39C53904CE11",
@@ -1305,14 +1328,24 @@
       "functions/planBaselineService.js": "1415C209A4F27589B01D71B78BC867A8E3E5618B5C4B95E6CB62AE802452076F",
       "functions/rosterSync.js": "A966F28E01A2C822C5498D614F4177D47C6E5664D71761E90FD7E7E74B588B87",
       "functions/selfDeleteAccount.js": "C76C1ADAAE29BB6FAA30221BA080A86C3DC3A25C034DB9A3C039ADEC8EA00005",
-      "functions/shiftEventMutation.js": "99D8BD290952882A5BE3E08264C2DE02F4C8E67ADE7A7873FB3C3EF7AB530E24",
+      "functions/shiftEventMutation.js": "C2F0D7611B158A221E6F2A94E46164E0C773B3595DCBE3A4A6F58AEA6FE7D5D5",
       "functions/swapAutoApproval.js": "B182E5FDAFAD54F5C437118A7F047DDCE18DC3970B505CFCE7F751B05D0ECC2C",
       "functions/swapDecision.js": "23B7FF119F2BB118AE844916FF5D6676F654F61EE85FB37F53085DB9285D2FED",
       "functions/swapDerivedScheduleSync.js": "FC36AD615816B2A4DD6BB0CD7401536A7318CE81760D6D088A0FDA2B47409F9A",
       "functions/timeBalance.js": "BB5B50D67EF9036C4DFFBB5C8407F32983A49B5DC77CBB94A40BD8DB39B62D2C",
-      "functions/traineeAttendance.js": "DBD9CB3A5C974A7910621DD69479EC02AE042A7217AFF81C87140B5ADFB88761"
+      "functions/traineeAttendance.js": "51C0BDE88F19D9291C78F3BCCE7A47B7C103C88D097B75A98E2D4052D78AFEA4"
     }
   },
+  "requiredTaskQueueIamBindings": [
+    {
+      "id": "trainee-attendance-auto-checkout-enqueuer",
+      "sourceFunction": "traineeAttendanceApi",
+      "queue": "processTraineeAttendanceAutoCheckoutTask",
+      "location": "us-central1",
+      "role": "roles/cloudtasks.enqueuer",
+      "member": "serviceAccount:440521834388-compute@developer.gserviceaccount.com"
+    }
+  ],
   "requiredSmokeChecks": [
     {
       "label": "Node 22 runtime compatibility",
@@ -1470,7 +1503,14 @@
       ]
     },
     {
-      "label": "Trainee Attendance + Early Leave QR",
+      "label": "Event Trainee Coverage v1.0.1",
+      "command": "node",
+      "args": [
+        "scripts/event-trainee-coverage-v101-smoke.js"
+      ]
+    },
+    {
+      "label": "Trainee Attendance Lifecycle + Trainee Events",
       "command": "node",
       "args": [
         "scripts/trainee-attendance-wave-smoke.js"
@@ -1482,13 +1522,22 @@
       "args": [
         "scripts/trainee-attendance-control-weekend-smoke.js"
       ]
+    },
+    {
+      "label": "Device Account Binding",
+      "command": "node",
+      "args": [
+        "scripts/device-account-binding-smoke.js"
+      ]
     }
   ],
   "lastReviewedChange": {
-    "id": "node-22-runtime-migration-local-wave",
-    "scope": "Change only the authoritative Firebase Functions runtime metadata from Node 20/nodejs20 to Node 22/nodejs22 for the unchanged 141-Function mixed Gen1/Gen2 topology. Dependencies, Function implementation, client/native configuration, rules, and indexes remain unchanged.",
-    "queryReview": "The runtime-only wave adds no query-bearing source and changes no Firestore query. The reviewed query surface remains 65 files with the same SHA256 fingerprint, and all 44 composite indexes remain unchanged.",
-    "functionsIndexReview": "No Function is added, removed, renamed, or rewritten. The contract remains 141 Functions: 40 Gen1 and 101 Gen2, with identical triggers, regions, memory, timeout, concurrency, and source implementation. Only the runtime changes from nodejs20 to nodejs22.",
-    "firestoreIndexesChanged": false
+    "id": "attendance-lifecycle-auto-checkout-trainee-events-v1.1.0",
+    "scope": "Advance Trainee Attendance on top of the approved Device Account Binding, Attendance Lateness, and Event trainee coverage current source. Attendance now resolves the seven Trainee Events into effective expected attendance, supports explicit Code Change effective Day/Night shifts, extends normal checkout through Shift End + 60 minutes, closes checked-in sessions through a dedicated Cloud Task without inventing a physical checkout time, derives no-show Absence without creating empty attendance documents, preserves Auto Checkout occurrence through manual correction, and exposes event-aware daily and trainee reports. Early Leave and Lateness review authority remain unchanged.",
+    "queryReview": "Reviewed Firestore impact on the current 66-file query surface. Trainee Attendance adds one bounded Trainee Event affected-date query to the existing attendance authority load and one bounded per-trainee Trainee Event history query for explicit on-demand reports. No listeners, polling, persistent summary documents, or new multi-range query are introduced. Query surface remains 66 files with reviewed fingerprint 8552EAAD3DDD1DFE9C811F3910A0DAC4A01A4F26A6602ADDC21031BE3C35B6CA.",
+    "functionsIndexReview": "Function topology intentionally advances to exactly 143 Functions: 41 Gen1 and 102 Gen2, all on Node 22. The only new export is processTraineeAttendanceAutoCheckoutTask, a Gen1 taskQueue worker. traineeAttendanceApi and educatorHubApi remain their existing callable exports; Device Account Binding and Event trainee coverage exports are preserved.",
+    "firestoreIndexesChanged": false,
+    "firestoreIndexReview": "No Firestore composite index is added by the Attendance Lifecycle wave. The existing 45-index reviewed configuration is preserved; Attendance report generation continues to use bounded existing reads and in-memory reconciliation.",
+    "nodeRuntimeSmokeReview": "Node 22 remains authoritative for all 143 Production Functions. The Functions JavaScript module count remains 45; topology changes only by adding the reviewed Gen1 Auto Checkout taskQueue export. Dependency declarations, native app configuration, Firebase project configuration, Rules, and the 45-index Firestore configuration remain unchanged."
   }
 }

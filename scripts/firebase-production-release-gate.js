@@ -540,6 +540,52 @@ function fetchIndexStates(contract) {
   return Array.isArray(parsed) ? parsed : (parsed.indexes || []);
 }
 
+function fetchTaskQueueIamPolicy(contract, requirement) {
+  const output = run('gcloud', [
+    'tasks', 'queues', 'get-iam-policy', requirement.queue,
+    '--location', requirement.location,
+    '--project', contract.projectId,
+    '--format=json',
+  ]);
+  return parseJsonFromOutput(output);
+}
+
+function hasIamBinding(policy, requirement) {
+  const bindings = Array.isArray(policy?.bindings) ? policy.bindings : [];
+  return bindings.some((binding) => (
+    binding?.role === requirement.role
+    && Array.isArray(binding?.members)
+    && binding.members.includes(requirement.member)
+  ));
+}
+
+function verifyTaskQueueIamBindings(contract, mode, report) {
+  const requirements = Array.isArray(contract.requiredTaskQueueIamBindings)
+    ? contract.requiredTaskQueueIamBindings
+    : [];
+  if (!requirements.length) {
+    report.fail('Cloud Tasks IAM contract', 'No required queue IAM bindings are defined.');
+    return;
+  }
+  if (mode === 'offline') {
+    report.pass('Cloud Tasks IAM contract', `${requirements.length} required binding(s) configured for live validation`);
+    return;
+  }
+  for (const requirement of requirements) {
+    const label = `Cloud Tasks IAM: ${requirement.id}`;
+    try {
+      const policy = fetchTaskQueueIamPolicy(contract, requirement);
+      if (!hasIamBinding(policy, requirement)) {
+        report.fail(label, `${requirement.member} is missing ${requirement.role} on ${requirement.queue}`);
+      } else {
+        report.pass(label, `${requirement.member} has ${requirement.role} on ${requirement.queue}`);
+      }
+    } catch (error) {
+      report.fail(label, error.message);
+    }
+  }
+}
+
 function compareIndexes(contract, localConfig, deployedConfig, states, mode, report, discovery = {}) {
   const localIndexes = localConfig.indexes || [];
   const deployedIndexes = deployedConfig.indexes || [];
@@ -765,6 +811,7 @@ function main() {
     deployedIndexesAvailable,
     indexStatesAvailable,
   });
+  verifyTaskQueueIamBindings(contract, mode, report);
 
   if (!report.failures().length) runSmokeChecks(contract, report);
 
@@ -804,6 +851,7 @@ module.exports = {
   computeQuerySurface,
   deployedTriggerClass,
   indexKey,
+  hasIamBinding,
   loadRuntimeRolloutManifest,
   localTriggerClass,
   parseFunctionsList,
