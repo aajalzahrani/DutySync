@@ -33,6 +33,11 @@ const AMBULATORY_ORIENTEE_EXACT_TARGETS = Object.freeze({
   ORH1: "RH1",
   OAC1: "C1",
 });
+const AMBULATORY_NINE_ORIENTEE_PREFIXES = Object.freeze(["9OL", "9OR", "9OS", "9OH"]);
+const AMBULATORY_NINE_ORIENTEE_TARGETS = Object.freeze({
+  "9OL": "9P",
+  "9OR": "9DA",
+});
 const LEAVE_LABELS = {
   R: "Request Off", EL: "Emergency Leave", V: "Vacation", EF: "Eid AlFitr",
   EA: "Eid AlAdha", HL: "Hajj Leave", ND: "National Day", FD: "Foundation Day",
@@ -46,6 +51,47 @@ const LEAVE_LABELS = {
 
 function normalizeScheduleCode(value) {
   return String(value == null ? "" : value).trim().toUpperCase().replace(/\s+/g, "");
+}
+
+function parseDateKeyUtc(dateKey) {
+  const match = String(dateKey || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+  if (parsed.getUTCFullYear() !== year || parsed.getUTCMonth() !== month - 1 || parsed.getUTCDate() !== day) return null;
+  return parsed;
+}
+
+function formatDateKeyUtc(date) {
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
+}
+
+function addDateKeyDays(dateKey, days) {
+  const parsed = parseDateKeyUtc(dateKey);
+  if (!parsed) return "";
+  parsed.setUTCDate(parsed.getUTCDate() + Number(days || 0));
+  return formatDateKeyUtc(parsed);
+}
+
+/**
+ * Weekend Education continuity is intentionally narrow: Friday/Saturday only,
+ * bridged by the surrounding Thursday and Sunday calendar dates. Callers must
+ * still prove that the same employee is 9D on both surrounding effective duty
+ * snapshots before granting 9D authority.
+ */
+function weekendEducationBridgeDateKeys(dateKey) {
+  const parsed = parseDateKeyUtc(dateKey);
+  if (!parsed) return null;
+  const weekday = parsed.getUTCDay();
+  if (weekday === 5) {
+    return { thursdayDateKey: addDateKeyDays(dateKey, -1), sundayDateKey: addDateKeyDays(dateKey, 2) };
+  }
+  if (weekday === 6) {
+    return { thursdayDateKey: addDateKeyDays(dateKey, -2), sundayDateKey: addDateKeyDays(dateKey, 1) };
+  }
+  return null;
 }
 
 function normalizeRosterType(value) {
@@ -82,10 +128,15 @@ function isNineDutyCode(value) {
   return code.startsWith("9") || NINE_DUTY_EXACT_CODES.has(code);
 }
 
+function ambulatoryNineOrienteePrefix(value) {
+  const code = normalizeScheduleCode(value).replace(/[^A-Z0-9]/g, "");
+  return AMBULATORY_NINE_ORIENTEE_PREFIXES.find((prefix) => code.startsWith(prefix)) || "";
+}
+
 function isOrienteeCode(value) {
   const code = normalizeScheduleCode(value).replace(/[^A-Z0-9]/g, "");
   if (!code || EXACT_NON_ORIENTEE_O_CODES.has(code) || OUT_OF_SERVICE_CODES.has(code)) return false;
-  return code === "O" || /^O[A-Z0-9]*$/.test(code);
+  return code === "O" || /^O[A-Z0-9]*$/.test(code) || !!ambulatoryNineOrienteePrefix(code);
 }
 
 function isOutOfServiceCode(value) {
@@ -119,7 +170,54 @@ function resolveOrienteeTrainerTarget(context = {}) {
       targetCategory: null,
       targetDurationHours: null,
       usedAmbulatoryNightSyntax: false,
+      selfAttendanceAllowed: false,
       warnings: ["not_orientee_code"],
+    };
+  }
+
+  const nineOrienteePrefix = ambulatoryNineOrienteePrefix(code);
+  if (nineOrienteePrefix === "9OS" || nineOrienteePrefix === "9OH") {
+    return {
+      normalizedOrienteeCode: code,
+      valid: true,
+      canonical: true,
+      sourceRosterType,
+      sourceShift,
+      targetArea: "ambulatory",
+      targetShift: "day",
+      trainerNumber: "",
+      derivedTargetTrainerCode: "",
+      targetResolutionType: "self_attendance",
+      specialTargetCode: null,
+      orienteeMetadataNumber: "",
+      targetCategory: "ambulatory",
+      targetDurationHours: 9,
+      usedAmbulatoryNightSyntax: false,
+      selfAttendanceAllowed: true,
+      warnings: [],
+    };
+  }
+
+  const nineOrienteeTargetCode = nineOrienteePrefix ? AMBULATORY_NINE_ORIENTEE_TARGETS[nineOrienteePrefix] || null : null;
+  if (nineOrienteeTargetCode) {
+    return {
+      normalizedOrienteeCode: code,
+      valid: true,
+      canonical: true,
+      sourceRosterType,
+      sourceShift,
+      targetArea: "ambulatory",
+      targetShift: "day",
+      trainerNumber: "",
+      derivedTargetTrainerCode: nineOrienteeTargetCode,
+      targetResolutionType: "special_schedule_code",
+      specialTargetCode: nineOrienteeTargetCode,
+      orienteeMetadataNumber: "",
+      targetCategory: "ambulatory",
+      targetDurationHours: 9,
+      usedAmbulatoryNightSyntax: false,
+      selfAttendanceAllowed: false,
+      warnings: [],
     };
   }
 
@@ -148,6 +246,7 @@ function resolveOrienteeTrainerTarget(context = {}) {
       targetCategory: target.category,
       targetDurationHours: target.durationHours,
       usedAmbulatoryNightSyntax: false,
+      selfAttendanceAllowed: false,
       warnings: [],
     };
   }
@@ -175,6 +274,7 @@ function resolveOrienteeTrainerTarget(context = {}) {
       targetCategory: null,
       targetDurationHours: null,
       usedAmbulatoryNightSyntax: false,
+      selfAttendanceAllowed: false,
       warnings: ["unsupported_orientee_syntax"],
     };
   }
@@ -240,6 +340,7 @@ function resolveOrienteeTrainerTarget(context = {}) {
     targetCategory: null,
     targetDurationHours: null,
     usedAmbulatoryNightSyntax,
+    selfAttendanceAllowed: false,
     warnings,
   };
 }
@@ -272,6 +373,7 @@ function parseOrienteeCode(value, context = {}) {
     orienteeMetadataNumber: resolved.orienteeMetadataNumber,
     targetCategory: resolved.targetCategory,
     targetDurationHours: resolved.targetDurationHours,
+    selfAttendanceAllowed: resolved.selfAttendanceAllowed === true,
     warnings: resolved.warnings,
   };
 }
@@ -558,6 +660,21 @@ function getDisplayLabelForCode(code, options) {
   return classifyScheduleCode(code, options).displayLabel;
 }
 
+function getAmbulatoryOperationalAssignments() {
+  return Object.freeze(Object.keys(CLINIC_CODES).map((code) => {
+    const classified = classifyScheduleCode(code, { rosterType: "ambulatory" });
+    return Object.freeze({
+      code,
+      area: "ambulatory",
+      category: classified.category,
+      shift: classified.shift,
+      durationHours: classified.durationHours,
+      label: CLINIC_CODES[code].label,
+      displayLabel: classified.displayLabel,
+    });
+  }));
+}
+
 function findFirstOutOfServiceDate(scheduleByDate) {
   if (!scheduleByDate || typeof scheduleByDate !== "object" || Array.isArray(scheduleByDate)) return null;
   const dates = Object.keys(scheduleByDate)
@@ -579,6 +696,7 @@ module.exports = {
   findFirstOutOfServiceDate,
   getAreaForCode,
   getDisplayLabelForCode,
+  getAmbulatoryOperationalAssignments,
   getDutyDurationHours,
   getShiftForCode,
   isCoverageCode,
@@ -590,4 +708,5 @@ module.exports = {
   normalizeScheduleCode,
   parseOrienteeCode,
   resolveOrienteeTrainerTarget,
+  weekendEducationBridgeDateKeys,
 };

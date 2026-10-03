@@ -69,12 +69,12 @@ export default function EducatorTrainingDashboardScreen({ navigation, route }: a
           <LinearGradient colors={['#251D51', '#3A2A78', '#1E193F']} style={s.hero}>
             <View style={s.heroOrb} />
             <View style={s.heroHead}>
-              <View style={{ flex: 1, minWidth: 0 }}><Text style={s.heroKicker}>SUMMATIVE PROGRESS</Text><Text style={s.heroTitle}>Evaluation workflow</Text><Text style={s.heroSub}>See what needs attention across every trainee.</Text></View>
+              <View style={{ flex: 1, minWidth: 0 }}><Text style={s.heroKicker}>SUMMATIVE PROGRESS</Text><Text style={s.heroTitle}>Evaluation workflow</Text><Text style={s.heroSub}>See what needs attention across every orientee.</Text></View>
               <View style={s.heroIcon}><Ionicons name="analytics-outline" size={23} color="#FFFFFF" /></View>
             </View>
             <AdaptiveGrid minItemWidth={105} maxColumns={3} gap={8} style={s.heroMetrics}>
               <HeroMetric value={overview?.totalEvaluations || 0} label="Evaluations" />
-              <HeroMetric value={(overview?.pendingTraineeReviewCount || 0) + (overview?.reviewRequestedCount || 0)} label="Trainee Action" />
+              <HeroMetric value={(overview?.pendingTraineeReviewCount || 0) + (overview?.reviewRequestedCount || 0)} label="Orientee Action" />
               <HeroMetric value={overview?.pendingFinalApprovalCount || 0} label="Final Approval" />
             </AdaptiveGrid>
           </LinearGradient>
@@ -84,7 +84,7 @@ export default function EducatorTrainingDashboardScreen({ navigation, route }: a
           {loading && !data ? <View style={s.loading}><ActivityIndicator color={colors.purple} /></View> : <>
             <AdaptiveGrid minItemWidth={108} maxColumns={5} gap={8} style={s.metrics}>
               <MetricTile icon="documents-outline" value={overview?.totalEvaluations || 0} label="Total" tone="blue" />
-              <MetricTile icon="hourglass-outline" value={overview?.pendingTraineeReviewCount || 0} label="Awaiting Trainee" tone="blue" />
+              <MetricTile icon="hourglass-outline" value={overview?.pendingTraineeReviewCount || 0} label="Awaiting Orientee" tone="blue" />
               <MetricTile icon="alert-circle-outline" value={overview?.reviewRequestedCount || 0} label="Review Requested" tone="coral" />
               <MetricTile icon="shield-checkmark-outline" value={overview?.pendingFinalApprovalCount || 0} label="Final Approval" tone="purple" />
               <MetricTile icon="checkmark-circle-outline" value={overview?.finalizedCount || 0} label="Finalized" tone="sage" />
@@ -92,7 +92,7 @@ export default function EducatorTrainingDashboardScreen({ navigation, route }: a
 
             <View style={s.sectionHead}>
               <View style={s.sectionIcon}><Ionicons name="people-outline" size={18} color={colors.navy} /></View>
-              <View style={{ flex: 1, minWidth: 0 }}><Text style={s.sectionTitle}>Trainee Progress</Text><Text style={s.sectionSub}>Expand a trainee for performance insights.</Text></View>
+              <View style={{ flex: 1, minWidth: 0 }}><Text style={s.sectionTitle}>Orientee Progress</Text><Text style={s.sectionSub}>Expand an orientee for performance insights.</Text></View>
               <Text style={s.sectionCount}>{trainees.length}</Text>
             </View>
 
@@ -117,7 +117,7 @@ function ProgressRow({ item, expanded, onToggle }: { item: SummativeTraineeSumma
   const state = item.reviewRequestedCount > 0
     ? { label: 'REVIEW REQUESTED', bg: '#FFF0EE', fg: '#B4483E' }
     : item.pendingTraineeReviewCount > 0
-      ? { label: 'AWAITING TRAINEE', bg: '#FFF4E8', fg: '#A85B35' }
+      ? { label: 'AWAITING ORIENTEE', bg: '#FFF4E8', fg: '#A85B35' }
       : item.pendingFinalApprovalCount > 0
         ? { label: 'FINAL APPROVAL', bg: '#F0EDFF', fg: '#6651C7' }
         : { label: 'UP TO DATE', bg: '#EEF8F1', fg: '#2B7655' };
@@ -125,7 +125,7 @@ function ProgressRow({ item, expanded, onToggle }: { item: SummativeTraineeSumma
   return <View style={s.progressCard}>
     <TouchableOpacity style={s.progressHead} onPress={onToggle} activeOpacity={0.86} accessibilityRole="button" accessibilityState={{ expanded }}>
       <View style={s.avatar}><Text style={s.avatarText}>{String(item.traineeName || 'T').slice(0, 1).toUpperCase()}</Text></View>
-      <View style={s.progressCopy}><Text numberOfLines={1} style={s.progressName}>{item.traineeName || 'Trainee'}</Text><TraineeEventBadge event={item.activeEvent} compact /><Text numberOfLines={1} style={s.progressMeta}>{[item.orienteeId ? `ID ${item.orienteeId}` : '', item.latestEvaluationDateKey ? `Latest ${formatDate(item.latestEvaluationDateKey)}` : ''].filter(Boolean).join(' · ') || 'Summative evaluation'}</Text></View>
+      <View style={s.progressCopy}><Text numberOfLines={1} style={s.progressName}>{item.traineeName || 'Orientee'}</Text><TraineeEventBadge event={item.activeEvent} compact /><Text numberOfLines={1} style={s.progressMeta}>{[item.orienteeId ? `ID ${item.orienteeId}` : '', item.latestEvaluationDateKey ? `Latest ${formatDate(item.latestEvaluationDateKey)}` : ''].filter(Boolean).join(' · ') || 'Summative evaluation'}</Text></View>
       <View style={[s.statePill, { backgroundColor: state.bg }]}><Text style={[s.stateText, { color: state.fg }]}>{state.label}</Text></View>
       <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.mutedText} />
     </TouchableOpacity>

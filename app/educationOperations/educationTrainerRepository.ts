@@ -108,7 +108,7 @@ export async function saveOrienteeManualAssignmentVerified(
   });
   const persisted = result?.data?.assignment;
   if (!persisted?.id) {
-    const verificationError: any = new Error('Trainer assignment could not be verified after save.');
+    const verificationError: any = new Error('Preceptor assignment could not be verified after save.');
     verificationError.code = 'trainer-assignment/readback-missing';
     throw verificationError;
   }

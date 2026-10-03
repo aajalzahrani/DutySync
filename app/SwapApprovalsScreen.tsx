@@ -31,6 +31,7 @@ import {
   getSwapAutoApprovalSettings,
   setSwapAutoApprovalEnabled,
   type SwapAutoApprovalSettings,
+  type SwapOperationReasonCode,
 } from './swapDecisionService';
 import { colors, shadow } from './theme';
 import { requestExperienceColors, REQUEST_TOUCH_HIT_SLOP } from './requests/requestExperienceTokens';
@@ -41,6 +42,7 @@ import { dispatchDemoAction } from './demo/demoStore';
 import { dataLoadErrorMessage } from './dataLoading/dataLoadingCore';
 import { startPerformancePhase } from './performance/performanceLogger';
 import { swapReviewPresentation, swapTimelineNoteLabel } from './swapReviewReason';
+import SwapRejectionReasonPanel from './SwapRejectionReasonPanel';
 
 type SwapRow = {
   id: string;
@@ -69,6 +71,8 @@ type SwapRow = {
   operationReviewReasons?: string[];
   operationReviewHardReasons?: string[];
   autoApprovalEvaluation?: any;
+  operationRejectionReasonLabel?: string;
+  operationRejectionNote?: string;
   orienteeReviewSummaries?: Array<{
     assignmentId: string;
     reason: string;
@@ -117,6 +121,8 @@ function normalizeSwap(id: string, raw: any): SwapRow {
     operationReviewReasons: Array.isArray(raw?.operationReviewReasons) ? raw.operationReviewReasons.map((value: any) => String(value || '')).filter(Boolean) : [],
     operationReviewHardReasons: Array.isArray(raw?.operationReviewHardReasons) ? raw.operationReviewHardReasons.map((value: any) => String(value || '')).filter(Boolean) : [],
     autoApprovalEvaluation: raw?.autoApprovalEvaluation || null,
+    operationRejectionReasonLabel: String(raw?.operationRejectionReasonLabel || ''),
+    operationRejectionNote: String(raw?.operationRejectionNote || ''),
     orienteeReviewSummaries: Array.isArray(raw?.orienteeReviewSummaries)
       ? raw.orienteeReviewSummaries.map((item: any) => ({
           assignmentId: String(item?.assignmentId || ''),
@@ -159,6 +165,8 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
   const [autoApprovalSaving, setAutoApprovalSaving] = useState(false);
   const [autoApprovalError, setAutoApprovalError] = useState('');
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all');
+  const [rejectOpenId, setRejectOpenId] = useState('');
+  const [decisionBusyId, setDecisionBusyId] = useState('');
   const historyCounts = useMemo(() => ({
     all: history.length,
     auto: history.filter((item) => item.autoApproved).length,
@@ -280,7 +288,7 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
   function requestAutoApprovalChange(enabled: boolean) {
     const title = enabled ? 'Turn on Auto Approval?' : 'Turn off Auto Approval?';
     const message = enabled
-      ? 'Eligible Smart Shifter swaps will be approved automatically until 12 hours before the earliest shift.'
+      ? 'Eligible Smart Shifter swaps will be approved automatically until 1 hour before the earliest shift.'
       : 'Accepted swaps will be sent to Operation for manual approval.';
     Alert.alert(title, message, [
       { text: 'Cancel', style: 'cancel' },
@@ -304,38 +312,51 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
     ]);
   }
 
-  async function decide(item: SwapRow, decision: 'approved' | 'rejected_by_supervisor') {
+  async function runSwapDecision(
+    item: SwapRow,
+    decision: 'approved' | 'rejected_by_supervisor',
+    reasonCode?: SwapOperationReasonCode,
+    reasonNote?: string,
+  ) {
+    if (decisionBusyId) return;
     const approved = decision === 'approved';
-    Alert.alert(approved ? 'Approve Shift Swap?' : 'Reject Shift Swap?', 'Both employees will be notified.', [
+    try {
+      setDecisionBusyId(item.id);
+      if (isDemoUser(user)) {
+        dispatchDemoAction({
+          type: 'advance_swap',
+          swapId: item.id,
+          decision: approved ? 'approve' : 'reject',
+        });
+        Alert.alert(approved ? 'Swap Approved' : 'Swap Rejected', approved ? 'The swap was approved.' : 'The rejection reason was shared with the request participants.');
+        setRejectOpenId('');
+        await loadSwaps(true);
+        return;
+      }
+      const result = await finalizeSwapDecision(item.id, decision, verificationStatus, reasonCode, reasonNote);
+      if ((result as any)?.swap?.status === 'closed_shift_started') {
+        Alert.alert('Swap Closed', 'The earliest shift has started, so this swap was closed automatically.');
+      } else {
+        Alert.alert(approved ? 'Swap Approved' : 'Swap Rejected', approved ? 'The swap was approved.' : 'The rejection reason was shared with the request participants.');
+      }
+      setRejectOpenId('');
+      await loadSwaps(true);
+    } catch (error: any) {
+      console.log('Swap decision error:', error);
+      Alert.alert('Could not complete review', error?.message || 'Refresh the request and try again.');
+    } finally {
+      setDecisionBusyId('');
+    }
+  }
+
+  function decide(item: SwapRow, decision: 'approved' | 'rejected_by_supervisor') {
+    if (decision === 'rejected_by_supervisor') {
+      setRejectOpenId((current) => current === item.id ? '' : item.id);
+      return;
+    }
+    Alert.alert('Approve Shift Swap?', 'Approve this shift swap request?', [
       { text: 'Cancel', style: 'cancel' },
-      {
-        text: approved ? 'Approve' : 'Reject',
-        style: approved ? 'default' : 'destructive',
-        onPress: async () => {
-          try {
-            if (isDemoUser(user)) {
-              dispatchDemoAction({
-                type: 'advance_swap',
-                swapId: item.id,
-                decision: approved ? 'approve' : 'reject',
-              });
-              Alert.alert(approved ? 'Swap Approved' : 'Swap Rejected', approved ? 'The swap was approved.' : 'The swap was rejected.');
-              await loadSwaps(true);
-              return;
-            }
-            const result = await finalizeSwapDecision(item.id, decision, verificationStatus);
-            if ((result as any)?.swap?.status === 'closed_shift_started') {
-              Alert.alert('Swap Closed', 'The earliest shift has started, so this swap was closed automatically.');
-            } else {
-              Alert.alert(approved ? 'Swap Approved' : 'Swap Rejected', approved ? 'The swap was approved.' : 'The swap was rejected.');
-            }
-            loadSwaps(true);
-          } catch (error: any) {
-            console.log('Swap decision error:', error);
-            Alert.alert('Error', error?.message || 'Could not update the swap request.');
-          }
-        },
-      },
+      { text: 'Approve', onPress: () => void runSwapDecision(item, 'approved') },
     ]);
   }
 
@@ -382,7 +403,7 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
             </View>
             <View style={s.ruleRail}>
               <RuleChip icon="sparkles-outline" label="Smart Shifter Only" tone="purple" />
-              <RuleChip icon="time-outline" label="12-Hour Cutoff" tone="coral" />
+              <RuleChip icon="time-outline" label="1-Hour Cutoff" tone="coral" />
               <RuleChip icon="calendar-outline" label="Different Dates" tone="sage" />
             </View>
             {!!autoApprovalSettings?.updatedByName && (
@@ -445,15 +466,23 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
               <TimelineLog timeline={item.timeline || []} />
 
               <View style={s.actions}>
-                <TouchableOpacity style={[s.primaryBtn, s.approveBtn]} onPress={() => decide(item, 'approved')} activeOpacity={0.86}>
+                <TouchableOpacity disabled={decisionBusyId === item.id} style={[s.primaryBtn, s.approveBtn, decisionBusyId === item.id && { opacity: 0.55 }]} onPress={() => decide(item, 'approved')} activeOpacity={0.86}>
                   <Ionicons name="checkmark" size={17} color="#fff" />
                   <Text style={s.primaryText}>Approve</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={[s.primaryBtn, s.rejectBtn]} onPress={() => decide(item, 'rejected_by_supervisor')} activeOpacity={0.86}>
+                <TouchableOpacity disabled={decisionBusyId === item.id} style={[s.primaryBtn, s.rejectBtn, decisionBusyId === item.id && { opacity: 0.55 }]} onPress={() => decide(item, 'rejected_by_supervisor')} activeOpacity={0.86}>
                   <Ionicons name="close" size={17} color="#fff" />
                   <Text style={s.primaryText}>Reject</Text>
                 </TouchableOpacity>
               </View>
+              {rejectOpenId === item.id && (
+                <SwapRejectionReasonPanel
+                  swap={item}
+                  busy={decisionBusyId === item.id}
+                  onCancel={() => setRejectOpenId('')}
+                  onSubmit={(code, note) => void runSwapDecision(item, 'rejected_by_supervisor', code, note)}
+                />
+              )}
             </PremiumCard>
           ))
         )}
@@ -512,6 +541,16 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
                   <Text numberOfLines={1} style={s.historyShiftText}>{item.colleagueShiftType}  {formatHumanDate(item.colleagueShiftDate, { month: 'short', day: 'numeric' })}</Text>
                 </View>
 
+                {item.status === 'rejected_by_supervisor' && !!item.operationRejectionReasonLabel && (
+                  <View style={s.historyReviewBox}>
+                    <View style={s.historyReviewRow}>
+                      <View style={s.historyReviewDot} />
+                      <Text style={s.historyReviewDetail}>Reason · {item.operationRejectionReasonLabel}</Text>
+                    </View>
+                    {!!item.operationRejectionNote && <Text style={s.historyReviewMore}>{item.operationRejectionNote}</Text>}
+                  </View>
+                )}
+
                 {item.status === 'approved' && (
                   <>
                     <View style={s.historyFlagRow}>
@@ -569,7 +608,7 @@ function historyStatusLabel(status: string) {
 }
 
 function orienteeReviewReasonLabel(reason: string) {
-  if (reason === 'trainer_schedule_changed') return 'Trainer schedule changed';
+  if (reason === 'trainer_schedule_changed') return 'Preceptor schedule changed';
   if (reason === 'orientee_schedule_changed') return 'Orientee schedule changed';
   return String(reason || 'Needs review').replace(/_/g, ' ');
 }
@@ -946,7 +985,7 @@ const s = StyleSheet.create({
   historyFlagSynced: { backgroundColor: colors.sageSoft },
   historyFlagReview: { backgroundColor: colors.coralSoft },
   historyFlagAutoText: { color: colors.purple, fontSize: 10.5, fontWeight: '900', letterSpacing: 0.25 },
-  historyFlagSyncedText: { color: colors.sage, fontSize: 10.5, fontWeight: '900', letterSpacing: 0.2 },
+  historyFlagSyncedText: { color: requestExperienceColors.sageText, fontSize: 10.5, fontWeight: '900', letterSpacing: 0.2 },
   historyFlagReviewText: { color: requestExperienceColors.coralText, fontSize: 10.5, fontWeight: '900', letterSpacing: 0.15 },
   historyReviewBox: { marginTop: 8, borderRadius: 14, backgroundColor: '#FFF9F7', paddingHorizontal: 10, paddingVertical: 8, gap: 6 },
   historyReviewRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 7 },

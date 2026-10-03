@@ -65,7 +65,7 @@ export default function RequestAccessScreen({ navigation }: any) {
       );
     } catch (error: any) {
       console.log('Submit access request error:', error);
-      Alert.alert('Request failed', error?.message || 'Could not submit your request.');
+      Alert.alert('Request failed', 'Could not submit your request. Please try again.');
     } finally {
       setLoading(false);
     }

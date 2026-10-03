@@ -5,6 +5,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 
 import { cloudFunctions } from './firebaseConfig';
 import { httpsCallable } from './viewAs/guardedFunctions';
+import type { PersonnelDocumentPreview, PersonnelOriginalDocument } from './PersonnelDocumentViewer';
 
 export const PERSONNEL_UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
 
@@ -15,6 +16,17 @@ export type PersonnelPortalRequirement = {
   expiryRequired: boolean;
   bookingPolicy: string;
   bookable: boolean;
+  bookingRules?: {
+    policy?: string;
+    attachmentRequired?: boolean;
+    minimumBookingDate?: string;
+    intakeCutoffDate?: string;
+    cutoffPassed?: boolean;
+    currentPeriodLabel?: string;
+    currentPeriodStart?: string;
+    currentPeriodEnd?: string;
+    targetPeriodLabel?: string;
+  } | null;
   verificationMode: string;
   officialVerificationEligible: boolean;
   assigned: boolean;
@@ -46,6 +58,41 @@ export type PersonnelSubmissionSummary = {
   submittedAt?: any;
   reviewedAt?: any;
   reviewReason?: string;
+  previewAvailable?: boolean;
+  previewPageCount?: number;
+  storageAvailable?: boolean;
+  documentDetails?: {
+    certificateType?: string;
+    certificateTypeKey?: string;
+    certificateTypeMatched?: boolean;
+    certificateTypeAmbiguous?: boolean;
+    holderName?: string;
+    nameMatched?: boolean | null;
+    employeeReference?: string;
+    employeeReferenceNormalized?: string;
+    employeeIdMatched?: boolean | null;
+    issuer?: string;
+    insurer?: string;
+    issueDate?: string;
+    completionDate?: string;
+    effectiveDate?: string;
+    coverageStartDate?: string;
+    printedExpiryDate?: string;
+    expiryDate?: string;
+    expirySource?: string;
+    certificateNumber?: string;
+    credentialId?: string;
+    registrationNumber?: string;
+    policyNumber?: string;
+    courseName?: string;
+    pageCount?: number;
+  } | null;
+  documentProcessing?: {
+    extractionMethod?: string;
+    nativeTextAvailable?: boolean;
+    ocrUsed?: boolean;
+    pageCount?: number;
+  } | null;
 };
 
 export type PersonnelPortalState = {
@@ -213,8 +260,8 @@ export async function submitPersonnelEvidence(input: {
     bookingDate: input.bookingDate || null,
     verificationUrl: String(input.verificationUrl || '').trim(),
   };
-  if (input.submissionKind === 'credential') {
-    if (!input.evidence) throw new Error('Select a certificate document before submitting.');
+  if (input.submissionKind === 'credential' && !input.evidence) throw new Error('Select a certificate document before submitting.');
+  if (input.evidence) {
     Object.assign(payload, {
       fileName: input.evidence.fileName,
       contentType: input.evidence.contentType,
@@ -237,4 +284,24 @@ export async function cancelPersonnelSubmission(submission: Pick<PersonnelSubmis
     submissionId: submission.id,
     submissionKind: submission.submissionKind === 'booking' ? 'booking' : 'credential',
   });
+}
+
+export async function loadMyPersonnelSubmissionPreview(submission: Pick<PersonnelSubmissionSummary, 'id' | 'submissionKind'>): Promise<PersonnelDocumentPreview> {
+  const callable = httpsCallable(cloudFunctions, 'personnelFileControlApi');
+  const response: any = await callable({
+    action: 'get_my_submission_preview',
+    submissionId: submission.id,
+    submissionKind: submission.submissionKind === 'booking' ? 'booking' : 'credential',
+  });
+  return response?.data as PersonnelDocumentPreview;
+}
+
+export async function loadMyPersonnelSubmissionEvidence(submission: Pick<PersonnelSubmissionSummary, 'id' | 'submissionKind'>): Promise<PersonnelOriginalDocument> {
+  const callable = httpsCallable(cloudFunctions, 'personnelFileControlApi');
+  const response: any = await callable({
+    action: 'get_my_submission_file',
+    submissionId: submission.id,
+    submissionKind: submission.submissionKind === 'booking' ? 'booking' : 'credential',
+  });
+  return response?.data as PersonnelOriginalDocument;
 }

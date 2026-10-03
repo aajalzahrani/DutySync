@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, BackHandler, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -7,6 +7,9 @@ import Ionicons from './icons/DutySyncIonicons';
 
 import { colors, shadow } from './theme';
 import { EmptyBox, formatHumanDate, ui } from './DutySyncUI';
+import { useDutySyncModalAlert } from './components/DutySyncModalAlert';
+import PersonnelDocumentViewer from './PersonnelDocumentViewer';
+import { personnelErrorMessage, personnelReviewerFeedbackMessage, personnelUploadErrorMessage } from './personnelPresentation';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { useAppSession } from './session/AppSessionContext';
 import {
@@ -17,12 +20,16 @@ import {
   personnelStatusLabel,
 } from './personnelFileService';
 import {
+  loadPersonnelControlAccess,
+  type PersonnelControlAccess,
+} from './personnelControlCenterService';
+import {
   cancelPersonnelSubmission,
+  loadMyPersonnelSubmissionEvidence,
+  loadMyPersonnelSubmissionPreview,
   loadPersonnelPortalState,
-  inspectPersonnelEvidence,
   pickPersonnelEvidence,
   submitPersonnelEvidence,
-  type PersonnelEvidenceInspection,
   type PersonnelPickedEvidence,
   type PersonnelPortalRequirement,
   type PersonnelPortalState,
@@ -78,17 +85,35 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
   const [record, setRecord] = useState<PersonnelFileRecord | null>(null);
   const [enabled, setEnabled] = useState(true);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<FilterKey>('all');
+  const routeFilter = String(route?.params?.initialFilter || '').trim().toLowerCase();
+  const initialFilter = (['all', 'action', 'expired', 'expiring', 'active', 'booked'].includes(routeFilter) ? routeFilter : 'all') as FilterKey;
+  const focusedRequirementKey = String(route?.params?.initialRequirementKey || '').trim().toLowerCase();
+  const personnelNotificationId = String(route?.params?.initialPersonnelNotificationId || '').trim();
+  const [filter, setFilter] = useState<FilterKey>(initialFilter);
+  const [credentialsOffsetY, setCredentialsOffsetY] = useState<number | null>(null);
   const [portalState, setPortalState] = useState<PersonnelPortalState | null>(null);
   const [portalError, setPortalError] = useState('');
   const [submissionTarget, setSubmissionTarget] = useState<SubmissionTarget | null>(null);
   const [cancellingSubmissionId, setCancellingSubmissionId] = useState('');
+  const [viewerSubmission, setViewerSubmission] = useState<PersonnelSubmissionSummary | null>(null);
+  const [controlAccess, setControlAccess] = useState<PersonnelControlAccess | null>(null);
+  const fileLoadInFlightRef = useRef(false);
+  const portalLoadInFlightRef = useRef(false);
+  const controlAccessLoadInFlightRef = useRef(false);
+  const scrollRef = useRef<ScrollView | null>(null);
+  const handledPersonnelNotificationRef = useRef('');
 
   useAndroidNoHistoryFallback(navigation);
 
   useEffect(() => {
+    setFilter(initialFilter);
+  }, [initialFilter, personnelNotificationId]);
+
+  useEffect(() => {
     let mounted = true;
     async function load() {
+      if (fileLoadInFlightRef.current) return;
+      fileLoadInFlightRef.current = true;
       try {
         setLoading(true);
         const result = await loadPersonnelFileForUser(user);
@@ -96,6 +121,7 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
         setEnabled(result.settings.enabled || result.settings.employeeHomeCardEnabled);
         setRecord(result.file);
       } finally {
+        fileLoadInFlightRef.current = false;
         if (mounted) setLoading(false);
       }
     }
@@ -106,6 +132,39 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
       unsub?.();
     };
   }, [navigation, user?.employeeId, user?.id]);
+
+  useEffect(() => {
+    let mounted = true;
+
+    async function loadControlAccess() {
+      if (session.isViewAsActive) {
+        if (mounted) setControlAccess(null);
+        return;
+      }
+      if (controlAccessLoadInFlightRef.current) return;
+      controlAccessLoadInFlightRef.current = true;
+      try {
+        const access = await loadPersonnelControlAccess();
+        if (!mounted) return;
+        setControlAccess(access.allowed === true ? access : null);
+      } catch (error: any) {
+        const code = String(error?.code || '').toLowerCase();
+        if (!code.includes('permission-denied')) {
+          console.log('Personnel Control Center access check error:', error);
+        }
+        if (mounted) setControlAccess(null);
+      } finally {
+        controlAccessLoadInFlightRef.current = false;
+      }
+    }
+
+    void loadControlAccess();
+    const unsub = navigation?.addListener?.('focus', loadControlAccess);
+    return () => {
+      mounted = false;
+      unsub?.();
+    };
+  }, [navigation, session.isViewAsActive]);
 
   const items = useMemo(() => {
     const source = Array.isArray(record?.items) ? [...record.items] : [];
@@ -123,8 +182,24 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
       });
       existingKeys.add(requirement.key);
     });
-    return source.filter((item) => matchesFilter(item, filter));
-  }, [filter, portalState?.requirements, record?.items]);
+    const visible = source.filter((item) => matchesFilter(item, filter));
+    if (!focusedRequirementKey) return visible;
+    return visible.sort((left, right) => {
+      const leftFocused = String(left.certificateKey || '').trim().toLowerCase() === focusedRequirementKey ? 0 : 1;
+      const rightFocused = String(right.certificateKey || '').trim().toLowerCase() === focusedRequirementKey ? 0 : 1;
+      return leftFocused - rightFocused;
+    });
+  }, [filter, focusedRequirementKey, portalState?.requirements, record?.items]);
+
+  useEffect(() => {
+    const signature = `${personnelNotificationId}|${focusedRequirementKey}|${initialFilter}`;
+    if (!personnelNotificationId || credentialsOffsetY == null || loading || handledPersonnelNotificationRef.current === signature) return;
+    handledPersonnelNotificationRef.current = signature;
+    const frame = requestAnimationFrame(() => {
+      scrollRef.current?.scrollTo({ y: Math.max(0, credentialsOffsetY - 12), animated: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [credentialsOffsetY, focusedRequirementKey, initialFilter, loading, personnelNotificationId]);
 
   useEffect(() => {
     let mounted = true;
@@ -137,6 +212,8 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
         }
         return;
       }
+      if (portalLoadInFlightRef.current) return;
+      portalLoadInFlightRef.current = true;
       try {
         const portal = await loadPersonnelPortalState();
         if (!mounted) return;
@@ -147,6 +224,8 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
         if (!mounted) return;
         setPortalState(null);
         setPortalError('Document updates are temporarily unavailable. Your current Personnel File remains unchanged.');
+      } finally {
+        portalLoadInFlightRef.current = false;
       }
     }
 
@@ -172,6 +251,15 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
     const map = new Map<string, PersonnelSubmissionSummary>();
     (portalState?.submissions || []).forEach((entry) => {
       if (!['changes_requested', 'rejected'].includes(String(entry.status || ''))) return;
+      if (!map.has(entry.requirementKey)) map.set(entry.requirementKey, entry);
+    });
+    return map;
+  }, [portalState?.submissions]);
+
+  const approvedByKey = useMemo(() => {
+    const map = new Map<string, PersonnelSubmissionSummary>();
+    (portalState?.submissions || []).forEach((entry) => {
+      if (entry.status !== 'approved' || entry.contentType !== 'application/pdf' || entry.storageAvailable === false) return;
       if (!map.has(entry.requirementKey)) map.set(entry.requirementKey, entry);
     });
     return map;
@@ -218,7 +306,7 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
       await cancelPersonnelSubmission(submission);
       await refreshPortalState();
     } catch (error: any) {
-      Alert.alert('Could not cancel', String(error?.message || 'The submission could not be cancelled.'));
+      Alert.alert('Could not cancel', personnelErrorMessage(error, 'The submission could not be cancelled.'));
     } finally {
       setCancellingSubmissionId('');
     }
@@ -230,7 +318,7 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
 
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
-      <ScrollView contentContainerStyle={[ui.scroll, s.scrollContent]} showsVerticalScrollIndicator={false}>
+      <ScrollView ref={scrollRef} contentContainerStyle={[ui.scroll, s.scrollContent]} showsVerticalScrollIndicator={false}>
         {loading ? (
           <>
             <PersonnelHero navigation={navigation} state="loading" />
@@ -253,6 +341,25 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
               state={hasAction ? 'action' : 'healthy'}
               syncedAt={record.lastSyncedAt || record.updatedAt || record.sourceUpdatedAt}
             />
+
+            {!loading && !session.isViewAsActive && controlAccess?.allowed === true && (
+              <TouchableOpacity
+                testID="personnel-control-center-entry"
+                style={s.reviewerAccessCard}
+                onPress={() => navigation.navigate('StaffPersonnelFileLookupScreen', { user })}
+                activeOpacity={0.86}
+                accessibilityRole="button"
+                accessibilityLabel="Open Personnel File Control Center"
+              >
+                <View style={s.reviewerAccessIcon}><Ionicons name="shield-checkmark-outline" size={20} color={colors.navy} /></View>
+                <View style={s.reviewerAccessCopy}>
+                  <Text style={s.reviewerAccessKicker}>AUTHORIZED ACCESS</Text>
+                  <Text style={s.reviewerAccessTitle}>Personnel File Control Center</Text>
+                  <Text style={s.reviewerAccessSub}>Open the review tools available to your role and current duty assignment.</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={colors.navy} />
+              </TouchableOpacity>
+            )}
 
             <View style={s.statusGrid} testID="personnel-status-grid">
               <Metric label="Active" value={summary.active || 0} tone="ok" icon="checkmark-circle-outline" />
@@ -291,7 +398,7 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
               </View>
             )}
 
-            <View style={s.credentialsHead}>
+            <View style={s.credentialsHead} onLayout={(event) => setCredentialsOffsetY(event.nativeEvent.layout.y)}>
               <View>
                 <Text style={s.credentialsKicker}>CREDENTIALS</Text>
                 <Text style={s.credentialsTitle}>Your records</Text>
@@ -335,16 +442,20 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
                   const key = String(item.certificateKey || '').trim().toLowerCase();
                   const requirement = requirementByKey.get(key);
                   const pending = pendingByKey.get(key) || null;
+                  const approved = approvedByKey.get(key) || null;
                   return (
                     <CertificateRow
                       key={`${item.certificateKey || item.certificateName || index}-${index}`}
                       item={item}
+                      focused={!!focusedRequirementKey && key === focusedRequirementKey}
                       requirement={requirement}
                       pending={pending}
+                      approved={approved}
                       feedback={reviewFeedbackByKey.get(key) || null}
                       canSelfService={!session.isViewAsActive && !portalError}
                       cancelling={!!pending && cancellingSubmissionId === pending.id}
                       onUpdate={() => openSubmission(item)}
+                      onView={() => { if (approved) setViewerSubmission(approved); }}
                       onCancelPending={() => { if (pending) confirmCancelSubmission(pending); }}
                     />
                   );
@@ -354,25 +465,9 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
               <EmptyBox title="No items" subtitle="No certificates match this filter." />
             )}
 
-            {!session.isViewAsActive && (
-              <TouchableOpacity
-                style={s.reviewerAccessCard}
-                onPress={() => navigation.navigate('StaffPersonnelFileLookupScreen', { user })}
-                activeOpacity={0.86}
-                accessibilityRole="button"
-                accessibilityLabel="Open Personnel File reviewer access"
-              >
-                <View style={s.reviewerAccessIcon}><Ionicons name="shield-checkmark-outline" size={20} color={colors.navy} /></View>
-                <View style={s.reviewerAccessCopy}>
-                  <Text style={s.reviewerAccessKicker}>AUTHORIZED REVIEWERS</Text>
-                  <Text style={s.reviewerAccessTitle}>Personnel File Control Center</Text>
-                  <Text style={s.reviewerAccessSub}>Open the review tools available to your role and current duty assignment.</Text>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color={colors.navy} />
-              </TouchableOpacity>
-            )}
           </>
         )}
+
       </ScrollView>
       <PersonnelSubmissionModal
         visible={!!submissionTarget}
@@ -382,6 +477,15 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
           setSubmissionTarget(null);
           await refreshPortalState();
         }}
+      />
+      <PersonnelDocumentViewer
+        visible={!!viewerSubmission}
+        title={viewerSubmission?.requirementName || 'Certificate'}
+        submissionId={viewerSubmission?.id || ''}
+        submissionKind={viewerSubmission?.submissionKind || 'credential'}
+        onClose={() => setViewerSubmission(null)}
+        loadPreview={() => loadMyPersonnelSubmissionPreview(viewerSubmission!)}
+        loadOriginal={() => loadMyPersonnelSubmissionEvidence(viewerSubmission!)}
       />
     </SafeAreaView>
   );
@@ -529,21 +633,27 @@ function TwoColumnGrid({ children }: { children: React.ReactNode }) {
 
 function CertificateRow({
   item,
+  focused,
   requirement,
   pending,
+  approved,
   feedback,
   canSelfService,
   cancelling,
   onUpdate,
+  onView,
   onCancelPending,
 }: {
   item: PersonnelFileItem;
+  focused: boolean;
   requirement?: PersonnelPortalRequirement;
   pending?: PersonnelSubmissionSummary | null;
+  approved?: PersonnelSubmissionSummary | null;
   feedback?: PersonnelSubmissionSummary | null;
   canSelfService: boolean;
   cancelling: boolean;
   onUpdate: () => void;
+  onView: () => void;
   onCancelPending: () => void;
 }) {
   const status = normalizePersonnelStatus(item.status || item.employeeVisibleStatus);
@@ -554,7 +664,7 @@ function CertificateRow({
   const canBook = requirement?.bookable === true;
   const showAction = canSelfService && !!requirement && !pending && (canReplace || canBook);
   return (
-    <View style={[s.itemCard, { borderColor: visual.border, backgroundColor: visual.surface }]}>
+    <View style={[s.itemCard, focused && s.itemCardFocused, { borderColor: focused ? colors.purple : visual.border, backgroundColor: visual.surface }]}>
       <View style={s.itemCardTop}>
         <View style={[s.itemIcon, { backgroundColor: visual.iconSurface }]}>
           <Ionicons name={visual.icon as any} size={19} color={visual.color} />
@@ -588,12 +698,23 @@ function CertificateRow({
         </View>
         {!!item.itemType && <Text style={s.itemType}>{String(item.itemType)}</Text>}
 
+        {!!approved && (
+          <TouchableOpacity style={s.viewDocumentBtn} onPress={onView} activeOpacity={0.86} accessibilityRole="button" accessibilityLabel={`View ${title}`}>
+            <Ionicons name="document-text-outline" size={17} color="#5C4DAF" />
+            <Text style={s.viewDocumentText}>View PDF</Text>
+          </TouchableOpacity>
+        )}
+
         {!!feedback && !pending && (
           <View style={feedback.status === 'changes_requested' ? s.reviewFeedbackRow : s.reviewFeedbackRejectedRow}>
             <View style={s.reviewFeedbackIcon}><Ionicons name={feedback.status === 'changes_requested' ? 'return-down-back-outline' : 'close-circle-outline'} size={17} color={feedback.status === 'changes_requested' ? '#8F5A00' : '#B9443A'} /></View>
             <View style={s.reviewFeedbackCopy}>
-              <Text style={feedback.status === 'changes_requested' ? s.reviewFeedbackTitle : s.reviewFeedbackRejectedTitle}>{feedback.status === 'changes_requested' ? 'New document requested' : 'Previous submission rejected'}</Text>
-              <Text style={s.reviewFeedbackText}>{feedback.reviewReason || (feedback.status === 'changes_requested' ? 'Please upload a new document for review.' : 'You can submit another document when this requirement is eligible.')}</Text>
+              <Text style={feedback.status === 'changes_requested' ? s.reviewFeedbackTitle : s.reviewFeedbackRejectedTitle}>
+                {feedback.submissionKind === 'booking'
+                  ? feedback.status === 'changes_requested' ? 'Booking correction requested' : 'Booking rejected'
+                  : feedback.status === 'changes_requested' ? 'New document requested' : 'Previous submission rejected'}
+              </Text>
+              <Text style={s.reviewFeedbackText}>{personnelReviewerFeedbackMessage(feedback.reviewReason, feedback.status)}</Text>
             </View>
           </View>
         )}
@@ -605,7 +726,7 @@ function CertificateRow({
                 <Ionicons name="hourglass-outline" size={15} color="#5C4DAF" />
                 <Text style={s.pendingSubmissionTitle}>{pending.submissionKind === 'booking' ? 'Booking pending' : 'Replacement pending'}</Text>
               </View>
-              <Text style={s.pendingSubmissionMeta} numberOfLines={1}>{pending.fileName || 'Document'} · Review required</Text>
+              <Text style={s.pendingSubmissionMeta} numberOfLines={1}>{pending.submissionKind === 'booking' ? 'Booking date · Awaiting approval or rejection' : `${pending.fileName || 'Document'} · Review required`}</Text>
             </View>
             <TouchableOpacity
               style={s.pendingCancelBtn}
@@ -640,50 +761,36 @@ function PersonnelSubmissionModal({ visible, target, onClose, onSubmitted }: { v
   const bookingAllowed = requirement?.bookable === true;
   const [submissionKind, setSubmissionKind] = useState<'credential' | 'booking'>('credential');
   const [evidence, setEvidence] = useState<PersonnelPickedEvidence | null>(null);
-  const [inspection, setInspection] = useState<PersonnelEvidenceInspection | null>(null);
-  const [inspectionBusy, setInspectionBusy] = useState(false);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [busy, setBusy] = useState(false);
+  const modalAlert = useDutySyncModalAlert();
 
   useEffect(() => {
+    modalAlert.dismiss();
     if (!visible) return;
     setSubmissionKind(replacementAllowed ? 'credential' : 'booking');
     setEvidence(null);
-    setInspection(null);
-    setInspectionBusy(false);
     setSelectedDate(null);
     setShowDatePicker(false);
     setBusy(false);
-  }, [replacementAllowed, target?.requirement.key, visible]);
+  }, [modalAlert.dismiss, replacementAllowed, target?.requirement.key, visible]);
 
   if (!target || !requirement || !item) return null;
   const title = String(item.certificateName || item.displayName || requirement.displayName || 'Personnel File item');
-  const expiryRequired = submissionKind === 'credential' && requirement.expiryRequired !== false;
-  const canSubmit = submissionKind === 'booking' ? !!selectedDate && !busy : !!evidence && !inspectionBusy && (!expiryRequired || !!selectedDate) && !busy;
+  const bookingAttachmentRequired = submissionKind === 'booking' && requirement.bookingRules?.attachmentRequired === true;
+  const bookingMinimumDate = personnelDateFromIso(requirement.bookingRules?.minimumBookingDate) || new Date(new Date().setHours(0, 0, 0, 0));
+  const canSubmit = submissionKind === 'booking'
+    ? !!selectedDate && (!bookingAttachmentRequired || !!evidence) && !busy
+    : !!evidence && !busy;
 
   async function chooseDocument() {
     try {
-      const picked = await pickPersonnelEvidence(requirement);
+      const picked = await pickPersonnelEvidence(bookingAttachmentRequired ? { documentType: 'image_or_pdf' } : requirement);
       if (!picked) return;
       setEvidence(picked);
-      setInspection(null);
-      if (submissionKind !== 'credential') return;
-      setInspectionBusy(true);
-      try {
-        const nextInspection = await inspectPersonnelEvidence({ requirementKey: requirement.key, evidence: picked });
-        setInspection(nextInspection);
-        if (nextInspection.expiryDate) setSelectedDate(dateFromPersonnelIso(nextInspection.expiryDate));
-        else setSelectedDate(null);
-      } catch (inspectionError: any) {
-        console.log('Personnel document inspection unavailable:', inspectionError);
-        setInspection({ status: 'needs_review', summary: 'DutySync could not read every certificate detail. Confirm the expiry date manually before submitting.' });
-        setSelectedDate(null);
-      } finally {
-        setInspectionBusy(false);
-      }
     } catch (error: any) {
-      Alert.alert('File not accepted', String(error?.message || 'Select another PDF or image.'));
+      modalAlert.showAlert('File not accepted', personnelUploadErrorMessage(error, 'Select another PDF or image.'), undefined, { tone: 'warning' });
     }
   }
 
@@ -693,24 +800,35 @@ function PersonnelSubmissionModal({ visible, target, onClose, onSubmitted }: { v
     try {
       setBusy(true);
       const dateKey = selectedDate ? toPersonnelIsoDate(selectedDate) : null;
-      await submitPersonnelEvidence({
+      const submitted = await submitPersonnelEvidence({
         submissionKind,
         requirementKey: requirement.key,
-        expiryDate: submissionKind === 'credential' ? dateKey : null,
+        expiryDate: null,
         bookingDate: submissionKind === 'booking' ? dateKey : null,
-        evidence: submissionKind === 'credential' ? evidence : null,
+        evidence: submissionKind === 'credential' || bookingAttachmentRequired ? evidence : null,
       });
-      Alert.alert(submissionKind === 'booking' ? 'Booking submitted' : 'Submitted for review', submissionKind === 'booking' ? 'Your booking date was sent for review. No document is required.' : 'Your current Personnel File remains active until this submission is reviewed and approved.');
-      await onSubmitted();
+      const approved = submitted?.status === 'approved';
+      modalAlert.showAlert(
+        submissionKind === 'booking' ? 'Booking submitted' : approved ? 'Certificate approved' : 'Submitted for review',
+        submissionKind === 'booking'
+          ? bookingAttachmentRequired
+            ? 'Your Life Support booking date and attachment were sent for review.'
+            : 'Your booking date was sent for review.'
+          : approved
+            ? 'Your Personnel File has been updated. The approved certificate is now ready for Personnel filing.'
+            : 'Your current Personnel File remains active while the document is reviewed.',
+        [{ text: 'Done', onPress: () => { void onSubmitted(); } }],
+        { tone: 'success' },
+      );
     } catch (error: any) {
-      Alert.alert('Submission failed', String(error?.message || 'The document could not be submitted. Please try again.'));
+      modalAlert.showAlert('Submission failed', personnelErrorMessage(error, 'The document could not be submitted. Please try again.'), undefined, { tone: 'danger' });
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={busy ? undefined : onClose}>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={busy || modalAlert.visible ? undefined : onClose}>
       <KeyboardAvoidingView style={s.submissionBackdrop} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <View style={s.submissionSheet}>
           <ScrollView
@@ -734,11 +852,11 @@ function PersonnelSubmissionModal({ visible, target, onClose, onSubmitted }: { v
 
           {replacementAllowed && bookingAllowed && (
             <View style={s.submissionSegmentRow}>
-              <TouchableOpacity style={[s.submissionSegment, submissionKind === 'credential' && s.submissionSegmentActive]} onPress={() => { setSubmissionKind('credential'); setEvidence(null); setInspection(null); setSelectedDate(null); }} disabled={busy}>
+              <TouchableOpacity style={[s.submissionSegment, submissionKind === 'credential' && s.submissionSegmentActive]} onPress={() => { setSubmissionKind('credential'); setEvidence(null); setSelectedDate(null); }} disabled={busy}>
                 <Ionicons name="document-text-outline" size={16} color={submissionKind === 'credential' ? '#fff' : colors.navy} />
                 <Text style={[s.submissionSegmentText, submissionKind === 'credential' && s.submissionSegmentTextActive]}>Replacement</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[s.submissionSegment, submissionKind === 'booking' && s.submissionSegmentActive]} onPress={() => { setSubmissionKind('booking'); setEvidence(null); setInspection(null); setSelectedDate(null); }} disabled={busy}>
+              <TouchableOpacity style={[s.submissionSegment, submissionKind === 'booking' && s.submissionSegmentActive]} onPress={() => { setSubmissionKind('booking'); setEvidence(null); setSelectedDate(null); }} disabled={busy}>
                 <Ionicons name="ticket-outline" size={16} color={submissionKind === 'booking' ? '#fff' : colors.navy} />
                 <Text style={[s.submissionSegmentText, submissionKind === 'booking' && s.submissionSegmentTextActive]}>Booking</Text>
               </TouchableOpacity>
@@ -758,88 +876,58 @@ function PersonnelSubmissionModal({ visible, target, onClose, onSubmitted }: { v
 
           {submissionKind === 'booking' ? (
             <>
-              <Text style={s.manualDateHint}>No attachment is required. Enter the confirmed Fire Response booking date.</Text>
+              {bookingAttachmentRequired ? (
+                <TouchableOpacity style={s.filePickerCard} onPress={() => { void chooseDocument(); }} disabled={busy} activeOpacity={0.86} accessibilityRole="button" accessibilityLabel="Choose Life Support booking attachment">
+                  <View style={s.filePickerIcon}><Ionicons name={evidence ? 'checkmark-circle-outline' : 'attach-outline'} size={23} color={evidence ? colors.sage : colors.navy} /></View>
+                  <View style={s.filePickerCopy}>
+                    <Text style={s.filePickerTitle}>{evidence ? evidence.fileName : 'Choose booking attachment'}</Text>
+                    <Text style={s.filePickerSubtitle}>{evidence ? `${formatPersonnelBytes(evidence.byteSize)} · Ready to submit` : 'Required · PDF, JPG, JPEG or PNG · up to 5 MB'}</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={colors.navy} />
+                </TouchableOpacity>
+              ) : null}
+              <Text style={s.manualDateHint}>
+                {bookingAttachmentRequired
+                  ? requirement.bookingRules?.cutoffPassed
+                    ? `The previous Life Support intake window is closed. Earliest available booking date: ${formatHumanDate(requirement.bookingRules?.minimumBookingDate)} (${requirement.bookingRules?.targetPeriodLabel || 'next eligible period'}).`
+                    : `Life Support bookings are available from ${formatHumanDate(requirement.bookingRules?.minimumBookingDate)}. Requests for ${requirement.bookingRules?.targetPeriodLabel || 'the next period'} close on ${formatHumanDate(requirement.bookingRules?.intakeCutoffDate)}.`
+                  : 'Enter the confirmed booking date.'}
+              </Text>
               <Text style={s.submissionFieldLabel}>Confirmed booking date</Text>
               <TouchableOpacity style={s.submissionDateBtn} onPress={() => setShowDatePicker(true)} disabled={busy} accessibilityRole="button">
                 <Ionicons name="calendar-outline" size={18} color={colors.navy} />
                 <Text style={[s.submissionDateText, !selectedDate && s.submissionPlaceholder]}>{selectedDate ? selectedDate.toLocaleDateString() : 'Select date'}</Text>
               </TouchableOpacity>
             </>
-          ) : evidence && !inspectionBusy && inspection?.expiryDate ? (
-            <>
-              <Text style={[s.submissionFieldLabel, s.submissionFieldAfterFile]}>Expiry date</Text>
-              <View style={s.autoDateCard}>
-                <Ionicons name="sparkles-outline" size={18} color={colors.sage} />
-                <View style={s.autoDateCopy}>
-                  <Text style={s.autoDateLabel}>Read from certificate</Text>
-                  <Text style={s.autoDateValue}>{formatHumanDate(inspection.expiryDate)}{inspection.expiryPrecision === 'month' ? ' · month shown on card' : ''}</Text>
-                </View>
+          ) : evidence ? (
+            <View style={s.inspectionCard}>
+              <View style={s.inspectionHeader}>
+                <Ionicons name="sparkles-outline" size={19} color="#5C4DAF" />
+                <Text style={s.inspectionTitle}>Ready to check</Text>
               </View>
-            </>
-          ) : evidence && !inspectionBusy && inspection && requirement.expiryRequired !== false ? (
-            <>
-              <Text style={[s.submissionFieldLabel, s.submissionFieldAfterFile]}>Expiry date</Text>
-              <Text style={s.manualDateHint}>We could not read the expiry date from this certificate. Select it to continue.</Text>
-              <TouchableOpacity style={s.submissionDateBtn} onPress={() => setShowDatePicker(true)} disabled={busy} accessibilityRole="button">
-                <Ionicons name="calendar-outline" size={18} color={colors.navy} />
-                <Text style={[s.submissionDateText, !selectedDate && s.submissionPlaceholder]}>{selectedDate ? selectedDate.toLocaleDateString() : 'Select expiry date'}</Text>
-              </TouchableOpacity>
-            </>
+              <Text style={s.inspectionSummary}>DutySync will read the document and apply the approved expiry rules when you submit.</Text>
+            </View>
           ) : null}
 
           {showDatePicker && (
             <DateTimePicker
-              value={selectedDate || new Date()}
+              value={selectedDate || bookingMinimumDate}
               mode="date"
-              minimumDate={new Date(new Date().setHours(0, 0, 0, 0))}
+              minimumDate={bookingMinimumDate}
               onChange={(_, date) => { setShowDatePicker(false); if (date) setSelectedDate(date); }}
             />
           )}
 
-          {inspectionBusy && (
-            <View style={s.inspectionCard}>
-              <ActivityIndicator size="small" color="#5C4DAF" />
-              <Text style={s.inspectionSummary}>Checking certificate details and verification…</Text>
-            </View>
-          )}
-          {!inspectionBusy && inspection && submissionKind === 'credential' && (
-            <View style={s.inspectionCard}>
-              <View style={s.inspectionHeader}>
-                <Ionicons name={inspection.status === 'officially_verified' || inspection.status === 'preliminary_match' ? 'checkmark-circle-outline' : inspection.status?.includes('mismatch') || inspection.status === 'official_invalid' ? 'alert-circle-outline' : 'shield-checkmark-outline'} size={19} color={inspection.status === 'officially_verified' || inspection.status === 'preliminary_match' ? colors.sage : inspection.status?.includes('mismatch') || inspection.status === 'official_invalid' ? '#B9443A' : '#5C4DAF'} />
-                <Text style={s.inspectionTitle}>{inspection.providerName || 'Certificate check'}</Text>
-              </View>
-              {!!inspection.summary && <Text style={s.inspectionSummary}>{inspection.summary}</Text>}
-              <View style={s.inspectionSignals}>
-                <Text style={s.inspectionSignal}>Name: {inspection.nameMatched === true ? 'Matched' : inspection.nameMatched === false ? 'Mismatch' : 'Needs review'}</Text>
-                <Text style={s.inspectionSignal}>Course: {inspection.courseMatched === true ? 'Matched' : inspection.courseMatched === false ? 'Mismatch' : 'Needs review'}</Text>
-                <Text style={s.inspectionSignal}>Expiry: {inspection.expiryDate ? formatHumanDate(inspection.expiryDate) : 'Not detected'}</Text>
-                {inspection.barcodeDetected ? <Text style={s.inspectionSignal}>Verification link: {inspection.barcodeTrusted === true ? 'Recognized' : inspection.barcodeTrusted === false ? 'Needs review' : 'Found'}</Text> : null}
-              </View>
-              {!!inspection.lookupValue && (
-                <View style={s.copyValueRow}>
-                  <Text style={s.copyValueLabel}>{inspection.lookupLabel || 'Certificate number'}</Text>
-                  <Text selectable style={s.copyValueText}>{inspection.lookupValue}</Text>
-                  <Text style={s.copyHint}>Press and hold to copy</Text>
-                </View>
-              )}
-            </View>
-          )}
-
           <TouchableOpacity style={[s.submitDocumentBtn, !canSubmit && s.submitDocumentBtnDisabled]} onPress={() => { void submit(); }} disabled={!canSubmit} accessibilityRole="button">
             {busy ? <ActivityIndicator color="#fff" /> : <Ionicons name="send-outline" size={18} color="#fff" />}
-            <Text style={s.submitDocumentText}>{busy ? 'Submitting...' : submissionKind === 'booking' ? 'Submit Booking' : 'Submit for Review'}</Text>
+            <Text style={s.submitDocumentText}>{busy ? 'Checking document...' : submissionKind === 'booking' ? 'Submit Booking' : 'Submit Certificate'}</Text>
           </TouchableOpacity>
           </ScrollView>
         </View>
+        {modalAlert.element}
       </KeyboardAvoidingView>
     </Modal>
   );
-}
-
-function dateFromPersonnelIso(value: string) {
-  const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!match) return null;
-  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12, 0, 0, 0);
 }
 
 function toPersonnelIsoDate(date: Date) {
@@ -847,6 +935,13 @@ function toPersonnelIsoDate(date: Date) {
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+function personnelDateFromIso(value?: string | null) {
+  const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return Number.isNaN(date.getTime()) ? null : date;
 }
 
 function formatPersonnelBytes(value: number) {
@@ -979,6 +1074,7 @@ const s = StyleSheet.create({
   itemGridCell: { flex: 1, minWidth: 0, alignSelf: 'stretch' },
   itemGridSpacer: { flex: 1, minWidth: 0 },
   itemCard: { flex: 1, minHeight: 188, borderRadius: 22, borderWidth: 1, padding: 11 },
+  itemCardFocused: { borderWidth: 2, shadowColor: '#5C4DAF', shadowOpacity: 0.12, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 2 },
   itemCardTop: { minHeight: 36, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
   itemIcon: { width: 36, height: 36, borderRadius: 13, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   itemBody: { flex: 1, minWidth: 0, marginTop: 9 },
@@ -989,6 +1085,8 @@ const s = StyleSheet.create({
   itemMeta: { minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 4 },
   itemSub: { flexShrink: 1, color: colors.mutedText, fontSize: 10.5, lineHeight: 14, fontWeight: '800' },
   itemType: { color: colors.mutedText, fontSize: 9.5, fontWeight: '800', marginTop: 6, opacity: 0.82 },
+  viewDocumentBtn: { minHeight: 40, marginTop: 10, borderRadius: 14, paddingHorizontal: 10, backgroundColor: '#F7F4FE', borderWidth: 1, borderColor: '#E3DDF8', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  viewDocumentText: { color: '#5C4DAF', fontSize: 10.5, fontWeight: '900' },
   selfServiceNotice: { minHeight: 54, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: '#FFF6F2', borderWidth: 1, borderColor: 'rgba(198,91,78,0.18)' },
   selfServiceNoticeText: { flex: 1, color: '#7C554F', fontSize: 11.5, lineHeight: 16, fontWeight: '700' },
   pendingSubmissionRow: { marginTop: 9, minHeight: 54, borderRadius: 15, paddingHorizontal: 9, paddingVertical: 8, backgroundColor: '#F5F2FF', borderWidth: 1, borderColor: '#E2DCF8', gap: 7 },

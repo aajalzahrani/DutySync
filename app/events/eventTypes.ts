@@ -348,7 +348,7 @@ export function normalizeEvent(id: string, raw: any): ShiftEvent {
           date: String(item?.date || '').trim(),
           orienteeKey: String(item?.orienteeKey || '').trim(),
           traineeEmployeeId: String(item?.traineeEmployeeId || '').trim(),
-          traineeName: String(item?.traineeName || 'Trainee').trim(),
+          traineeName: String(item?.traineeName || 'Orientee').trim(),
           coverageDocumentId: String(item?.coverageDocumentId || '').trim(),
           displacedTrainerEmployeeId: String(item?.displacedTrainerEmployeeId || '').trim(),
           replacementTrainerEmployeeId: String(item?.replacementTrainerEmployeeId || '').trim(),

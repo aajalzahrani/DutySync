@@ -172,7 +172,7 @@ function useViewAsEmployees() {
         if (!active) return;
         setEmployees([]);
         setLoading(false);
-        setError('Employee records could not be loaded. View As search is unavailable until DutySync can read the employee directory.');
+        setError('Employee search is unavailable right now. Please try again.');
       });
     return () => { active = false; };
   }, []);
@@ -231,7 +231,7 @@ function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
             <View style={s.headerCopy}>
               <Text style={s.kicker}>OWNER PREVIEW CONSOLE</Text>
               <Text style={s.title}>View As</Text>
-              <Text style={s.subtitle}>Preview a role or search the protected employee directory without changing account permissions.</Text>
+              <Text style={s.subtitle}>Preview DutySync as another role or employee.</Text>
             </View>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close View As" style={s.closeButton} onPress={onClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
               <Ionicons name="close" size={22} color={colors.text} />
@@ -241,8 +241,8 @@ function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
           <View style={s.readOnlyNotice}>
             <View style={s.readOnlyIcon}><Ionicons name="lock-closed-outline" size={17} color="#6651C7" /></View>
             <View style={s.readOnlyCopy}>
-              <Text style={s.readOnlyTitle}>Read-only by design</Text>
-              <Text style={s.readOnlyText}>Mutating actions stay blocked until you exit View As. Inactive records may be searchable but cannot be previewed.</Text>
+              <Text style={s.readOnlyTitle}>Preview only</Text>
+              <Text style={s.readOnlyText}>Changes are unavailable until you exit View As.</Text>
             </View>
           </View>
 
@@ -277,7 +277,7 @@ function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
               </View>
               {!loading && !error ? <View style={s.recordCount}><Text style={s.recordCountText}>{employees.length}</Text></View> : null}
             </View>
-            <Text style={s.sectionHint}>Searches top-level identity plus imported Staff and Orientee source names, IDs, emails, department, area, and group fields.</Text>
+            <Text style={s.sectionHint}>Search by name, employee ID, email, department, area or group.</Text>
 
             <View style={s.searchBox}>
               <Ionicons name="search-outline" size={20} color={colors.mutedText} />
@@ -311,7 +311,7 @@ function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
               <View style={s.emptyState}>
                 <View style={s.emptyIcon}><Ionicons name="people-outline" size={25} color="#4E79BD" /></View>
                 <Text style={s.emptyTitle}>Search across {employees.length} employee record{employees.length === 1 ? '' : 's'}</Text>
-                <Text style={s.emptyText}>Type any known name, employee ID, email, department, area, or imported Staff/Orientee identity.</Text>
+                <Text style={s.emptyText}>Type a name, employee ID, email, department, area or group.</Text>
               </View>
             ) : matches.length ? (
               <View style={s.resultsWrap}>
@@ -364,7 +364,7 @@ function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
               <View style={s.emptyState}>
                 <View style={s.emptyIcon}><Ionicons name="search-outline" size={25} color="#4E79BD" /></View>
                 <Text style={s.emptyTitle}>No matching employee record</Text>
-                <Text style={s.emptyText}>Try another name, employee ID, email, department, area, or imported Staff/Orientee identity.</Text>
+                <Text style={s.emptyText}>Try another name, employee ID, email, department, area or group.</Text>
               </View>
             )}
           </ScrollView>

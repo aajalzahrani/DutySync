@@ -236,8 +236,9 @@ check(
   'Save, publish, management, and employee list operations all use the Gen 2 adapter.',
 );
 check(
-  backendSource.includes("const MANAGER_ROLES = new Set(['owner', 'operation', 'line_manager'])"),
-  'Owner, Operation, and Line Manager retain the approved management authorization contract.',
+  backendSource.includes("const EDUCATION_MANAGEMENT_ACCESS_REASONS = new Set(['owner', 'employee_8994', 'education_9d'])")
+    && backendSource.includes('resolveEducatorHubAccess'),
+  'Education management reuses Educator Hub authority while excluding weekend-only access.',
 );
 check(!serviceSource.includes('idToken })'), 'The production client no longer sends an ID token inside callable payload data.');
 check(!serviceSource.includes('Sign in to continue.'), 'The production client no longer emits the incorrect sign-in message.');

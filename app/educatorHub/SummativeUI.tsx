@@ -26,7 +26,7 @@ export function formatTimelineTime(value: number) {
 }
 
 export function statusLabel(status: SummativeStatus | string) {
-  if (status === 'pending_trainee_review') return 'Awaiting Trainee';
+  if (status === 'pending_trainee_review') return 'Awaiting Orientee';
   if (status === 'pending_final_approval') return 'Final Approval';
   if (status === 'review_requested') return 'Review Requested';
   if (status === 'finalized') return 'Approved';
@@ -52,9 +52,9 @@ export function EvaluationCenterHero({ pending, finalApproval, reviewRequested, 
     <LinearGradient colors={['#071C38', '#0B2347', '#06172D']} style={s.centerHero}>
       <View style={s.centerOrbA} /><View style={s.centerOrbB} />
       <View style={s.centerHeroTop}><View style={s.centerHeroIcon}><Ionicons name="ribbon-outline" size={24} color="#FFFFFF" /></View><View style={s.livePill}><View style={s.liveDot} /><Text style={s.liveText}>SUMMATIVE</Text></View></View>
-      <Text style={s.heroKicker}>EVALUATION CENTER</Text><Text style={s.heroTitle}>Trainee Reviews</Text>
+      <Text style={s.heroKicker}>EVALUATION CENTER</Text><Text style={s.heroTitle}>Orientee Reviews</Text>
       <AdaptiveGrid minItemWidth={76} maxColumns={4} gap={7} style={s.heroMetrics}>
-        <HeroMetric value={pending} label="TRAINEE" />
+        <HeroMetric value={pending} label="ORIENTEE" />
         <HeroMetric value={finalApproval} label="FINAL" />
         <HeroMetric value={reviewRequested} label="REVIEW" alert={reviewRequested > 0} />
         <HeroMetric value={rejected} label="REJECTED" alert={rejected > 0} />
@@ -72,7 +72,7 @@ export function CenterItemCard({ item, onPress }: { item: SummativeCenterItem; o
     <TouchableOpacity onPress={onPress} activeOpacity={0.86} accessibilityRole="button" accessibilityLabel={`${item.traineeName}. ${statusLabel(item.status)}`} style={s.itemTouch}>
       <View style={s.itemCard}>
         <View style={s.itemAvatar}><Text style={s.itemAvatarText}>{String(item.traineeName || 'T').trim().slice(0, 1).toUpperCase()}</Text></View>
-        <View style={s.itemBody}><View style={s.itemHead}><Text numberOfLines={1} style={s.itemName}>{item.traineeName || 'Trainee'}</Text><SummativeStatusPill status={item.status} /></View><TraineeEventBadge event={item.activeEvent} compact /><Text style={s.itemMeta}>{formatSummativeDate(item.dateKey)}{item.evaluatorName ? ` · ${item.evaluatorName}` : ''}</Text></View>
+        <View style={s.itemBody}><View style={s.itemHead}><Text numberOfLines={1} style={s.itemName}>{item.traineeName || 'Orientee'}</Text><SummativeStatusPill status={item.status} /></View><TraineeEventBadge event={item.activeEvent} compact /><Text style={s.itemMeta}>{formatSummativeDate(item.dateKey)}{item.evaluatorName ? ` · ${item.evaluatorName}` : ''}</Text></View>
         <Ionicons name="chevron-forward" size={18} color={colors.mutedText} />
       </View>
     </TouchableOpacity>
@@ -132,11 +132,11 @@ function timelineNodes(item: TimelineInput): TimelineNode[] {
   if (item.submittedAtMs) nodes.push({ key: 'submitted', title: 'Evaluation Submitted', actor: item.evaluatorName, at: item.submittedAtMs, tone: 'navy' });
   const history = Array.isArray(item.reviewHistory) ? item.reviewHistory : [];
   for (const entry of history) {
-    nodes.push({ key: `review-${entry.round}`, title: `Review Requested · Round ${entry.round}`, actor: 'Trainee', at: entry.traineeRespondedAtMs, note: entry.traineeReflection, tone: 'coral' });
+    nodes.push({ key: `review-${entry.round}`, title: `Review Requested · Round ${entry.round}`, actor: 'Orientee', at: entry.traineeRespondedAtMs, note: entry.traineeReflection, tone: 'coral' });
     nodes.push({ key: `resolution-${entry.round}`, title: resolutionTitle(entry.resolution), actor: entry.resolvedByName, at: entry.resolvedAtMs, note: entry.evaluatorResponse, tone: entry.resolution === 'rejected' ? 'coral' : entry.resolution === 'finalized_override' ? 'sage' : 'purple' });
   }
   const latestRoundArchived = history.some((entry) => Number(entry.traineeRespondedAtMs || 0) === Number(item.traineeRespondedAtMs || 0));
-  if (item.traineeRespondedAtMs && !latestRoundArchived) nodes.push({ key: 'trainee-current', title: item.traineeDecision === 'accept' ? 'Evaluation Accepted' : 'Review Requested', actor: 'Trainee', at: item.traineeRespondedAtMs, note: item.traineeReflection, tone: item.traineeDecision === 'accept' ? 'purple' : 'coral' });
+  if (item.traineeRespondedAtMs && !latestRoundArchived) nodes.push({ key: 'trainee-current', title: item.traineeDecision === 'accept' ? 'Evaluation Accepted' : 'Review Requested', actor: 'Orientee', at: item.traineeRespondedAtMs, note: item.traineeReflection, tone: item.traineeDecision === 'accept' ? 'purple' : 'coral' });
   if (item.status === 'finalized' && item.finalizedAtMs) nodes.push({ key: 'approved', title: item.finalizedWithOpenReview ? 'Final Approval · Review Preserved' : 'Final Approval', actor: item.finalizedByName, at: item.finalizedAtMs, tone: 'sage' });
   if (item.status === 'rejected' && item.rejectedAtMs && !history.some((entry) => entry.resolution === 'rejected')) nodes.push({ key: 'rejected', title: 'Evaluation Rejected', actor: item.rejectedByName, at: item.rejectedAtMs, note: item.rejectionReason, tone: 'coral' });
   return nodes;

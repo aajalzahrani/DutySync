@@ -150,6 +150,10 @@ function coverageDocumentId(date, rosterData = {}) {
 }
 
 function coverageDocumentIdsForValidation(validation) {
+  const explicit = Array.isArray(validation?.coverageDocumentIds)
+    ? validation.coverageDocumentIds.map((value) => String(value || "").trim()).filter(Boolean)
+    : [];
+  if (explicit.length) return Array.from(new Set(explicit)).sort();
   const rows = [
     [validation?.fromDate, validation?.fromRosterDoc],
     [validation?.toDate, validation?.fromRosterDocOnOtherDate],
@@ -619,7 +623,10 @@ function addDaysIso(date, days) {
 
 function availabilityValidationDates(validation) {
   const result = new Set();
-  [validation?.fromDate, validation?.toDate].filter(Boolean).forEach((date) => {
+  const seedDates = Array.isArray(validation?.affectedDates) && validation.affectedDates.length
+    ? validation.affectedDates
+    : [validation?.fromDate, validation?.toDate];
+  seedDates.filter(Boolean).forEach((date) => {
     for (let offset = -AVAILABILITY_RADIUS_DAYS; offset <= AVAILABILITY_RADIUS_DAYS; offset += 1) {
       result.add(addDaysIso(date, offset));
     }
@@ -670,7 +677,10 @@ function findRosterDocumentForDate(documents, date) {
 function availabilityContextIdsForValidation(validation) {
   const dates = availabilityValidationDates(validation);
   const ids = new Set();
-  [validation?.fromRosterDocs || [], validation?.toRosterDocs || []].forEach((documents) => {
+  const participantDocuments = Array.isArray(validation?.availabilityParticipants) && validation.availabilityParticipants.length
+    ? validation.availabilityParticipants.map((participant) => participant?.rosterDocuments || [])
+    : [validation?.fromRosterDocs || [], validation?.toRosterDocs || []];
+  participantDocuments.forEach((documents) => {
     dates.forEach((date) => {
       const rosterDoc = findRosterDocumentForDate(documents, date);
       const rosterType = String(rosterDoc?.data?.rosterType || "").trim().toLowerCase();
@@ -800,21 +810,27 @@ function cloneAvailabilityDocument(data, id, kind) {
 
 async function prepareSwapAvailabilityPlan({ tx, db, admin, swapId, changes, validation, nowIso }) {
   const dates = availabilityValidationDates(validation);
-  const fromRows = buildEmployeeAvailabilityRows({
-    employeeId: validation.fromUserId,
-    employeeName: validation.fromEmployee?.data?.fullName || validation.fromEmployee?.data?.employeeName || "",
-    rosterDocuments: validation.fromRosterDocs,
+  const participants = Array.isArray(validation?.availabilityParticipants) && validation.availabilityParticipants.length
+    ? validation.availabilityParticipants
+    : [
+      {
+        employeeId: validation.fromUserId,
+        employeeName: validation.fromEmployee?.data?.fullName || validation.fromEmployee?.data?.employeeName || "",
+        rosterDocuments: validation.fromRosterDocs,
+      },
+      {
+        employeeId: validation.toUserId,
+        employeeName: validation.toEmployee?.data?.fullName || validation.toEmployee?.data?.employeeName || "",
+        rosterDocuments: validation.toRosterDocs,
+      },
+    ];
+  const rows = participants.flatMap((participant) => buildEmployeeAvailabilityRows({
+    employeeId: participant.employeeId,
+    employeeName: participant.employeeName || "",
+    rosterDocuments: participant.rosterDocuments || [],
     changes,
     dates,
-  });
-  const toRows = buildEmployeeAvailabilityRows({
-    employeeId: validation.toUserId,
-    employeeName: validation.toEmployee?.data?.fullName || validation.toEmployee?.data?.employeeName || "",
-    rosterDocuments: validation.toRosterDocs,
-    changes,
-    dates,
-  });
-  const rows = [...fromRows, ...toRows].filter((row) => row.sourceRosterType);
+  })).filter((row) => row.sourceRosterType);
   const affectedIds = new Set(rows.map((row) => row.employeeIdNormalized));
   const docDescriptors = new Map();
   rows.forEach((row) => {

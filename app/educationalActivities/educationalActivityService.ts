@@ -332,10 +332,10 @@ export async function loadManagedEducationalActivities(
   cursor?: { cursorUpdatedAtMillis: number; cursorId: string } | null,
 ): Promise<{ activities: EducationalActivity[]; nextCursor: { cursorUpdatedAtMillis: number; cursorId: string } | null }> {
   if (isEducationalDemoUser(user)) return loadDemoManagedEducationalActivities(user);
-  const role = String(user?.role || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
   const identityKey = educationalUserCacheKey(user);
   const cursorKey = cursor ? `${cursor.cursorUpdatedAtMillis}:${cursor.cursorId}` : 'first';
-  return singleFlight(`managed:${role}:${identityKey}:${cursorKey}`, async () => {
+  const previewCacheSuffix = viewAsCacheSuffix();
+  return singleFlight(`managed:${identityKey}:${cursorKey}${previewCacheSuffix}`, async () => {
     const callableName = 'loadManagedEducationalActivities';
     const result = requireEducationalResponseObject(
       callableName,

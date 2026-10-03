@@ -59,7 +59,7 @@ export const DEFAULT_PREVIOUS_SCHEDULE_TOKEN_DEFINITIONS: PreviousScheduleTokenD
   ...EVENT_TOKENS.map((token) => definition(token, 'NON_WORK_EVENT', null, false, false, 'Non-working event requiring policy-aware rest review')),
   ...DAY_SPECIAL_TOKENS.map((token) => definition(token, 'DAY_SPECIAL_ROLE', 'Day', true, false, 'Day special role', { roleCategory: 'Special Role' })),
   ...NIGHT_SPECIAL_TOKENS.map((token) => definition(token, 'NIGHT_SPECIAL_ROLE', 'Night', true, false, 'Night special role', { roleCategory: 'Special Role' })),
-  definition('GRADUATION', 'NON_WORK_EVENT', null, false, false, 'Trainee or student graduation date', { roleCategory: 'Trainee / Student', graduation: true }),
+  definition('GRADUATION', 'NON_WORK_EVENT', null, false, false, 'Orientee or student graduation date', { roleCategory: 'Trainee / Student', graduation: true }),
   definition('AMB', 'DAY_SPECIAL_ROLE', 'Day', true, false, 'Ambulatory Day work', { roleCategory: 'Special Role' }),
   definition('ED', 'OTHER_WORK', 'Day', true, false, 'Formal 9-hour work', { roleCategory: '9-Hour Staff' }),
 ];
@@ -105,7 +105,7 @@ export function classifyPreviousScheduleToken(
     result.supportedForPreviousContextOnly = !result.supportedForGeneration;
     return result;
   }
-  if (/^O(?:\d+|CC|GC)?$/.test(token)) return definition(token, 'DAY_SPECIAL_ROLE', 'Day', true, false, 'Trainee or student Day work', { roleCategory: 'Trainee / Student' });
+  if (/^O(?:\d+|CC|GC)?$/.test(token)) return definition(token, 'DAY_SPECIAL_ROLE', 'Day', true, false, 'Orientee or student Day work', { roleCategory: 'Trainee / Student' });
   return definition(token, 'UNKNOWN', null, false, false, 'Unknown activity requiring review');
 }
 

@@ -78,67 +78,75 @@ check("release contract requires Node 22 and firebase-functions 6.6.0", () => {
   assert.equal(contract.expectedRuntime?.firebaseFunctions, "6.6.0");
 });
 
-check("all 144 current contracted Functions use nodejs22", () => {
-  assert.equal(expectedFunctions.length, 144);
-  assert.deepEqual(countBy(expectedFunctions, "runtime"), { nodejs22: 144 });
+check("all 149 current contracted Functions use nodejs22", () => {
+  assert.equal(expectedFunctions.length, 149);
+  assert.deepEqual(countBy(expectedFunctions, "runtime"), { nodejs22: 149 });
   assert.equal(contract.expectedRuntime?.functionsNode, "22");
   assert.ok(expectedFunctions.every((item) => item.runtime !== "nodejs20"));
 });
 
 check("Function names match the current reviewed topology", () => {
   const digest = sha256(expectedFunctions.map((item) => item.name).sort().join("\n"));
-  assert.equal(digest, "0168D0612EE8008DE1D6046EFA85C7E5F4221D452A2B3EC0CD32499223257939");
+  assert.equal(digest, "D5B8BAE9BCE2AAF5EE4E47EB57E1C5C08F0F18E7A4951A7C875DAF575CBA2FEA");
 });
 
-check("Function generations are 41 Gen1 and 103 Gen2", () => {
-  assert.deepEqual(countBy(expectedFunctions, "version"), { v1: 41, v2: 103 });
+check("Function generations are 45 Gen1 and 104 Gen2", () => {
+  assert.deepEqual(countBy(expectedFunctions, "version"), { v1: 45, v2: 104 });
 });
 
 check("Function trigger topology is unchanged", () => {
   assert.deepEqual(countBy(expectedFunctions, "trigger"), {
-    callable: 107,
+    callable: 108,
     https: 2,
     "providers/cloud.firestore/eventTypes/document.create": 3,
     "providers/cloud.firestore/eventTypes/document.update": 2,
-    "providers/cloud.firestore/eventTypes/document.write": 15,
-    scheduled: 10,
-    taskQueue: 5,
+    "providers/cloud.firestore/eventTypes/document.write": 16,
+    scheduled: 12,
+    taskQueue: 6,
   });
 });
 
 check("Function region and memory topology is unchanged", () => {
-  assert.deepEqual(countBy(expectedFunctions, "location"), { "us-central1": 144 });
-  assert.deepEqual(countBy(expectedFunctions, "memory"), { 256: 134, 512: 8, 1024: 2 });
+  assert.deepEqual(countBy(expectedFunctions, "location"), { "us-central1": 149 });
+  assert.deepEqual(countBy(expectedFunctions, "memory"), { 256: 138, 512: 8, 1024: 3 });
 });
 
 check("all non-runtime topology fields are unchanged", () => {
   const invariant = expectedFunctions.map(({ runtime, ...item }) => item);
-  assert.equal(sha256(JSON.stringify(invariant)), "C989D1E7E67D84920460D0CA5FF1AF74110EB0DD8F477E0C746D2EE655E4D221");
+  assert.equal(sha256(JSON.stringify(invariant)), "B77F870C00666B25E9F7B2AC2C3130BDAC10EC6C76053DF85A3CFE786B5DC8F8");
 });
 
-check("Function implementation and explicit timeout/concurrency source matches the reviewed Technical Support baseline", () => {
+check("Function implementation matches Daily Progress Premium v1.0.0 plus current production platform", () => {
   const source = functionJavaScriptDigest();
-  assert.equal(source.files.length, 46);
-  assert.equal(source.sha256, "CE146FAF6060312926099B340F98F45435904FF34BB6CB47785A601DECCBBD62");
+  assert.equal(source.files.length, 55);
+  assert.equal(source.sha256, "64E6595CAB028180E360C5D7E63C08CE58C9A839A38721FFE332EB45C04860F4");
 });
 
-check("Functions dependency declarations remain unchanged", () => {
+check("Functions dependency declarations match the reviewed server document runtime", () => {
   assert.deepEqual(functionsPackage.dependencies, {
+    "@napi-rs/canvas": "0.1.100",
     "firebase-admin": "^12.7.0",
     "firebase-functions": "^6.1.2",
+    "google-auth-library": "11.1.0",
+    jsqr: "1.4.0",
+    "pdfjs-dist": "5.4.624",
     xlsx: "^0.18.5",
   });
   assert.deepEqual(functionsLock.packages?.[""]?.dependencies, functionsPackage.dependencies);
 });
 
-check("installed Functions dependency versions remain unchanged", () => {
+check("installed Functions dependency versions match the reviewed server document runtime", () => {
+  assert.equal(functionsLock.packages?.["node_modules/@napi-rs/canvas"]?.version, "0.1.100");
   assert.equal(functionsLock.packages?.["node_modules/firebase-functions"]?.version, "6.6.0");
   assert.equal(functionsLock.packages?.["node_modules/firebase-admin"]?.version, "12.7.0");
+  assert.equal(functionsLock.packages?.["node_modules/google-auth-library"]?.version, "11.1.0");
+  assert.equal(functionsLock.packages?.["node_modules/jsqr"]?.version, "1.4.0");
+  assert.equal(functionsLock.packages?.["node_modules/pdfjs-dist"]?.version, "5.4.624");
   assert.equal(functionsLock.packages?.["node_modules/xlsx"]?.version, "0.18.5");
 });
 
-check("Firestore Rules match the reviewed Technical Support callable-only authority contract", () => {
-  assert.equal(fileSha256("firestore.rules"), "A47A40031B899ADDEB704CF6DB69DD669DD17B13072168253FDAE92135443B4A");
+check("Firestore Rules match the reviewed Daily Progress server-authoritative assignment surface", () => {
+  assert.equal(fileSha256("firestore.rules"), "132F96507C0C125D1CD9F3DC49262FF93D3FAA626B70D1FF321E27A056B29BB6");
 });
 
 check("Storage Rules are byte-for-byte unchanged", () => {
@@ -166,9 +174,9 @@ check("app and EAS native configuration are byte-for-byte unchanged", () => {
   assert.equal(easConfig.build?.production?.node, "20.19.4");
 });
 
-check("query surface preserves the reviewed Technical Support index contract", () => {
-  assert.equal(contract.querySurface?.fileCount, 67);
-  assert.equal(contract.querySurface?.overallSha256, "7DA717801F0D0A24239B7DF8AF13A51647FD1B939777C1EEAF3624074CBCB551");
+check("query surface matches the reviewed Daily Progress Premium + current platform contract", () => {
+  assert.equal(contract.querySurface?.fileCount, 68);
+  assert.equal(contract.querySurface?.overallSha256, "9DB52839AE5DDCB5004B732D6753454559684C1ED0B131DBC494D833189FEAB6");
   assert.equal((readJson("firestore.indexes.json").indexes || []).length, 45);
 });
 

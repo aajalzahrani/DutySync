@@ -47,6 +47,7 @@ import {
 } from './accountDeletionService';
 import { dataLoadErrorMessage } from './dataLoading/dataLoadingCore';
 import { startPerformancePhase } from './performance/performanceLogger';
+import { loadAssignedEducatorAccess } from './educatorHub/educatorHubService';
 
 type GroupKey =
   | 'myProfile'
@@ -307,6 +308,19 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
   const canViewManagement = ownerOrOperation
     || canViewStaffPersonnelFiles(user?.role);
   const canViewStaffAndOrienteeDirectories = ['owner', 'operation', 'line_manager', 'supervisor', 'admin', 'management'].includes(normalizedRole);
+  const [canViewOrienteeDirectoryFromEducation, setCanViewOrienteeDirectoryFromEducation] = useState(false);
+  useEffect(() => {
+    if (groupKey !== 'communicationDirectory' || demo || session.isViewAsActive) {
+      setCanViewOrienteeDirectoryFromEducation(false);
+      return undefined;
+    }
+    let active = true;
+    void loadAssignedEducatorAccess()
+      .then((value) => { if (active) setCanViewOrienteeDirectoryFromEducation(value?.canAssign === true); })
+      .catch(() => { if (active) setCanViewOrienteeDirectoryFromEducation(false); });
+    return () => { active = false; };
+  }, [demo, groupKey, session.isViewAsActive]);
+  const canViewOrienteeDirectoryEntry = canViewStaffAndOrienteeDirectories || canViewOrienteeDirectoryFromEducation;
   const [savingNotificationsSetting, setSavingNotificationsSetting] = useState(false);
   const [accountDeletionState, setAccountDeletionState] = useState<'idle' | 'deleting'>('idle');
   const accountDeletionInFlightRef = useRef<Promise<void> | null>(null);
@@ -790,7 +804,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
 
   function beginAccountDeletion() {
     if (session.isViewAsActive) {
-      Alert.alert('View As is read-only', 'Exit View As before changing your real DutySync account.');
+      Alert.alert('View As', 'Exit View As before changing your account.');
       return;
     }
     if (accountDeletionState === 'deleting' || accountDeletionInFlightRef.current) return;
@@ -998,7 +1012,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                 <Ionicons name="lock-closed-outline" size={20} color={colors.purple} />
                 <View style={s.readOnlyAccountCopy}>
                   <Text style={s.readOnlyAccountTitle}>Account actions stay with your real account</Text>
-                  <Text style={s.readOnlyAccountText}>Delete Account and other account-level changes are intentionally unavailable while View As is active.</Text>
+                  <Text style={s.readOnlyAccountText}>Account changes are unavailable in View As.</Text>
                 </View>
               </View>
             ) : (
@@ -1040,7 +1054,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
           return (
             <PremiumCard style={s.surfaceCard}>
               <Text style={s.blockTitle}>Notifications on this device</Text>
-              <Text style={s.blockSubtitle}>Device notification controls stay tied to your real device and are unavailable in View As.</Text>
+              <Text style={s.blockSubtitle}>Available after exiting View As.</Text>
             </PremiumCard>
           );
         }
@@ -1150,10 +1164,12 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
               icon: 'people-circle-outline' as keyof typeof Ionicons.glyphMap,
               onPress: () => navigation.navigate('StaffDirectory', { user }),
             },
+          ] : []),
+          ...(canViewOrienteeDirectoryEntry ? [
             {
               key: 'orientee-directory',
               title: 'Orientee Directory',
-              subtitle: 'Search orientee contact and training profile details.',
+              subtitle: 'Search training profiles and manage Assigned Educator ownership.',
               icon: 'school-outline' as keyof typeof Ionicons.glyphMap,
               onPress: () => navigation.navigate('OrienteeDirectory', { user }),
             },
@@ -1275,7 +1291,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
           {
             key: 'executive-showcase',
             title: 'Executive Showcase',
-            subtitle: 'Assign a separate employee login a protected 30-minute local sandbox.',
+            subtitle: 'Assign a separate employee account a 30-minute Executive Showcase preview.',
             icon: 'sparkles-outline',
             onPress: () => navigation.navigate('ExecutiveShowcaseControl'),
           },
@@ -1903,7 +1919,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                 </TouchableOpacity>
                 <View style={s.heroModePill}>
                   <View style={[s.heroModeDot, { backgroundColor: detailTone.accent }]} />
-                  <Text style={s.heroModeText}>{session.isViewAsActive ? 'READ-ONLY PREVIEW' : groupMeta.eyebrow}</Text>
+                  <Text style={s.heroModeText}>{groupMeta.eyebrow}</Text>
                 </View>
               </View>
 

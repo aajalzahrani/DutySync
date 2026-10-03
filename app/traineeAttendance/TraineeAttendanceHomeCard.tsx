@@ -55,7 +55,7 @@ export default function TraineeAttendanceHomeCard({ user, navigation }: { user: 
             ? `${pendingRequests} Early Leave request${pendingRequests === 1 ? '' : 's'} pending`
             : approvedWaiting
               ? `${approvedWaiting} approved · waiting for scan`
-              : `${result.sessions.length} trainee${result.sessions.length === 1 ? '' : 's'} assigned today`,
+              : `${result.sessions.length} orientee${result.sessions.length === 1 ? '' : 's'} assigned today`,
         );
       }
     } catch {
@@ -75,9 +75,9 @@ export default function TraineeAttendanceHomeCard({ user, navigation }: { user: 
   if (!mode) return null;
 
   const trainer = mode === 'trainer';
-  const title = trainer ? 'Trainee Attendance' : 'My Attendance';
+  const title = trainer ? 'Orientee Attendance' : 'My Attendance';
   const subtitle = statusLine || (trainer
-    ? `${count} trainee${count === 1 ? '' : 's'} assigned today`
+    ? `${count} orientee${count === 1 ? '' : 's'} assigned today`
     : 'Check in or complete your duty');
   const open = () => {
     const root = navigation.getParent?.();

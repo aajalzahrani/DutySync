@@ -33,15 +33,18 @@ if (afterRefresh) {
 assert(Number(expected.fileCount || 0) > 0, "Patch 3 must start from a non-empty authoritative query contract");
 assert.deepStrictEqual(changed, [], "Patch 3 query surface must exactly match the authoritative gate contract");
 assert.strictEqual(current.fileCount, Number(expected.fileCount || 0), "Patch 3 query-bearing file count must match the authoritative gate contract");
+assert.strictEqual(current.overallSha256, expected.overallSha256, "Patch 3 query-surface aggregate SHA must match the authoritative gate contract");
 const multiRange = gate.scanMultiRangeQueries();
 assert.strictEqual(multiRange.length, 3, "Patch 3 must not add a multi-range query");
 
 const submission = fs.readFileSync(path.join(root, "functions", "personnelSubmission.js"), "utf8").replace(/\r\n/g, "\n");
 const platform = fs.readFileSync(path.join(root, "functions", "personnelFilePlatform.js"), "utf8").replace(/\r\n/g, "\n");
 assert(submission.includes('.where("storageDeletionPending", "==", true).limit(MAX_LIFECYCLE_QUEUE)'), "Lifecycle cleanup queries must remain bounded single-field equality queries");
-assert(submission.includes('.where("status", "==", "needs_review").limit(MAX_REVIEW_QUEUE)'), "Review queue queries must remain bounded single-field equality queries");
+assert(/\.where\("status",\s*"==",\s*"needs_review"\)[\s\S]{0,120}\.limit\(MAX_REVIEW_QUEUE(?: \+ 1)?\)/.test(submission), "Review queue queries must remain bounded single-field equality queries");
+assert(submission.includes('.where("filingStatus", "==", "pending").limit(MAX_FILING_QUEUE)'), "Filing queue must remain a bounded single-field equality query");
 assert(platform.includes('.collection(PERSONNEL_FILES).limit(CONTROL_REPORT_LIMIT).get()'), "Compliance reporting must use one bounded collection read");
-assert(platform.includes('.collection(AUDIT_EVENTS).orderBy("createdAt", "desc").limit(CONTROL_AUDIT_LIMIT).get()'), "Audit reporting must use a bounded single-field order query");
+assert(platform.includes('.collection(AUDIT_EVENTS).orderBy("createdAt", "desc")'), "Audit reporting must use a single-field createdAt order query");
+assert(platform.includes('.limit(CONTROL_AUDIT_LIMIT + 1)'), "Audit history pagination must keep a bounded lookahead");
 assert(!platform.includes('where("createdAt"'), "Audit reporting must not combine a target equality with createdAt ordering");
 
 console.log("PASS Patch 3 Firestore query review");

@@ -37,14 +37,17 @@ check(submissionAllowedForStatus("Missing Required", false) === true, "Assigned 
 
 const precheck = buildSubmissionPrecheck({
   requirement: { key: "bls_certificate" },
-  ocrText: "BLS Basic Life Support Employee 1306",
-  employeeId: "1306",
+  documentAnalysis: {
+    extractionMethod: "ocr_fallback",
+    internalAutoApprovalEligible: false,
+    facts: { certificateTypeMatched: true, employeeIdMatched: true, nameMatched: true },
+  },
   verificationUrl: null,
   verificationSource: null,
   fileFamily: "image",
 });
-check(precheck.outcome === "auto_supported_needs_review", "Image OCR can support the review without auto-approving it");
-check(precheck.autoApproval === false, "OCR never auto-approves a Personnel credential");
+check(precheck.outcome === "needs_review", "Image OCR can support official review without bypassing verification");
+check(precheck.autoApproval === false, "Official credentials do not auto-approve from OCR evidence alone");
 
 
 let eagerStorageCalls = 0;
@@ -92,11 +95,14 @@ check(submission.includes('function personnelStorageBucket()'), "Storage bucket 
 check(!submission.includes('const bucket = admin.storage().bucket();'), "Module load does not resolve Storage before Firebase configuration is available");
 check(submission.includes('admin.storage().bucket(bucketName)'), "Storage writes remain server-authoritative with an explicit resolved bucket");
 check(submission.includes('staff-request-app.firebasestorage.app'), "Production Storage bucket fallback matches the reviewed Firebase project configuration");
-check(!submission.includes('.orderBy('), "Patch 2 adds no ordered Firestore query requiring a new composite index");
+check(submission.split('.orderBy(').length - 1 === 1 && submission.includes('.orderBy("bookingDate", "asc")'), "Unified booking register adds only the reviewed single-field bookingDate order query");
 const personnelWhereQueries = [...submission.matchAll(/\.where\(\s*["'](?:employeeId|status)["']\s*,\s*["']==["']/g)];
-check(personnelWhereQueries.length === 7, "Patch 2 Firestore queries are reviewed single-field equality queries only");
-check(submission.includes('status: "needs_review"'), "New submissions start in review state");
-check(submission.includes('autoApproval: false'), "Server precheck cannot silently approve documents");
+check(personnelWhereQueries.length === 8, "Personnel employee/status query sites match the reviewed Personnel Premium surface");
+check(submission.includes('.where("status", "==", "needs_review")'), "Pending Personnel work remains a reviewed status equality query");
+check(submission.includes("upcomingQuery = upcomingQuery.startAfter(cursorSnap)"), "Active booking pagination uses the reviewed document cursor");
+check(submission.includes("upcomingQuery.limit(MAX_BOOKING_REGISTER_PAGE + 1).get()"), "Active booking register pagination remains bounded");
+check(submission.includes('status: "needs_review"'), "New submissions stay reviewable until server processing completes");
+check(submission.includes('autoApprovalEligible') && submission.includes('reviewSubmission({'), "Only the server can promote a clean submission after document processing");
 check(submission.includes('`${STORAGE_ROOT}/${actor.employeeId}/${submissionKind}/${key}/${ref.id}.${detected.extension}`'), "Server storage paths are employee-scoped");
 check(platform.includes('submissionService.selfActions.has(action)'), "Existing Personnel callable accepts authenticated employee self-service actions");
 check(platform.includes('submissionService.controlActions.has(action)'), "Existing Personnel callable keeps control actions role-gated");
@@ -104,7 +110,7 @@ check(platform.includes('await submissionService.purgeEmployee(employeeId)'), "I
 check(firestoreRules.includes('match /personnelCredentialSubmissions/{document=**}') && firestoreRules.includes('allow read, write: if false;'), "Credential submission Firestore documents stay client-denied");
 check(firestoreRules.includes('match /personnelBookingSubmissions/{document=**}') && firestoreRules.includes('allow read, write: if false;'), "Booking submission Firestore documents stay client-denied");
 check(storageRules.includes('match /personnel-submissions/{document=**}') && storageRules.includes('allow read, write: if false;'), "Personnel Storage remains fail-closed to clients");
-check(screen.includes('Your current Personnel File remains active until this submission is reviewed and approved.'), "UI preserves the trusted current record during review");
+check(screen.includes('Your current Personnel File remains unchanged.'), "UI preserves the trusted current record during review or processing failure");
 check(screen.includes("PDF, JPG, JPEG or PNG"), "KFMC image/PDF UX is present");
 check(!platform.includes('documentType: kfmcId ? "camera"'), "Legacy camera-only KFMC configuration is removed");
 

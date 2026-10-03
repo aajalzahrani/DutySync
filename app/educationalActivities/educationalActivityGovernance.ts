@@ -120,31 +120,6 @@ export function attendanceEvidencePatch(
   };
 }
 
-export function canSeeEducationalManagementEntry(role: unknown): boolean {
-  return ['line_manager', 'operation', 'owner'].includes(normalizeEducationalRole(role));
-}
-
-export function educationalProfileDestination(
-  role: unknown,
-): 'hidden' | 'management' | 'employee_hub' {
-  const normalizedRole = normalizeEducationalRole(role);
-  if (['employee', 'orientee', ''].includes(normalizedRole)) return 'hidden';
-  if (['line_manager', 'operation', 'owner'].includes(normalizedRole)) return 'management';
-  return 'employee_hub';
-}
-
-export function canCreateEducationalDraft(role: unknown): boolean {
-  return ['line_manager', 'operation', 'owner'].includes(normalizeEducationalRole(role));
-}
-
-export function canPublishEducationalDraft(role: unknown): boolean {
-  return canCreateEducationalDraft(role);
-}
-
-export function canManagePublishedEducationalActivity(role: unknown): boolean {
-  return ['line_manager', 'operation', 'owner'].includes(normalizeEducationalRole(role));
-}
-
 export function scopedEducationalAssignment(
   activity: Pick<EducationalActivity, 'speakers' | 'organizer'>,
   user: Partial<EducationalPerson>,

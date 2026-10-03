@@ -176,6 +176,14 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Shift Events remain directly readable by authenticated clients for the existing
+    // bounded Home/Dashboard/Calendar queries. Every mutation (including revisions)
+    // is server-authoritative through mutateShiftEventOperational / lifecycle workers.
+    match /shiftEvents/{document=**} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
     match /shiftEventOperationalLocks/{document=**} {
       allow read, write: if false;
     }
@@ -311,6 +319,30 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Orientee Directory is readable to authenticated clients for the existing
+    // directory/search experience. Mutations are server-authoritative so Assigned
+    // Educator changes can enforce Owner / 8994 / effective Education 9D access.
+    match /orienteeDirectory/{document=**} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+
+    // RCA Challenges are callable-only. Challenge content, answers, attempts,
+    // scoreboards, profiles and audit events are never read or written directly
+    // by the mobile client.
+    match /rcaChallenges/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /rcaChallengeSecrets/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /rcaChallengeSeasons/{document=**} {
+      allow read, write: if false;
+    }
+
     match /{collectionId}/{document=**} {
       allow read, write: if signedIn()
         && collectionId != 'employees'
@@ -332,6 +364,7 @@ service cloud.firestore {
         && collectionId != 'personnelCredentialSubmissions'
         && collectionId != 'personnelBookingSubmissions'
         && collectionId != 'personnelVerificationSources'
+        && collectionId != 'shiftEvents'
         && collectionId != 'shiftEventOperationalLocks'
         && collectionId != 'traineeEventTrainerCoverage'
         && collectionId != 'orienteeManualAssignments'
@@ -341,6 +374,10 @@ service cloud.firestore {
         && collectionId != 'traineeAttendanceSecrets'
         && collectionId != 'traineeAttendanceQrApprovals'
         && collectionId != 'educatorHub'
+        && collectionId != 'orienteeDirectory'
+        && collectionId != 'rcaChallenges'
+        && collectionId != 'rcaChallengeSecrets'
+        && collectionId != 'rcaChallengeSeasons'
       && collectionId != 'educationalActivities'
         && collectionId != 'educationalActivitySessions'
         && collectionId != 'educationalActivityBookings'

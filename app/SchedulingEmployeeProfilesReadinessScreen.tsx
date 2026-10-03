@@ -30,6 +30,7 @@ import {
 import {
   SCHEDULING_HOME_GROUP_OPTIONS,
   SCHEDULING_CATEGORY_OPTIONS,
+  schedulingCategoryDisplayLabel,
   SCHEDULING_CROSS_COVERAGE_OPTIONS,
   SCHEDULING_RELIGION_OPTIONS,
   autoFillMissingSchedulingProfiles,
@@ -77,7 +78,7 @@ const FILTERS: Array<{ key: ProfileFilter; label: string }> = [
   { key: 'suggestedCC', label: 'Suggested CC' },
   { key: 'suggestedGC', label: 'Suggested GC' },
   { key: 'nineHour', label: '9-Hour Staff' },
-  { key: 'trainee', label: 'Trainee / Student' },
+  { key: 'trainee', label: 'Orientee / Student' },
   { key: 'specialRole', label: 'Special Role' },
   { key: 'notScheduled', label: 'Not Scheduled' },
   { key: 'ready', label: 'Ready for Scheduling' },
@@ -412,7 +413,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
         <View style={s.profileMetaGrid}>
           <Text style={s.profileMeta}>Assigned Team: {homeGroupLabel(row.profile.homeGroup)}</Text>
           <Text style={s.profileMeta}>Home Area: {schedulingProfileHomeArea(row.profile)}</Text>
-          <Text style={s.profileMeta}>Category: {schedulingProfileCategory(row.profile)}</Text>
+          <Text style={s.profileMeta}>Category: {schedulingCategoryDisplayLabel(schedulingProfileCategory(row.profile))}</Text>
           <Text style={s.profileMeta}>Cross Coverage: {schedulingProfileCrossCoverage(row.profile)}</Text>
           <Text style={s.profileMeta}>Schedule Type: {row.profile.scheduleType || 'Missing'}</Text>
           <Text style={s.profileMeta}>Religion / Ramadan: {row.religionGroup}</Text>
@@ -612,7 +613,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
             {renderPill('Confirm suggested GC', false, () => confirmStructuredBulk('Confirm suggested GC', () => bulkConfirmSuggestedSchedulingProfileHomeArea(suggestedGcIds, 'GC', actorFromUser(user)), 'Only visible employees whose Directory department suggests GC will receive GC as Home Schedule Area.', suggestedGcIds.length))}
           </View>
           <Text style={[s.workflowTitle, s.bulkSubTitle]}>Bulk Set Scheduling Category</Text>
-          <View style={s.pillWrap}>{SCHEDULING_CATEGORY_OPTIONS.map((category) => renderPill(category, false, () => confirmStructuredBulk(`Set ${category}`, () => bulkSetSchedulingProfileCategory(targetIds, category as SchedulingCategory, actorFromUser(user)))))}</View>
+          <View style={s.pillWrap}>{SCHEDULING_CATEGORY_OPTIONS.map((category) => renderPill(schedulingCategoryDisplayLabel(category), false, () => confirmStructuredBulk(`Set ${schedulingCategoryDisplayLabel(category)}`, () => bulkSetSchedulingProfileCategory(targetIds, category as SchedulingCategory, actorFromUser(user)))))}</View>
           <Text style={[s.workflowTitle, s.bulkSubTitle]}>Bulk Set Cross Coverage</Text>
           <View style={s.pillWrap}>{SCHEDULING_CROSS_COVERAGE_OPTIONS.map((value) => renderPill(value, false, () => confirmStructuredBulk(`Set Cross Coverage ${value}`, () => bulkSetSchedulingProfileCrossCoverage(targetIds, value as CrossCoverageEligibility, actorFromUser(user)))))}</View>
           <Text style={[s.workflowTitle, s.bulkSubTitle]}>Period Participation</Text>

@@ -122,7 +122,7 @@ function computeQuerySurface() {
   }
 
   const overallInput = Object.entries(files)
-    .sort(([a], [b]) => a.localeCompare(b))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([name, hash]) => `${name}:${hash}`)
     .join('\n');
 
@@ -405,8 +405,23 @@ function compareFunctionContract(contract, localRows, deployedRows, mode, report
 
   if (mode === 'offline' || !productionDiscoveryAvailable) return;
 
-  const allowedPendingCreate = new Set(String(process.env.DUTYSYNC_RELEASE_GATE_ALLOW_PENDING_CREATE || '').split(',').map((v) => v.trim()).filter(Boolean));
+  const pendingCreateValues = String(process.env.DUTYSYNC_RELEASE_GATE_ALLOW_PENDING_CREATE || '').split(',').map((v) => v.trim()).filter(Boolean);
+  let allowedPendingCreate = new Set(pendingCreateValues);
+  if (pendingCreateValues.length !== allowedPendingCreate.size) {
+    report.fail('Production Function pending-create allowance', 'duplicate Function names are not allowed');
+    allowedPendingCreate = new Set();
+  }
+  const unknownPendingCreates = [...allowedPendingCreate].filter((name) => !expected.has(name));
+  if (unknownPendingCreates.length) {
+    report.fail('Production Function pending-create allowance', `unknown Functions=[${unknownPendingCreates.join(', ')}]`);
+    allowedPendingCreate = new Set();
+  }
+  if (allowedPendingCreate.size && mode !== 'predeploy') {
+    report.fail('Production Function pending-create allowance', 'DUTYSYNC_RELEASE_GATE_ALLOW_PENDING_CREATE is valid only in predeploy mode');
+    allowedPendingCreate = new Set();
+  }
   const runtimeRollout = loadRuntimeRolloutManifest(contract, mode, report);
+  const functionChanges = loadFunctionChangeManifest(contract, mode, report);
   const missingDeployed = [...expected.keys()].filter((name) => !deployed.has(name) && !allowedPendingCreate.has(name));
   const extraDeployed = [...deployed.keys()].filter((name) => !expected.has(name));
   if (missingDeployed.length || extraDeployed.length) {
@@ -420,7 +435,14 @@ function compareFunctionContract(contract, localRows, deployedRows, mode, report
   for (const [name, expectedItem] of expected) {
     const actual = deployed.get(name);
     if (!actual) continue;
+    const plannedChange = functionChanges?.get(name);
     for (const field of ['version', 'trigger', 'location', 'memory', 'runtime']) {
+      if (plannedChange) {
+        if (String(actual[field]) !== String(plannedChange.from[field])) {
+          drift.push(`${name}.${field}: ${actual[field]} != manifest from ${plannedChange.from[field]}`);
+        }
+        continue;
+      }
       if (field === 'runtime' && runtimeRollout) {
         const expectedRuntime = runtimeRollout.completed.has(name) ? runtimeRollout.to : runtimeRollout.from;
         if (String(actual[field]) !== expectedRuntime) drift.push(`${name}.runtime: ${actual[field]} != manifest ${expectedRuntime}`);
@@ -431,7 +453,9 @@ function compareFunctionContract(contract, localRows, deployedRows, mode, report
     }
   }
   if (drift.length) report.fail('Production Function generation/runtime contract', drift.slice(0, 15).join('; '));
-  else if (runtimeRollout) {
+  else if (functionChanges?.size) {
+    report.pass('Production Function generation/runtime contract', `${functionChanges.size} exact predeploy Function change(s) match deployed from-state and reviewed to-state`);
+  } else if (runtimeRollout) {
     report.pass('Production Function generation/runtime contract', `all non-runtime fields match; manifest pins ${runtimeRollout.completed.size} ${runtimeRollout.to} and ${runtimeRollout.pending.size} ${runtimeRollout.from}`);
   } else {
     report.pass('Production Function generation/runtime contract', 'version/trigger/location/memory/runtime all match');
@@ -446,7 +470,9 @@ function loadRuntimeRolloutManifest(contract, mode, report) {
     report.fail('Production runtime rollout manifest', 'DUTYSYNC_RELEASE_GATE_ALLOW_RUNTIME_TRANSITION is not accepted; use the per-Function rollout manifest');
   }
   if (!manifestPath) {
-    if (deployTargets.length) report.fail('Production runtime rollout manifest', 'deploy targets were provided without DUTYSYNC_RELEASE_GATE_RUNTIME_MANIFEST');
+    if (deployTargets.length && !String(process.env.DUTYSYNC_RELEASE_GATE_FUNCTION_CHANGE_MANIFEST || '').trim()) {
+      report.fail('Production runtime rollout manifest', 'deploy targets were provided without an approved rollout manifest');
+    }
     return null;
   }
   if (mode !== 'predeploy') {
@@ -511,6 +537,78 @@ function loadRuntimeRolloutManifest(contract, mode, report) {
   return { from: manifest.fromRuntime, to: manifest.toRuntime, completed, pending, nextBatch };
 }
 
+function loadFunctionChangeManifest(contract, mode, report) {
+  const manifestPath = String(process.env.DUTYSYNC_RELEASE_GATE_FUNCTION_CHANGE_MANIFEST || '').trim();
+  if (!manifestPath) return null;
+
+  const errors = [];
+  const deployTargets = String(process.env.DUTYSYNC_RELEASE_GATE_DEPLOY_TARGETS || '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  if (mode !== 'predeploy') errors.push('DUTYSYNC_RELEASE_GATE_FUNCTION_CHANGE_MANIFEST is valid only in predeploy mode');
+  if (String(process.env.DUTYSYNC_RELEASE_GATE_RUNTIME_MANIFEST || '').trim()) errors.push('runtime and Function-change manifests cannot be combined');
+  if (!path.isAbsolute(manifestPath)) errors.push('manifest path must be absolute');
+
+  let manifest = null;
+  try {
+    manifest = readJson(manifestPath);
+  } catch (error) {
+    errors.push(`manifest could not be read: ${error.message}`);
+  }
+  if (!manifest) {
+    report.fail('Production Function change manifest', errors.join('; '));
+    return null;
+  }
+
+  const fields = ['version', 'trigger', 'location', 'memory', 'runtime'];
+  const expected = new Map(contract.expectedFunctions.map((item) => [item.name, item]));
+  const changes = Array.isArray(manifest.changes) ? manifest.changes : [];
+  const names = changes.map((change) => String(change?.name || '').trim());
+  if (manifest.schemaVersion !== 1) errors.push('schemaVersion must be 1');
+  if (manifest.projectId !== contract.projectId) errors.push(`projectId ${manifest.projectId || ''} != ${contract.projectId}`);
+  if (!changes.length || changes.length > 10) errors.push('changes must contain 1 to 10 Functions');
+  if (new Set(names).size !== names.length) errors.push('changes contains duplicate Function names');
+  if (new Set(deployTargets).size !== deployTargets.length) errors.push('DUTYSYNC_RELEASE_GATE_DEPLOY_TARGETS contains duplicates');
+  if ([...names].sort().join('\n') !== [...deployTargets].sort().join('\n')) {
+    errors.push('DUTYSYNC_RELEASE_GATE_DEPLOY_TARGETS must exactly match manifest changes');
+  }
+
+  const approved = new Map();
+  for (const change of changes) {
+    const name = String(change?.name || '').trim();
+    const expectedItem = expected.get(name);
+    if (!expectedItem) {
+      errors.push(`unknown Function ${name || '<empty>'}`);
+      continue;
+    }
+    const from = change?.from;
+    const to = change?.to;
+    if (!from || typeof from !== 'object' || !to || typeof to !== 'object') {
+      errors.push(`${name} must define from and to objects`);
+      continue;
+    }
+    const unexpectedFrom = Object.keys(from).filter((field) => !fields.includes(field));
+    const unexpectedTo = Object.keys(to).filter((field) => !fields.includes(field));
+    if (unexpectedFrom.length || unexpectedTo.length) errors.push(`${name} contains unsupported topology fields`);
+    let differs = false;
+    for (const field of fields) {
+      if (from[field] == null || to[field] == null) errors.push(`${name}.${field} must be explicit in from and to`);
+      if (String(to[field]) !== String(expectedItem[field])) errors.push(`${name}.${field} to-state does not match the reviewed contract`);
+      if (String(from[field]) !== String(to[field])) differs = true;
+    }
+    if (!differs) errors.push(`${name} from-state and to-state must differ`);
+    approved.set(name, { from, to });
+  }
+
+  if (errors.length) {
+    report.fail('Production Function change manifest', errors.join('; '));
+    return null;
+  }
+  report.pass('Production Function change manifest', `${approved.size} exact Function change(s); deploy targets match`);
+  return approved;
+}
+
 function loadLocalIndexConfig() {
   return readJson(path.join(ROOT, 'firestore.indexes.json'));
 }
@@ -526,7 +624,7 @@ function fetchDeployedIndexConfig(projectId, databaseId) {
     'firestore:indexes',
     '--project', projectId,
     ...databaseCliArgs(databaseId),
-  ]));
+  ], { env: { DEBUG: '' } }));
 }
 
 function fetchIndexStates(contract) {
@@ -571,17 +669,52 @@ function verifyTaskQueueIamBindings(contract, mode, report) {
     report.pass('Cloud Tasks IAM contract', `${requirements.length} required binding(s) configured for live validation`);
     return;
   }
+  const pendingAllowanceValues = String(process.env.DUTYSYNC_RELEASE_GATE_ALLOW_PENDING_QUEUE_IAM || '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const pendingAllowances = new Set(pendingAllowanceValues);
+  const knownIds = new Set(requirements.map((item) => item.id));
+  const pendingFunctionCreates = new Set(String(process.env.DUTYSYNC_RELEASE_GATE_ALLOW_PENDING_CREATE || '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean));
+  if (pendingAllowanceValues.length !== pendingAllowances.size) {
+    report.fail('Cloud Tasks IAM pending-create allowance', 'duplicate requirement IDs are not allowed');
+  }
+  const unknownAllowances = [...pendingAllowances].filter((id) => !knownIds.has(id));
+  if (unknownAllowances.length) {
+    report.fail('Cloud Tasks IAM pending-create allowance', `unknown requirement IDs=[${unknownAllowances.join(', ')}]`);
+  }
+  if (pendingAllowances.size && mode !== 'predeploy') {
+    report.fail('Cloud Tasks IAM pending-create allowance', 'DUTYSYNC_RELEASE_GATE_ALLOW_PENDING_QUEUE_IAM is valid only in predeploy mode');
+  }
   for (const requirement of requirements) {
     const label = `Cloud Tasks IAM: ${requirement.id}`;
+    const pendingAllowed = mode === 'predeploy'
+      && pendingAllowances.has(requirement.id)
+      && pendingFunctionCreates.has(requirement.queue);
+    if (mode === 'predeploy' && pendingAllowances.has(requirement.id) && !pendingFunctionCreates.has(requirement.queue)) {
+      report.fail(label, `pending queue IAM requires matching pending Function create allowance for ${requirement.queue}`);
+      continue;
+    }
     try {
       const policy = fetchTaskQueueIamPolicy(contract, requirement);
+      if (pendingAllowances.has(requirement.id)) {
+        report.fail(label, 'pending-create allowance is stale because the queue already exists');
+        continue;
+      }
       if (!hasIamBinding(policy, requirement)) {
         report.fail(label, `${requirement.member} is missing ${requirement.role} on ${requirement.queue}`);
       } else {
         report.pass(label, `${requirement.member} has ${requirement.role} on ${requirement.queue}`);
       }
     } catch (error) {
-      report.fail(label, error.message);
+      if (pendingAllowed && /NOT_FOUND: Queue does not exist/i.test(String(error.message || ''))) {
+        report.pass(label, `${requirement.queue} is an exact reviewed pending create; IAM must be verified immediately after creation`);
+      } else {
+        report.fail(label, error.message);
+      }
     }
   }
 }
@@ -852,6 +985,7 @@ module.exports = {
   deployedTriggerClass,
   indexKey,
   hasIamBinding,
+  loadFunctionChangeManifest,
   loadRuntimeRolloutManifest,
   localTriggerClass,
   parseFunctionsList,

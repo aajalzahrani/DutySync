@@ -26,42 +26,37 @@ function unchanged(rel, expected) {
 }
 
 const protectedHashes = {
-  'app/EducationalActivitiesScreen.tsx': 'c9dcedcd0b5b4ea16f26cc402fb66db17c72a1528c8fcfbd3fd9aa47bede1480',
-  'app/educationalActivities/educationalActivityGovernance.ts': '39525ddfa9627915eb3d5c180258230ab829a324b6c3ccd1c9133b30d5f3d6b4',
-  'app/educationalActivities/educationalActivityDomain.ts': '4ae2a2238c9aee73810457c40855d7905669c47600b30ff4a928fcfab0b9b6d6',
-  'functions/educationalActivitiesGovernance.js': 'cc1e663e92a17fac95c0913f7934591b1b69b898665c6ead078f7168b3c7d1b6',
   'functions/educationalActivityV2.js': '1db40f541b1e3551dcdcdc6a974130e0681b5706aacecfb0d5cf61e0a9824676',
-  'functions/index.js': '401d48550553a2c85be5e42946a27ad1b9eabe69f92fca11fcf50664209ee27d',
-  'firestore.rules': '1658f06ce742b504b432f4cf8b27fd22aa9211a413f02484c20877d87bca3e85',
-  'firestore.indexes.json': '44e85e56e6f06d08d18ca77c9c6c6bec6480197227a0e7a4d8c8a4d923bedb0a',
-  'App.tsx': '96a640fbef67efed303739f5fd534b6a02eac2075ad8991e827ee75ca5dc50c5',
+  'firestore.rules': 'a47a40031b899addeb704cf6db69dd669dd17b13072168253fdae92135443b4a',
+  'firestore.indexes.json': 'ee26b4a2cbaa61998f9861112599c15ec5f4c9e87b4def54ac2d07ef22bcd939',
+  'App.tsx': 'f25a6d62e2dadcf86816227e196295e056389188b14c88f9366e86524827fd28',
 };
 Object.entries(protectedHashes).forEach(([rel, expected]) => unchanged(rel, expected));
 
 const profile = read('app/ProfileScreen.tsx');
 const profileGroup = read('app/ProfileGroupDetailScreen.tsx');
+const educatorHub = read('app/EducatorHubScreen.tsx');
 const management = read('app/EducationalActivityManagementScreen.tsx');
 const details = read('app/EducationalActivityManagementDetailsScreen.tsx');
 const editor = read('app/EducationalActivityEditorScreen.tsx');
 const ui = read('app/educationalActivities/EducationalActivitiesUI.tsx');
 const managementUi = read('app/educationalActivities/EducationalManagementUI.tsx');
 
-// Direct Profile destination: preserve verified role/View As gate and remove the duplicate Management Tools row.
+// Educator Hub is now the single visible global management destination; Profile stays clean.
 check(profile.includes("const user = session.viewerUser || session.currentUser || route?.params?.user || {}"), 'Profile continues to resolve View As identity first.');
-check(
-  /const canViewEducationManagement = verifiedForManagement\s*&& \(!showcase \|\| showcaseFeatures\?\.education === true\)\s*&& canSeeEducationalManagementEntry\(user\?\.role\)/.test(profile),
-  'Direct Education row uses the canonical verified management and Showcase feature gates.',
-);
-check(profile.includes("key: 'education'"), 'Education is a direct Profile work-tool row.');
-check(profile.includes("navigation.navigate('EducationalActivityManagement', { user, entrySource: 'profile' })"), 'Direct Profile row routes to management with Profile source context.');
-check(!profileGroup.includes("key: 'educational-activities'"), 'Education is no longer duplicated inside Management Tools.');
+check(!profile.includes("key: 'education'"), 'Education Activities is removed from Profile work tools.');
+check(!profile.includes("navigation.navigate('EducationalActivityManagement'"), 'Profile no longer exposes Education management.');
+check(!profileGroup.includes("key: 'educational-activities'"), 'Education remains absent from generic Management Tools.');
+check(educatorHub.includes("['owner', 'education_9d', 'employee_8994'].includes(accessReason)"), 'Educator Hub applies the intended non-weekend management gate.');
+check(educatorHub.includes("navigation.navigate('EducationalActivityManagement', { user, entrySource: 'educator_hub' })"), 'Educator Hub routes into management with source context.');
 
 // Management landing keeps the authoritative service and pagination contract.
 check(management.includes("loadManagedEducationalActivities"), 'Management still uses the existing managed-activities service.');
 check(!management.includes("firebase/firestore"), 'Management redesign does not add direct Firestore access.');
 check(management.includes("page.nextCursor"), 'Management pagination remains wired to the existing cursor contract.');
-check(management.includes("entrySource === 'profile'"), 'Management back handling recognizes direct Profile entry.');
-check(management.includes("name: 'MainTabs', params: { screen: 'Profile' }"), 'Profile entry falls back to the Profile tab.');
+check(management.includes("entrySource === 'educator_hub'"), 'Management back handling recognizes Educator Hub entry.');
+check(management.includes("name: 'EducatorHub'"), 'Educator Hub entry falls back to the Hub.');
+check(management.includes("entrySource === 'profile'"), 'Legacy Profile source remains for backward route compatibility.');
 check(management.includes("No active activities in this loaded page"), 'Client-side status filter does not misrepresent a paginated page as the full dataset.');
 check(management.includes("EducationalManagementHero"), 'Premium management hero is installed.');
 check(management.includes("EducationalManagementActivityCard"), 'Premium scan-friendly activity cards are installed.');

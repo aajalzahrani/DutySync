@@ -24,7 +24,25 @@ check('Spot Comments use the exact three Summative note surfaces', () => { for (
 check('Spot v2 is explicit and legacy v1 submit remains fail-closed/backward compatible', () => { assert.match(spot, /workflowVersion: 2/); assert.match(hub, /SPOT_WORKFLOW_VERSION = 2/); assert.match(hub, /workflowVersion < SPOT_WORKFLOW_VERSION && !Object\.keys\(responses\)\.length/); assert.match(hub, /workflowV2 \? \{\} : buildNextSummaryState/); });
 check('Spot v2 does not mutate checklist analytics', () => { const start = hub.indexOf('const next = workflowV2'); assert(start > 0); assert.match(hub.slice(start, start + 500), /workflowV2 \? \{\} : buildNextSummaryState/); });
 check('Trainee sees only v2 Spot Checks, comments, own response and acknowledgement workflow', () => { assert.match(hub, /workflowVersion \|\| 0\) >= SPOT_WORKFLOW_VERSION/); assert.match(hub, /my_spot_list/); assert.match(hub, /respond_spot/); assert.match(mySpot, /Acknowledge Spot Check/); });
-check('Final approval is separate and trainer is never approver', () => { assert.match(hub, /finalize_spot/); assert.match(hub, /Only the original educator or Educator Hub administrator/); assert.doesNotMatch(trainerDetails, /Approve Evaluation|Give Final Approval|Submit Response|TextInput/); });
+check('Final approval is separate; legacy trainer views remain read-only while Daily Clinical uses trainer-scoped action', () => {
+  assert.match(hub, /finalize_spot/);
+  assert.match(hub, /Only the original educator or Educator Hub administrator/);
+
+  const spotStart = trainerDetails.indexOf('function SpotContent');
+  const summativeStart = trainerDetails.indexOf('function SummativeContent');
+  const dailyStart = trainerDetails.indexOf('function DailyClinicalContent');
+  assert(spotStart > 0 && summativeStart > spotStart && dailyStart > summativeStart);
+
+  const legacyTrainerViews = trainerDetails.slice(spotStart, dailyStart);
+  assert.doesNotMatch(legacyTrainerViews, /Approve Evaluation|Give Final Approval|Submit Response|<TextInput/);
+
+  const dailyTrainerView = trainerDetails.slice(dailyStart);
+  assert.match(dailyTrainerView, /canAct = !readOnly/);
+  assert.match(dailyTrainerView, /content\.requiresTrainer !== false/);
+  assert.match(dailyTrainerView, /\['pending_trainer', 'returned_to_trainer'\]\.includes\(content\.status\)/);
+  assert.match(dailyTrainerView, /decideDailyClinicalTrainerReview/);
+  assert.doesNotMatch(dailyTrainerView, /finalize_spot|Give Final Approval/);
+});
 check('Trainer projection is server-only, snapshot-bound, and expires finishDate + 14 Riyadh days', () => { assert.match(projection, /TRAINER_REVIEW_GRACE_DAYS = 14/); assert.match(projection, /writeTrainerReviewProjection/); assert.match(hub, /sourceTrainerId !== actor\.employeeId/); assert.match(rules, /match \/educatorHub\/\{document=\*\*\}[\s\S]*allow read, write: if false/); });
 check('Spot and Summative create one bounded trainer projection only for eligible new records', () => { assert.match(hub, /if \(workflowV2\) writeTrainerReviewProjection/); assert.match(sum, /writeTrainerReviewProjection/); });
 check('Trainer Home availability is server-authoritative and bounded', () => { assert.match(home, /activeTrainer=\{heroTrainees\.length > 0\}/); assert.match(trainerHome, /loadTraineeReviewHomeHint/); assert.match(trainerHome, /loadTraineeReviewHomeAvailability/); assert.match(service, /trainer_reviews_home/); assert.match(hub, /handleTrainerReviewsHome/); assert.match(hub, /trainerItemsRef\(db, actor\.employeeId\)[\s\S]*where\('expiresAtMs', '>=', Date\.now\(\)\)[\s\S]*limit\(1\)/); assert.doesNotMatch(trainerHome, /firebase\/firestore/); });

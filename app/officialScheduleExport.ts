@@ -490,17 +490,23 @@ function applyEventImpactsToCoverageDay(day: CoverageDay, events: DashboardEvent
       if (!member) return;
       const nextCode = event.newShiftCode || event.code || member.shiftCode;
       const nextArea = event.area || inferAreaFromShiftCode(nextCode, member.area);
+      const classifiedTarget = classifyScheduleCode(nextCode, { rosterType: nextArea || member.rosterType || member.area });
+      const nextCategory = classifiedTarget.classification === 'clinic' && classifiedTarget.category
+        ? classifiedTarget.category
+        : usesCoverageStaff(nextArea)
+          ? nextArea
+          : (member.category === 'cctt_bronch' ? undefined : member.category);
       const updated: OnDutyStaffMember = {
         ...member,
         area: nextArea,
         areaLabel: coverageStaffAreaLabel(nextArea),
-        category: usesCoverageStaff(nextArea) ? nextArea : (member.category === 'cctt_bronch' ? undefined : member.category),
-        categoryLabel: usesCoverageStaff(nextArea) ? coverageStaffAreaLabel(nextArea) : (member.category === 'cctt_bronch' ? undefined : member.categoryLabel),
+        category: nextCategory,
+        categoryLabel: nextCategory ? coverageStaffAreaLabel(nextCategory) : (member.category === 'cctt_bronch' ? undefined : member.categoryLabel),
         shift,
         shiftCode: nextCode,
         shiftLabel: `${member.shiftCode} -> ${nextCode}`,
       };
-      (usesCoverageStaff(nextArea) ? coverageStaff : sourceList).push(updated);
+      (usesCoverageStaff(nextCategory || nextArea) ? coverageStaff : sourceList).push(updated);
       return;
     }
 
@@ -813,7 +819,8 @@ function normalizeExportArea(value: any) {
   if (area === 'bronchoscopy' || area === 'bronch') return 'bronch';
   if (area === 'pft') return 'pft';
   if (area === 'pr') return 'pr';
-  if (area === 'rh' || area === 'racd') return 'rh';
+  if (area === 'rh') return 'rh';
+  if (area === 'racd') return 'racd';
   if (area === 'educator9d' || area === 'education') return 'education';
   if (area === 'orientee') return 'orientee';
   return area;
@@ -1986,7 +1993,7 @@ function normalizeEventArea(value: any) {
 }
 
 function isClinicArea(area: string) {
-  return ['pft', 'pr', 'bronchoscopy', 'bronch', 'ambulatory', 'educator9d', 'education'].includes(String(area || '').toLowerCase());
+  return ['pft', 'pr', 'bronchoscopy', 'bronch', 'racd', 'ambulatory', 'educator9d', 'education'].includes(String(area || '').toLowerCase());
 }
 
 function usesCoverageStaff(area: string) {

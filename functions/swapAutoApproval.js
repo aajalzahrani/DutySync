@@ -10,14 +10,15 @@ const {
 const SWAP_WORKFLOW_VERSION = 4;
 const SWAP_AUTO_APPROVAL_CONFIG_VERSION = 2;
 const VALIDATION_RADIUS_DAYS = 6;
-const SUPERVISOR_SHIFT_CODES = new Set(["NS", "PN", "AN", "GNS", "DS", "AD", "PD", "GDS"]);
+const SMART_SWAP_EXCLUDED_SHIFT_CODES = new Set(["DS", "NS", "AD", "PD", "AN", "PN", "GNS", "GDS"]);
+const SUPERVISOR_SHIFT_CODES = SMART_SWAP_EXCLUDED_SHIFT_CODES;
 
 const DEFAULT_SWAP_AUTO_APPROVAL_SETTINGS = Object.freeze({
   configVersion: SWAP_AUTO_APPROVAL_CONFIG_VERSION,
   autoApprovalEnabled: false,
   smartSwapsOnly: true,
   allowSameDaySwap: false,
-  minimumLeadHours: 12,
+  minimumLeadHours: 1,
   closeAtShiftStart: true,
   minConsecutiveWorkDays: 2,
   maxConsecutiveWorkDays: 4,
@@ -60,7 +61,7 @@ function normalizeSwapAutoApprovalSettings(raw = {}) {
     autoApprovalEnabled: configVersion === SWAP_AUTO_APPROVAL_CONFIG_VERSION && raw.autoApprovalEnabled === true,
     smartSwapsOnly: true,
     allowSameDaySwap: false,
-    minimumLeadHours: 12,
+    minimumLeadHours: 1,
     closeAtShiftStart: true,
     minConsecutiveWorkDays: boundedInteger(raw.minConsecutiveWorkDays, DEFAULT_SWAP_AUTO_APPROVAL_SETTINGS.minConsecutiveWorkDays, 1, 7),
     maxConsecutiveWorkDays: boundedInteger(raw.maxConsecutiveWorkDays, DEFAULT_SWAP_AUTO_APPROVAL_SETTINGS.maxConsecutiveWorkDays, 1, 14),
@@ -117,6 +118,28 @@ function shiftAnalysis(shift, rosterData = {}) {
 function isWorkingShift(shift, rosterData = {}) {
   const analysis = shiftAnalysis(shift, rosterData);
   return Boolean(analysis.isWorking && !analysis.isOff && !analysis.isLeave && !analysis.isOutOfService);
+}
+
+function isDaSmartSwapCode(value) {
+  return normalizeScheduleCode(value).startsWith("DA");
+}
+
+function smartSwapPairScheduleEligible(fromShift, fromRosterData, toShift, toRosterData) {
+  const fromCode = shiftCode(fromShift);
+  const toCode = shiftCode(toShift);
+  const fromAnalysis = shiftAnalysis(fromShift, fromRosterData || {});
+  const toAnalysis = shiftAnalysis(toShift, toRosterData || {});
+  const codeEligible = (code, analysis) => Boolean(
+    analysis.recognized
+    && analysis.isWorking
+    && !analysis.isOrientee
+    && !analysis.isNineDuty
+    && analysis.durationHours === 12
+    && (analysis.shift === "day" || analysis.shift === "night")
+    && !SMART_SWAP_EXCLUDED_SHIFT_CODES.has(normalizeScheduleCode(code))
+  );
+  if (!codeEligible(fromCode, fromAnalysis) || !codeEligible(toCode, toAnalysis)) return false;
+  return isDaSmartSwapCode(fromCode) === isDaSmartSwapCode(toCode);
 }
 
 function isLetterShiftCode(value) {
@@ -370,6 +393,384 @@ async function findEmployeeInTransaction(tx, db, employeeId) {
   return null;
 }
 
+
+function normalizeLinkedLegs(swap) {
+  const source = Array.isArray(swap?.linkedLegs) ? swap.linkedLegs : [];
+  return source.slice(0, 2).map((leg, index) => ({
+    legId: String(leg?.legId || (index === 0 ? "B" : "C")).trim().toUpperCase(),
+    toUserId: canonicalSwapEmployeeId(leg?.toUserIdNormalized || leg?.toUserId),
+    yourShiftDate: String(leg?.yourShiftDate || "").trim(),
+    colleagueShiftDate: String(leg?.colleagueShiftDate || "").trim(),
+  }));
+}
+
+function employeePassesMultiWorkRestRules(map, dates, onDates, offDates, settings) {
+  if (!map) return false;
+  const on = new Set((onDates || []).filter(Boolean));
+  const off = new Set((offDates || []).filter(Boolean));
+  if (!on.size || !off.size) return false;
+  if (Array.from(on).some((date) => off.has(date))) return false;
+  const flags = dates
+    .filter((date) => map.has(date) || on.has(date) || off.has(date))
+    .map((date) => ({
+      date,
+      isWorking: on.has(date) ? true : off.has(date) ? false : Boolean(map.get(date)?.isWorking),
+    }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const touchedDates = Array.from(new Set([...on, ...off].flatMap((date) => [
+    date,
+    addDaysIso(date, -1),
+    addDaysIso(date, 1),
+  ])));
+  return touchedDates.every((date) => {
+    if (!flags.some((row) => row.date === date)) return true;
+    return validRun(runLengthAt(flags, date), settings);
+  });
+}
+
+function linkedSnapshotMatches(expected, current) {
+  if (!expected || !Array.isArray(expected.legs) || !expected.legs.length) return true;
+  if (!current || !Array.isArray(current.legs)) return false;
+  return expected.legs.every((expectedLeg) => {
+    const currentLeg = current.legs.find((leg) => String(leg.legId || "") === String(expectedLeg.legId || ""));
+    if (!currentLeg) return false;
+    return shiftSnapshotMatches(expectedLeg.from, currentLeg.from)
+      && shiftSnapshotMatches(expectedLeg.to, currentLeg.to);
+  });
+}
+
+async function loadLinkedSwapValidationContext({ tx, db, swap, now = new Date() }) {
+  const fromUserId = canonicalSwapEmployeeId(swap.fromUserId);
+  const legs = normalizeLinkedLegs(swap);
+  const linkedLegCountValid = legs.length === 2 && legs.every((leg) => leg.toUserId);
+  const participantIds = [fromUserId, ...legs.map((leg) => leg.toUserId)].filter(Boolean);
+  const participantsDifferent = participantIds.length === 3 && new Set(participantIds).size === 3;
+  const affectedDates = legs.flatMap((leg) => [leg.yourShiftDate, leg.colleagueShiftDate]).filter(Boolean);
+  const datesValid = linkedLegCountValid && affectedDates.length === 4 && affectedDates.every(isIsoDate);
+  const requesterDates = legs.map((leg) => leg.yourShiftDate);
+  const incomingDates = legs.map((leg) => leg.colleagueShiftDate);
+  // A Linked Swap may not mutate the requester's same schedule slot twice.
+  const linkedScheduleDistinct = datesValid && new Set([...requesterDates, ...incomingDates]).size === 4;
+
+  const settingsRef = db.collection("systemSettings").doc("swapAutoApproval");
+  const personnelSettingsRef = db.collection("settings").doc("personnelFile");
+  const [settingsSnap, personnelSettingsSnap] = await Promise.all([
+    tx.get(settingsRef),
+    tx.get(personnelSettingsRef),
+  ]);
+  const settings = normalizeSwapAutoApprovalSettings(settingsSnap.exists ? settingsSnap.data() || {} : {});
+  const personnelSettings = personnelSettingsSnap.exists ? personnelSettingsSnap.data() || {} : {};
+
+  const uniqueParticipantIds = Array.from(new Set(participantIds));
+  const rosterRows = await Promise.all(uniqueParticipantIds.map((employeeId) => (
+    tx.get(db.collection("employeeRosters").where("employeeIdNormalized", "==", employeeId).limit(80))
+  )));
+  const employeeRows = await Promise.all(uniqueParticipantIds.map((employeeId) => findEmployeeInTransaction(tx, db, employeeId)));
+  const personnelRows = await Promise.all(uniqueParticipantIds.map((employeeId) => tx.get(db.collection("personnelFiles").doc(employeeId))));
+
+  const participantById = new Map();
+  uniqueParticipantIds.forEach((employeeId, index) => {
+    participantById.set(employeeId, {
+      employeeId,
+      employee: employeeRows[index],
+      rosterDocs: rosterDocuments(rosterRows[index]),
+      personnelSnap: personnelRows[index],
+    });
+  });
+
+  const allValidationDates = validationDates(affectedDates);
+  const today = todayIsoRiyadh(now);
+  const pairContexts = legs.map((leg) => {
+    const requester = participantById.get(fromUserId) || { rosterDocs: [] };
+    const receiver = participantById.get(leg.toUserId) || { rosterDocs: [] };
+    const fromRosterDoc = datesValid ? findRosterDocument(requester.rosterDocs, leg.yourShiftDate) : null;
+    const fromRosterDocOnOtherDate = datesValid ? findRosterDocument(requester.rosterDocs, leg.colleagueShiftDate) : null;
+    const toRosterDocOnOtherDate = datesValid ? findRosterDocument(receiver.rosterDocs, leg.yourShiftDate) : null;
+    const toRosterDoc = datesValid ? findRosterDocument(receiver.rosterDocs, leg.colleagueShiftDate) : null;
+    const fromShift = fromRosterDoc?.data?.shifts?.[leg.yourShiftDate] || null;
+    const fromShiftOnOtherDate = fromRosterDocOnOtherDate?.data?.shifts?.[leg.colleagueShiftDate] || null;
+    const toShiftOnOtherDate = toRosterDocOnOtherDate?.data?.shifts?.[leg.yourShiftDate] || null;
+    const toShift = toRosterDoc?.data?.shifts?.[leg.colleagueShiftDate] || null;
+    const fromShiftAnalysis = shiftAnalysis(fromShift, fromRosterDoc?.data || {});
+    const toShiftAnalysis = shiftAnalysis(toShift, toRosterDoc?.data || {});
+    const fromMap = buildDailyWorkMap(requester.rosterDocs, allValidationDates);
+    const toMap = buildDailyWorkMap(receiver.rosterDocs, allValidationDates);
+    return {
+      ...leg,
+      requester,
+      receiver,
+      fromRosterDoc,
+      fromRosterDocOnOtherDate,
+      toRosterDocOnOtherDate,
+      toRosterDoc,
+      fromShift,
+      fromShiftOnOtherDate,
+      toShiftOnOtherDate,
+      toShift,
+      fromShiftAnalysis,
+      toShiftAnalysis,
+      fromMap,
+      toMap,
+      currentSnapshot: {
+        legId: leg.legId,
+        from: compactShiftSnapshot(fromRosterDoc, leg.yourShiftDate),
+        to: compactShiftSnapshot(toRosterDoc, leg.colleagueShiftDate),
+      },
+    };
+  });
+
+  const coverageIds = new Set();
+  const availabilityContextIds = new Set();
+  pairContexts.forEach((leg) => {
+    coverageDocumentIdsForValidation({
+      fromDate: leg.yourShiftDate,
+      toDate: leg.colleagueShiftDate,
+      fromRosterDoc: leg.fromRosterDoc,
+      fromRosterDocOnOtherDate: leg.fromRosterDocOnOtherDate,
+      toRosterDocOnOtherDate: leg.toRosterDocOnOtherDate,
+      toRosterDoc: leg.toRosterDoc,
+    }).forEach((id) => coverageIds.add(id));
+    availabilityContextIdsForValidation({
+      fromDate: leg.yourShiftDate,
+      toDate: leg.colleagueShiftDate,
+      fromRosterDocs: leg.requester.rosterDocs,
+      toRosterDocs: leg.receiver.rosterDocs,
+    }).forEach((id) => availabilityContextIds.add(id));
+  });
+
+  const coverageDocumentIds = Array.from(coverageIds).sort();
+  const coverageRefs = coverageDocumentIds.map((id) => db.collection("rosterDailyCoverage").doc(id));
+  const coverageSnaps = coverageRefs.length ? await tx.getAll(...coverageRefs) : [];
+  const coverageDocuments = coverageSnaps.map((docSnap, index) => ({
+    id: coverageDocumentIds[index],
+    ref: coverageRefs[index],
+    exists: docSnap.exists,
+    data: docSnap.exists ? docSnap.data() || {} : {},
+  }));
+  const coverageDocumentsPresent = coverageDocumentIds.length > 0
+    && coverageDocuments.length === coverageDocumentIds.length
+    && coverageDocuments.every((item) => item.exists);
+
+  const availabilityIds = Array.from(availabilityContextIds).sort();
+  const availabilityRefs = availabilityIds.map((id) => db.collection("swapAvailabilityIndex").doc(id));
+  const availabilitySnaps = availabilityRefs.length ? await tx.getAll(...availabilityRefs) : [];
+  const availabilityContextDocuments = availabilitySnaps.map((docSnap, index) => ({
+    id: availabilityIds[index],
+    ref: availabilityRefs[index],
+    exists: docSnap.exists,
+    data: docSnap.exists ? docSnap.data() || {} : {},
+  }));
+  const availabilityContextDocumentsPresent = availabilityIds.length > 0
+    && availabilityContextDocuments.length === availabilityIds.length
+    && availabilityContextDocuments.every((item) => item.exists);
+
+  const smartCandidateDescriptors = pairContexts.map((leg) => {
+    const rosterType = String(leg.toRosterDoc?.data?.rosterType || "").trim().toLowerCase();
+    const shift = leg.toShiftAnalysis?.shift;
+    const id = shift && rosterType ? `${leg.colleagueShiftDate}_${rosterType}_${shift}` : "";
+    return { legId: leg.legId, id, toUserId: leg.toUserId };
+  });
+  const smartCandidateRefs = smartCandidateDescriptors.map((item) => item.id ? db.collection("swapAvailabilityIndex").doc(item.id) : null);
+  const smartCandidateSnaps = await Promise.all(smartCandidateRefs.map((ref) => ref ? tx.get(ref) : Promise.resolve(null)));
+  const smartSuggestionVerified = smartCandidateDescriptors.every((descriptor, index) => {
+    const snap = smartCandidateSnaps[index];
+    if (!descriptor.id || !snap?.exists) return false;
+    const candidates = Array.isArray(snap.data()?.candidates) ? snap.data().candidates : [];
+    return candidates.some((candidate) => canonicalSwapEmployeeId(candidate?.employeeIdNormalized || candidate?.employeeId) === descriptor.toUserId);
+  });
+
+  const currentSnapshot = {
+    linkedVersion: 1,
+    legs: pairContexts.map((leg) => leg.currentSnapshot),
+  };
+  const snapshotMatches = linkedSnapshotMatches(swap?.shiftSnapshot, currentSnapshot);
+
+  const participantAccess = uniqueParticipantIds.map((employeeId) => {
+    const participant = participantById.get(employeeId);
+    return evaluateEmployeeAccess(participant?.employee?.data || {}, today);
+  });
+  const participantPersonnel = uniqueParticipantIds.map((employeeId) => {
+    const participant = participantById.get(employeeId);
+    return personnelFileAllowsSwap(participant?.personnelSnap?.exists ? participant.personnelSnap.data() || {} : null, personnelSettings);
+  });
+  const personnelValid = !settings.requirePersonnelFileCompliance || participantPersonnel.every((item) => item.allowed);
+
+  const requesterParticipant = participantById.get(fromUserId) || { rosterDocs: [] };
+  const requesterMap = buildDailyWorkMap(requesterParticipant.rosterDocs, allValidationDates);
+  const requesterWorkRestValid = linkedScheduleDistinct
+    && employeePassesMultiWorkRestRules(requesterMap, allValidationDates, incomingDates, requesterDates, settings);
+  const receiverWorkRestValid = pairContexts.every((leg) => (
+    employeePassesMultiWorkRestRules(leg.toMap, allValidationDates, [leg.yourShiftDate], [leg.colleagueShiftDate], settings)
+  ));
+  const workRestValid = requesterWorkRestValid && receiverWorkRestValid;
+
+  const sameDayAllowed = pairContexts.every((leg) => leg.yourShiftDate !== leg.colleagueShiftDate || settings.allowSameDaySwap);
+  const requesterShiftExists = pairContexts.every((leg) => Boolean(leg.fromShift));
+  const receiverShiftExists = pairContexts.every((leg) => Boolean(leg.toShift));
+  const counterpartAssignmentsExist = pairContexts.every((leg) => Boolean(leg.fromShiftOnOtherDate && leg.toShiftOnOtherDate));
+  const requesterShiftWorking = pairContexts.every((leg) => Boolean(leg.fromShift && isWorkingShift(leg.fromShift, leg.fromRosterDoc?.data || {})));
+  const receiverShiftWorking = pairContexts.every((leg) => Boolean(leg.toShift && isWorkingShift(leg.toShift, leg.toRosterDoc?.data || {})));
+  const letterShiftCodes = pairContexts.every((leg) => isLetterShiftCode(shiftCode(leg.fromShift)) && isLetterShiftCode(shiftCode(leg.toShift)));
+  const smartShiftGroupMatch = pairContexts.every((leg) => Boolean(
+    leg.fromShiftAnalysis?.shift && leg.toShiftAnalysis?.shift && leg.fromShiftAnalysis.shift === leg.toShiftAnalysis.shift
+  ));
+  const smartScheduleCodeEligible = pairContexts.every((leg) => smartSwapPairScheduleEligible(
+    leg.fromShift, leg.fromRosterDoc?.data || {}, leg.toShift, leg.toRosterDoc?.data || {}
+  ));
+  const requesterFreeOnReceiverDates = pairContexts.every((leg) => !Boolean(leg.fromMap.get(leg.colleagueShiftDate)?.isWorking));
+  const receiversFreeOnRequesterDates = pairContexts.every((leg) => !Boolean(leg.toMap.get(leg.yourShiftDate)?.isWorking));
+  const supervisorEligibilityValid = pairContexts.every((leg) => !(
+    (isSupervisorShiftCode(shiftCode(leg.fromShift)) && !rosterHasSupervisorShift(leg.receiver.rosterDocs))
+    || (isSupervisorShiftCode(shiftCode(leg.toShift)) && !rosterHasSupervisorShift(leg.requester.rosterDocs))
+  ));
+
+  const shiftStarts = pairContexts.flatMap((leg) => [
+    shiftStartDate(leg.yourShiftDate, leg.fromShift, leg.fromRosterDoc?.data || {}),
+    shiftStartDate(leg.colleagueShiftDate, leg.toShift, leg.toRosterDoc?.data || {}),
+  ]);
+  const earliestShiftStart = earliestDate(shiftStarts);
+  const datesNotPast = datesValid
+    && affectedDates.every((date) => date >= today)
+    && Boolean(earliestShiftStart)
+    && earliestShiftStart.getTime() > now.getTime();
+  const leadTimeValid = datesValid && hoursUntilDate(earliestShiftStart, now) > settings.minimumLeadHours;
+
+  const checks = {
+    linkedLegCountValid,
+    participantsDifferent,
+    datesValid,
+    linkedScheduleDistinct,
+    sameDayAllowed,
+    datesNotPast,
+    leadTimeValid,
+    requesterActive: Boolean(participantAccess[0]?.allowed),
+    receiversActive: participantAccess.slice(1).every((item) => Boolean(item?.allowed)),
+    requesterShiftExists,
+    receiverShiftExists,
+    counterpartAssignmentsExist,
+    requesterShiftWorking,
+    receiverShiftWorking,
+    letterShiftCodes,
+    smartShiftGroupMatch,
+    smartScheduleCodeEligible,
+    requesterFreeOnReceiverDates,
+    receiversFreeOnRequesterDates,
+    snapshotMatches,
+    supervisorEligibilityValid,
+    personnelFileValid: personnelValid,
+    workRestPatternValid: workRestValid,
+    coverageDocumentsPresent,
+    availabilityContextDocumentsPresent,
+    smartSuggestionVerified,
+  };
+  const reasonByCheck = {
+    linkedLegCountValid: "linked_leg_invalid",
+    participantsDifferent: "linked_participants_not_unique",
+    datesValid: "invalid_date",
+    linkedScheduleDistinct: "linked_schedule_conflict",
+    sameDayAllowed: "same_day_not_allowed",
+    datesNotPast: "past_shift_date",
+    leadTimeValid: "minimum_lead_time_not_met",
+    requesterActive: "requester_inactive",
+    receiversActive: "linked_receiver_inactive",
+    requesterShiftExists: "requester_shift_missing",
+    receiverShiftExists: "receiver_shift_missing",
+    counterpartAssignmentsExist: "linked_counterpart_assignment_missing",
+    requesterShiftWorking: "requester_shift_not_working",
+    receiverShiftWorking: "receiver_shift_not_working",
+    letterShiftCodes: "unsupported_shift_code",
+    smartScheduleCodeEligible: "smart_schedule_code_ineligible",
+    smartShiftGroupMatch: "smart_shift_group_mismatch",
+    requesterFreeOnReceiverDates: "linked_requester_already_working_target_date",
+    receiversFreeOnRequesterDates: "linked_receiver_already_working_requester_date",
+    snapshotMatches: "schedule_changed_after_request",
+    supervisorEligibilityValid: "supervisor_shift_ineligible",
+    personnelFileValid: "personnel_file_blocked",
+    workRestPatternValid: "work_rest_pattern_invalid",
+    coverageDocumentsPresent: "coverage_documents_missing",
+    availabilityContextDocumentsPresent: "availability_context_missing",
+    smartSuggestionVerified: "smart_candidate_not_verified",
+  };
+  const reasons = Object.entries(checks).filter(([, passed]) => !passed).map(([key]) => reasonByCheck[key]);
+  participantPersonnel.forEach((result, index) => {
+    if (result.allowed) return;
+    const prefix = index === 0 ? "requester" : `receiver_${index}`;
+    reasons.push(...result.reasons.map((reason) => `${prefix}_${reason}`));
+  });
+  const hardCheckNames = [
+    "linkedLegCountValid",
+    "participantsDifferent",
+    "datesValid",
+    "linkedScheduleDistinct",
+    "sameDayAllowed",
+    "datesNotPast",
+    "requesterActive",
+    "receiversActive",
+    "requesterShiftExists",
+    "receiverShiftExists",
+    "counterpartAssignmentsExist",
+    "requesterShiftWorking",
+    "receiverShiftWorking",
+    "smartShiftGroupMatch",
+    "smartScheduleCodeEligible",
+    "requesterFreeOnReceiverDates",
+    "receiversFreeOnRequesterDates",
+    "snapshotMatches",
+    "supervisorEligibilityValid",
+    "personnelFileValid",
+  ];
+  const hardReasons = hardCheckNames.filter((key) => checks[key] !== true).map((key) => reasonByCheck[key]).filter(Boolean);
+
+  const availabilityParticipants = uniqueParticipantIds.map((employeeId) => {
+    const participant = participantById.get(employeeId) || {};
+    return {
+      employeeId,
+      employeeName: String(participant.employee?.data?.fullName || participant.employee?.data?.employeeName || employeeId),
+      rosterDocuments: participant.rosterDocs || [],
+    };
+  });
+  const firstLeg = pairContexts[0] || {};
+  return {
+    settings,
+    checks,
+    reasons: Array.from(new Set(reasons)),
+    hardReasons: Array.from(new Set(hardReasons)),
+    hardEligible: hardCheckNames.every((key) => checks[key] === true),
+    eligible: Object.values(checks).every(Boolean),
+    requestShape: "linked",
+    fromUserId,
+    toUserId: firstLeg.toUserId || "",
+    fromDate: firstLeg.yourShiftDate || "",
+    toDate: firstLeg.colleagueShiftDate || "",
+    fromEmployee: requesterParticipant.employee || null,
+    toEmployee: firstLeg.receiver?.employee || null,
+    fromRosterDocs: requesterParticipant.rosterDocs || [],
+    toRosterDocs: firstLeg.receiver?.rosterDocs || [],
+    fromRosterDoc: firstLeg.fromRosterDoc || null,
+    fromRosterDocOnOtherDate: firstLeg.fromRosterDocOnOtherDate || null,
+    toRosterDocOnOtherDate: firstLeg.toRosterDocOnOtherDate || null,
+    toRosterDoc: firstLeg.toRosterDoc || null,
+    fromShift: firstLeg.fromShift || null,
+    toShift: firstLeg.toShift || null,
+    fromShiftAnalysis: firstLeg.fromShiftAnalysis || null,
+    toShiftAnalysis: firstLeg.toShiftAnalysis || null,
+    legs: pairContexts,
+    participants: uniqueParticipantIds.map((employeeId) => participantById.get(employeeId)),
+    availabilityParticipants,
+    affectedDates: Array.from(new Set(affectedDates)).sort(),
+    currentSnapshot,
+    coverageDocumentIds,
+    coverageDocuments,
+    availabilityContextIds: availabilityIds,
+    availabilityContextDocuments,
+    smartSuggestionVerified,
+    earliestShiftStart,
+    autoApprovalCutoffAt: earliestShiftStart
+      ? new Date(earliestShiftStart.getTime() - settings.minimumLeadHours * 60 * 60 * 1000)
+      : null,
+  };
+}
+
 async function loadSwapValidationContext({ tx, db, swap, now = new Date() }) {
   const fromUserId = canonicalSwapEmployeeId(swap.fromUserId);
   const toUserId = canonicalSwapEmployeeId(swap.toUserId);
@@ -451,6 +852,9 @@ async function loadSwapValidationContext({ tx, db, swap, now = new Date() }) {
     && toShiftAnalysisForValidation.shift
     && fromShiftAnalysisForValidation.shift === toShiftAnalysisForValidation.shift
   );
+  const smartScheduleCodeEligible = requestMode !== "smart" || smartSwapPairScheduleEligible(
+    fromShift, fromRosterDoc?.data || {}, toShift, toRosterDoc?.data || {}
+  );
   const toShiftAnalysisForIndex = toShiftAnalysisForValidation;
   const toRosterTypeForIndex = String(toRosterDoc?.data?.rosterType || "").trim().toLowerCase();
   const smartCandidateIndexId = requestMode === "smart" && toShiftAnalysisForIndex.shift && toRosterTypeForIndex
@@ -527,6 +931,7 @@ async function loadSwapValidationContext({ tx, db, swap, now = new Date() }) {
     receiverShiftWorking: toWorkingOnOwnDate,
     letterShiftCodes: isLetterShiftCode(fromCode) && isLetterShiftCode(toCode),
     smartShiftGroupMatch,
+    smartScheduleCodeEligible,
     requesterFreeOnReceiverDate: fromFreeOnOtherDate,
     receiverFreeOnRequesterDate: toFreeOnOtherDate,
     snapshotMatches,
@@ -553,6 +958,7 @@ async function loadSwapValidationContext({ tx, db, swap, now = new Date() }) {
     requesterShiftWorking: "requester_shift_not_working",
     receiverShiftWorking: "receiver_shift_not_working",
     letterShiftCodes: "unsupported_shift_code",
+    smartScheduleCodeEligible: "smart_schedule_code_ineligible",
     smartShiftGroupMatch: "smart_shift_group_mismatch",
     requesterFreeOnReceiverDate: "requester_already_working_receiver_date",
     receiverFreeOnRequesterDate: "receiver_already_working_requester_date",
@@ -584,6 +990,7 @@ async function loadSwapValidationContext({ tx, db, swap, now = new Date() }) {
     "requesterShiftWorking",
     "receiverShiftWorking",
     "smartShiftGroupMatch",
+    "smartScheduleCodeEligible",
     "requesterFreeOnReceiverDate",
     "receiverFreeOnRequesterDate",
     "snapshotMatches",
@@ -679,6 +1086,7 @@ module.exports = {
   hoursUntilRiyadhDateStart,
   isIsoDate,
   isServerCreatedSmartSwap,
+  loadLinkedSwapValidationContext,
   loadSwapValidationContext,
   normalizeSwapAutoApprovalSettings,
   personnelFileAllowsSwap,

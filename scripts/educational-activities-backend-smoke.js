@@ -352,7 +352,7 @@ check(source.includes("mandatoryNotificationCampaignStatus: 'completed'"), 'Mand
 check(source.includes('deterministicId(campaign.campaignId, recipientKey)'), 'Mandatory notification documents are deterministic per audience revision.');
 check(source.includes("isAssignedSpeaker(actor, activity.data,"), 'Speaker access is activity-scoped and collision-aware.');
 check(source.includes("Operational access is limited to assigned activities."), 'Unassigned scoped operations are rejected.');
-check(source.includes("if (!await canManageActivitySafe(actor, activity.data))"), 'Speaker assignment does not grant manager-only actions.');
+check(source.includes("if (!await canManageActivitySafe(actor))"), 'Speaker assignment does not grant manager-only actions.');
 check(
   source.includes("['completing', 'completed', 'cancelled'].includes(activity.data.status)")
     && source.includes('const activityData = freshActivity.data() || {}'),

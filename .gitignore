@@ -79,3 +79,29 @@ audit-output/
 
 # Local signed release binaries and generated release audit reports
 /release-artifacts/
+
+# Local generated output, archives, and preservation copies
+/DutySync-Backups/
+/DutySync-patch-backups/
+/_patch-backups/
+/coverage/
+/build/
+/out/
+/temp/
+/tmp/
+/.cache/
+/.turbo/
+*.log
+*.tmp
+*.bak
+*.old
+*.orig
+*.rej
+*.7z
+*.rar
+*.tar
+*.tgz
+*.gz
+
+# Local real-world regression fixture; never commit personal data
+/scripts/fixtures/personnel-life-support/013747_2_7.pdf

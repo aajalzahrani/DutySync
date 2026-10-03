@@ -46,6 +46,7 @@ import {
 import {
   clearActiveExecutiveShowcaseSession,
   executiveShowcaseDemoStateKey,
+  executiveShowcaseRcaStateKey,
   loadActiveExecutiveShowcaseSession,
   persistActiveExecutiveShowcaseSession,
 } from '../showcase/executiveShowcaseStorage';
@@ -429,7 +430,10 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
   const resetExecutiveShowcaseData = useCallback(async () => {
     const active = showcaseStateRef.current;
     if (!active) return;
-    await AsyncStorage.removeItem(executiveShowcaseDemoStateKey(active.sessionId)).catch(() => null);
+    await AsyncStorage.multiRemove([
+      executiveShowcaseDemoStateKey(active.sessionId),
+      executiveShowcaseRcaStateKey(active.sessionId),
+    ]).catch(() => null);
     resetDemoState();
   }, []);
 

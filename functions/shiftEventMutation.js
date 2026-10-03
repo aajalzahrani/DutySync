@@ -1,6 +1,6 @@
 "use strict";
 
-const { classifyScheduleCode, normalizeScheduleCode } = require("./shared/domain/scheduleCodes");
+const { classifyScheduleCode, getAmbulatoryOperationalAssignments, normalizeScheduleCode } = require("./shared/domain/scheduleCodes");
 const { resolveActingSupervisorEffectiveAccess, slotAllowed } = require("./actingSupervisorAccess");
 const { effectiveTrainerPool, resolveRelationships } = require("./traineeAttendance");
 const {
@@ -58,6 +58,7 @@ const ATTENDANCE_CLOSURE_EVENT_TYPES = new Set(["early_leave", "late_coming"]);
 const NON_AMENDABLE_STATUSES = new Set([
   "cancelled", "canceled", "rejected_schedule_pending_update", "line_manager_rejected", "rejected_by_operation",
 ]);
+const AMBULATORY_CODE_CHANGE_TARGETS = new Set(getAmbulatoryOperationalAssignments().map((assignment) => assignment.code));
 const SUPERVISOR_TARGETS_BY_GROUP = Object.freeze({
   cc: Object.freeze({ day: new Set(["AD", "PD", "DS"]), night: new Set(["AN", "PN", "NS"]) }),
   gc: Object.freeze({ day: new Set(["DS", "GDS"]), night: new Set(["NS", "GNS"]) }),
@@ -225,6 +226,12 @@ function operationalShiftEndDueAt(event) {
 }
 
 function codeChangeLifecycleDueAt(event) {
+  const endDate = cleanText(event?.endDate || event?.startDate);
+  const targetCode = normalizeScheduleCode(event?.newShiftCode || event?.code);
+  const classified = classifyScheduleCode(targetCode, { rosterType: event?.area });
+  if (isIsoDate(endDate) && classified.classification === "clinic" && classified.shift === "day" && classified.durationHours === 9) {
+    return isoDateTimeAtRiyadhHour(endDate, 16);
+  }
   return operationalShiftEndDueAt(event);
 }
 
@@ -689,6 +696,9 @@ function isAssignableOperationalTarget(target, kind) {
     if (kind !== "move" || (target.group !== "cc" && target.group !== "gc")) return false;
     return SUPERVISOR_TARGETS_BY_GROUP[target.group]?.[target.shift]?.has(target.code) === true;
   }
+  if (kind === "move" && target.group === "ambulatory" && target.shift === "day") {
+    return AMBULATORY_CODE_CHANGE_TARGETS.has(target.code);
+  }
   const match = /^([DN])(\d+)$/.exec(target.code);
   if (!match) return false;
   const number = Number(match[2]);
@@ -920,7 +930,7 @@ function sanitizeCreateEvent(raw, actor, serverTimestamp, canonicalEmployeeId) {
     affectedDates,
     durationDays: draftDates.durationDays,
     shift,
-    area: cleanText(event.area).toLowerCase(),
+    area: ["move", "add"].includes(kind) ? target.group : cleanText(event.area).toLowerCase(),
     originalArea: cleanText(event.originalArea).toLowerCase(),
     originalShiftCode: normalizeScheduleCode(event.originalShiftCode),
     newShiftCode: kind === "move" ? normalizeScheduleCode(event.newShiftCode) : "",
@@ -1043,7 +1053,7 @@ function sanitizeAmendEvent(current, raw, actor, serverTimestamp, canonicalEmplo
     affectedDates,
     durationDays: draftDates.durationDays,
     shift,
-    area: cleanText(next.area).toLowerCase(),
+    area: ["move", "add"].includes(kind) ? target.group : cleanText(next.area).toLowerCase(),
     originalArea: cleanText(next.originalArea).toLowerCase(),
     originalShiftCode: normalizeScheduleCode(next.originalShiftCode),
     newShiftCode: kind === "move" ? normalizeScheduleCode(next.newShiftCode) : "",
@@ -1188,15 +1198,9 @@ async function resolveManagerScope(db, actorEmployeeId, canonicalEmployeeId) {
   ].filter(Boolean));
 }
 
-async function assertActorCanCreate({ db, actor, role, event, actingSupervisor, canonicalEmployeeId, managerScope = null }) {
+
+async function assertActorCanCreate({ db, actor, role, event, actingSupervisor, canonicalEmployeeId }) {
   if (CREATE_ROLES.has(role)) {
-    if (role === "line_manager") {
-      const allowed = managerScope || await resolveManagerScope(db, actor.employeeId, canonicalEmployeeId);
-      const targetEmployee = cleanText(canonicalEmployeeId ? canonicalEmployeeId(event.employeeId) : event.employeeId);
-      if (!allowed.has(targetEmployee)) {
-        throw new ShiftEventMutationError("scope_denied", "This employee is outside your managed employee scope.");
-      }
-    }
     return null;
   }
   if (role !== "employee" || !actingSupervisor) {
@@ -1825,13 +1829,13 @@ async function loadTraineeCoverageAuthorityForDate({ db, dateKey, canonicalEmplo
     readAuthoritySnapshot(transaction, eventCoverageQuery),
   ]);
   if (assignmentSnapshot.size > TRAINEE_COVERAGE_ASSIGNMENT_LIMIT) {
-    throw new ShiftEventMutationError("trainee_coverage_scope_too_large", "Trainee coverage could not be checked for this day.");
+    throw new ShiftEventMutationError("trainee_coverage_scope_too_large", "Orientee coverage could not be checked for this day.");
   }
   if (lockSnapshot.size > TRAINEE_COVERAGE_LOCK_LIMIT) {
-    throw new ShiftEventMutationError("trainee_coverage_scope_too_large", "Trainer availability could not be checked for this day.");
+    throw new ShiftEventMutationError("trainee_coverage_scope_too_large", "Preceptor availability could not be checked for this day.");
   }
   if (eventCoverageSnapshot.size > TRAINEE_EVENT_COVERAGE_STATE_LIMIT) {
-    throw new ShiftEventMutationError("trainee_coverage_scope_too_large", "Trainee coverage could not be checked for this day.");
+    throw new ShiftEventMutationError("trainee_coverage_scope_too_large", "Orientee coverage could not be checked for this day.");
   }
   const coverageDocs = coverageSnapshots.filter((item) => item.exists).map((item) => ({ id: item.id, ...(item.data() || {}) }));
   const manualAssignments = assignmentSnapshot.docs
@@ -1887,7 +1891,7 @@ function publicTraineeCoverageItem(row) {
     date: cleanText(relationship?.context?.date),
     orienteeKey: cleanText(relationship?.orienteeKey),
     traineeEmployeeId: cleanText(relationship?.traineeEmployeeId),
-    traineeName: cleanText(relationship?.entry?.employeeName || relationship?.entry?.orienteeName || relationship?.entry?.traineeName || "Trainee"),
+    traineeName: cleanText(relationship?.entry?.employeeName || relationship?.entry?.orienteeName || relationship?.entry?.traineeName || "Orientee"),
     shift: normalizeShift(relationship?.context?.targetShift),
     area: normalizeGroup(relationship?.context?.targetArea),
     currentTrainerEmployeeId: cleanText(relationship?.trainerEmployeeId),
@@ -1977,7 +1981,7 @@ async function prepareTraineeCoverageMutation({
     requiredRows = preview._rows || [];
     const selections = submittedCoverageSelectionMap(rawPlan, canonicalEmployeeId);
     if (requiredRows.some((row) => !selections.get(row.itemKey))) {
-      throw new ShiftEventMutationError("trainee_coverage_required", "Choose a trainer for every affected trainee day before saving.", {
+      throw new ShiftEventMutationError("trainee_coverage_required", "Choose a preceptor for every affected orientee day before saving.", {
         requiredCount: requiredRows.length,
       });
     }
@@ -1985,7 +1989,7 @@ async function prepareTraineeCoverageMutation({
       const replacementId = selections.get(row.itemKey);
       const selected = row.candidates.find((candidate) => candidate.employeeId === replacementId);
       if (!selected) {
-        throw new ShiftEventMutationError("replacement_trainer_unavailable", "A selected trainer is no longer available. Choose another trainer and try again.", {
+        throw new ShiftEventMutationError("replacement_trainer_unavailable", "A selected preceptor is no longer available. Choose another preceptor and try again.", {
           itemKey: row.itemKey,
           date: cleanText(row.relationship?.context?.date),
           traineeEmployeeId: cleanText(row.relationship?.traineeEmployeeId),
@@ -1996,7 +2000,7 @@ async function prepareTraineeCoverageMutation({
         date: cleanText(row.relationship?.context?.date),
         orienteeKey: cleanText(row.relationship?.orienteeKey),
         traineeEmployeeId: cleanText(row.relationship?.traineeEmployeeId),
-        traineeName: cleanText(row.relationship?.entry?.employeeName || row.relationship?.entry?.orienteeName || row.relationship?.entry?.traineeName || "Trainee"),
+        traineeName: cleanText(row.relationship?.entry?.employeeName || row.relationship?.entry?.orienteeName || row.relationship?.entry?.traineeName || "Orientee"),
         coverageDocumentId: row.documentId,
         displacedTrainerEmployeeId: cleanText(row.relationship?.trainerEmployeeId),
         replacementTrainerEmployeeId: selected.employeeId,
@@ -2048,7 +2052,7 @@ async function prepareTraineeCoverageMutation({
       if (!trainerShape) {
         throw new ShiftEventMutationError(
           "replacement_trainer_unavailable",
-          "A selected trainer is no longer available. Choose another trainer and try again.",
+          "A selected preceptor is no longer available. Choose another preceptor and try again.",
         );
       }
       layer = buildCoverageLayer({ eventId, eventRevision: revision, event: nextEvent, relationship, replacementTrainer: trainerShape, canonicalEmployeeId });
@@ -2123,7 +2127,7 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
       if (!["create", "amend", "decision", "follow_up_complete", "trainer_coverage_preview"].includes(action)) {
         throw new ShiftEventMutationError("invalid_action", "Unsupported Shift Event mutation action.");
       }
-      const managerScope = role === "line_manager"
+      const managerScope = role === "line_manager" && action !== "create" && action !== "trainer_coverage_preview"
         ? await resolveManagerScope(db, actor.employeeId, canonicalEmployeeId)
         : null;
 
@@ -2136,7 +2140,6 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
           event: previewEvent,
           actingSupervisor: payload.actingSupervisor === true,
           canonicalEmployeeId,
-          managerScope,
         });
         const preview = await buildTraineeCoveragePreview({
           db,
@@ -2165,8 +2168,7 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
             event: payload.event || {},
             actingSupervisor: payload.actingSupervisor === true,
             canonicalEmployeeId,
-            managerScope,
-          })
+            })
         : null;
       if (action === "amend" && !AMEND_ROLES.has(role)) {
         throw new ShiftEventMutationError("not_allowed", "Only Owner or Operation can amend an applied Event.");
@@ -2603,6 +2605,7 @@ module.exports = {
   eventAffectedDates,
   eventKind,
   eventTargetIdentity,
+  isAssignableOperationalTarget,
   mutationConflictForCandidate,
   periodLabelForDate,
 };

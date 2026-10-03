@@ -13,6 +13,7 @@ import type {
   SubmitSpotCheckInput,
   TraineeReviewDetailsItem,
   TraineeReviewHomeAvailability,
+  TraineeReviewHistoryData,
   TraineeReviewListItem,
   TraineeSpotCheckSummary,
   SpotCheckProgressData,
@@ -24,6 +25,12 @@ import type {
   TraineeEventOverviewReport,
   TraineeEventReportPeriod,
 } from './educatorHubTypes';
+import type {
+  DailyClinicalDashboardData,
+  DailyClinicalHomeData,
+  DailyClinicalProgressProfile,
+  DailyClinicalProgressRecord,
+} from '../dailyClinicalProgress/dailyClinicalProgressTypes';
 
 const API_NAME = 'educatorHubApi';
 const EDUCATOR_HUB_HOME_CACHE_MS = 60 * 1000;
@@ -247,6 +254,117 @@ export async function loadTraineeReviews(cacheIdentity = '') {
   await persistTraineeReviewHomeHint(cacheIdentity, items);
   return { items };
 }
+export async function loadTraineeReviewHistory(cacheIdentity = '', force = false) {
+  const scope = traineeReviewScopeKey(cacheIdentity);
+  const key = `trainer_review_history:${scope}${viewAsCacheSuffix()}:${force ? Date.now() : 'cached'}`;
+  return callEducatorHubRead<TraineeReviewHistoryData>(key, 'trainer_review_history');
+}
 export async function loadTraineeReviewDetails(trainerReviewId: string) { return callEducatorHubRead<{ item: TraineeReviewDetailsItem }>(`trainer_review_details:${trainerReviewId}${viewAsCacheSuffix()}`, 'trainer_review_details', { trainerReviewId }); }
 export async function markTraineeReviewViewed(trainerReviewId: string) { return callEducatorHub<{ ok: true; viewedAtMs: number }>('trainer_review_view', { trainerReviewId }); }
+
+export async function loadDailyClinicalProgressHome(dateKey = '') {
+  const cleanDateKey = String(dateKey || '').trim();
+  return callEducatorHubRead<DailyClinicalHomeData>(`daily_progress_home:${cleanDateKey || 'today'}${viewAsCacheSuffix()}`, 'daily_progress_home', cleanDateKey ? { dateKey: cleanDateKey } : {});
+}
+
+export async function openDailyClinicalProgress(dateKey = '') {
+  const cleanDateKey = String(dateKey || '').trim();
+  const result = await callEducatorHub<{ record: DailyClinicalProgressRecord; context: DailyClinicalHomeData['context'] }>('daily_progress_open', cleanDateKey ? { dateKey: cleanDateKey } : {});
+  educatorHubReadInFlight.clear();
+  return result;
+}
+
+export async function saveDailyClinicalProgressDraft(input: {
+  recordId: string;
+  statistics: Record<string, number>;
+  education: Record<string, number>;
+  observationOnly: boolean;
+  shiftSatisfaction: number;
+  traineeReflection: string;
+  expectedRevision: number;
+}) {
+  const result = await callEducatorHub<{ ok: true; record: DailyClinicalProgressRecord }>('daily_progress_save_draft', input as any);
+  educatorHubReadInFlight.clear();
+  return result;
+}
+
+export async function submitDailyClinicalProgress(recordId: string, expectedRevision: number) {
+  const result = await callEducatorHub<{ ok: true; record: DailyClinicalProgressRecord }>('daily_progress_submit', { recordId, expectedRevision });
+  educatorHubReadInFlight.clear();
+  traineeReviewHomeCache.clear();
+  return result;
+}
+
+export async function decideDailyClinicalTrainerReview(input: {
+  recordId: string;
+  decision: 'approve' | 'return';
+  verifiedStatistics?: Record<string, number>;
+  ratings?: Record<string, string>;
+  criterionComments?: Record<string, string>;
+  preceptorComment?: string;
+  assignment?: string;
+  reason?: string;
+  expectedRevision: number;
+}) {
+  const result = await callEducatorHub<{ ok: true; record: DailyClinicalProgressRecord }>('daily_progress_trainer_decide', input as any);
+  educatorHubReadInFlight.clear();
+  traineeReviewHomeCache.clear();
+  return result;
+}
+
+export async function loadDailyClinicalDashboard(force = false) {
+  const key = `daily_progress_dashboard${viewAsCacheSuffix()}:${force ? Date.now() : 'cached'}`;
+  return callEducatorHubRead<DailyClinicalDashboardData>(key, 'daily_progress_dashboard');
+}
+
+export async function loadDailyClinicalProfile(directoryId: string) {
+  return callEducatorHubRead<DailyClinicalProgressProfile>(`daily_progress_profile:${directoryId}${viewAsCacheSuffix()}`, 'daily_progress_profile', { directoryId });
+}
+
+export async function searchDailyClinicalProgressTrainees(query: string) {
+  return callEducatorHubRead<{ items: OrienteeHubRecord[] }>(`daily_progress_search:${String(query || '').trim().toLowerCase()}${viewAsCacheSuffix()}`, 'daily_progress_search', { query });
+}
+
+export async function loadDailyClinicalEducatorRecord(directoryId: string, recordId: string) {
+  return callEducatorHubRead<{ record: DailyClinicalProgressRecord; canDelete: boolean }>(`daily_progress_educator_record:${directoryId}:${recordId}${viewAsCacheSuffix()}`, 'daily_progress_educator_record', { directoryId, recordId });
+}
+
+export async function decideDailyClinicalEducatorReview(input: {
+  directoryId: string;
+  recordId: string;
+  decision: 'approve' | 'return';
+  educatorComment?: string;
+  reason?: string;
+  expectedRevision: number;
+}) {
+  const result = await callEducatorHub<{ ok: true; record: DailyClinicalProgressRecord }>('daily_progress_educator_decide', input as any);
+  educatorHubReadInFlight.clear();
+  return result;
+}
+
+export async function deleteDailyClinicalProgress(input: {
+  directoryId: string;
+  recordId: string;
+  reason: string;
+  expectedRevision: number;
+}) {
+  const result = await callEducatorHub<{ ok: true; deleted: true }>('daily_progress_delete', input as any);
+  educatorHubReadInFlight.clear();
+  traineeReviewHomeCache.clear();
+  return result;
+}
+
+export async function loadAssignedEducatorAccess() {
+  return callEducatorHubRead<{ canAssign: boolean; reason: string }>('assigned_educator_access', 'assigned_educator_access');
+}
+
+export async function setAssignedEducator(input: { directoryId: string; employeeId: string }) {
+  const result = await callEducatorHub<{
+    ok: true;
+    orientee: OrienteeHubRecord;
+    assignedEducator: { employeeId: string; name: string; assignedAtMs: number };
+  }>('assigned_educator_set', input as any);
+  educatorHubReadInFlight.clear();
+  return result;
+}
 

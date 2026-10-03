@@ -153,7 +153,7 @@ export default function AccessRequestsScreen({ navigation, route }: any) {
               loadRequests(true);
             } catch (error: any) {
               console.log('Review access request error:', error);
-              Alert.alert('Update failed', error?.message || 'Could not update the access request.');
+              Alert.alert('Update failed', 'Could not update the access request. Please try again.');
             }
           },
         },
@@ -171,7 +171,7 @@ export default function AccessRequestsScreen({ navigation, route }: any) {
         {!isPortalPresentation && (
           <ProfileJourneyHero
             title="Access Requests"
-            subtitle="Approve or reject access submissions with protected Owner review."
+            subtitle="Approve or reject access requests."
             eyebrow="OWNER ACCESS CONTROL"
             kind="owner"
             tone="amber"
@@ -182,7 +182,7 @@ export default function AccessRequestsScreen({ navigation, route }: any) {
 
         <PremiumCard>
           <Text style={s.cardTitle}>Owner review</Text>
-          <Text style={s.helper}>This is the approval queue for new access requests submitted from the login page.</Text>
+          <Text style={s.helper}>New access requests appear here for review.</Text>
         </PremiumCard>
 
         {!!loadError && <Text style={s.loadError}>{loadError}</Text>}

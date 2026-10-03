@@ -58,8 +58,8 @@ export type ParsedOrienteeCode = {
   valid: boolean;
   canonical: boolean;
   derivedTargetTrainerCode: string;
-  targetResolutionType: 'numeric_trainer' | 'special_schedule_code' | 'unassigned' | 'unsupported';
-  specialTargetCode: 'AD' | 'DS' | 'PD' | 'BR1' | 'P1' | 'P7' | 'P11' | 'P15' | 'RH1' | 'C1' | null;
+  targetResolutionType: 'numeric_trainer' | 'special_schedule_code' | 'self_attendance' | 'unassigned' | 'unsupported';
+  specialTargetCode: 'AD' | 'DS' | 'PD' | 'BR1' | 'P1' | 'P7' | 'P11' | 'P15' | 'RH1' | 'C1' | '9P' | '9DA' | null;
   orienteeMetadataNumber: string;
   targetCategory: string | null;
   targetDurationHours: number | null;
@@ -74,8 +74,8 @@ export type ResolvedOrienteeTargetContext = {
   targetShift: OrienteeShiftKey;
   trainerNumber: string;
   derivedTargetTrainerCode: string;
-  targetResolutionType: 'numeric_trainer' | 'special_schedule_code' | 'unassigned' | 'unsupported';
-  specialTargetCode: 'AD' | 'DS' | 'PD' | 'BR1' | 'P1' | 'P7' | 'P11' | 'P15' | 'RH1' | 'C1' | null;
+  targetResolutionType: 'numeric_trainer' | 'special_schedule_code' | 'self_attendance' | 'unassigned' | 'unsupported';
+  specialTargetCode: 'AD' | 'DS' | 'PD' | 'BR1' | 'P1' | 'P7' | 'P11' | 'P15' | 'RH1' | 'C1' | '9P' | '9DA' | null;
   orienteeMetadataNumber: string;
   targetCategory: string | null;
   targetDurationHours: number | null;

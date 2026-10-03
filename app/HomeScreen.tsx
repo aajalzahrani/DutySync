@@ -54,7 +54,6 @@ import {
   formatEducationalDateTime,
   loadAvailableEducationalSessions,
 } from './educationalActivities/educationalActivityService';
-import { canSeeEducationalManagementEntry } from './educationalActivities/educationalActivityGovernance';
 import { EducationalHomeSummary, EducationalSession } from './educationalActivities/educationalActivityTypes';
 import {
   getSwapAutoApprovalSettings,
@@ -70,10 +69,12 @@ import { EducatorHubHomeCard, canUseEducatorHubFromHomeContext } from './educato
 import { loadTraineeEventHome } from './educatorHub/educatorHubService';
 import type { TraineeEventHomeData } from './educatorHub/educatorHubTypes';
 import MyEvaluationsHomeCard from './educatorHub/MyEvaluationsHomeCard';
+import DailyClinicalProgressHomeCard from './dailyClinicalProgress/DailyClinicalProgressHomeCard';
 import TraineeReviewsHomeCard from './educatorHub/TraineeReviewsHomeCard';
 import TraineeAttendanceHomeCard from './traineeAttendance/TraineeAttendanceHomeCard';
 import { isViewAsEmployeePreview } from './viewAs/viewAsRuntime';
 import { scheduleChangeAffectsEmployee, subscribeToScheduleChanges } from './scheduleChangeSignal';
+import OwnerExcellenceEntry from './excellence/OwnerExcellenceEntry';
 
 const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS = 15 * 1000;
 
@@ -157,7 +158,6 @@ export default function HomeScreen({ navigation, route }: any) {
   const homeRosterLinkRequestRef = useRef(0);
   const homeRosterLinkLoadRef = useRef<{ key: string; startedAt: number; promise: Promise<void> | null } | null>(null);
   const showLoadStatsCard = !showcase && ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
-  const canManageEducation = (!showcase || showcaseFeatures?.education === true) && canSeeEducationalManagementEntry(user?.role);
 
   useEffect(() => {
     let boundaryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -515,7 +515,7 @@ export default function HomeScreen({ navigation, route }: any) {
     })();
     const promise = operation
       .catch((error) => {
-        console.log('Home hero trainee load error:', error);
+        console.log('Home hero orientee load error:', error);
         if (requestId === homeRosterLinkRequestRef.current) {
           setHeroTrainees([]);
           setHomeRosterLink(null);
@@ -570,7 +570,7 @@ export default function HomeScreen({ navigation, route }: any) {
               <Text style={s.ownerControlSub} numberOfLines={1}>
                 {ownerAutoApprovalError
                   ? 'Status unavailable - open the control to retry'
-                  : 'Smart Swaps only - 12-hour cutoff'}
+                  : 'Smart Swaps only - 1-hour cutoff'}
               </Text>
             </View>
             <View style={s.ownerControlTrailing}>
@@ -623,6 +623,42 @@ export default function HomeScreen({ navigation, route }: any) {
               onAlerts={() => navigation.navigate('Alerts', { user })}
             />
 
+            <AdaptiveGrid
+              minItemWidth={164}
+              maxColumns={2}
+              gap={10}
+              style={s.homeEngagementGrid}
+              testID="home-engagement-grid"
+            >
+              {(!showcase || showcaseFeatures?.education === true) && (
+                <EducationalHomeCard
+                  paired={(
+                    !showcase || showcaseFeatures?.education === true
+                  ) && (
+                    (isOwner && !showcase && !session.isViewAsActive && session.verificationStatus === 'verified')
+                    || (showcase && showcaseFeatures?.rcaChallenges === true)
+                  )}
+                  loading={loadingEducationalActivities}
+                  summary={educationalSummary}
+                  onOpen={() => navigation.navigate('EducationalActivities', {
+                    user,
+                    initialTab: educationalSummary?.recommendedTab || 'available',
+                    fromHome: true,
+                    prefetchBookings: true,
+                    availablePreview: educationalHomePreview,
+                    bookingPreview: educationalSummary?.nextBooking || null,
+                  })}
+                />
+              )}
+              {((isOwner && !showcase && !session.isViewAsActive && session.verificationStatus === 'verified')
+                || (showcase && showcaseFeatures?.rcaChallenges === true)) && (
+                <OwnerExcellenceEntry
+                  user={user}
+                  homeCardVariant={(!showcase || showcaseFeatures?.education === true) ? 'paired' : 'default'}
+                />
+              )}
+            </AdaptiveGrid>
+
             {!showcase && (!session.isViewAsActive || isViewAsEmployeePreview()) && !isDemoUser(user) && (
               <TraineeAttendanceHomeCard user={user} navigation={navigation} />
             )}
@@ -643,6 +679,13 @@ export default function HomeScreen({ navigation, route }: any) {
             )}
 
             {!showcase && !isDemoUser(user) && isOrientee && (
+              <DailyClinicalProgressHomeCard
+                cacheIdentity={String(employeeId || '')}
+                onPress={() => navigation.navigate('DailyClinicalProgress', { user })}
+              />
+            )}
+
+            {!showcase && !isDemoUser(user) && isOrientee && (
               <MyEvaluationsHomeCard
                 cacheIdentity={String(employeeId || '')}
                 onPress={() => navigation.navigate('MyEvaluations')}
@@ -656,25 +699,9 @@ export default function HomeScreen({ navigation, route }: any) {
               />
             )}
 
-            {(!showcase || showcaseFeatures?.education === true) && (
-              <EducationalHomeCard
-                loading={loadingEducationalActivities}
-                summary={educationalSummary}
-                canManage={canManageEducation}
-                onOpen={() => navigation.navigate('EducationalActivities', {
-                  user,
-                  initialTab: educationalSummary?.recommendedTab || 'available',
-                  fromHome: true,
-                  prefetchBookings: true,
-                  availablePreview: educationalHomePreview,
-                  bookingPreview: educationalSummary?.nextBooking || null,
-                })}
-                onManage={() => navigation.navigate('EducationalActivityManagement', { user })}
-              />
-            )}
-
             {!showcase && (!session.isViewAsActive || isViewAsEmployeePreview()) && !isDemoUser(user) && educatorHubHomeAccess.allowed && (
               <EducatorHubHomeCard
+                weekendContinuity={educatorHubHomeAccess.weekendContinuity === true}
                 onPress={() => {
                   const rootNavigation = navigation.getParent?.();
                   if (rootNavigation?.navigate) {
@@ -891,20 +918,19 @@ function PersonnelFileHomeCard({ loading, file, onPress }: { loading: boolean; f
 }
 
 function EducationalHomeCard({
+  paired = false,
   loading,
   summary,
-  canManage,
   onOpen,
-  onManage,
 }: {
+  paired?: boolean;
   loading: boolean;
   summary: EducationalHomeSummary | null;
-  canManage: boolean;
   onOpen: () => void;
-  onManage: () => void;
 }) {
   const { width, fontScale } = useWindowDimensions();
-  const compact = width < 380 || fontScale > 1.12;
+  const compact = paired || width < 380 || fontScale > 1.12;
+  const pairedLargeText = paired && fontScale > 1.08;
   const hasMandatoryAction = Number(summary?.mandatoryActionCount || 0) > 0;
   const hasSelfBookable = Number(summary?.selfBookableCount || 0) > 0;
   const hasManaged = Number(summary?.managedActivityCount || 0) > 0;
@@ -955,7 +981,12 @@ function EducationalHomeCard({
   const badgeBackground = hasMandatoryAction ? '#FFF0EE' : '#EEEAFE';
 
   return (
-    <View style={[s.educationCardShell, hasMandatoryAction && s.educationCardShellUrgent]}>
+    <View style={[
+      s.educationCardShell,
+      hasMandatoryAction && s.educationCardShellUrgent,
+      paired && s.educationCardShellPaired,
+      pairedLargeText && s.educationCardShellPairedLargeText,
+    ]}>
       <LinearGradient
         colors={hasMandatoryAction
           ? ['#FFF8F4', '#FFF0EE', '#F8EEFF']
@@ -965,38 +996,63 @@ function EducationalHomeCard({
         style={StyleSheet.absoluteFillObject}
       />
       <View pointerEvents="none" style={s.educationTintOrb} />
-      <View style={[s.educationCardBody, compact && s.educationCardBodyCompact]}>
+      <View style={[
+        s.educationCardBody,
+        compact && s.educationCardBodyCompact,
+        paired && s.educationCardBodyPaired,
+      ]}>
         <TouchableOpacity
-          style={s.educationCardMain}
+          style={[s.educationCardMain, paired && s.educationCardMainPaired]}
           onPress={onOpen}
           activeOpacity={0.88}
           accessibilityRole="button"
           accessibilityLabel={`Education. ${headline}. ${detail}`}
         >
           <View style={s.educationCardTitleRow}>
-            <View style={[s.educationCardIcon, { backgroundColor: badgeBackground }]}>
+            <View style={[s.educationCardIcon, paired && s.educationCardIconPaired, { backgroundColor: badgeBackground }]}>
               {loading && !summary
                 ? <ActivityIndicator size="small" color={accent} />
-                : <Ionicons name={icon} size={21} color={accent} />}
+                : <Ionicons name={icon} size={paired ? 19 : 21} color={accent} />}
             </View>
-            <Text style={s.educationCardSectionTitle}>Education</Text>
-            <View style={[s.educationCardBadge, { backgroundColor: badgeBackground }]}>
-              <Text style={[s.educationCardBadgeText, { color: accent }]}>{badge}</Text>
-            </View>
+            <Text style={[s.educationCardSectionTitle, paired && s.educationCardSectionTitlePaired]}>Education</Text>
+            {!paired && (
+              <View style={[s.educationCardBadge, { backgroundColor: badgeBackground }]}>
+                <Text style={[s.educationCardBadgeText, { color: accent }]}>{badge}</Text>
+              </View>
+            )}
           </View>
-          <Text style={[s.educationCardKicker, { color: accent }]}>{kicker}</Text>
-          <Text style={s.educationCardHeadline} numberOfLines={compact ? 3 : 2}>{headline}</Text>
-          <Text style={s.educationCardDetail} numberOfLines={compact ? 3 : 2}>{detail}</Text>
+          {paired ? (
+            <View style={s.educationCardPairedMetaRow}>
+              <Text style={[s.educationCardKicker, s.educationCardKickerPaired, { color: accent }]} numberOfLines={1}>{kicker}</Text>
+              <View style={[s.educationCardBadge, s.educationCardBadgePaired, { backgroundColor: badgeBackground }]}>
+                <Text style={[s.educationCardBadgeText, s.educationCardBadgeTextPaired, { color: accent }]} numberOfLines={1}>{badge}</Text>
+              </View>
+            </View>
+          ) : (
+            <Text style={[s.educationCardKicker, { color: accent }]}>{kicker}</Text>
+          )}
+          <Text
+            style={[s.educationCardHeadline, paired && s.educationCardHeadlinePaired]}
+            numberOfLines={paired ? (pairedLargeText ? 3 : 2) : (compact ? 3 : 2)}
+          >
+            {headline}
+          </Text>
+          <Text
+            style={[s.educationCardDetail, paired && s.educationCardDetailPaired]}
+            numberOfLines={paired ? (pairedLargeText ? 3 : 2) : (compact ? 3 : 2)}
+          >
+            {detail}
+          </Text>
         </TouchableOpacity>
-        {!compact && (
-          <View style={s.educationGraphicWrap}>
+        {(!compact || paired) && (
+          <View style={[s.educationGraphicWrap, paired && s.educationGraphicWrapPaired]}>
             <HomeEducationLearningGraphic />
           </View>
         )}
       </View>
-      <View style={s.educationCardFooter}>
+      <View style={[s.educationCardFooter, paired && s.educationCardFooterPaired]}>
         <TouchableOpacity
-          style={s.educationCardPrimaryAction}
+          style={[s.educationCardPrimaryAction, paired && s.educationCardPrimaryActionPaired]}
           onPress={onOpen}
           activeOpacity={0.85}
           accessibilityRole="button"
@@ -1005,18 +1061,6 @@ function EducationalHomeCard({
           <Text style={s.educationCardPrimaryText}>Open Learning</Text>
           <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
         </TouchableOpacity>
-        {canManage && (
-          <TouchableOpacity
-            style={s.educationCardManageAction}
-            onPress={onManage}
-            activeOpacity={0.85}
-            accessibilityRole="button"
-            accessibilityLabel="Manage Education activities"
-          >
-            <Ionicons name="construct-outline" size={16} color={colors.navy} />
-            <Text style={s.educationCardManageText}>Manage</Text>
-          </TouchableOpacity>
-        )}
       </View>
     </View>
   );
@@ -1105,7 +1149,7 @@ function TodayShiftCard({
     loadTraineeEventHome(employeeId, true)
       .then((result) => { if (active) setEventHome(result); })
       .catch((error) => {
-        console.log('Home trainee event load error:', error);
+        console.log('Home orientee event load error:', error);
         if (active) setEventHome(null);
       });
     return () => { active = false; };
@@ -1120,10 +1164,10 @@ function TodayShiftCard({
   const code = eventCodeChange ? String(traineeEvent?.newShiftCode || '').trim() : eventUnavailable ? String(traineeEvent?.eventTypeLabel || 'EVENT').toUpperCase() : item?.shiftCode?.trim() || 'OFF';
   const label = traineeEvent ? `${traineeEvent.eventTypeLabel}${eventCodeChange ? ' · Schedule updated' : eventUnavailable ? ' · Not on duty' : ''}` : item?.shiftLabel || 'Off Duty';
   const time = traineeEvent?.hours ? `${traineeEvent.hours}h event impact` : item?.startTime && item?.endTime ? `${item.startTime} - ${item.endTime}` : item?.shiftType === 'VACATION' ? 'Approved leave' : 'No shift today';
-  const source = traineeEvent ? 'Trainee Events' : item?.rosterSource || (item?.sourceFile ? item.sourceFile.replace(/\.xlsx?$/i, '') : 'Schedule');
+  const source = traineeEvent ? 'Orientee Events' : item?.rosterSource || (item?.sourceFile ? item.sourceFile.replace(/\.xlsx?$/i, '') : 'Schedule');
   const status = traineeEvent ? traineeEvent.eventTypeLabel : item?.shiftType === 'OFF' || !item ? 'Rest day' : item?.shiftType === 'VACATION' ? 'Leave day' : 'Working day';
   const isNight = item?.shiftType === 'NIGHT_SHIFT';
-  const dayKind = traineeEvent ? (eventUnavailable ? 'Trainee event' : eventCodeChange ? 'Code change' : 'Schedule event') : overnightCarry ? 'Overnight shift' : isNight ? 'Night shift' : item?.shiftType === 'VACATION' ? 'Leave' : item?.shiftType === 'OFF' || !item ? 'Off duty' : 'Day shift';
+  const dayKind = traineeEvent ? (eventUnavailable ? 'Orientee event' : eventCodeChange ? 'Code change' : 'Schedule event') : overnightCarry ? 'Overnight shift' : isNight ? 'Night shift' : item?.shiftType === 'VACATION' ? 'Leave' : item?.shiftType === 'OFF' || !item ? 'Off duty' : 'Day shift';
   const trainerNames = (Array.isArray(trainees) ? trainees : []).map((entry) => ({
     ...entry,
     event: eventByOrienteeId.get(String(entry.employeeId || '').trim()) || null,
@@ -1213,10 +1257,10 @@ function TodayShiftCard({
             )}
             <Text style={s.heroTraineeText}>
               {orienteeTrainer?.name
-                ? `Trainer: ${orienteeTrainer.name} (${orienteeTrainer.code || orienteeTrainer.expectedCode})`
+                ? `Preceptor: ${orienteeTrainer.name} (${orienteeTrainer.code || orienteeTrainer.expectedCode})`
                 : orienteeTrainer?.status === 'not_found'
-                  ? `Trainer: Not found${orienteeTrainer.expectedCode ? ` (${orienteeTrainer.expectedCode})` : ''}`
-                  : 'Trainer: Not assigned'}
+                  ? `Preceptor: Not found${orienteeTrainer.expectedCode ? ` (${orienteeTrainer.expectedCode})` : ''}`
+                  : 'Preceptor: Not assigned'}
             </Text>
           </View>
         </View>
@@ -1226,8 +1270,8 @@ function TodayShiftCard({
           <Ionicons name="school-outline" size={16} color="#C6E6FF" />
           <Text style={s.heroTraineeText} numberOfLines={2}>
             {trainerNames.length === 1
-              ? `Trainee: ${trainerNames[0].name} (${trainerNames[0].event?.impactKind === 'code_change' && trainerNames[0].event?.newShiftCode ? trainerNames[0].event.newShiftCode : trainerNames[0].code})${trainerNames[0].event ? ` · ${trainerNames[0].event.eventTypeLabel}` : ''}`
-              : `Trainees: ${trainerNames.map((entry) => `${entry.name} (${entry.event?.impactKind === 'code_change' && entry.event?.newShiftCode ? entry.event.newShiftCode : entry.code})${entry.event ? ` · ${entry.event.eventTypeLabel}` : ''}`).join(', ')}`}
+              ? `Orientee: ${trainerNames[0].name} (${trainerNames[0].event?.impactKind === 'code_change' && trainerNames[0].event?.newShiftCode ? trainerNames[0].event.newShiftCode : trainerNames[0].code})${trainerNames[0].event ? ` · ${trainerNames[0].event.eventTypeLabel}` : ''}`
+              : `Orientees: ${trainerNames.map((entry) => `${entry.name} (${entry.event?.impactKind === 'code_change' && entry.event?.newShiftCode ? entry.event.newShiftCode : entry.code})${entry.event ? ` · ${entry.event.eventTypeLabel}` : ''}`).join(', ')}`}
           </Text>
         </View>
       ) : null}
@@ -1412,23 +1456,39 @@ const s = StyleSheet.create({
   loader: { paddingVertical: 80 },
   loaderSmall: { paddingVertical: 22 },
   homeInstrumentGrid: { marginBottom: 10 },
+  homeEngagementGrid: { marginBottom: 0 },
   educationCardShell: { minHeight: 174, borderRadius: 25, overflow: 'hidden', borderWidth: 1, borderColor: '#DDE2FA', marginBottom: 12 },
+  educationCardShellPaired: { minHeight: 232, marginBottom: 12, borderRadius: 23 },
+  educationCardShellPairedLargeText: { minHeight: 246 },
   educationCardShellUrgent: { borderColor: '#F0CEC8' },
   educationTintOrb: { position: 'absolute', width: 170, height: 170, borderRadius: 85, backgroundColor: 'rgba(102,81,199,0.055)', right: -48, top: -70 },
   educationCardBody: { minHeight: 120, flexDirection: 'row', alignItems: 'center', paddingLeft: 15, paddingRight: 7, paddingTop: 12 },
   educationCardBodyCompact: { paddingRight: 16 },
+  educationCardBodyPaired: { minHeight: 168, paddingLeft: 12, paddingRight: 12, paddingTop: 12, alignItems: 'stretch' },
   educationCardMain: { flex: 1, minWidth: 0, paddingBottom: 8 },
+  educationCardMainPaired: { zIndex: 2, paddingBottom: 6 },
   educationGraphicWrap: { width: 134, alignItems: 'center', justifyContent: 'center', marginLeft: 4 },
+  educationGraphicWrapPaired: { position: 'absolute', right: -38, top: 53, width: 132, height: 108, marginLeft: 0, opacity: 0.18, transform: [{ scale: 0.72 }] },
   educationCardTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   educationCardIcon: { width: 38, height: 38, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  educationCardIconPaired: { width: 34, height: 34, borderRadius: 12 },
   educationCardSectionTitle: { color: colors.navy, fontSize: 17, lineHeight: 21, fontWeight: '900', letterSpacing: -0.25 },
+  educationCardSectionTitlePaired: { fontSize: 15.5, lineHeight: 19, flexShrink: 1 },
   educationCardBadge: { marginLeft: 'auto', paddingHorizontal: 8, paddingVertical: 5, borderRadius: 999 },
+  educationCardBadgePaired: { marginLeft: 6, paddingHorizontal: 7, paddingVertical: 4, maxWidth: 72 },
   educationCardBadgeText: { fontSize: 9.5, lineHeight: 12, fontWeight: '900', letterSpacing: 0.5 },
+  educationCardBadgeTextPaired: { fontSize: 8.5, lineHeight: 11, letterSpacing: 0.35 },
+  educationCardPairedMetaRow: { minHeight: 26, marginTop: 8, flexDirection: 'row', alignItems: 'center' },
   educationCardKicker: { fontSize: 10.5, lineHeight: 14, fontWeight: '900', letterSpacing: 0.9, marginTop: 9 },
+  educationCardKickerPaired: { flex: 1, minWidth: 0, marginTop: 0, fontSize: 9.5, lineHeight: 12, letterSpacing: 0.65 },
   educationCardHeadline: { color: colors.navy, fontSize: 17.5, lineHeight: 22, fontWeight: '900', letterSpacing: -0.35, marginTop: 2 },
+  educationCardHeadlinePaired: { fontSize: 15.5, lineHeight: 19.5, marginTop: 3, maxWidth: '94%' },
   educationCardDetail: { color: '#5F6F87', fontSize: 12.5, lineHeight: 17, fontWeight: '700', marginTop: 3 },
+  educationCardDetailPaired: { fontSize: 11.5, lineHeight: 15.5, maxWidth: '92%' },
   educationCardFooter: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 13, paddingBottom: 12 },
+  educationCardFooterPaired: { paddingHorizontal: 11, paddingBottom: 11 },
   educationCardPrimaryAction: { flex: 1, minHeight: 44, borderRadius: 15, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: colors.navy },
+  educationCardPrimaryActionPaired: { borderRadius: 14, gap: 6 },
   educationCardPrimaryText: { color: '#FFFFFF', fontSize: 14, lineHeight: 18, fontWeight: '900' },
   educationCardManageAction: { minHeight: 44, borderRadius: 15, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.72)', borderWidth: 1, borderColor: '#DEE3F4' },
   educationCardManageText: { color: colors.navy, fontSize: 12.5, lineHeight: 17, fontWeight: '900' },

@@ -87,9 +87,9 @@ function mutationMessage(code: string, fallback: string) {
   if (code === 'target_shift_mismatch') return 'The selected shift code belongs to a different Day/Night period.';
   if (code === 'target_code_invalid') return 'Select a shift code from the available operational code list.';
   if (code === 'mutation_too_large') return 'This Event is too long for one atomic save. Split it into smaller Events.';
-  if (code === 'trainee_coverage_required') return 'Choose a trainer for every affected trainee day before saving.';
-  if (code === 'replacement_trainer_unavailable') return 'A selected trainer is no longer available. Choose another trainer and try again.';
-  if (code === 'trainee_coverage_scope_too_large') return 'Trainee coverage could not be checked for the selected day. Try again.';
+  if (code === 'trainee_coverage_required') return 'Choose a preceptor for every affected orientee day before saving.';
+  if (code === 'replacement_trainer_unavailable') return 'A selected preceptor is no longer available. Choose another preceptor and try again.';
+  if (code === 'trainee_coverage_scope_too_large') return 'Orientee coverage could not be checked for the selected day. Try again.';
   return fallback || 'The operational Event could not be saved.';
 }
 
@@ -140,9 +140,9 @@ export async function previewOperationalTraineeCoverage(input: {
     });
     const data = response.data as any;
     if (!data?.ok || !Array.isArray(data?.items)) {
-      throw new ShiftEventOperationalMutationError('Trainee coverage could not be checked.', {
+      throw new ShiftEventOperationalMutationError('Orientee coverage could not be checked.', {
         mutationCode: 'invalid_response',
-        message: 'Trainee coverage could not be checked.',
+        message: 'Orientee coverage could not be checked.',
       });
     }
     return {
@@ -155,13 +155,13 @@ export async function previewOperationalTraineeCoverage(input: {
         date: String(item?.date || '').trim(),
         orienteeKey: String(item?.orienteeKey || '').trim(),
         traineeEmployeeId: String(item?.traineeEmployeeId || '').trim(),
-        traineeName: String(item?.traineeName || 'Trainee').trim(),
+        traineeName: String(item?.traineeName || 'Orientee').trim(),
         shift: String(item?.shift || '').trim(),
         area: String(item?.area || '').trim(),
         currentTrainerEmployeeId: String(item?.currentTrainerEmployeeId || '').trim(),
         candidates: Array.isArray(item?.candidates) ? item.candidates.map((candidate: any) => ({
           employeeId: String(candidate?.employeeId || '').trim(),
-          employeeName: String(candidate?.employeeName || candidate?.employeeId || 'Trainer').trim(),
+          employeeName: String(candidate?.employeeName || candidate?.employeeId || 'Preceptor').trim(),
           shiftCode: String(candidate?.shiftCode || '').trim(),
           area: String(candidate?.area || '').trim(),
           recommended: candidate?.recommended === true,

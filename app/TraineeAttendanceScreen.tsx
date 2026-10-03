@@ -27,8 +27,24 @@ import {
   loadTraineeAttendanceHome,
   loadTrainerAttendanceHome,
   requestEarlyLeave,
+  submitSelfTraineeAttendance,
+  submitTraineeBreak,
 } from './traineeAttendance/traineeAttendanceService';
-import type { TraineeAttendanceAction, TraineeAttendanceSession } from './traineeAttendance/traineeAttendanceTypes';
+import type { AttendanceVerificationMode, AttendanceVerificationSettings, TraineeAttendanceAction, TraineeAttendanceSession } from './traineeAttendance/traineeAttendanceTypes';
+
+function verificationPolicyMode(settings: AttendanceVerificationSettings | null, action: 'check_in' | 'check_out'): AttendanceVerificationMode {
+  const specific = action === 'check_in' ? settings?.checkInMode : settings?.checkOutMode;
+  if (specific === 'DIRECT' || specific === 'QR' || specific === 'RANDOM') return specific;
+  return settings?.mode === 'DIRECT' ? 'DIRECT' : 'QR';
+}
+
+function verificationRequiredMethod(session: TraineeAttendanceSession | undefined, settings: AttendanceVerificationSettings | null, action: 'check_in' | 'check_out') {
+  if (!session) return 'QR' as const;
+  if (session.selfAttendanceAllowed === true) return 'DIRECT' as const;
+  const resolved = action === 'check_in' ? session.checkInVerificationRequired : session.checkOutVerificationRequired;
+  if (resolved === 'DIRECT' || resolved === 'QR') return resolved;
+  return verificationPolicyMode(settings, action) === 'DIRECT' ? 'DIRECT' as const : 'QR' as const;
+}
 
 export default function TraineeAttendanceScreen({ navigation, route }: any) {
   const appSession = useAppSession();
@@ -40,14 +56,19 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
   const [sessions, setSessions] = useState<TraineeAttendanceSession[]>([]);
   const [dateKey, setDateKey] = useState('');
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
+  const [verificationSettings, setVerificationSettings] = useState<AttendanceVerificationSettings | null>(null);
   const [clockNowMs, setClockNowMs] = useState(() => Date.now());
+  const [lastServerSyncMs, setLastServerSyncMs] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [requestModalOpen, setRequestModalOpen] = useState(false);
   const [reason, setReason] = useState('');
+  const [selfLateModalOpen, setSelfLateModalOpen] = useState(false);
+  const [selfLateReason, setSelfLateReason] = useState('');
   const [mutationBusy, setMutationBusy] = useState('');
   const [mutationError, setMutationError] = useState('');
+  const [dailyProgressBlock, setDailyProgressBlock] = useState<{ dateKey: string; status: string } | null>(null);
   const mutationRequestIds = useRef<Record<string, string>>({});
 
   const load = useCallback(async (refresh = false) => {
@@ -58,15 +79,19 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
         const result = await loadTraineeAttendanceHome();
         setDateKey(result.dateKey);
         setServerOffsetMs(result.serverNowMs - Date.now());
+        setLastServerSyncMs(result.serverNowMs);
+        setVerificationSettings(result.verificationSettings || null);
         setSessions([result.session]);
       } else {
         const result = await loadTrainerAttendanceHome();
         setDateKey(result.dateKey);
         setServerOffsetMs(result.serverNowMs - Date.now());
+        setLastServerSyncMs(result.serverNowMs);
+        setVerificationSettings(result.verificationSettings || null);
         setSessions(result.sessions);
       }
     } catch (loadError: any) {
-      setError(String(loadError?.message || 'Attendance is unavailable right now.'));
+      console.log('Attendance load error:', loadError); setError('Attendance is unavailable right now.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -80,16 +105,28 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
   }, [load, navigation]);
 
   useEffect(() => {
-    const timer = setInterval(() => setClockNowMs(Date.now()), 15000);
+    const timer = setInterval(() => setClockNowMs(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
 
   const checkedIn = useMemo(() => sessions.filter((item) => item.status === 'CHECKED_IN'), [sessions]);
+  const qrCheckInSessions = useMemo(() => sessions.filter((item) => item.status === 'NOT_CHECKED_IN' && verificationRequiredMethod(item, verificationSettings, 'check_in') === 'QR'), [sessions, verificationSettings]);
+  const qrCheckedIn = useMemo(() => checkedIn.filter((item) => verificationRequiredMethod(item, verificationSettings, 'check_out') === 'QR'), [checkedIn, verificationSettings]);
   const completed = useMemo(() => sessions.filter((item) => item.status === 'CHECKED_OUT' || item.status === 'EARLY_LEAVE_APPROVED' || item.status === 'AUTO_CHECKED_OUT'), [sessions]);
   const serverNowMs = clockNowMs + serverOffsetMs;
-  const checkInQrAvailable = sessions.some((item) => item.status === 'NOT_CHECKED_IN' && serverNowMs >= item.checkInQrOpensAtMs && serverNowMs < item.checkInQrClosesAtMs);
-  const nextCheckInOpen = sessions.filter((item) => item.status === 'NOT_CHECKED_IN' && serverNowMs < item.checkInQrOpensAtMs).sort((a, b) => a.checkInQrOpensAtMs - b.checkInQrOpensAtMs)[0];
-  const normalCheckoutAvailable = checkedIn.some((item) => serverNowMs >= item.normalCheckoutOpensAtMs && serverNowMs < item.normalCheckoutClosesAtMs);
+  const checkInQrAvailable = qrCheckInSessions.some((item) => serverNowMs >= item.checkInQrOpensAtMs && serverNowMs < item.checkInQrClosesAtMs);
+  const nextCheckInOpen = qrCheckInSessions.filter((item) => serverNowMs < item.checkInQrOpensAtMs).sort((a, b) => a.checkInQrOpensAtMs - b.checkInQrOpensAtMs)[0];
+  const normalCheckoutAvailable = qrCheckedIn.some((item) => serverNowMs >= item.normalCheckoutOpensAtMs && serverNowMs < item.normalCheckoutClosesAtMs);
+  const breakRefreshRef = useRef('');
+
+  useEffect(() => {
+    const active = mode === 'trainee' ? sessions[0] : undefined;
+    if (!active?.breakOnGoing || !active.activeBreakAutoEndAtMs || serverNowMs < active.activeBreakAutoEndAtMs) return;
+    const key = `${active.sessionId}:${active.activeBreakId}:${active.activeBreakAutoEndAtMs}`;
+    if (breakRefreshRef.current === key) return;
+    breakRefreshRef.current = key;
+    void load(true);
+  }, [load, mode, serverNowMs, sessions]);
 
   function openQr(purpose: TraineeAttendanceAction, session?: TraineeAttendanceSession) {
     if (viewAsPreview) return;
@@ -118,8 +155,98 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
     delete mutationRequestIds.current[key];
   }
 
+  function canUseDirectAttendance(session: TraineeAttendanceSession | undefined, action: 'check_in' | 'check_out') {
+    return verificationRequiredMethod(session, verificationSettings, action) === 'DIRECT';
+  }
+
   function replaceSession(next: TraineeAttendanceSession) {
     setSessions((current) => current.map((item) => item.sessionId === next.sessionId ? next : item));
+  }
+
+  async function submitSelfAttendance(session: TraineeAttendanceSession, attendanceAction: 'check_in' | 'check_out', lateJustification = '') {
+    if (viewAsPreview || mode !== 'trainee' || !canUseDirectAttendance(session, attendanceAction) || mutationBusy) return;
+    const key = `self_${attendanceAction}_${session.sessionId}`;
+    setMutationBusy(key);
+    setMutationError('');
+    try {
+      const result = await submitSelfTraineeAttendance({
+        dateKey: session.date || dateKey,
+        sessionId: session.sessionId,
+        attendanceAction,
+        clientRequestId: mutationRequestId(key),
+        lateJustification: lateJustification.trim(),
+      });
+      replaceSession(result.session);
+      finishMutation(key);
+      if (attendanceAction === 'check_in') {
+        setSelfLateReason('');
+        setSelfLateModalOpen(false);
+      }
+    } catch (selfError: any) {
+      console.log('Attendance action error:', selfError); const message = `Could not ${attendanceAction === 'check_in' ? 'check in' : 'check out'} right now.`;
+      const details = selfError?.details && typeof selfError.details === 'object' ? selfError.details : {};
+      if (attendanceAction === 'check_out' && (details?.code === 'daily_clinical_progress_required' || /(?:Daily Clinical Progress|Daily Statistics and Evaluation).*before checking out/i.test(message))) {
+        setMutationError('');
+        setDailyProgressBlock({ dateKey: String(details?.dateKey || session.date || dateKey || '').trim(), status: String(details?.status || 'not_started') });
+      } else if (/QR verification is required|Attendance verification changed/i.test(message)) {
+        await load(true);
+        setMutationError('Attendance verification changed. Use the verification option now shown.');
+      } else {
+        setMutationError(message);
+      }
+      if (attendanceAction === 'check_in' && !lateJustification.trim() && /justification.*required|reason.*required/i.test(message)) {
+        setSelfLateModalOpen(true);
+      }
+    } finally {
+      setMutationBusy('');
+    }
+  }
+
+  async function submitBreak(session: TraineeAttendanceSession, breakAction: 'start' | 'end') {
+    if (viewAsPreview || mode !== 'trainee' || mutationBusy) return;
+    const key = `break_${breakAction}_${session.sessionId}`;
+    setMutationBusy(key);
+    setMutationError('');
+    try {
+      const result = await submitTraineeBreak({
+        dateKey: session.date || dateKey,
+        sessionId: session.sessionId,
+        breakAction,
+        clientRequestId: mutationRequestId(key),
+      });
+      replaceSession(result.session);
+      if (result.serverNowMs) {
+        setServerOffsetMs(result.serverNowMs - Date.now());
+        setLastServerSyncMs(result.serverNowMs);
+      } else {
+        setLastServerSyncMs(Date.now() + serverOffsetMs);
+      }
+      finishMutation(key);
+    } catch (breakError: any) {
+      console.log('Attendance break error:', breakError); setMutationError(`Could not ${breakAction === 'start' ? 'start' : 'end'} break right now.`);
+    } finally {
+      setMutationBusy('');
+    }
+  }
+
+  function beginSelfCheckIn(session: TraineeAttendanceSession) {
+    if (viewAsPreview || mode !== 'trainee' || !canUseDirectAttendance(session, 'check_in') || mutationBusy) return;
+    setMutationError('');
+    if (serverNowMs >= session.scheduledStartMs + 60 * 1000) {
+      setSelfLateReason('');
+      setSelfLateModalOpen(true);
+      return;
+    }
+    void submitSelfAttendance(session, 'check_in');
+  }
+
+  function closeSelfLateModal() {
+    if (mutationBusy) return;
+    const session = sessions[0];
+    if (session) finishMutation(`self_check_in_${session.sessionId}`);
+    setSelfLateReason('');
+    setMutationError('');
+    setSelfLateModalOpen(false);
   }
 
   async function submitEarlyLeaveRequest() {
@@ -141,7 +268,7 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
       setReason('');
       setRequestModalOpen(false);
     } catch (requestError: any) {
-      setMutationError(String(requestError?.message || 'Could not send the Early Leave request.'));
+      console.log('Early Leave request error:', requestError); setMutationError('Could not send the Early Leave request.');
     } finally {
       setMutationBusy('');
     }
@@ -163,7 +290,7 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
       replaceSession(result.session);
       finishMutation(key);
     } catch (cancelError: any) {
-      setMutationError(String(cancelError?.message || 'Could not cancel the Early Leave request.'));
+      console.log('Early Leave cancel error:', cancelError); setMutationError('Could not cancel the Early Leave request.');
     } finally {
       setMutationBusy('');
     }
@@ -187,7 +314,7 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
       finishMutation(key);
       if (decision === 'approve') openQr('early_leave', result.session);
     } catch (decisionError: any) {
-      setMutationError(String(decisionError?.message || `Could not ${decision} this Early Leave request.`));
+      console.log('Early Leave decision error:', decisionError); setMutationError(`Could not ${decision} this Early Leave request.`);
     } finally {
       setMutationBusy('');
     }
@@ -206,6 +333,8 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
           checkedIn={checkedIn.length}
           completed={completed.length}
           preview={viewAsPreview}
+          directAttendance={mode === 'trainee' && !!sessions[0] && canUseDirectAttendance(sessions[0], sessions[0].status === 'CHECKED_IN' ? 'check_out' : 'check_in')}
+          independentRotation={mode === 'trainee' && sessions[0]?.selfAttendanceAllowed === true}
           onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
         />
 
@@ -234,14 +363,14 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
             <View style={styles.actionRow}>
               <ActionButton
                 label="Check-in QR"
-                subtitle={checkInQrAvailable ? 'Ready for assigned trainees' : nextCheckInOpen ? `Opens ${formatAttendanceTime(nextCheckInOpen.checkInQrOpensAtMs)}` : 'Not available now'}
+                subtitle={checkInQrAvailable ? 'Ready for orientees requiring QR' : nextCheckInOpen ? `Opens ${formatAttendanceTime(nextCheckInOpen.checkInQrOpensAtMs)}` : 'No orientee currently requires QR'}
                 icon="qr-code-outline"
                 onPress={() => openQr('check_in')}
                 disabled={viewAsPreview || !checkInQrAvailable}
               />
               <ActionButton
                 label="Check-out QR"
-                subtitle={normalCheckoutAvailable ? 'Shift-end window is open' : checkedIn.length ? 'Opens at scheduled shift end' : 'No checked-in trainees'}
+                subtitle={normalCheckoutAvailable ? 'Ready for orientees requiring QR' : qrCheckedIn.length ? 'Opens at scheduled shift end' : 'No orientee currently requires QR'}
                 icon="exit-outline"
                 onPress={() => openQr('check_out')}
                 disabled={viewAsPreview || !normalCheckoutAvailable}
@@ -249,17 +378,21 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
               />
             </View>
 
-            {viewAsPreview ? (
-              <View style={styles.readOnlyNotice}>
-                <Ionicons name="eye-outline" size={17} color={colors.purple} />
-                <Text style={styles.readOnlyText}>Read-only preview</Text>
+            {!qrCheckInSessions.length && !qrCheckedIn.length ? (
+              <View style={styles.directModeNotice}>
+                <View style={styles.directModeIcon}><Ionicons name="phone-portrait-outline" size={18} color="#345EA8" /></View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.directModeKicker}>DIRECT ATTENDANCE</Text>
+                  <Text style={styles.directModeText}>Current attendance actions are completed from each orientee&apos;s own account.</Text>
+                </View>
+                <View style={styles.directModeBadge}><Text style={styles.directModeBadgeText}>ACTIVE</Text></View>
               </View>
             ) : null}
 
             <View style={styles.sectionHeading}>
               <View>
-                <Text style={styles.sectionTitle}>Assigned trainees</Text>
-                <Text style={styles.sectionSubtitle}>{sessions.length ? `${sessions.length} expected today` : 'No trainees assigned today'}</Text>
+                <Text style={styles.sectionTitle}>Assigned orientees</Text>
+                <Text style={styles.sectionSubtitle}>{sessions.length ? `${sessions.length} expected today` : 'No orientees assigned today'}</Text>
               </View>
               <View style={styles.sectionCount}><Text style={styles.sectionCountText}>{sessions.length}</Text></View>
             </View>
@@ -297,13 +430,97 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
               serverNowMs={serverNowMs}
               readOnly={viewAsPreview}
               busy={mutationBusy}
+              syncedAtMs={lastServerSyncMs}
+              checkInDirectEnabled={canUseDirectAttendance(sessions[0], 'check_in')}
+              checkOutDirectEnabled={canUseDirectAttendance(sessions[0], 'check_out')}
               onScan={openScanner}
+              onBreak={(session, action) => void submitBreak(session, action)}
+              onSelfCheckIn={beginSelfCheckIn}
+              onSelfCheckOut={(session) => void submitSelfAttendance(session, 'check_out')}
               onRequest={() => { setMutationError(''); setReason(''); setRequestModalOpen(true); }}
               onCancelRequest={(session) => void cancelRequest(session)}
             />
           </>
         )}
       </ScrollView>
+
+      <Modal
+        visible={!!dailyProgressBlock}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setDailyProgressBlock(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHead}>
+              <View style={[styles.modalIcon, { backgroundColor: '#F0ECFF' }]}><Ionicons name="school-outline" size={24} color={colors.purple} /></View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.modalKicker, { color: colors.purple }]}>CHECK-OUT REQUIREMENT</Text>
+                <Text style={styles.modalTitle}>Complete Daily Statistics and Evaluation</Text>
+              </View>
+            </View>
+            <Text style={styles.modalCopy}>Complete and submit today&apos;s Daily Statistics and Evaluation before checking out.</Text>
+            <View style={styles.modalContext}>
+              <ContextFact label="Clinical date" value={dailyProgressBlock?.dateKey || dateKey || 'Today'} />
+              <ContextFact label="Progress" value={dailyProgressBlock?.status === 'returned_to_trainee' ? 'Update required' : dailyProgressBlock?.status === 'draft' ? 'In progress' : 'Not submitted'} />
+            </View>
+            <ActionButton
+              label="Complete Progress"
+              icon="school-outline"
+              onPress={() => {
+                const targetDate = dailyProgressBlock?.dateKey || dateKey;
+                setDailyProgressBlock(null);
+                navigation.navigate('DailyClinicalProgress', targetDate ? { dateKey: targetDate } : undefined);
+              }}
+            />
+            <ActionButton label="Not Now" onPress={() => setDailyProgressBlock(null)} secondary />
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={selfLateModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={closeSelfLateModal}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHead}>
+              <View style={[styles.modalIcon, styles.selfModalIcon]}><Ionicons name="time-outline" size={24} color="#3868B3" /></View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.modalKicker, styles.selfModalKicker]}>LATE CHECK-IN</Text>
+                <Text style={styles.modalTitle}>Add a quick note</Text>
+              </View>
+            </View>
+            <View style={styles.modalContext}>
+              <ContextFact label="Scheduled start" value={formatAttendanceTime(sessions[0]?.scheduledStart)} />
+              <ContextFact label="Current time" value={formatAttendanceTime(serverNowMs)} />
+            </View>
+            <Text style={styles.inputLabel}>Reason *</Text>
+            <TextInput
+              value={selfLateReason}
+              onChangeText={(value) => { setSelfLateReason(value); if (mutationError) setMutationError(''); }}
+              placeholder="Brief reason for the late check-in"
+              placeholderTextColor={colors.mutedText}
+              style={styles.input}
+              multiline
+              maxLength={500}
+              textAlignVertical="top"
+              editable={!mutationBusy}
+            />
+            <View style={styles.inputMeta}><Text style={styles.inputCount}>{selfLateReason.length}/500</Text></View>
+            {!!mutationError && <Text style={styles.modalError}>{mutationError}</Text>}
+            <ActionButton
+              label={mutationBusy ? 'Checking in...' : 'Check In'}
+              icon="log-in-outline"
+              onPress={() => sessions[0] && void submitSelfAttendance(sessions[0], 'check_in', selfLateReason)}
+              disabled={!selfLateReason.trim() || !!mutationBusy || !canUseDirectAttendance(sessions[0], 'check_in')}
+            />
+            <ActionButton label="Cancel" onPress={closeSelfLateModal} secondary disabled={!!mutationBusy} />
+          </View>
+        </View>
+      </Modal>
 
       <Modal
         visible={requestModalOpen}
@@ -358,6 +575,8 @@ function AttendanceHero({
   checkedIn,
   completed,
   preview,
+  directAttendance,
+  independentRotation,
   onBack,
 }: {
   mode: 'trainer' | 'trainee';
@@ -365,6 +584,8 @@ function AttendanceHero({
   checkedIn: number;
   completed: number;
   preview: boolean;
+  directAttendance: boolean;
+  independentRotation: boolean;
   onBack: () => void;
 }) {
   const { width, fontScale } = useWindowDimensions();
@@ -379,15 +600,15 @@ function AttendanceHero({
         </TouchableOpacity>
         <View style={[styles.modePill, preview && styles.previewPill]}>
           <View style={[styles.modeDot, { backgroundColor: preview ? '#9D8DEA' : '#65AF82' }]} />
-          <Text style={styles.modeText}>{preview ? 'READ-ONLY PREVIEW' : mode === 'trainer' ? 'TRAINER STATION' : 'MY ATTENDANCE'}</Text>
+          <Text style={styles.modeText}>{mode === 'trainer' ? 'PRECEPTOR STATION' : independentRotation ? 'SELF ATTENDANCE' : directAttendance ? 'DIRECT ATTENDANCE' : 'MY ATTENDANCE'}</Text>
         </View>
         <View style={styles.heroSpacer} />
       </View>
       <View style={styles.heroMain}>
         <View style={styles.heroCopy}>
-          <Text style={styles.heroEyebrow}>TRAINEE ATTENDANCE</Text>
+          <Text style={styles.heroEyebrow}>ORIENTEE ATTENDANCE</Text>
           <Text style={[styles.heroTitle, compact && styles.heroTitleCompact]}>{mode === 'trainer' ? 'Attendance Station' : 'My Attendance'}</Text>
-          <Text style={styles.heroSubtitle}>{mode === 'trainer' ? 'Attendance for today\'s assigned trainees.' : 'Check in, check out, or request Early Leave.'}</Text>
+          <Text style={styles.heroSubtitle}>{mode === 'trainer' ? 'Attendance for today\'s assigned orientees.' : independentRotation ? 'Check in and out directly for your independent rotation.' : directAttendance ? 'Check in and out directly from your DutySync account.' : 'Check in, check out, or request Early Leave.'}</Text>
         </View>
         {!compact ? <AttendanceStationGraphic /> : <AttendanceStationGraphic compact />}
       </View>
@@ -505,7 +726,13 @@ function TraineePanel({
   serverNowMs,
   readOnly,
   busy,
+  syncedAtMs,
+  checkInDirectEnabled,
+  checkOutDirectEnabled,
   onScan,
+  onBreak,
+  onSelfCheckIn,
+  onSelfCheckOut,
   onRequest,
   onCancelRequest,
 }: {
@@ -513,12 +740,22 @@ function TraineePanel({
   serverNowMs: number;
   readOnly: boolean;
   busy: string;
+  syncedAtMs: number;
+  checkInDirectEnabled: boolean;
+  checkOutDirectEnabled: boolean;
   onScan: (purpose: TraineeAttendanceAction) => void;
+  onBreak: (session: TraineeAttendanceSession, action: 'start' | 'end') => void;
+  onSelfCheckIn: (session: TraineeAttendanceSession) => void;
+  onSelfCheckOut: (session: TraineeAttendanceSession) => void;
   onRequest: () => void;
   onCancelRequest: (session: TraineeAttendanceSession) => void;
 }) {
   if (!session) return null;
+  const independentRotation = session.selfAttendanceAllowed === true;
   const checkedIn = session.status === 'CHECKED_IN';
+  const directAttendance = independentRotation || (checkedIn ? checkOutDirectEnabled : checkInDirectEnabled);
+  const directCheckIn = independentRotation || checkInDirectEnabled;
+  const directCheckOut = independentRotation || checkOutDirectEnabled;
   const autoCheckout = session.status === 'AUTO_CHECKED_OUT';
   const absent = session.status === 'ABSENT';
   const eventAdjusted = session.status === 'EVENT_ADJUSTED';
@@ -533,9 +770,10 @@ function TraineePanel({
   const title = session.status === 'EARLY_LEAVE_APPROVED' ? 'Early Leave completed' : autoCheckout ? 'Auto checkout' : session.status === 'CHECKED_OUT' ? 'Shift complete' : absent ? 'Absent' : eventAdjusted ? (session.eventContext?.eventTypeLabel || 'Schedule adjusted') : checkedIn ? 'Checked in' : 'Ready to check in';
   const timestamp = autoCheckout ? session.autoCheckoutAtMs : complete ? session.checkOutAtMs : session.checkInAtMs;
   const tone = complete ? '#3C9B73' : absent ? '#B54539' : eventAdjusted ? '#6651C7' : checkedIn ? '#6651C7' : colors.coral;
+  const selfCheckInOpen = !checkedIn && !terminal && serverNowMs >= session.checkInQrOpensAtMs && serverNowMs < session.checkInQrClosesAtMs;
   const normalCheckoutOpen = checkedIn && serverNowMs >= session.normalCheckoutOpensAtMs && serverNowMs < session.normalCheckoutClosesAtMs;
   const beforeShiftEnd = checkedIn && serverNowMs < session.scheduledEndMs;
-  const earlyLeaveOpen = checkedIn && serverNowMs >= session.scheduledStartMs && serverNowMs < session.scheduledEndMs;
+  const earlyLeaveOpen = !independentRotation && checkedIn && serverNowMs >= session.scheduledStartMs && serverNowMs < session.scheduledEndMs;
 
   return (
     <>
@@ -543,37 +781,77 @@ function TraineePanel({
         <LinearGradient colors={complete ? ['#0E3C37', '#165A4D', '#1D6C58'] : ['#071C38', '#0B2B52', '#173B66']} style={StyleSheet.absoluteFillObject} />
         <View pointerEvents="none" style={[styles.traineeStatusOrb, { backgroundColor: `${tone}22` }]} />
         <View style={[styles.traineeStatusIcon, { backgroundColor: tone }]}>
-          <Ionicons name={complete ? 'checkmark-circle-outline' : checkedIn ? 'pulse-outline' : 'scan-outline'} size={28} color="#FFFFFF" />
+          <Ionicons name={complete ? 'checkmark-circle-outline' : checkedIn ? 'pulse-outline' : directAttendance ? 'finger-print-outline' : 'scan-outline'} size={28} color="#FFFFFF" />
         </View>
         <Text style={styles.traineeStatusKicker}>TODAY&apos;S ATTENDANCE</Text>
         <Text style={styles.traineeStatusTitle}>{title}</Text>
         {!!timestamp && <Text style={styles.traineeStatusTime}>{formatAttendanceTime(timestamp)}</Text>}
         <Text style={styles.traineeStatusMeta}>{session.area.toUpperCase()} {'\u00B7'} {session.shift === 'night' ? 'Night Shift' : 'Day Shift'} {'\u00B7'} {session.startTime}{'\u2013'}{session.endTime}</Text>
         {session.status === 'EARLY_LEAVE_APPROVED' ? <Text style={styles.traineeStatusNote}>Scheduled until {formatAttendanceTime(session.scheduledEnd)}</Text> : null}
-        {autoCheckout ? <Text style={styles.traineeStatusNote}>No checkout scan recorded</Text> : null}
+        {autoCheckout ? <Text style={styles.traineeStatusNote}>No checkout recorded</Text> : null}
         {!!session.eventContext ? <Text style={styles.traineeStatusNote}>{session.eventContext.eventTypeLabel}{session.eventContext.impactKind === 'code_change' && session.baseShiftCode !== session.shiftCode ? ` · ${session.baseShiftCode} → ${session.shiftCode}` : ''}</Text> : null}
       </View>
 
-      {readOnly ? (
-        <View style={styles.readOnlyNotice}>
-          <Ionicons name="eye-outline" size={17} color={colors.purple} />
-          <Text style={styles.readOnlyText}>Read-only preview</Text>
+      {directAttendance ? (
+        <View style={styles.independentCard}>
+          <View style={styles.independentIcon}>
+            <Ionicons name={independentRotation ? "sparkles-outline" : "phone-portrait-outline"} size={20} color="#3868B3" />
+          </View>
+          <View style={styles.independentCopy}>
+            <Text style={styles.independentKicker}>{independentRotation ? 'INDEPENDENT ROTATION' : 'ATTENDANCE MODE'}</Text>
+            <Text style={styles.independentTitle}>{independentRotation ? 'Self attendance' : 'Direct verification'}</Text>
+            <Text style={styles.independentText}>{independentRotation ? 'Check in and out here — no QR scan needed.' : 'This attendance step is completed from your DutySync account.'}</Text>
+          </View>
+          <View style={styles.independentBadge}><Text style={styles.independentBadgeText}>DIRECT</Text></View>
         </View>
       ) : null}
 
+      {(checkedIn || session.breaks?.length) ? (
+        <BreakBalanceCard
+          session={session}
+          serverNowMs={serverNowMs}
+          syncedAtMs={syncedAtMs}
+          readOnly={readOnly}
+          busy={!!busy}
+          onStart={() => onBreak(session, 'start')}
+          onEnd={() => onBreak(session, 'end')}
+        />
+      ) : null}
+
       {!terminal && !checkedIn ? (
-        <ActionButton label="Scan Check-in QR" icon="camera-outline" onPress={() => onScan('check_in')} disabled={readOnly} />
+        directCheckIn ? (
+          <ActionButton
+            label="Check In"
+            subtitle={selfCheckInOpen ? 'Start today\'s attendance' : serverNowMs < session.checkInQrOpensAtMs ? `Opens ${formatAttendanceTime(session.checkInQrOpensAtMs)}` : 'Check-in window closed'}
+            icon="log-in-outline"
+            onPress={() => onSelfCheckIn(session)}
+            disabled={readOnly || !!busy || !selfCheckInOpen}
+          />
+        ) : (
+          <ActionButton label="Scan Check-in QR" icon="camera-outline" onPress={() => onScan('check_in')} disabled={readOnly} />
+        )
       ) : null}
 
-      {!terminal && normalCheckoutOpen ? (
-        <ActionButton label="Scan Check-out QR" icon="camera-outline" onPress={() => onScan('check_out')} disabled={readOnly} />
+      {!terminal && checkedIn ? (
+        directCheckOut ? (
+          <ActionButton
+            label="Check Out"
+            subtitle={normalCheckoutOpen ? 'Complete today\'s attendance' : beforeShiftEnd ? `Opens ${formatAttendanceTime(session.normalCheckoutOpensAtMs)}` : 'Check-out window closed'}
+            icon="log-out-outline"
+            onPress={() => onSelfCheckOut(session)}
+            disabled={readOnly || !!busy || !normalCheckoutOpen}
+            secondary
+          />
+        ) : normalCheckoutOpen ? (
+          <ActionButton label="Scan Check-out QR" icon="camera-outline" onPress={() => onScan('check_out')} disabled={readOnly} />
+        ) : null
       ) : null}
 
-      {!terminal && beforeShiftEnd && requestStatus === 'PENDING' && request ? (
+      {!independentRotation && !terminal && beforeShiftEnd && requestStatus === 'PENDING' && request ? (
         <View style={styles.traineeRequestCard}>
           <View style={styles.traineeRequestHead}>
             <View style={styles.requestStateDot} />
-            <Text style={styles.requestStateText}>PENDING TRAINER APPROVAL</Text>
+            <Text style={styles.requestStateText}>PENDING PRECEPTOR APPROVAL</Text>
           </View>
           <Text style={styles.requestReason}>{request.reason}</Text>
           {!readOnly ? (
@@ -584,7 +862,7 @@ function TraineePanel({
         </View>
       ) : null}
 
-      {!terminal && beforeShiftEnd && requestStatus === 'APPROVED_WAITING_SCAN' && request ? (
+      {!independentRotation && !terminal && beforeShiftEnd && requestStatus === 'APPROVED_WAITING_SCAN' && request ? (
         <View style={[styles.traineeRequestCard, styles.requestCardApproved]}>
           <View style={styles.traineeRequestHead}>
             <View style={[styles.requestStateDot, styles.requestStateDotApproved]} />
@@ -606,6 +884,111 @@ function TraineePanel({
         </View>
       ) : null}
     </>
+  );
+}
+
+function formatBreakCountdown(valueMs: number) {
+  const totalSeconds = Math.max(0, Math.ceil(Number(valueMs || 0) / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
+function formatBreakDuration(valueMs: number) {
+  const totalSeconds = Math.max(0, Math.round(Number(valueMs || 0) / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return seconds ? `${minutes}m ${seconds}s` : `${minutes} min`;
+}
+
+function BreakBalanceCard({
+  session,
+  serverNowMs,
+  syncedAtMs,
+  readOnly,
+  busy,
+  onStart,
+  onEnd,
+}: {
+  session: TraineeAttendanceSession;
+  serverNowMs: number;
+  syncedAtMs: number;
+  readOnly: boolean;
+  busy: boolean;
+  onStart: () => void;
+  onEnd: () => void;
+}) {
+  const onBreak = session.breakOnGoing === true && !!session.activeBreakStartedAtMs;
+  const elapsedSinceSync = onBreak && syncedAtMs > 0 ? Math.max(0, serverNowMs - syncedAtMs) : 0;
+  const remainingMs = onBreak
+    ? Math.max(0, Number(session.breakRemainingMs || 0) - elapsedSinceSync)
+    : Math.max(0, Number(session.breakRemainingMs || 0));
+  const usedMs = Math.max(0, Number(session.breakAllowanceMs || 0) - remainingMs);
+  const allowanceMs = Math.max(1, Number(session.breakAllowanceMs || 60 * 60 * 1000));
+  const progress = Math.min(1, usedMs / allowanceMs);
+  const shiftActive = session.status === 'CHECKED_IN' && serverNowMs < session.scheduledEndMs;
+  const canStart = !onBreak && shiftActive && remainingMs > 0 && session.breakAvailable !== false;
+  const recentBreaks = (session.breaks || []).slice(-3).reverse();
+  const completedCount = (session.breaks || []).filter((item) => item.endedAtMs > 0).length;
+
+  return (
+    <View style={[styles.breakCard, onBreak && styles.breakCardActive]}>
+      <View style={styles.breakHeader}>
+        <View style={[styles.breakIcon, onBreak && styles.breakIconActive]}>
+          <Ionicons name={onBreak ? 'hourglass-outline' : 'cafe-outline'} size={21} color={onBreak ? '#FFFFFF' : '#3868B3'} />
+        </View>
+        <View style={styles.breakHeaderCopy}>
+          <Text style={[styles.breakKicker, onBreak && styles.breakKickerActive]}>BREAK BALANCE</Text>
+          <Text style={styles.breakTitle}>{onBreak ? 'Break in progress' : remainingMs > 0 ? 'Ready when you are' : 'Break complete'}</Text>
+        </View>
+        <View style={[styles.breakBadge, onBreak && styles.breakBadgeActive]}>
+          <Text style={[styles.breakBadgeText, onBreak && styles.breakBadgeTextActive]}>{completedCount + (onBreak ? 1 : 0)} BREAK{completedCount + (onBreak ? 1 : 0) === 1 ? '' : 'S'}</Text>
+        </View>
+      </View>
+
+      <View style={styles.breakTimerRow}>
+        <View>
+          <Text style={styles.breakTimerLabel}>{onBreak ? 'TIME REMAINING' : 'REMAINING TODAY'}</Text>
+          <Text style={[styles.breakTimerValue, onBreak && styles.breakTimerValueActive]}>{formatBreakCountdown(remainingMs)}</Text>
+        </View>
+        <View style={styles.breakUsedBlock}>
+          <Text style={styles.breakUsedValue}>{Math.min(60, Math.floor(usedMs / 60000))}</Text>
+          <Text style={styles.breakUsedLabel}>MIN USED</Text>
+        </View>
+      </View>
+
+      <View style={styles.breakProgressTrack}>
+        <View style={[styles.breakProgressFill, { width: `${Math.max(0, Math.min(100, progress * 100))}%` }]} />
+      </View>
+
+      {recentBreaks.length ? (
+        <View style={styles.breakHistory}>
+          {recentBreaks.map((item) => {
+            const activeItem = !item.endedAtMs && onBreak && item.id === session.activeBreakId;
+            const durationMs = activeItem ? Math.max(0, serverNowMs - item.startedAtMs) : item.durationMs;
+            return (
+              <View key={item.id} style={styles.breakHistoryRow}>
+                <View style={[styles.breakHistoryDot, activeItem && styles.breakHistoryDotActive]} />
+                <Text style={styles.breakHistoryTime}>{formatAttendanceTime(item.startedAtMs)}{item.endedAtMs ? `–${formatAttendanceTime(item.endedAtMs)}` : ''}</Text>
+                <Text style={styles.breakHistoryDuration}>{activeItem ? 'Now' : formatBreakDuration(durationMs)}</Text>
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
+
+      {onBreak ? (
+        <TouchableOpacity style={[styles.breakPrimaryButton, busy && styles.disabled]} onPress={onEnd} disabled={readOnly || busy} activeOpacity={0.86} accessibilityRole="button" accessibilityLabel="End break">
+          <Ionicons name="stop-circle-outline" size={18} color="#FFFFFF" />
+          <Text style={styles.breakPrimaryButtonText}>{busy ? 'Ending...' : 'End Break'}</Text>
+        </TouchableOpacity>
+      ) : (
+        <TouchableOpacity style={[styles.breakStartButton, (!canStart || busy) && styles.disabled]} onPress={onStart} disabled={readOnly || busy || !canStart} activeOpacity={0.86} accessibilityRole="button" accessibilityLabel="Start break">
+          <Ionicons name="play-circle-outline" size={18} color="#3868B3" />
+          <Text style={styles.breakStartButtonText}>{busy ? 'Starting...' : 'Start Break'}</Text>
+        </TouchableOpacity>
+      )}
+    </View>
   );
 }
 
@@ -670,6 +1053,12 @@ const styles = StyleSheet.create({
   sectionKicker: { color: colors.coral, fontSize: 9.5, lineHeight: 12, fontWeight: '900', letterSpacing: 0.85 },
   stationTitle: { color: colors.text, fontSize: 17, lineHeight: 21, fontWeight: '900', marginTop: 1 },
   stationSub: { color: colors.mutedText, fontSize: 11.5, lineHeight: 16, fontWeight: '700', marginTop: 2 },
+  directModeNotice: { minHeight: 72, borderRadius: 20, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 10, backgroundColor: '#EEF5FD', borderWidth: 1, borderColor: '#D8E7F8', flexDirection: 'row', alignItems: 'center', gap: 10, ...shadow.soft },
+  directModeIcon: { width: 42, height: 42, borderRadius: 15, backgroundColor: '#DFECFA', alignItems: 'center', justifyContent: 'center' },
+  directModeKicker: { color: '#345EA8', fontSize: 9, fontWeight: '900', letterSpacing: 0.7 },
+  directModeText: { marginTop: 3, color: colors.text, fontSize: 12, lineHeight: 16, fontWeight: '800' },
+  directModeBadge: { minHeight: 25, paddingHorizontal: 8, borderRadius: 999, backgroundColor: '#E2F2E8', alignItems: 'center', justifyContent: 'center' },
+  directModeBadgeText: { color: '#2B7655', fontSize: 8, fontWeight: '900', letterSpacing: 0.5 },
   actionRow: { gap: 9, marginBottom: 10 },
   actionButton: { minHeight: 64, borderRadius: 20, backgroundColor: colors.navy, paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 10, ...shadow.soft },
   actionSecondary: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder },
@@ -723,6 +1112,48 @@ const styles = StyleSheet.create({
   earlyButton: { minHeight: 32, paddingHorizontal: 9, borderRadius: 12, backgroundColor: '#FFF0E9', flexDirection: 'row', alignItems: 'center', gap: 5 },
   earlyButtonText: { color: '#B84D2F', fontSize: 10.5, fontWeight: '900' },
 
+  independentCard: { minHeight: 82, marginBottom: 12, borderRadius: 22, paddingHorizontal: 13, paddingVertical: 12, backgroundColor: '#F2F7FF', borderWidth: 1, borderColor: '#D5E3F8', flexDirection: 'row', alignItems: 'center', gap: 11, ...shadow.soft },
+  independentIcon: { width: 44, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E2ECFB' },
+  independentCopy: { flex: 1, minWidth: 0 },
+  independentKicker: { color: '#3868B3', fontSize: 9, lineHeight: 11, fontWeight: '900', letterSpacing: 0.75 },
+  independentTitle: { color: colors.text, fontSize: 14.5, lineHeight: 18, fontWeight: '900', marginTop: 2 },
+  independentText: { color: colors.mutedText, fontSize: 11.5, lineHeight: 15, fontWeight: '700', marginTop: 2 },
+  independentBadge: { minHeight: 26, borderRadius: 999, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E2ECFB' },
+  independentBadgeText: { color: '#3868B3', fontSize: 8.5, lineHeight: 10, fontWeight: '900', letterSpacing: 0.45 },
+
+  breakCard: { marginBottom: 12, borderRadius: 24, padding: 14, backgroundColor: '#F8FBFF', borderWidth: 1, borderColor: '#D7E4F4', ...shadow.soft },
+  breakCardActive: { backgroundColor: '#F4F1FF', borderColor: '#D9D0FF' },
+  breakHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  breakIcon: { width: 44, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E4EEF9' },
+  breakIconActive: { backgroundColor: '#6651C7' },
+  breakHeaderCopy: { flex: 1, minWidth: 0 },
+  breakKicker: { color: '#3868B3', fontSize: 9, lineHeight: 11, fontWeight: '900', letterSpacing: 0.8 },
+  breakKickerActive: { color: '#6651C7' },
+  breakTitle: { marginTop: 2, color: colors.text, fontSize: 14.5, lineHeight: 18, fontWeight: '900' },
+  breakBadge: { minHeight: 26, borderRadius: 999, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E4EEF9' },
+  breakBadgeActive: { backgroundColor: '#E4DEFF' },
+  breakBadgeText: { color: '#3868B3', fontSize: 8, fontWeight: '900', letterSpacing: 0.45 },
+  breakBadgeTextActive: { color: '#5A45B8' },
+  breakTimerRow: { marginTop: 14, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 },
+  breakTimerLabel: { color: colors.mutedText, fontSize: 8.5, fontWeight: '900', letterSpacing: 0.65 },
+  breakTimerValue: { marginTop: 2, color: colors.navy, fontSize: 32, lineHeight: 36, fontWeight: '900', letterSpacing: 0.4 },
+  breakTimerValueActive: { color: '#5A45B8' },
+  breakUsedBlock: { alignItems: 'flex-end', paddingBottom: 3 },
+  breakUsedValue: { color: colors.text, fontSize: 20, lineHeight: 23, fontWeight: '900' },
+  breakUsedLabel: { color: colors.mutedText, fontSize: 8, lineHeight: 10, fontWeight: '900', letterSpacing: 0.55 },
+  breakProgressTrack: { height: 6, borderRadius: 999, overflow: 'hidden', backgroundColor: '#E6ECF3', marginTop: 10 },
+  breakProgressFill: { height: '100%', borderRadius: 999, backgroundColor: '#6651C7' },
+  breakHistory: { marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: 'rgba(16,33,61,0.07)', gap: 7 },
+  breakHistoryRow: { minHeight: 23, flexDirection: 'row', alignItems: 'center', gap: 7 },
+  breakHistoryDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#8DA4BF' },
+  breakHistoryDotActive: { backgroundColor: '#6651C7' },
+  breakHistoryTime: { flex: 1, color: colors.text, fontSize: 10.5, fontWeight: '800' },
+  breakHistoryDuration: { color: colors.mutedText, fontSize: 10, fontWeight: '900' },
+  breakPrimaryButton: { minHeight: 48, marginTop: 12, borderRadius: 16, backgroundColor: '#6651C7', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  breakPrimaryButtonText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '900' },
+  breakStartButton: { minHeight: 48, marginTop: 12, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#C9D9EC', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  breakStartButtonText: { color: '#3868B3', fontSize: 12.5, fontWeight: '900' },
+
   traineeStatusCard: { minHeight: 238, borderRadius: 30, padding: 20, alignItems: 'center', overflow: 'hidden', marginBottom: 13, ...shadow.soft },
   traineeStatusOrb: { position: 'absolute', width: 210, height: 210, borderRadius: 105, right: -74, top: -88 },
   traineeStatusIcon: { width: 62, height: 62, borderRadius: 22, alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: 'rgba(255,255,255,0.16)' },
@@ -749,8 +1180,11 @@ const styles = StyleSheet.create({
   modalCard: { width: '100%', maxWidth: 460, borderRadius: 28, backgroundColor: colors.cream, padding: 18, ...shadow.soft },
   modalHead: { flexDirection: 'row', alignItems: 'center', gap: 11 },
   modalIcon: { width: 48, height: 48, borderRadius: 17, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
+  selfModalIcon: { backgroundColor: '#E2ECFB' },
   modalKicker: { color: colors.coral, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.85 },
+  selfModalKicker: { color: '#3868B3' },
   modalTitle: { color: colors.text, fontSize: 20, lineHeight: 24, fontWeight: '900', marginTop: 2 },
+  modalCopy: { color: colors.mutedText, fontSize: 11.5, lineHeight: 17, fontWeight: '700', marginTop: 10 },
   modalContext: { flexDirection: 'row', gap: 8, marginTop: 14 },
   contextFact: { flex: 1, minHeight: 58, borderRadius: 17, padding: 10, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder },
   contextLabel: { color: colors.mutedText, fontSize: 9.5, lineHeight: 12, fontWeight: '900', letterSpacing: 0.5 },

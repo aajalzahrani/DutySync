@@ -27,6 +27,10 @@ export function executiveShowcaseDemoStateKey(sessionId: string) {
   return `dutysync:executive-showcase:demo:v1:${safeKey(sessionId)}`;
 }
 
+export function executiveShowcaseRcaStateKey(sessionId: string) {
+  return `dutysync:executive-showcase:rca:v1:${safeKey(sessionId)}`;
+}
+
 export async function loadExecutiveShowcaseConfig(ownerAccountKey: string): Promise<ExecutiveShowcaseConfig> {
   const raw = await AsyncStorage.getItem(executiveShowcaseConfigKey(ownerAccountKey)).catch(() => null);
   if (!raw) return DEFAULT_EXECUTIVE_SHOWCASE_CONFIG;
@@ -67,7 +71,12 @@ export async function clearActiveExecutiveShowcaseSession(accountKey?: string, s
   if (accountKey) await AsyncStorage.removeItem(activeSessionKey(accountKey)).catch(() => null);
   await AsyncStorage.removeItem(LEGACY_ACTIVE_SESSION_KEY).catch(() => null);
   const id = String(sessionId || '').trim();
-  if (id) await AsyncStorage.removeItem(executiveShowcaseDemoStateKey(id)).catch(() => null);
+  if (id) {
+    await AsyncStorage.multiRemove([
+      executiveShowcaseDemoStateKey(id),
+      executiveShowcaseRcaStateKey(id),
+    ]).catch(() => null);
+  }
 }
 
 export async function clearLegacyExecutiveShowcaseSession() {

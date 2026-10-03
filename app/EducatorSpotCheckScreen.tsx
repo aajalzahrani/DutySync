@@ -119,7 +119,7 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
       .catch((loadError: any) => {
         if (!active) return;
         console.log('Educator duty context load error:', loadError);
-        setError(loadError?.message || "Could not load today's duty context.");
+        console.log('Spot Check duty context load error:', loadError); setError("Could not load today's details. Please try again.");
       })
       .finally(() => { if (active) setLoadingDutyContext(false); });
     return () => { active = false; };
@@ -145,10 +145,10 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
 
   function validationErrors(nextStep: number) {
     const nextErrors: Record<string, string> = {};
-    if (!trainee?.directoryId) nextErrors.trainee = 'Trainee identity is required.';
+    if (!trainee?.directoryId) nextErrors.trainee = 'Orientee identity is required.';
     if (workloadInvalid) nextErrors.workloadHandled = 'Patients handled cannot exceed total assignment.';
-    if (nextStep > 0 && !selectedPreceptor) nextErrors.preceptor = "Select the trainee's on-duty preceptor.";
-    if (nextStep > 0 && !level) nextErrors.level = 'Select the trainee level.';
+    if (nextStep > 0 && !selectedPreceptor) nextErrors.preceptor = "Select the orientee's on-duty preceptor.";
+    if (nextStep > 0 && !level) nextErrors.level = 'Select the orientee level.';
     if (nextStep > 1 && !hasFeedback) nextErrors.feedback = 'Add at least one comment or recommendation with at least 10 characters.';
     return nextErrors;
   }
@@ -163,7 +163,7 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
   function back() { if (step > 0) { setError(''); setStep((current) => Math.max(0, current - 1)); return; } goBackOrFallback(navigation, { name: 'EducatorHub', params: { user } }); }
 
   async function submit() {
-    if (viewAsPreview) { setError('View As is read-only. Exit preview mode to submit this Spot Check.'); return; }
+    if (viewAsPreview) { setError('Available after exiting View As.'); return; }
     if (loadingDutyContext) { setError("Wait for today's duty context to finish loading."); return; }
     const submitErrors = validationErrors(3); setFieldErrors(submitErrors); setError(''); if (Object.keys(submitErrors).length) return;
     if (!trainee?.directoryId || submitting || !selectedPreceptor || !level) return;
@@ -182,11 +182,11 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
       navigation.replace('EducatorSpotCheckDetails', { user, trainee, directoryId: trainee.directoryId, spotCheckId: result.spotCheckId });
     } catch (submitError: any) {
       console.log('Spot Check submit error:', submitError);
-      setError(submitError?.message || 'Could not submit Spot Check.');
+      console.log('Spot Check submit error:', submitError); setError('Could not submit this Spot Check. Please try again.');
     } finally { setSubmitting(false); }
   }
 
-  if (blocked) return <SafeAreaView style={ui.screen} edges={['top', 'bottom']}><ScrollView contentContainerStyle={s.scroll}><EducatorHubHero eyebrow="CLINICAL SPOT CHECK" title="New Spot Check" subtitle="Unavailable in preview mode." onBack={() => goBackOrFallback(navigation, { name: 'EducatorHub', params: { user } })} /><EmptyBox title="Unavailable in preview" subtitle="Return to your account to continue." /></ScrollView></SafeAreaView>;
+  if (blocked) return <SafeAreaView style={ui.screen} edges={['top', 'bottom']}><ScrollView contentContainerStyle={s.scroll}><EducatorHubHero eyebrow="CLINICAL SPOT CHECK" title="New Spot Check" subtitle="Clinical feedback" onBack={() => goBackOrFallback(navigation, { name: 'EducatorHub', params: { user } })} /><EmptyBox title="Not available" /></ScrollView></SafeAreaView>;
 
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
@@ -198,9 +198,9 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
             {!!error && <View style={s.errorCard}><Ionicons name="alert-circle-outline" size={20} color="#B85247" /><Text style={s.errorText}>{error}</Text></View>}
 
             {step === 0 && <>
-              <SectionHeading title="Clinical context" subtitle="Trainee, placement and preceptor" icon="navigate-outline" />
+              <SectionHeading title="Clinical context" subtitle="Orientee, placement and preceptor" icon="navigate-outline" />
               <PremiumCard style={s.surfaceCard}>
-                <IdentityRow label="Trainee" value={trainee?.displayName || 'Trainee'} meta={[trainee?.orienteeId, trainee?.level].filter(Boolean).join(' · ')} icon="person-outline" />{trainee?.activeEvent ? <TraineeEventBadge event={trainee.activeEvent} /> : null}{fieldErrors.trainee ? <Text style={s.inlineError}>{fieldErrors.trainee}</Text> : null}
+                <IdentityRow label="Orientee" value={trainee?.displayName || 'Orientee'} meta={[trainee?.orienteeId, trainee?.level].filter(Boolean).join(' · ')} icon="person-outline" />{trainee?.activeEvent ? <TraineeEventBadge event={trainee.activeEvent} /> : null}{fieldErrors.trainee ? <Text style={s.inlineError}>{fieldErrors.trainee}</Text> : null}
                 <View style={s.contextSignal}><View style={s.contextSignalIcon}><Ionicons name={loadingDutyContext ? 'sync-outline' : dutyContext?.matched ? 'shield-checkmark-outline' : 'alert-circle-outline'} size={20} color={dutyContext?.matched ? '#2B7655' : '#6651C7'} /></View><View style={{ flex: 1 }}><Text style={s.contextSignalTitle}>{loadingDutyContext ? 'Loading clinical context' : dutyContext?.matched ? 'Clinical context ready' : 'Check clinical context'}</Text></View></View>
                 <AdaptiveGrid minItemWidth={136} maxColumns={2} gap={9} style={s.twoCol}>
                   <ReadOnlyContextField label="Date" value={dateKey} icon="calendar-outline" />
@@ -235,7 +235,7 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
             {step === 2 && <>
               <SectionHeading title="Review & submit" subtitle="Confirm before submit" icon="shield-checkmark-outline" />
               <PremiumCard style={s.reviewSummaryCard}>
-                <View style={s.reviewSummaryTop}><View style={{ flex: 1, minWidth: 0 }}><Text style={s.cardEyebrow}>READY TO SUBMIT</Text><Text style={s.reviewSummaryName}>{trainee?.displayName || 'Trainee'}</Text><Text style={s.reviewSummaryMeta}>{dateKey}{shift ? ` · ${shift}` : ''} · {clinicalPlacement}</Text></View><View style={s.reviewSignal}><Ionicons name="chatbox-ellipses-outline" size={25} color="#2B7655" /></View></View>
+                <View style={s.reviewSummaryTop}><View style={{ flex: 1, minWidth: 0 }}><Text style={s.cardEyebrow}>READY TO SUBMIT</Text><Text style={s.reviewSummaryName}>{trainee?.displayName || 'Orientee'}</Text><Text style={s.reviewSummaryMeta}>{dateKey}{shift ? ` · ${shift}` : ''} · {clinicalPlacement}</Text></View><View style={s.reviewSignal}><Ionicons name="chatbox-ellipses-outline" size={25} color="#2B7655" /></View></View>
                 <View style={s.reviewInfoRow}><Text style={s.reviewInfoLabel}>Preceptor</Text><Text style={s.reviewInfoValue}>{selectedPreceptor?.displayName || 'Not selected'}</Text></View>
                 <View style={s.reviewInfoRow}><Text style={s.reviewInfoLabel}>Training Context</Text><Text style={s.reviewInfoValue}>{months} months · {LEVELS.find((item) => item.key === level)?.label || level}</Text></View>
                 <View style={s.reviewInfoRow}><Text style={s.reviewInfoLabel}>Clinical Activity</Text><Text style={s.reviewInfoValue}>{handled} handled · {total} total{workloadPercent !== null ? ` · ${workloadPercent}%` : ''}</Text></View>
@@ -248,7 +248,7 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
         </ScrollView>
         <View style={[s.sticky, { paddingBottom: Math.max(insets.bottom, 10) }]}>
           <View style={s.stickyCounts}><Text style={s.stickyText}>Step <Text style={s.doneText}>{step + 1}</Text> of {STEPS.length}</Text><Text style={s.stickyText}>{STEPS[step]}</Text></View>
-          <View style={s.stickyActions}>{step > 0 && <TouchableOpacity style={s.backAction} onPress={back} activeOpacity={0.86}><Ionicons name="chevron-back" size={18} color={colors.navy} /><Text style={s.backActionText}>Back</Text></TouchableOpacity>}<TouchableOpacity style={[s.continueAction, (submitting || (step === 2 && viewAsPreview)) && s.actionDisabled]} onPress={() => step === 2 ? void submit() : next()} disabled={submitting || (step === 2 && viewAsPreview)} activeOpacity={0.86} accessibilityRole="button">{submitting ? <ActivityIndicator color="#FFFFFF" /> : <Text style={s.continueText}>{step === 2 ? (viewAsPreview ? 'Preview only' : 'Submit Spot Check') : 'Continue'}</Text>}{!submitting && <Ionicons name={step === 2 ? 'checkmark-circle-outline' : 'arrow-forward'} size={18} color="#FFFFFF" />}</TouchableOpacity></View>
+          <View style={s.stickyActions}>{step > 0 && <TouchableOpacity style={s.backAction} onPress={back} activeOpacity={0.86}><Ionicons name="chevron-back" size={18} color={colors.navy} /><Text style={s.backActionText}>Back</Text></TouchableOpacity>}<TouchableOpacity style={[s.continueAction, (submitting || (step === 2 && viewAsPreview)) && s.actionDisabled]} onPress={() => step === 2 ? void submit() : next()} disabled={submitting || (step === 2 && viewAsPreview)} activeOpacity={0.86} accessibilityRole="button">{submitting ? <ActivityIndicator color="#FFFFFF" /> : <Text style={s.continueText}>{step === 2 ? 'Submit Spot Check' : 'Continue'}</Text>}{!submitting && <Ionicons name={step === 2 ? 'checkmark-circle-outline' : 'arrow-forward'} size={18} color="#FFFFFF" />}</TouchableOpacity></View>
         </View>
       </KeyboardAvoidingView>
     </SafeAreaView>

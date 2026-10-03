@@ -152,12 +152,6 @@ function attendanceEvidencePatch({
   };
 }
 
-function canCreateDraft(role) {
-  return ['line_manager', 'operation', 'owner'].includes(
-    clean(role, 80).toLowerCase().replace(/[\s-]+/g, '_'),
-  );
-}
-
 function attendanceCounterTransition(session = {}, previousStatus, nextStatus) {
   const previous = normalizeAttendanceStatus(previousStatus);
   const next = normalizeAttendanceStatus(nextStatus);
@@ -186,10 +180,6 @@ function attendanceCounterTransition(session = {}, previousStatus, nextStatus) {
     ...counts,
     attendanceCount: counts.attendedCount,
   };
-}
-
-function canManagePublished(role) {
-  return ['line_manager', 'operation', 'owner'].includes(clean(role, 80).toLowerCase().replace(/[\s-]+/g, '_'));
 }
 
 function completionBlockers({ activity = {}, sessions = [], bookings = [], pendingRequests = [] }) {
@@ -289,8 +279,6 @@ module.exports = {
   attendanceEvidencePatch,
   attendanceCounterTransition,
   attendanceStatusIsResolved,
-  canCreateDraft,
-  canManagePublished,
   completionBlockers,
   deterministicOperationId,
   exactEmployeeId,

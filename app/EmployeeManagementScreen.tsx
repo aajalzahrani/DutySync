@@ -433,7 +433,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
   async function resetOverrideField(field: OverrideField) {
     if (!canManage || !selected || !selectedSourceView) return;
     if (field === 'email' && isAccountEmailLocked(selected)) {
-      Alert.alert('Email is account-linked', 'This activated account email cannot be changed here because it must stay synchronized with Firebase Authentication.');
+      Alert.alert('Email is account-linked', 'This sign-in email cannot be changed here.');
       return;
     }
     const nextOverrides = { ...(selected.manualOverrides || {}) };
@@ -478,7 +478,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
     const role = isOwner ? requestedRole : existingRole;
 
     if (selected && isAccountEmailLocked(selected) && normalizeEmployeeEmail(email) !== normalizeEmployeeEmail(selected.email)) {
-      Alert.alert('Email is account-linked', 'This activated account email cannot be changed here because it must stay synchronized with Firebase Authentication.');
+      Alert.alert('Email is account-linked', 'This sign-in email cannot be changed here.');
       return;
     }
 
@@ -601,7 +601,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
       Alert.alert(
         showcaseEnabled ? 'Executive Showcase enabled' : 'Standard access restored',
         showcaseEnabled
-          ? `This account will enter a protected ${EXECUTIVE_SHOWCASE_DURATION_MINUTES}-minute local sandbox after sign-in. Production actions remain blocked.`
+          ? `This account will enter a ${EXECUTIVE_SHOWCASE_DURATION_MINUTES}-minute Executive Showcase preview after sign-in. Changes made in the preview do not affect live data.`
           : 'The employee will use the normal DutySync experience on their next session.',
       );
     } catch (error) {
@@ -637,7 +637,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
               );
             } catch (error: any) {
               console.log('Release employee device registration error:', error);
-              Alert.alert('Release failed', error?.message || 'Could not release the registered devices.');
+              Alert.alert('Release failed', 'Could not release the registered devices. Please try again.');
             } finally {
               setReleasingDevices(false);
             }
@@ -679,7 +679,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
             Alert.alert('Employee deleted', 'Employee was deleted successfully.');
           } catch (error: any) {
             console.log('Delete employee error:', error);
-            Alert.alert('Delete failed', error?.message || 'Could not delete employee.');
+            Alert.alert('Delete failed', 'Could not delete this employee. Please try again.');
           } finally {
             setDeleting(false);
           }
@@ -790,7 +790,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
                   <Text style={s.resultSub}>{item.employeeId} | {item.email || 'No email'}</Text>
                   <Text style={s.resultSub}>Manager: {item.lineManagerName || item.lineManagerEmployeeId || item.lineManagerId || 'Not assigned'}</Text>
                   {String(item.accessExperience || '').trim().toLowerCase() === EXECUTIVE_SHOWCASE_ACCESS_EXPERIENCE && item.executiveShowcase?.enabled === true && (
-                    <Text style={s.showcaseResult}>Executive Showcase · {EXECUTIVE_SHOWCASE_DURATION_MINUTES} min sandbox</Text>
+                    <Text style={s.showcaseResult}>Executive Showcase · {EXECUTIVE_SHOWCASE_DURATION_MINUTES} min preview</Text>
                   )}
                 </View>
                 <Text style={s.roleBadge}>{ROLE_LABELS[normalizeRole(item.role)] || 'Employee'}</Text>
@@ -943,7 +943,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={s.cardTitle}>Executive Showcase</Text>
-                  <Text style={s.helper}>Assign this login a protected, interactive sandbox. Every 30 minutes its local showcase data is wiped and refreshed.</Text>
+                  <Text style={s.helper}>Assign this account an interactive preview. The preview refreshes automatically every 30 minutes.</Text>
                 </View>
               </View>
 
@@ -952,7 +952,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
                   <Ionicons name="shield-checkmark-outline" size={22} color={colors.sage} />
                   <View style={{ flex: 1 }}>
                     <Text style={s.showcaseProtectedTitle}>Owner account protected</Text>
-                    <Text style={s.showcaseProtectedBody}>This account cannot be assigned Executive Showcase access. Its role, Firebase login, and employee record stay unchanged.</Text>
+                    <Text style={s.showcaseProtectedBody}>This account cannot be assigned Executive Showcase access. Its role, sign-in, and employee details stay unchanged.</Text>
                   </View>
                 </View>
               ) : !isPrimaryOwner ? (
@@ -968,7 +968,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
                   <View style={s.showcaseModeRow}>
                     <View style={{ flex: 1, paddingRight: 12 }}>
                       <Text style={s.showcaseModeTitle}>{showcaseEnabled ? 'Executive Showcase' : 'Standard DutySync'}</Text>
-                      <Text style={s.showcaseModeSub}>{showcaseEnabled ? 'The employee signs in normally, then DutySync switches to the local sandbox before operational screens are used.' : 'Normal production access for this employee.'}</Text>
+                      <Text style={s.showcaseModeSub}>{showcaseEnabled ? 'The employee signs in normally, then DutySync opens the Executive Showcase preview.' : 'Standard DutySync access for this employee.'}</Text>
                     </View>
                     <Switch
                       value={showcaseEnabled}
@@ -1011,7 +1011,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
                       </View>
                       <View style={s.showcaseSafety}>
                         <Ionicons name="shield-checkmark-outline" size={20} color={colors.sage} />
-                        <Text style={s.showcaseSafetyText}>30-minute rolling sandbox · local demo mutations only · production Firestore mutations and Cloud Functions remain hard-blocked.</Text>
+                        <Text style={s.showcaseSafetyText}>30-minute preview · changes stay in the preview and do not affect live data.</Text>
                       </View>
                     </>
                   )}

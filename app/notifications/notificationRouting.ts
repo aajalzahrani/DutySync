@@ -17,6 +17,8 @@ export const CANONICAL_NOTIFICATION_TYPES = [
   'orientee_matching',
   'orientee_matching_review',
   'management',
+  'daily_clinical_progress',
+  'personnel',
   'broadcast',
   'load_stats_reminder',
   'technical_support',
@@ -36,6 +38,11 @@ export const NOTIFICATION_ROUTE_ALLOWLIST = [
   'TraineeAttendance',
   'TimeBalance',
   'EmployeeManagement',
+  'DailyClinicalProgress',
+  'MyEvaluationDetails',
+  'EducatorHub',
+  'PersonnelFile',
+  'StaffPersonnelFileLookupScreen',
   'LoadStats',
   'ProfileGroupDetail',
   'MainTabs',
@@ -71,6 +78,11 @@ const TYPE_ALIASES: Record<string, CanonicalNotificationType> = {
   orientee_matching: 'orientee_matching',
   orientee_matching_review: 'orientee_matching_review',
   management: 'management',
+  daily_clinical_progress: 'daily_clinical_progress',
+  daily_progress: 'daily_clinical_progress',
+  personnel: 'personnel',
+  personnel_expiry: 'personnel',
+  personnel_queue: 'personnel',
   broadcast: 'broadcast',
   load_stats_reminder: 'load_stats_reminder',
   load_stats: 'load_stats_reminder',
@@ -116,11 +128,23 @@ export type PendingNotificationResponse = {
   eventId: string;
   activityId: string;
   sessionId: string;
+  recordId: string;
+  dateKey: string;
+  dailyClinicalAudience: string;
   loadStatsDate: string;
   loadStatsShift: string;
   loadStatsGroup: string;
   loadStatsReminderStage: string;
   loadStatsReminderRun: string;
+  personnelNotificationKind: string;
+  personnelLane: string;
+  personnelRequirementKey: string;
+  personnelSubmissionId: string;
+  personnelSubmissionKind: string;
+  personnelFilter: string;
+  expiryDate: string;
+  queueCount: string;
+  popupOnFirstAppEntry: boolean;
   status: string;
   hidden: boolean;
   createdAt: number;
@@ -183,11 +207,23 @@ export function normalizePendingNotification(
     eventId: text(data?.eventId),
     activityId: text(data?.activityId),
     sessionId: text(data?.sessionId),
+    recordId: text(data?.recordId),
+    dateKey: text(data?.dateKey),
+    dailyClinicalAudience: text(data?.dailyClinicalAudience || data?.audience).toLowerCase(),
     loadStatsDate: text(data?.loadStatsDate),
     loadStatsShift: text(data?.loadStatsShift).toUpperCase(),
     loadStatsGroup: text(data?.loadStatsGroup).toLowerCase(),
     loadStatsReminderStage: text(data?.loadStatsReminderStage).toLowerCase(),
     loadStatsReminderRun: text(data?.loadStatsReminderRun),
+    personnelNotificationKind: text(data?.personnelNotificationKind).toLowerCase(),
+    personnelLane: text(data?.personnelLane).toLowerCase(),
+    personnelRequirementKey: text(data?.personnelRequirementKey).toLowerCase(),
+    personnelSubmissionId: text(data?.personnelSubmissionId),
+    personnelSubmissionKind: text(data?.personnelSubmissionKind).toLowerCase(),
+    personnelFilter: text(data?.personnelFilter).toLowerCase(),
+    expiryDate: text(data?.expiryDate),
+    queueCount: text(data?.queueCount),
+    popupOnFirstAppEntry: data?.popupOnFirstAppEntry === true || text(data?.popupOnFirstAppEntry).toLowerCase() === 'true',
     status: text(data?.status).toLowerCase(),
     hidden: data?.hidden === true,
     createdAt,
@@ -396,6 +432,69 @@ export function resolveNotificationRoute(raw: Partial<PendingNotificationRespons
         displayLabel: `${group.toUpperCase()} ${shift === 'NIGHT' ? 'Night' : 'Day'} Shift`,
         reminderStage: data.loadStatsReminderStage,
       },
+      sensitive: true,
+      authorized: true,
+      canonicalType,
+    };
+  }
+
+  if (canonicalType === 'personnel') {
+    const lane = ['review', 'booking', 'filing'].includes(data.personnelLane)
+      ? data.personnelLane
+      : '';
+    if (lane) {
+      return {
+        route: 'StaffPersonnelFileLookupScreen',
+        params: { initialTab: 'action', initialActionLane: lane },
+        sensitive: true,
+        authorized: true,
+        canonicalType,
+      };
+    }
+    const allowedFilter = ['all', 'action', 'expired', 'expiring', 'active', 'booked'].includes(data.personnelFilter)
+      ? data.personnelFilter
+      : '';
+    return {
+      route: 'PersonnelFile',
+      params: {
+        ...(allowedFilter ? { initialFilter: allowedFilter } : {}),
+        ...(data.personnelNotificationKind ? { initialPersonnelNotificationKind: data.personnelNotificationKind } : {}),
+        ...(data.notificationId ? { initialPersonnelNotificationId: data.notificationId } : {}),
+        ...(data.personnelRequirementKey ? { initialRequirementKey: data.personnelRequirementKey } : {}),
+        ...(data.personnelSubmissionId ? { initialSubmissionId: data.personnelSubmissionId } : {}),
+        ...(data.personnelSubmissionKind ? { initialSubmissionKind: data.personnelSubmissionKind } : {}),
+      },
+      sensitive: true,
+      authorized: true,
+      canonicalType,
+    };
+  }
+
+  if (canonicalType === 'daily_clinical_progress') {
+    const audience = String(data.dailyClinicalAudience || '').trim().toLowerCase();
+    const recordId = firstId(data.recordId, data.entityId, data.targetId, data.relatedId);
+    const dateKey = String(data.dateKey || '').trim();
+    if (audience === 'trainer' && recordId) {
+      return {
+        route: 'MyEvaluationDetails',
+        params: { trainerReviewId: recordId },
+        sensitive: true,
+        authorized: true,
+        canonicalType,
+      };
+    }
+    if (audience === 'educator') {
+      return {
+        route: 'EducatorHub',
+        params: { mode: 'clinicalProgress' },
+        sensitive: true,
+        authorized: true,
+        canonicalType,
+      };
+    }
+    return {
+      route: 'DailyClinicalProgress',
+      params: { ...(dateKey ? { dateKey } : {}), ...(recordId ? { recordId } : {}) },
       sensitive: true,
       authorized: true,
       canonicalType,

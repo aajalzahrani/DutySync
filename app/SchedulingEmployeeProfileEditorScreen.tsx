@@ -28,6 +28,7 @@ import type {
 import { validateSchedulingProfile } from './schedulingEngine/profileValidation';
 import {
   SCHEDULING_CATEGORY_OPTIONS,
+  schedulingCategoryDisplayLabel,
   SCHEDULING_CROSS_COVERAGE_OPTIONS,
   SCHEDULING_HOME_AREA_OPTIONS,
   SCHEDULING_PERIOD_EXCLUSION_REASON_OPTIONS,
@@ -298,7 +299,7 @@ export default function SchedulingEmployeeProfileEditorScreen({ navigation, rout
                 )}
               </View>
               <Text style={s.label}>Scheduling Category</Text>
-              <View style={s.chipWrap}>{SCHEDULING_CATEGORY_OPTIONS.map((value) => renderOption(value, draft.schedulingCategory === value, () => patchDraft({ schedulingCategory: value, scheduleType: value === '12-Hour Shift Staff' ? '12H' : value === '9-Hour Staff' ? '9H' : draft.scheduleType, reviewStatus: 'needs_review' })))}</View>
+              <View style={s.chipWrap}>{SCHEDULING_CATEGORY_OPTIONS.map((value) => renderOption(schedulingCategoryDisplayLabel(value), draft.schedulingCategory === value, () => patchDraft({ schedulingCategory: value, scheduleType: value === '12-Hour Shift Staff' ? '12H' : value === '9-Hour Staff' ? '9H' : draft.scheduleType, reviewStatus: 'needs_review' })))}</View>
               <Text style={s.label}>Cross Coverage Eligible</Text>
               <View style={s.chipWrap}>{SCHEDULING_CROSS_COVERAGE_OPTIONS.map((value) => renderOption(value, draft.crossCoverageEligible === value, () => patchDraft({ crossCoverageEligible: value, deployment: { ...draft.deployment, canCrossCover: value === 'Yes' }, reviewStatus: 'needs_review' })))}</View>
               <ProfileDateField label="First Working Date" value={draft.firstWorkingDateOverride} fallback={bundle.employee.respiratoryHiringDate} onChange={(value) => patchDraft({ firstWorkingDateOverride: value, reviewStatus: 'needs_review' })} />

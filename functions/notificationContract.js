@@ -19,6 +19,8 @@ const CANONICAL_NOTIFICATION_TYPES = Object.freeze([
   "orientee_matching",
   "orientee_matching_review",
   "management",
+  "daily_clinical_progress",
+  "personnel",
   "broadcast",
   "load_stats_reminder",
   "technical_support",
@@ -55,6 +57,11 @@ const TYPE_ALIASES = Object.freeze({
   orientee_matching: "orientee_matching",
   orientee_matching_review: "orientee_matching_review",
   management: "management",
+  daily_clinical_progress: "daily_clinical_progress",
+  daily_progress: "daily_clinical_progress",
+  personnel: "personnel",
+  personnel_expiry: "personnel",
+  personnel_queue: "personnel",
   broadcast: "broadcast",
   load_stats_reminder: "load_stats_reminder",
   load_stats: "load_stats_reminder",
@@ -84,6 +91,8 @@ const ALLOWED_ROUTES_BY_TYPE = Object.freeze({
   orientee_matching: ["Alerts"],
   orientee_matching_review: ["Alerts"],
   management: ["EmployeeManagement", "Alerts"],
+  daily_clinical_progress: ["DailyClinicalProgress", "MyEvaluationDetails", "EducatorHub", "Alerts"],
+  personnel: ["PersonnelFile", "StaffPersonnelFileLookupScreen", "Alerts"],
   broadcast: ["Alerts"],
   load_stats_reminder: ["LoadStats"],
   technical_support: ["ProfileGroupDetail"],
@@ -164,6 +173,7 @@ function buildCanonicalNotificationFields({
     "attendance",
     "time_balance",
     "technical_support",
+    "personnel",
   ]);
   if (!text(recipientEmployeeId)) throw new Error("Notification recipient is required.");
   if (entityRequired.has(canonicalType) && !canonicalEntityId) {

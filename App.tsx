@@ -98,6 +98,7 @@ import EducatorEvaluationDetailsScreen from './app/EducatorEvaluationDetailsScre
 import EducatorTrainingDashboardScreen from './app/EducatorTrainingDashboardScreen';
 import MyEvaluationsScreen from './app/MyEvaluationsScreen';
 import MyEvaluationDetailsScreen from './app/MyEvaluationDetailsScreen';
+import DailyClinicalProgressScreen from './app/dailyClinicalProgress/DailyClinicalProgressScreen';
 import { APP_HOME_FALLBACK, buildRootStackGestureOptions, goBackOrFallback, useAndroidAppBackCoordinator } from './app/navigation/navigationBackPolicy';
 import { DemoModeProvider } from './app/demo/DemoModeContext';
 import PortalNotFoundScreen from './app/portal/PortalNotFoundScreen';
@@ -804,6 +805,7 @@ function DutySyncApp() {
         <Stack.Screen name="EducatorTrainingDashboard" component={EducatorTrainingDashboardScreen} />
         <Stack.Screen name="MyEvaluations" component={MyEvaluationsScreen} />
         <Stack.Screen name="MyEvaluationDetails" component={MyEvaluationDetailsScreen} />
+        <Stack.Screen name="DailyClinicalProgress" component={DailyClinicalProgressScreen} />
         <Stack.Screen name="ScheduleBuilder" component={MobileSchedulingUnavailableScreen} />
         <Stack.Screen name="SchedulingMasterData" component={MobileSchedulingUnavailableScreen} />
         <Stack.Screen name="SchedulingEmployeeProfilesReadiness" component={MobileSchedulingUnavailableScreen} />

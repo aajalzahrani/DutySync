@@ -39,10 +39,7 @@ function check(value, message) {
   assert.ok(value, message);
 }
 
-check(governance.canCreateDraft('line_manager'), 'Line Manager can create Drafts.');
-check(governance.canCreateDraft('operation'), 'Operation can create Drafts.');
-check(governance.canCreateDraft('owner'), 'Owner can create Drafts.');
-check(!governance.canCreateDraft('employee'), 'Employee cannot create Drafts.');
+check(typeof governance.canCreateDraft === 'undefined', 'Shared governance no longer exposes the retired role-based Draft authority helper.');
 
 const startingCounts = {
   attendedCount: 7,
@@ -107,8 +104,8 @@ check(
 );
 check(
   editor.includes('publishedAudienceEditable')
-    && editor.includes('Audience changes create a new revision'),
-  'The editor exposes audience editing only through the explicit Live Audience path.',
+    && editor.includes('only newly added employees receive the required alerts or automatic registration'),
+  'The editor explains published target-audience changes in user-facing language.',
 );
 check(
   backend.includes("regularSessionAvailability(item.data() || {}, nowMs).state === 'available'"),
@@ -197,12 +194,14 @@ check(
   'Demo Not Held behavior matches production session and booking cancellation.',
 );
 check(
-  backend.includes("const [modernSnap, legacySnap] = await Promise.all"),
-  'Line Manager activities merge modern and legacy ownership results.',
+  backend.includes("const access = await assertManager(actor);")
+    && backend.includes(".orderBy('updatedAt', 'desc')")
+    && backend.includes(".orderBy(admin.firestore.FieldPath.documentId(), 'desc')"),
+  'Managed Activities use the unified Hub-authorized bounded activity list.',
 );
 check(
-  !backend.includes(".filter((item) => actor.role !== 'operation' || item.data()?.status !== 'draft')"),
-  'Operation Drafts are no longer hidden from management.',
+  !backend.includes("actor.role !== 'operation'") && !backend.includes('modernSnap, legacySnap'),
+  'Retired Line Manager/Operation ownership branching is absent from management loading.',
 );
 
 console.log(`Educational Activities Part 1 hardening smoke passed: ${assertions} assertions.`);

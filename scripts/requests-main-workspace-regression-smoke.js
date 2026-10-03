@@ -43,7 +43,7 @@ has('View Details', 'details action remains available');
 has("const FILTERS = ['All', 'Vacation Requests', 'Swap Requests', 'Days Off Requests'];", 'Days Off filter uses polished casing');
 lacks('Days OFF', 'legacy Days OFF casing is not exposed');
 has("if (value.includes('off')) return 'Days Off Request';", 'Days Off display label is polished');
-matches(/where\('status', '==', 'pending_supervisor'\)/, 'internal swap approval status remains query-only');
+has("orderBy('updatedAt', 'desc'), limit(100)", 'Swap Center reads the existing recent swap stream used by Operation history');
 
 // Navigation contracts are preserved.
 has("navigation.navigate('NewRequest', { user, requestType: 'vacation' })", 'Vacation navigation contract is unchanged');
@@ -60,14 +60,15 @@ has("collection(db, 'requests')", 'requests collection remains');
 has("where('employeeId', '==', user?.employeeId || '')", 'employee request query remains scoped to employee');
 has("where('status', '==', status)", 'management active status query remains');
 has("collection(db, 'swaps')", 'swap approvals collection remains');
-has("where('status', '==', 'pending_supervisor')", 'swap approval query status remains unchanged');
+has("item.status === 'pending_supervisor'", 'actionability remains derived from the canonical server status');
 
 // Mutation and notification contracts are preserved.
 has("import { addDoc, updateDoc } from './viewAs/guardedFirestore';", 'View As guarded Firestore writes remain');
 has("await updateDoc(doc(db, 'requests', item.id), updates);", 'ordinary request decision write remains');
 has("collection(db, 'notifications')", 'request decision notification write remains');
 has('buildClientNotificationDocument', 'notification document builder remains');
-has('finalizeSwapDecision(item.id, decision, verificationStatus)', 'swap approval continues through canonical decision service');
+has('finalizeSwapDecision(item.id, decision, verificationStatus, reasonCode, reasonNote)', 'swap approval continues through canonical decision service with a friendly rejection reason');
+lacks("updateDoc(doc(db, 'swaps'", 'Requests screen never directly updates a swap document');
 lacks("updateDoc(doc(db, 'employeeRosters'", 'Requests screen does not directly mutate rosters');
 
 // Permission contracts are preserved.
@@ -75,6 +76,25 @@ has("const canDecideRequests = sessionAllowsManagement && ['owner', 'operation',
 has('const management = sessionAllowsManagement && isManagementRole(user?.role);', 'management visibility contract remains');
 has('{canDecideRequests && (', 'approvals tab remains permission gated');
 has("if (!canDecideRequests) {", 'swap approval mutation remains permission guarded');
+
+
+// Operation / Owner Swap Center contract.
+has('Requests at a glance', 'Swap Center presents one clear Operation decision workspace');
+has('label="Needs Action"', 'Swap Center has an actionable quick view');
+has('label="Waiting"', 'Swap Center has a waiting quick view');
+has('label="Completed"', 'Swap Center has a completed quick view');
+has('Show the requests you need', 'Swap Center has a dedicated visual filter panel');
+has('All Types', 'Swap Center separates request type filters');
+has('All Shapes', 'Swap Center separates Single and Linked shape filters');
+has('Any Approval', 'Swap Center separates approval method filters');
+has('Any Result', 'Swap Center separates result filters');
+has("requestShape: 'single' | 'linked'", 'Swap Center understands Single and Linked requests');
+has('LinkedCommandCanvas', 'Linked Swap renders as one graphical card');
+has('swapReviewPresentation(item)', 'Operation review reason comes from the shared friendly reason mapping');
+has('canonicalSwapTimeline(item.timeline || [])', 'Swap Center canonicalizes duplicate timeline events for display');
+lacks('Raw audit data remains unchanged.', 'customer-facing Swap Center does not expose technical audit copy');
+has("if (swapBusyId) return;", 'swap decision UI has repeat-tap protection');
+has("if (item.status !== 'pending_supervisor')", 'swap actions refuse stale non-actionable state before callable invocation');
 
 // Existing connected surfaces remain.
 has('<DutySyncAdBanner placement="requestsMain" />', 'Requests ad placement remains');

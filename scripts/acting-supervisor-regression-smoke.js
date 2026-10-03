@@ -320,11 +320,18 @@ check("mobile roster import preview counts GDS and GNS as supervisors", () => {
   assert.match(source, /\['NS', 'AN', 'PN', 'GNS'\]\.includes\(code\)/);
 });
 
-check("swap safety and notification recovery recognize GDS and GNS", () => {
+check("swap safety authority and notification recovery recognize GDS and GNS after lightweight discovery", () => {
   const swapSuggestions = fs.readFileSync(path.join(process.cwd(), "app", "useSwapSuggestions.ts"), "utf8");
   const swapRequest = fs.readFileSync(path.join(process.cwd(), "app", "SwapRequestScreen.tsx"), "utf8");
+  const swapAutoApproval = fs.readFileSync(path.join(process.cwd(), "functions", "swapAutoApproval.js"), "utf8");
   const notificationRecovery = fs.readFileSync(path.join(process.cwd(), "app", "notifications", "NotificationPermissionRecoveryCard.tsx"), "utf8");
-  for (const source of [swapSuggestions, swapRequest, notificationRecovery]) {
+
+  // Smart browsing is intentionally lightweight. Supervisor safety remains
+  // represented in the request UI and authoritative server-side validation.
+  assert.match(swapSuggestions, /swapAvailabilityIndex/);
+  assert.doesNotMatch(swapSuggestions, /VALIDATION_RADIUS_DAYS/);
+
+  for (const source of [swapRequest, swapAutoApproval, notificationRecovery]) {
     assert.match(source, /GDS/);
     assert.match(source, /GNS/);
   }

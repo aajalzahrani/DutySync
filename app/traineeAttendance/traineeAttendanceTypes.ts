@@ -4,6 +4,31 @@ export type TraineeAttendanceOutcome = 'PENDING' | 'PRESENT' | 'ABSENT' | 'EVENT
 export type EarlyLeaveRequestStatus = 'PENDING' | 'APPROVED_WAITING_SCAN' | 'REJECTED' | 'CANCELLED' | 'COMPLETED' | 'EXPIRED';
 export type LatenessReviewStatus = 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'NOT_LATE';
 export type CheckInAttemptStatus = 'NONE' | 'RECEIVED' | 'TECHNICAL_FAILURE' | 'RETRY_REQUIRED' | 'NOT_COMPLETED' | 'COMPLETED';
+export type AttendanceVerificationMode = 'DIRECT' | 'QR' | 'RANDOM';
+export type AttendanceVerificationMethod = 'DIRECT' | 'QR';
+
+export type AttendanceVerificationSettings = {
+  contractVersion?: number;
+  mode: AttendanceVerificationMode;
+  checkInMode?: AttendanceVerificationMode;
+  checkOutMode?: AttendanceVerificationMode;
+  qrRequired: boolean;
+  revision: number;
+  updatedAtMs: number;
+  updatedByEmployeeId: string;
+  updatedByName: string;
+  canManage: boolean;
+};
+
+
+export type TraineeAttendanceBreak = {
+  id: string;
+  startedAtMs: number;
+  endedAtMs: number;
+  durationMs: number;
+  endReason: string;
+  autoEnded: boolean;
+};
 
 export type CheckInAttemptSummary = {
   status: CheckInAttemptStatus;
@@ -65,18 +90,35 @@ export type TraineeAttendanceSession = {
   trainerEmployeeId: string;
   trainerName: string;
   authorityStatus: string;
+  selfAttendanceAllowed: boolean;
   attendanceExpected: boolean;
   attendanceOutcome: TraineeAttendanceOutcome;
   status: TraineeAttendanceStatus;
   revision: number;
   checkInAtMs: number;
   checkOutAtMs: number;
+  attendanceVerificationMode: AttendanceVerificationMethod | '';
+  checkInVerificationPolicy: AttendanceVerificationMode | '';
+  checkInVerificationMethod: AttendanceVerificationMethod | '';
+  checkOutVerificationPolicy: AttendanceVerificationMode | '';
+  checkOutVerificationMethod: AttendanceVerificationMethod | '';
+  checkInVerificationRequired?: AttendanceVerificationMethod | '';
+  checkOutVerificationRequired?: AttendanceVerificationMethod | '';
   checkInMethod: string;
   checkoutMethod: string;
   autoCheckoutOccurred: boolean;
   autoCheckoutDueAtMs: number;
   autoCheckoutAtMs: number;
   autoCheckoutReason: string;
+  breakAllowanceMs: number;
+  breakUsedMs: number;
+  breakRemainingMs: number;
+  breakOnGoing: boolean;
+  breakAvailable: boolean;
+  activeBreakId: string;
+  activeBreakStartedAtMs: number;
+  activeBreakAutoEndAtMs: number;
+  breaks: TraineeAttendanceBreak[];
   actualLateMinutes: number;
   countedLateMinutes: number;
   latenessReviewStatus: LatenessReviewStatus;
@@ -116,6 +158,7 @@ export type TraineeAttendanceDayReport = {
   dateKey: string;
   serverNowMs: number;
   accessReason: 'owner' | 'education_9d' | 'employee_8994';
+  verificationSettings: AttendanceVerificationSettings;
   attemptMonitorAvailable: boolean;
   attemptMonitorTruncated: boolean;
   summary: TraineeAttendanceReportSummary;
@@ -125,12 +168,14 @@ export type TraineeAttendanceDayReport = {
 export type TraineeAttendanceTrainerHome = {
   dateKey: string;
   serverNowMs: number;
+  verificationSettings: AttendanceVerificationSettings;
   sessions: TraineeAttendanceSession[];
 };
 
 export type TraineeAttendanceTraineeHome = {
   dateKey: string;
   serverNowMs: number;
+  verificationSettings: AttendanceVerificationSettings;
   session: TraineeAttendanceSession;
 };
 
@@ -156,6 +201,7 @@ export type AttendanceControlTraineeSearchResult = {
   employeeId: string;
   employeeName: string;
   department: string;
+  level?: string;
 };
 
 export type TraineeAttendanceHistoryRow = {
@@ -177,6 +223,9 @@ export type TraineeAttendanceHistoryRow = {
   autoCheckoutDueAtMs: number;
   autoCheckoutAtMs: number;
   autoCheckoutReason: string;
+  breakAllowanceMs: number;
+  breakUsedMs: number;
+  breaks: TraineeAttendanceBreak[];
   actualLateMinutes: number;
   countedLateMinutes: number;
   latenessReviewStatus: LatenessReviewStatus;

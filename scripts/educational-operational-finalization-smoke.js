@@ -11,7 +11,7 @@ function check(value, message) {
   if (!value) throw new Error(message);
 }
 
-const governance = read('app/educationalActivities/educationalActivityGovernance.ts');
+const educatorHub = read('app/EducatorHubScreen.tsx');
 const home = read('app/HomeScreen.tsx');
 const management = read('app/EducationalActivityManagementDetailsScreen.tsx');
 const service = read('app/educationalActivities/educationalActivityService.ts');
@@ -19,11 +19,9 @@ const types = read('app/educationalActivities/educationalActivityTypes.ts');
 const backend = read('functions/educationalActivities.js');
 const indexes = JSON.parse(read('firestore.indexes.json'));
 
-check(
-  governance.includes("return ['line_manager', 'operation', 'owner'].includes(normalizeEducationalRole(role));"),
-  'Activity Studio uses a strict management role allowlist.',
-);
-check(home.includes('canSeeEducationalManagementEntry(user?.role)'), 'Home uses the shared Activity Studio visibility gate.');
+check(educatorHub.includes("['owner', 'education_9d', 'employee_8994'].includes(accessReason)"), 'Educator Hub exposes global Activity management only to the intended non-weekend access reasons.');
+check(!home.includes("navigation.navigate('EducationalActivityManagement'"), 'Home no longer exposes a parallel Activity management path.');
+check(backend.includes("new Set(['owner', 'employee_8994', 'education_9d'])"), 'Backend management authority matches the Educator Hub access contract without Weekend Duty.');
 check(home.includes('<EducationalHomeCard'), 'The premium Educational Home card remains mounted.');
 check(home.includes("initialTab: educationalSummary?.recommendedTab || 'available'"), 'Home routes to the recommended Educational tab.');
 
@@ -44,7 +42,7 @@ check(types.includes('EducationalNotRegisteredPage'), 'Not Registered pagination
 
 check(backend.includes("const loadEducationalOperationalOverview = onEducationalCall"), 'Backend exposes an authenticated operational overview.');
 check(backend.includes("const loadEducationalNotRegisteredEmployees = onEducationalCall"), 'Backend exposes an authenticated Not Registered list.');
-check(backend.includes("if (!await canManageActivitySafe(actor, activity.data))"), 'Operational data remains manager-scoped.');
+check(backend.includes("if (!await canManageActivitySafe(actor))"), 'Operational data remains manager-scoped.');
 check(backend.includes('.count().get()'), 'Operational counters use Firestore aggregation reads instead of document scans.');
 check(backend.includes(".where('reminderState', '==', state)"), 'Reminder health uses indexed state counts.');
 check(backend.includes(".where('requestType', '==', 'waitlist')"), 'Waitlist counts are isolated from extra-attendance requests.');

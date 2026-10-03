@@ -22,6 +22,7 @@ import {
 } from './useRoster';
 import { loadPublishedSchedulingCalendar, mergePublishedScheduleCalendar } from './schedulingPublishedCalendar';
 import { startPerformancePhase } from './performance/performanceLogger';
+import { classifyScheduleCode } from './scheduleCodeContract';
 
 const ROSTER_TYPES: RosterType[] = ['admin', 'cc', 'gc', 'ambulatory'];
 const CACHE_PREFIX = 'dutysync:roster-calendar:v1';
@@ -249,10 +250,15 @@ function applyCalendarEventImpacts(rows: RosterItem[], events: CalendarEventImpa
           if (row.date !== date || !rowMatchesShift(row, eventShift)) return row;
           changed = true;
           const code = event.newShiftCode || event.code || row.shiftCode;
+          const timing = scheduleTimingForCode(code, event.area || row.rosterType);
           return {
             ...row,
             shiftCode: code,
             shiftLabel: `${code} ${event.eventTypeLabel}`.trim(),
+            shiftType: timing.shiftType,
+            startTime: timing.startTime,
+            endTime: timing.endTime,
+            rosterType: timing.rosterType,
             rosterSource: 'Event',
           };
         });
@@ -267,8 +273,19 @@ function applyCalendarEventImpacts(rows: RosterItem[], events: CalendarEventImpa
   return nextRows.sort((a, b) => a.date.localeCompare(b.date) || rosterPriority(a.rosterType) - rosterPriority(b.rosterType));
 }
 
+function scheduleTimingForCode(code: string, rosterTypeHint = '') {
+  const classified = classifyScheduleCode(code, { rosterType: rosterTypeHint });
+  const shiftType: RosterItem['shiftType'] = classified.shift === 'night' ? 'NIGHT_SHIFT' : 'DAY_SHIFT';
+  const startTime = classified.shift === 'night' ? '19:00' : classified.durationHours === 6 ? '10:00' : '07:00';
+  const endTime = classified.shift === 'night' ? '07:00' : classified.durationHours === 9 ? '16:00' : classified.durationHours === 6 ? '16:00' : '19:00';
+  const rosterType: RosterType = classified.area === 'gc' ? 'gc' : classified.area === 'ambulatory' ? 'ambulatory' : classified.area === 'cc' || classified.area === 'er' ? 'cc' : 'admin';
+  return { shiftType, startTime, endTime, rosterType };
+}
+
 function makeEventCalendarRow(event: CalendarEventImpact, date: string, employeeId: string, shiftType: RosterItem['shiftType']): RosterItem {
   const code = event.newShiftCode || event.code || event.eventTypeLabel;
+  const timing = scheduleTimingForCode(code, event.area);
+  const usesScheduleTiming = event.eventType === 'code_change' || SUPPORT_EVENT_TYPES.has(event.eventType);
   return {
     id: `event_${event.id}_${date}`,
     employeeId,
@@ -277,10 +294,10 @@ function makeEventCalendarRow(event: CalendarEventImpact, date: string, employee
     date,
     shiftCode: code,
     shiftLabel: event.eventTypeLabel,
-    shiftType,
-    startTime: event.shift === 'night' ? '19:00' : '07:00',
-    endTime: event.shift === 'night' ? '07:00' : '19:00',
-    rosterType: event.area === 'gc' ? 'gc' : event.area === 'ambulatory' ? 'ambulatory' : event.area === 'cc' || event.area === 'er' ? 'cc' : 'admin',
+    shiftType: usesScheduleTiming ? timing.shiftType : shiftType,
+    startTime: usesScheduleTiming ? timing.startTime : event.shift === 'night' ? '19:00' : '07:00',
+    endTime: usesScheduleTiming ? timing.endTime : event.shift === 'night' ? '07:00' : '19:00',
+    rosterType: usesScheduleTiming ? timing.rosterType : event.area === 'gc' ? 'gc' : event.area === 'ambulatory' ? 'ambulatory' : event.area === 'cc' || event.area === 'er' ? 'cc' : 'admin',
     rosterSource: 'Event',
   };
 }
@@ -299,8 +316,10 @@ function normalizeEventShift(value: string) {
 function rowMatchesShift(row: RosterItem, shift: string) {
   if (!shift) return true;
   const type = String(row.shiftType || '').toUpperCase();
-  if (shift === 'night') return type.includes('NIGHT') || String(row.shiftCode || '').toUpperCase().startsWith('N');
-  return type.includes('DAY') || String(row.shiftCode || '').toUpperCase().startsWith('D') || String(row.shiftCode || '').startsWith('9') || String(row.shiftCode || '').startsWith('6');
+  const classified = classifyScheduleCode(row.shiftCode, { rosterType: row.rosterType });
+  if (classified.shift) return classified.shift === shift;
+  if (shift === 'night') return type.includes('NIGHT');
+  return type.includes('DAY');
 }
 
 type RosterCalendarLoadLifecycleOptions = {

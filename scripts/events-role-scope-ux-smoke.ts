@@ -73,7 +73,11 @@ async function main() {
   assert.match(eventsSource, /\{ key: 'events', label: 'Ongoing' \}/);
   assert.match(eventsSource, /currentRole === 'supervisor' \? \[\] : \[\{/);
   assert.match(eventsSource, /section !== 'pending' \|\| currentRole === 'supervisor' \|\| !scopeReady/);
-  assert.match(eventsSource, /allowedEmployeeIds=\{\s*currentRole === 'line_manager'\s*\? managedEmployeeIds\s*:\s*actingSupervisorRequested && Array\.isArray\(route\?\.params\?\.actingAllowedEmployeeIds\)\s*\? route\.params\.actingAllowedEmployeeIds\s*:\s*undefined\s*\}/);
+  assert.match(eventsSource, /const eventCreationAllowedEmployeeIds = actingSupervisorRequested && Array\.isArray\(route\?\.params\?\.actingAllowedEmployeeIds\)[\s\S]*\? route\.params\.actingAllowedEmployeeIds[\s\S]*: undefined;/);
+  assert.doesNotMatch(eventsSource, /const eventCreationAllowedEmployeeIds = currentRole === 'line_manager'/);
+  assert.match(eventsSource, /allowedEmployeeIds=\{eventCreationAllowedEmployeeIds\}/);
+  assert.match(eventsSource, /resolveEventPrefillAccess\(\{[\s\S]*employeeId: eventPrefill\?\.employeeId,[\s\S]*allowedEmployeeIds: eventCreationAllowedEmployeeIds,[\s\S]*scopeReady: true,[\s\S]*\}\)/);
+  assert.match(eventsSource, /if \(!requestedEventId \|\| requestedEventId\.includes\('\/'\) \|\| deepLinkGuardRef\.current\.has\(requestedEventId\)\) return;[\s\S]*if \(currentRole === 'line_manager' && !scopeReady\) return;/);
 
   console.log('Events role scope + default My Actions smoke: PASS');
 }

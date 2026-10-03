@@ -127,7 +127,7 @@ check('attempt telemetry is immutable idempotent and best effort', () => {
   assert(source.includes('attendanceAuditId(relationship.sessionId, action, clientRequestId, currentActor.uid)'));
   assert(source.includes('await auditRef(id).create({'));
   assert(source.includes('already-exists'));
-  assert(source.includes('console.log("Trainee Attendance attempt telemetry write error:"'));
+  assert(source.includes('console.log("Orientee Attendance attempt telemetry write error:"'));
   for (const forbidden of ['confirmationToken', 'qrAuditReference', 'userAgent', 'ipAddress', 'traineeName', 'effectiveTrainerName']) {
     assert(!source.includes(forbidden), `attempt telemetry must not store ${forbidden}`);
   }
@@ -150,12 +150,12 @@ check('daily control performs one bounded attempt query without a listener', () 
   assert(source.includes('db.collection("traineeAttendanceAudits")'));
   assert(source.includes('.where("date", "==", dateKey)'));
   assert(source.includes('.limit(CONTROL_ATTEMPT_LIMIT)'));
-  assert(!source.includes('onSnapshot'));
+  assert(!/\bonSnapshot\s*\(/.test(source));
 });
 
 check('attempt query failure cannot block the primary attendance report', () => {
   assert(backend.includes('return { available: false, truncated: false, records: [] };'));
-  assert(backend.includes('const [records, attemptReport] = await Promise.all(['));
+  assert(backend.includes('const [records, attemptReport, verificationSettings] = await Promise.all(['));
   assert(backend.includes('attemptMonitorAvailable: attemptReport.available'));
 });
 
@@ -166,7 +166,7 @@ check('the rendered card consumes the production report attempt contract', () =>
   assert(control.includes('const attemptPresentation = checkInAttemptPresentation(attempt.status);'));
   assert(!control.includes("attempt && attempt.status !== 'NONE' ? checkInAttemptPresentation"));
   assert(control.includes('Technical check-in issue'));
-  assert(control.includes('QR check-in completed'));
+  assert(control.includes('Check-in completed'));
   assert(control.includes('summary?.attempted'));
   assert(control.includes('summary?.technicalFailures'));
 });

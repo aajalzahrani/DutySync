@@ -42,7 +42,7 @@ check('Spot Check notifications cover submit, trainee response and final approva
   assert.match(hub, /targetRoute: 'Alerts'/);
 });
 check('Trainer employee View As is read-only end-to-end', () => {
-  for (const action of ['trainer_reviews_home','trainer_reviews_list','trainer_review_details']) { assert.ok(hub.includes(`'${action}'`)); assert.ok(guard.includes(`'${action}'`)); }
+  for (const action of ['trainer_reviews_home','trainer_reviews_list','trainer_review_details','trainer_review_history']) { assert.ok(hub.includes(`'${action}'`)); assert.ok(guard.includes(`'${action}'`)); }
   const clientSet = guard.match(/const EDUCATOR_HUB_VIEW_AS_READ_ACTIONS = new Set\(\[([\s\S]*?)\]\);/);
   assert.ok(clientSet);
   assert.ok(!clientSet[1].includes('trainer_review_view'));
@@ -55,6 +55,7 @@ check('Trainer read caches are View-As scoped', () => {
   assert.match(service, /viewAsCacheSuffix\(\)/);
   assert.match(service, /trainer_reviews_list:\$\{scope\}/);
   assert.match(service, /trainer_review_details:\$\{trainerReviewId\}\$\{viewAsCacheSuffix\(\)\}/);
+  assert.match(service, /trainer_review_history:\$\{scope\}/);
   assert.match(service, /persistTraineeReviewHomeUntil\(identity, normalized\.hasReviews/);
   assert.doesNotMatch(service, /persistTraineeReviewHomeUntil\(key, normalized\.hasReviews/);
 });

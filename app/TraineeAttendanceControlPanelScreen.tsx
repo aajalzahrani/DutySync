@@ -24,8 +24,8 @@ import { useAppSession } from './session/AppSessionContext';
 import { isViewAsEmployeePreview } from './viewAs/viewAsRuntime';
 import { goBackOrFallback } from './navigation/navigationBackPolicy';
 import { AttendanceControlGraphic } from './traineeAttendance/AttendancePremiumVisuals';
-import { correctTraineeAttendance, decideTraineeAttendanceLateness, formatAttendanceTime, loadTraineeAttendanceDayReport, loadTraineeAttendanceHistoryReport, searchAttendanceControlTrainees } from './traineeAttendance/traineeAttendanceService';
-import type { AttendanceControlTraineeSearchResult, TraineeAttendanceDayReport, TraineeAttendanceHistoryReport, TraineeAttendanceHistoryRow, TraineeAttendanceSession } from './traineeAttendance/traineeAttendanceTypes';
+import { correctTraineeAttendance, decideTraineeAttendanceLateness, formatAttendanceTime, loadTraineeAttendanceDayReport, loadTraineeAttendanceHistoryReport, searchAttendanceControlTrainees, setTraineeAttendanceVerificationMode } from './traineeAttendance/traineeAttendanceService';
+import type { AttendanceControlTraineeSearchResult, AttendanceVerificationMode, TraineeAttendanceDayReport, TraineeAttendanceHistoryReport, TraineeAttendanceHistoryRow, TraineeAttendanceSession } from './traineeAttendance/traineeAttendanceTypes';
 
 type TimePickerTarget = 'checkIn' | 'checkOut' | null;
 type WorkspaceMode = 'daily' | 'trainee';
@@ -107,7 +107,7 @@ function latenessStatusLabel(status: string) {
 }
 
 function checkInAttemptPresentation(status: string) {
-  if (status === 'COMPLETED') return { title: 'QR check-in completed', icon: 'checkmark-circle-outline' as const, color: '#2B7655', background: '#EAF7EF' };
+  if (status === 'COMPLETED') return { title: 'Check-in completed', icon: 'checkmark-circle-outline' as const, color: '#2B7655', background: '#EAF7EF' };
   if (status === 'TECHNICAL_FAILURE') return { title: 'Technical check-in issue', icon: 'warning-outline' as const, color: '#B54539', background: '#FFF0ED' };
   if (status === 'RETRY_REQUIRED' || status === 'NOT_COMPLETED') return { title: 'Check-in not completed', icon: 'refresh-circle-outline' as const, color: '#8F5A00', background: '#FFF7E5' };
   if (status === 'NONE') return { title: 'No check-in attempt recorded', icon: 'remove-circle-outline' as const, color: '#65758A', background: '#F2F5F8' };
@@ -147,6 +147,8 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
   const [historyReport, setHistoryReport] = useState<TraineeAttendanceHistoryReport | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState('');
+  const [verificationBusy, setVerificationBusy] = useState(false);
+  const [verificationError, setVerificationError] = useState('');
 
   const load = useCallback(async (requestedDate: string | undefined = undefined, refresh = false) => {
     if (blocked) { setLoading(false); return; }
@@ -158,7 +160,7 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
       setReport(result);
       setDateKey(result.dateKey);
     } catch (loadError: any) {
-      setError(String(loadError?.message || 'Attendance report is unavailable.'));
+      console.log('Attendance control load error:', loadError); setError('Attendance report is unavailable right now.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -219,7 +221,7 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
         rows: current.rows.map((item) => item.sessionId === result.sessionId ? { ...item, countedLateMinutes: result.countedLateMinutes, latenessReviewStatus: result.latenessReviewStatus, lateJustification: result.lateJustification } : item),
       } : current);
     } catch (actionError: any) {
-      setLatenessError(String(actionError?.message || 'Could not update lateness review.'));
+      console.log('Lateness review error:', actionError); setLatenessError('Could not update lateness review.');
     } finally {
       setLatenessBusy('');
     }
@@ -237,10 +239,10 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
     try {
       const result = await searchAttendanceControlTrainees(query);
       setSearchResults(result.results);
-      if (!result.results.length) setSearchError('No matching trainee found.');
+      if (!result.results.length) setSearchError('No matching orientee found.');
     } catch (searchFailure: any) {
       setSearchResults([]);
-      setSearchError(String(searchFailure?.message || 'Could not search trainees.'));
+      console.log('Attendance orientee search error:', searchFailure); setSearchError('Could not search orientees.');
     } finally {
       setSearching(false);
     }
@@ -262,7 +264,7 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
       setHistoryReport(result);
     } catch (historyFailure: any) {
       setHistoryReport(null);
-      setHistoryError(String(historyFailure?.message || 'Could not generate trainee report.'));
+      console.log('Attendance history error:', historyFailure); setHistoryError('Could not load orientee history.');
     } finally {
       setHistoryLoading(false);
     }
@@ -297,6 +299,22 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
     setEditError('');
   }
 
+  async function updateVerificationMode(operation: 'check_in' | 'check_out', mode: AttendanceVerificationMode) {
+    const current = report?.verificationSettings;
+    const currentMode = operation === 'check_in' ? (current?.checkInMode || current?.mode) : (current?.checkOutMode || current?.mode);
+    if (!current?.canManage || Number(current.contractVersion || 0) < 2 || verificationBusy || currentMode === mode) return;
+    setVerificationBusy(true);
+    setVerificationError('');
+    try {
+      const result = await setTraineeAttendanceVerificationMode(operation, mode, `attendance_verification_${operation}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`);
+      setReport((value) => value ? { ...value, verificationSettings: result.settings } : value);
+    } catch (modeError: any) {
+      console.log('Attendance verification error:', modeError); setVerificationError('Could not update attendance verification.');
+    } finally {
+      setVerificationBusy(false);
+    }
+  }
+
   async function saveCorrection() {
     if (!editing || saving) return;
     const checkInDate = riyadhDateKey(editing.scheduledStartMs);
@@ -326,7 +344,7 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
       setHistoryError('');
       await load(dateKey, true);
     } catch (saveError: any) {
-      setEditError(String(saveError?.message || 'Could not save attendance correction.'));
+      console.log('Attendance correction error:', saveError); setEditError('Could not save attendance correction.');
     } finally {
       setSaving(false);
     }
@@ -338,7 +356,7 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
         <View style={styles.blocked}>
           <View style={styles.blockedIcon}><Ionicons name="shield-outline" size={31} color={colors.coral} /></View>
           <Text style={styles.blockedTitle}>Attendance Control unavailable</Text>
-          <Text style={styles.blockedText}>This control is disabled in preview mode.</Text>
+          <Text style={styles.blockedText}>Available after exiting View As.</Text>
           <TouchableOpacity style={styles.blockedBack} onPress={() => goBackOrFallback(navigation, fallback)}>
             <Ionicons name="arrow-back" size={17} color="#FFFFFF" />
             <Text style={styles.blockedBackText}>Back to Educator Hub</Text>
@@ -367,9 +385,18 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
           </TouchableOpacity>
           <TouchableOpacity style={[styles.workspaceTab, workspaceMode === 'trainee' && styles.workspaceTabActive]} onPress={() => setWorkspaceMode('trainee')} activeOpacity={0.86}>
             <Ionicons name="analytics-outline" size={16} color={workspaceMode === 'trainee' ? '#FFFFFF' : colors.navy} />
-            <Text style={[styles.workspaceTabText, workspaceMode === 'trainee' && styles.workspaceTabTextActive]}>Trainee Report</Text>
+            <Text style={[styles.workspaceTabText, workspaceMode === 'trainee' && styles.workspaceTabTextActive]}>Orientee Report</Text>
           </TouchableOpacity>
         </View>
+
+        {!!report?.verificationSettings ? (
+          <VerificationModeCard
+            settings={report.verificationSettings}
+            busy={verificationBusy}
+            error={verificationError}
+            onChange={(operation, nextMode) => void updateVerificationMode(operation, nextMode)}
+          />
+        ) : null}
 
         {workspaceMode === 'daily' ? <>
         <View style={styles.dateCard}>
@@ -422,14 +449,14 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
 
             <View style={styles.sectionHeading}>
               <View>
-                <Text style={styles.sectionTitle}>Trainees</Text>
+                <Text style={styles.sectionTitle}>Orientees</Text>
                 <Text style={styles.sectionSubtitle}>{rows.length} attendance record{rows.length === 1 ? '' : 's'} for this date</Text>
               </View>
               <View style={styles.sectionBadge}><Text style={styles.sectionBadgeText}>{rows.length}</Text></View>
             </View>
 
             {!!latenessError && <View style={styles.inlineError}><Ionicons name="alert-circle-outline" size={16} color="#B9443A" /><Text style={styles.inlineErrorText}>{latenessError}</Text></View>}
-            {rows.length ? rows.map((row) => <AttendanceRow key={row.sessionId} row={row} onEdit={() => openEdit(row)} onLatenessDecision={(decision) => void reviewLateness(row, decision)} latenessBusy={latenessBusy.startsWith(`${row.sessionId}:`)} />) : <EmptyBox title="No trainee duties" subtitle="No expected trainee attendance was found for this date." />}
+            {rows.length ? rows.map((row) => <AttendanceRow key={row.sessionId} row={row} onEdit={() => openEdit(row)} onLatenessDecision={(decision) => void reviewLateness(row, decision)} latenessBusy={latenessBusy.startsWith(`${row.sessionId}:`)} />) : <EmptyBox title="No orientee duties" subtitle="No expected orientee attendance was found for this date." />}
           </>
         )}
         </> : (
@@ -482,7 +509,7 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
             <DutySyncDateRangeCalendar
               key={`attendance-trainee-range:${reportFromDate}:${reportToDate}`}
               mode="range"
-              title="Trainee Report Range"
+              title="Orientee Report Range"
               subtitle="Choose the reporting period."
               startDate={reportFromDate ? dateFromKey(reportFromDate) : undefined}
               endDate={reportToDate ? dateFromKey(reportToDate) : undefined}
@@ -558,7 +585,7 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
               textAlignVertical="top"
               style={styles.noteInput}
             />
-            <View style={styles.noteMeta}><Text style={styles.noteHint}>Required for the audit trail</Text><Text style={styles.noteCount}>{note.length}/500</Text></View>
+            <View style={styles.noteMeta}><Text style={styles.noteHint}>Required note</Text><Text style={styles.noteCount}>{note.length}/500</Text></View>
 
             {!!editing?.earlyLeaveNote && (
               <View style={styles.earlyNote}>
@@ -594,7 +621,7 @@ function ControlHero({ summary, onBack }: { summary?: TraineeAttendanceDayReport
       </View>
       <View style={styles.heroMain}>
         <View style={styles.heroCopy}>
-          <Text style={styles.heroEyebrow}>TRAINEE ATTENDANCE</Text>
+          <Text style={styles.heroEyebrow}>ORIENTEE ATTENDANCE</Text>
           <Text style={[styles.heroTitle, compact && styles.heroTitleCompact]}>Attendance Control</Text>
           <Text style={styles.heroSubtitle}>Daily attendance and corrections.</Text>
         </View>
@@ -608,6 +635,96 @@ function ControlHero({ summary, onBack }: { summary?: TraineeAttendanceDayReport
         <View style={styles.heroSignal}><Ionicons name="checkmark-circle-outline" size={15} color="#A8E9C4" /><Text style={styles.heroSignalText}>{summary?.completed || 0} complete</Text></View>
       </View>
     </LinearGradient>
+  );
+}
+
+function VerificationModeCard({
+  settings,
+  busy,
+  error,
+  onChange,
+}: {
+  settings: NonNullable<TraineeAttendanceDayReport['verificationSettings']>;
+  busy: boolean;
+  error: string;
+  onChange: (operation: 'check_in' | 'check_out', mode: AttendanceVerificationMode) => void;
+}) {
+  const checkInMode = settings.checkInMode || (settings.mode === 'DIRECT' ? 'DIRECT' : 'QR');
+  const checkOutMode = settings.checkOutMode || (settings.mode === 'DIRECT' ? 'DIRECT' : 'QR');
+  const contractReady = Number(settings.contractVersion || 0) >= 2;
+  const modeLabel = (mode: AttendanceVerificationMode) => mode === 'DIRECT' ? 'Direct' : mode === 'QR' ? 'QR' : 'Random';
+  const modeIcon = (mode: AttendanceVerificationMode) => mode === 'DIRECT' ? 'phone-portrait-outline' as const : mode === 'QR' ? 'qr-code-outline' as const : 'shuffle-outline' as const;
+
+  const renderOperation = (operation: 'check_in' | 'check_out', label: string, mode: AttendanceVerificationMode) => (
+    <View style={styles.verificationOperation}>
+      <View style={styles.verificationOperationHead}>
+        <View style={styles.verificationOperationTitleRow}>
+          <Ionicons name={operation === 'check_in' ? 'log-in-outline' : 'log-out-outline'} size={16} color={colors.navy} />
+          <Text style={styles.verificationOperationTitle}>{label}</Text>
+        </View>
+        <View style={styles.verificationOperationBadge}>
+          <Ionicons name={modeIcon(mode)} size={13} color="#4B4E73" />
+          <Text style={styles.verificationOperationBadgeText}>{modeLabel(mode)}</Text>
+        </View>
+      </View>
+
+      {settings.canManage && contractReady ? (
+        <View style={styles.verificationOptions}>
+          {(['DIRECT', 'QR', 'RANDOM'] as AttendanceVerificationMode[]).map((option) => {
+            const active = mode === option;
+            return (
+              <TouchableOpacity
+                key={`${operation}:${option}`}
+                style={[styles.verificationOption, active && styles.verificationOptionActive]}
+                onPress={() => onChange(operation, option)}
+                disabled={busy}
+                activeOpacity={0.86}
+                accessibilityRole="button"
+                accessibilityLabel={`${label} ${modeLabel(option)} verification`}
+              >
+                <Ionicons name={modeIcon(option)} size={14} color={active ? '#FFFFFF' : colors.navy} />
+                <Text style={[styles.verificationOptionText, active && styles.verificationOptionTextActive]}>{modeLabel(option)}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      ) : (
+        <Text style={styles.verificationReadOnly}>{mode === 'DIRECT' ? 'Completed from the orientee account.' : mode === 'QR' ? 'Preceptor QR is required.' : 'Verification varies automatically.'}</Text>
+      )}
+    </View>
+  );
+
+  return (
+    <View style={styles.verificationCard}>
+      <View style={styles.verificationTop}>
+        <View style={[styles.verificationIcon, styles.verificationIconQr]}>
+          <Ionicons name="shield-checkmark-outline" size={20} color="#5A45B8" />
+        </View>
+        <View style={styles.verificationCopy}>
+          <Text style={styles.verificationKicker}>ATTENDANCE VERIFICATION</Text>
+          <Text style={styles.verificationTitle}>Verification controls</Text>
+          <Text style={styles.verificationText}>Choose how each attendance step is verified.</Text>
+        </View>
+        {busy ? <ActivityIndicator size="small" color={colors.coral} /> : null}
+      </View>
+
+      {!contractReady && settings.canManage ? (
+        <View style={styles.verificationUpgradeNotice}>
+          <Ionicons name="sync-outline" size={15} color="#8F5A00" />
+          <Text style={styles.verificationUpgradeText}>Verification controls are updating. Current mode remains active.</Text>
+        </View>
+      ) : null}
+
+      <View style={styles.verificationOperations}>
+        {renderOperation('check_in', 'Check In', checkInMode)}
+        {renderOperation('check_out', 'Check Out', checkOutMode)}
+      </View>
+
+      {!!settings.updatedByName && settings.updatedAtMs > 0 ? (
+        <Text style={styles.verificationMeta}>Last changed by {settings.updatedByName} · {formatAttendanceTime(settings.updatedAtMs)}</Text>
+      ) : null}
+      {!!error ? <Text style={styles.verificationError}>{error}</Text> : null}
+    </View>
   );
 }
 
@@ -683,13 +800,13 @@ function TraineeReportWorkspace({
       <LinearGradient colors={['#0B284D', '#2B315F', '#4A3971']} style={styles.reportHeroCard}>
         <View pointerEvents="none" style={styles.reportHeroOrb} />
         <View style={styles.reportHeroIcon}><Ionicons name="analytics-outline" size={21} color="#FFFFFF" /></View>
-        <Text style={styles.reportHeroKicker}>TRAINEE REPORT</Text>
+        <Text style={styles.reportHeroKicker}>ORIENTEE REPORT</Text>
         <Text style={styles.reportHeroTitle}>Attendance at a glance</Text>
         <Text style={styles.reportHeroSubtitle}>Search, choose a period, then generate the report.</Text>
       </LinearGradient>
 
       <View style={styles.searchCard}>
-        <Text style={styles.searchLabel}>Find trainee</Text>
+        <Text style={styles.searchLabel}>Find orientee</Text>
         <View style={styles.searchRow}>
           <View style={styles.searchInputShell}>
             <Ionicons name="search-outline" size={18} color={colors.mutedText} />
@@ -715,7 +832,10 @@ function TraineeReportWorkspace({
               <TouchableOpacity key={item.employeeId} style={styles.searchResultRow} onPress={() => onSelectTrainee(item)} activeOpacity={0.86}>
                 <View style={styles.searchResultAvatar}><Text style={styles.searchResultAvatarText}>{item.employeeName.slice(0, 1).toUpperCase()}</Text></View>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={styles.searchResultName}>{item.employeeName}</Text>
+                  <View style={styles.searchResultTitleRow}>
+                    <Text style={styles.searchResultName} numberOfLines={1}>{item.employeeName}</Text>
+                    {!!item.level && <View style={styles.levelPill}><Text style={styles.levelPillText}>{item.level}</Text></View>}
+                  </View>
                   <Text style={styles.searchResultMeta}>{item.employeeId}{item.department ? ` \u00B7 ${item.department}` : ''}</Text>
                 </View>
                 <Ionicons name="chevron-forward" size={18} color={colors.mutedText} />
@@ -729,8 +849,11 @@ function TraineeReportWorkspace({
         <View style={styles.selectedTraineeCard}>
           <View style={styles.selectedTraineeAvatar}><Text style={styles.selectedTraineeAvatarText}>{selectedTrainee.employeeName.slice(0, 1).toUpperCase()}</Text></View>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={styles.selectedTraineeKicker}>SELECTED TRAINEE</Text>
-            <Text style={styles.selectedTraineeName}>{selectedTrainee.employeeName}</Text>
+            <Text style={styles.selectedTraineeKicker}>SELECTED ORIENTEE</Text>
+            <View style={styles.selectedTraineeTitleRow}>
+              <Text style={styles.selectedTraineeName} numberOfLines={1}>{selectedTrainee.employeeName}</Text>
+              {!!selectedTrainee.level && <View style={styles.levelPillStrong}><Text style={styles.levelPillStrongText}>{selectedTrainee.level}</Text></View>}
+            </View>
             <Text style={styles.selectedTraineeMeta}>{selectedTrainee.employeeId}{selectedTrainee.department ? ` \u00B7 ${selectedTrainee.department}` : ''}</Text>
           </View>
           <Ionicons name="checkmark-circle" size={24} color={colors.sage} />
@@ -794,6 +917,46 @@ function ReportMetric({ label, value, icon, tone }: { label: string; value: numb
   return <View style={[styles.reportMetric, { backgroundColor: config.bg }]}><Ionicons name={icon} size={16} color={config.fg} /><Text style={[styles.reportMetricValue, { color: config.fg }]}>{value}</Text><Text style={styles.reportMetricLabel}>{label}</Text></View>;
 }
 
+function breakDurationLabel(valueMs: number) {
+  const totalSeconds = Math.max(0, Math.round(Number(valueMs || 0) / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return seconds ? `${minutes}m ${seconds}s` : `${minutes} min`;
+}
+
+function BreakTimeline({ breaks, usedMs, active = false }: { breaks?: Array<{ id: string; startedAtMs: number; endedAtMs: number; durationMs: number; autoEnded: boolean }>; usedMs?: number; active?: boolean }) {
+  const entries = Array.isArray(breaks) ? breaks : [];
+  const totalUsedMs = Math.max(0, Number(usedMs || 0));
+  return (
+    <View style={[styles.breakTimeline, active && styles.breakTimelineActive]}>
+      <View style={styles.breakTimelineHead}>
+        <View style={[styles.breakTimelineIcon, active && styles.breakTimelineIconActive]}><Ionicons name={active ? 'hourglass-outline' : 'cafe-outline'} size={16} color={active ? '#FFFFFF' : '#5A45B8'} /></View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.breakTimelineTitle}>{active ? 'Break in progress' : 'Breaks'}</Text>
+          <Text style={styles.breakTimelineMeta}>{breakDurationLabel(totalUsedMs)} used · {entries.length} break{entries.length === 1 ? '' : 's'}</Text>
+        </View>
+        <View style={styles.breakTimelineTotal}><Text style={styles.breakTimelineTotalValue}>{Math.min(60, Math.floor(totalUsedMs / 60000))}</Text><Text style={styles.breakTimelineTotalLabel}>MIN</Text></View>
+      </View>
+      {entries.length ? (
+        <View style={styles.breakTimelineList}>
+          {entries.map((item, index) => {
+            const ongoing = !item.endedAtMs;
+            return (
+              <View key={item.id || `break-${index}`} style={styles.breakTimelineRow}>
+                <Text style={styles.breakTimelineIndex}>B{index + 1}</Text>
+                <Text style={styles.breakTimelineTimes}>{formatAttendanceTime(item.startedAtMs)} {'→'} {ongoing ? 'Now' : formatAttendanceTime(item.endedAtMs)}</Text>
+                <Text style={[styles.breakTimelineDuration, ongoing && styles.breakTimelineDurationActive]}>{ongoing ? 'ON BREAK' : breakDurationLabel(item.durationMs)}</Text>
+              </View>
+            );
+          })}
+        </View>
+      ) : (
+        <Text style={styles.breakTimelineEmpty}>No break recorded</Text>
+      )}
+    </View>
+  );
+}
+
 function HistoryRow({ row }: { row: TraineeAttendanceHistoryRow }) {
   const late = row.actualLateMinutes > 0;
   const justification = String(row.lateJustification || '').trim();
@@ -809,9 +972,10 @@ function HistoryRow({ row }: { row: TraineeAttendanceHistoryRow }) {
         <TimeStat label="CHECK OUT" value={row.autoCheckoutOccurred && !row.checkOutAtMs ? 'Auto' : row.checkOutAtMs ? formatAttendanceTime(row.checkOutAtMs) : '\u2014'} />
         <TimeStat label="LATE" value={late ? `${row.actualLateMinutes} min` : '\u2014'} />
       </View>
+      <BreakTimeline breaks={row.breaks} usedMs={row.breakUsedMs} active={!!row.breaks?.some((item) => !item.endedAtMs)} />
       {late ? <View style={styles.historyLateLine}><Text style={styles.historyLateKey}>Counted</Text><Text style={styles.historyLateValue}>{row.countedLateMinutes} min</Text><View style={styles.historyJustificationBlock}><Text style={styles.historyJustificationLabel}>Justification</Text><Text style={[styles.historyJustification, !justification && styles.historyJustificationEmpty]} numberOfLines={3}>{justification || 'No justification recorded'}</Text></View></View> : null}
       {row.status === 'EARLY_LEAVE_APPROVED' ? <View style={styles.historyEarlyLine}><Ionicons name="exit-outline" size={15} color="#A65338" /><Text style={styles.historyEarlyText}>Early Leave {'·'} {row.earlyLeaveMinutes} min</Text></View> : null}
-      {row.autoCheckoutOccurred ? <View style={styles.historyEarlyLine}><Ionicons name="time-outline" size={15} color="#8F5A00" /><Text style={styles.historyEarlyText}>Auto checkout · No checkout scan recorded</Text></View> : null}
+      {row.autoCheckoutOccurred ? <View style={styles.historyEarlyLine}><Ionicons name="time-outline" size={15} color="#8F5A00" /><Text style={styles.historyEarlyText}>Auto checkout · No checkout recorded</Text></View> : null}
       {!!row.eventContext ? <View style={styles.historyEarlyLine}><Ionicons name="calendar-outline" size={15} color={colors.purple} /><Text style={styles.historyEarlyText}>{row.eventContext.eventTypeLabel}{row.eventContext.impactKind === 'code_change' && row.baseShiftCode !== row.shiftCode ? ` · ${row.baseShiftCode} → ${row.shiftCode}` : ''}</Text></View> : null}
     </View>
   );
@@ -841,6 +1005,7 @@ function AttendanceRow({ row, onEdit, onLatenessDecision, latenessBusy }: { row:
         <TimeStat label="CHECK OUT" value={row.autoCheckoutOccurred && !row.checkOutAtMs ? 'Auto' : row.checkOutAtMs ? formatAttendanceTime(row.checkOutAtMs) : '\u2014'} />
         <TimeStat label="STATUS" value={statusLabel(row.status)} status={row.status} />
       </View>
+      <BreakTimeline breaks={row.breaks} usedMs={row.breakUsedMs} active={row.breakOnGoing === true} />
       <View style={[styles.attemptBox, { backgroundColor: attemptPresentation.background }]}>
         <Ionicons name={attemptPresentation.icon} size={17} color={attemptPresentation.color} />
         <View style={{ flex: 1, minWidth: 0 }}>
@@ -852,7 +1017,7 @@ function AttendanceRow({ row, onEdit, onLatenessDecision, latenessBusy }: { row:
           ) : null}
         </View>
       </View>
-      {row.autoCheckoutOccurred ? <View style={styles.historyEarlyLine}><Ionicons name="time-outline" size={15} color="#8F5A00" /><Text style={styles.historyEarlyText}>Auto checkout · No checkout scan recorded</Text></View> : null}
+      {row.autoCheckoutOccurred ? <View style={styles.historyEarlyLine}><Ionicons name="time-outline" size={15} color="#8F5A00" /><Text style={styles.historyEarlyText}>Auto checkout · No checkout recorded</Text></View> : null}
       {!!row.eventContext ? <View style={styles.historyEarlyLine}><Ionicons name="calendar-outline" size={15} color={colors.purple} /><Text style={styles.historyEarlyText}>{row.eventContext.eventTypeLabel}{row.eventContext.impactKind === 'code_change' && row.baseShiftCode !== row.shiftCode ? ` · ${row.baseShiftCode} → ${row.shiftCode}` : ''}</Text></View> : null}
       {late ? (
         <View style={styles.latenessBox}>
@@ -941,6 +1106,33 @@ const styles = StyleSheet.create({
   heroSignalDivider: { width: 1, height: 24, backgroundColor: 'rgba(255,255,255,0.10)' },
   liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#70D59B' },
 
+  verificationCard: { borderRadius: 22, padding: 13, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, marginBottom: 12, ...shadow.soft },
+  verificationTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  verificationIcon: { width: 44, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  verificationIconDirect: { backgroundColor: '#E7F1FC' },
+  verificationIconQr: { backgroundColor: '#EEE9FF' },
+  verificationCopy: { flex: 1, minWidth: 0 },
+  verificationKicker: { color: colors.coral, fontSize: 8.5, fontWeight: '900', letterSpacing: 0.7 },
+  verificationTitle: { marginTop: 2, color: colors.text, fontSize: 15, lineHeight: 19, fontWeight: '900' },
+  verificationText: { marginTop: 2, color: colors.mutedText, fontSize: 10.5, lineHeight: 14, fontWeight: '700' },
+  verificationOperations: { marginTop: 12, gap: 9 },
+  verificationOperation: { borderRadius: 18, padding: 10, backgroundColor: '#F7F9FC', borderWidth: 1, borderColor: '#E6ECF4' },
+  verificationOperationHead: { minHeight: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  verificationOperationTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  verificationOperationTitle: { color: colors.text, fontSize: 12.5, fontWeight: '900' },
+  verificationOperationBadge: { minHeight: 25, paddingHorizontal: 8, borderRadius: 999, backgroundColor: '#EEF1F7', flexDirection: 'row', alignItems: 'center', gap: 5 },
+  verificationOperationBadgeText: { color: '#4B4E73', fontSize: 8.5, fontWeight: '900', letterSpacing: 0.35 },
+  verificationOptions: { marginTop: 8, minHeight: 44, padding: 4, borderRadius: 15, backgroundColor: '#EDF1F6', flexDirection: 'row', alignItems: 'center', gap: 4 },
+  verificationOption: { flex: 1, minHeight: 36, borderRadius: 11, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
+  verificationOptionActive: { backgroundColor: colors.navy },
+  verificationOptionText: { color: colors.navy, fontSize: 10.5, fontWeight: '900' },
+  verificationOptionTextActive: { color: '#FFFFFF' },
+  verificationReadOnly: { marginTop: 6, color: colors.mutedText, fontSize: 10, lineHeight: 14, fontWeight: '700' },
+  verificationUpgradeNotice: { marginTop: 10, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: '#FFF8EA', flexDirection: 'row', alignItems: 'center', gap: 7 },
+  verificationUpgradeText: { flex: 1, color: '#8F5A00', fontSize: 9.5, lineHeight: 13, fontWeight: '800' },
+  verificationMeta: { marginTop: 9, color: colors.mutedText, fontSize: 9.5, fontWeight: '700' },
+  verificationError: { marginTop: 8, color: '#B9443A', fontSize: 10.5, lineHeight: 14, fontWeight: '800' },
+
   workspaceTabs: { flexDirection: 'row', gap: 6, padding: 4, borderRadius: 18, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, marginBottom: 12, ...shadow.soft },
   workspaceTab: { flex: 1, minHeight: 44, borderRadius: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   workspaceTabActive: { backgroundColor: colors.navy },
@@ -1001,13 +1193,19 @@ const styles = StyleSheet.create({
   searchResultRow: { minHeight: 60, borderRadius: 17, padding: 10, backgroundColor: '#F8FAFD', flexDirection: 'row', alignItems: 'center', gap: 9 },
   searchResultAvatar: { width: 38, height: 38, borderRadius: 14, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center' },
   searchResultAvatarText: { color: colors.purple, fontSize: 14, fontWeight: '900' },
-  searchResultName: { color: colors.text, fontSize: 13.5, fontWeight: '900' },
+  searchResultTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  searchResultName: { flexShrink: 1, color: colors.text, fontSize: 13.5, fontWeight: '900' },
+  levelPill: { minHeight: 20, paddingHorizontal: 7, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EEE9FF', borderWidth: 1, borderColor: 'rgba(102,81,199,0.14)' },
+  levelPillText: { color: colors.purple, fontSize: 8, fontWeight: '900', letterSpacing: 0.25 },
   searchResultMeta: { marginTop: 2, color: colors.mutedText, fontSize: 10.5, fontWeight: '700' },
   selectedTraineeCard: { minHeight: 76, borderRadius: 21, padding: 12, backgroundColor: '#F5F2FF', borderWidth: 1, borderColor: 'rgba(102,81,199,0.18)', flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
   selectedTraineeAvatar: { width: 46, height: 46, borderRadius: 17, backgroundColor: '#E9E3FF', alignItems: 'center', justifyContent: 'center' },
   selectedTraineeAvatarText: { color: colors.purple, fontSize: 17, fontWeight: '900' },
   selectedTraineeKicker: { color: colors.purple, fontSize: 8.5, fontWeight: '900', letterSpacing: 0.7 },
-  selectedTraineeName: { marginTop: 2, color: colors.text, fontSize: 15.5, fontWeight: '900' },
+  selectedTraineeTitleRow: { marginTop: 2, flexDirection: 'row', alignItems: 'center', gap: 7 },
+  selectedTraineeName: { flexShrink: 1, color: colors.text, fontSize: 15.5, fontWeight: '900' },
+  levelPillStrong: { minHeight: 22, paddingHorizontal: 8, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E7F6EE', borderWidth: 1, borderColor: 'rgba(49,139,91,0.14)' },
+  levelPillStrongText: { color: colors.sage, fontSize: 8, fontWeight: '900', letterSpacing: 0.3 },
   selectedTraineeMeta: { marginTop: 2, color: colors.mutedText, fontSize: 10.5, fontWeight: '700' },
   rangeCard: { minHeight: 72, borderRadius: 21, padding: 11, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10, ...shadow.soft },
   rangeIcon: { width: 44, height: 44, borderRadius: 16, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
@@ -1049,6 +1247,24 @@ const styles = StyleSheet.create({
   timeStat: { flex: 1, minWidth: 0, minHeight: 60, borderRadius: 15, padding: 9, backgroundColor: '#F8FAFD', justifyContent: 'center' },
   timeLabel: { color: colors.mutedText, fontSize: 8.5, lineHeight: 11, fontWeight: '900', letterSpacing: 0.55 },
   timeValue: { marginTop: 4, color: colors.text, fontSize: 12, lineHeight: 15, fontWeight: '900' },
+  breakTimeline: { marginTop: 10, borderRadius: 17, padding: 10, backgroundColor: '#F7F5FF', borderWidth: 1, borderColor: '#DED8FA' },
+  breakTimelineActive: { backgroundColor: '#F2EEFF', borderColor: '#CFC4FF' },
+  breakTimelineHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  breakTimelineIcon: { width: 34, height: 34, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E8E3FF' },
+  breakTimelineIconActive: { backgroundColor: '#6651C7' },
+  breakTimelineTitle: { color: colors.text, fontSize: 11.5, lineHeight: 14, fontWeight: '900' },
+  breakTimelineMeta: { marginTop: 2, color: colors.mutedText, fontSize: 9.5, lineHeight: 12, fontWeight: '700' },
+  breakTimelineTotal: { alignItems: 'flex-end' },
+  breakTimelineTotalValue: { color: '#5A45B8', fontSize: 16, lineHeight: 18, fontWeight: '900' },
+  breakTimelineTotalLabel: { color: colors.mutedText, fontSize: 7.5, lineHeight: 9, fontWeight: '900', letterSpacing: 0.5 },
+  breakTimelineList: { marginTop: 9, gap: 6 },
+  breakTimelineRow: { minHeight: 30, borderRadius: 11, paddingHorizontal: 8, backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', gap: 7 },
+  breakTimelineIndex: { color: '#5A45B8', fontSize: 8.5, fontWeight: '900', letterSpacing: 0.35 },
+  breakTimelineTimes: { flex: 1, color: colors.text, fontSize: 10.5, fontWeight: '800' },
+  breakTimelineDuration: { color: colors.mutedText, fontSize: 9.5, fontWeight: '900' },
+  breakTimelineDurationActive: { color: '#5A45B8' },
+  breakTimelineEmpty: { marginTop: 8, color: colors.mutedText, fontSize: 10, lineHeight: 13, fontWeight: '700' },
+
   latenessBox: { marginTop: 10, borderRadius: 17, padding: 11, backgroundColor: '#FFF8EA', borderWidth: 1, borderColor: '#F0D9A7' },
   latenessHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   latenessIcon: { width: 34, height: 34, borderRadius: 12, backgroundColor: '#FFE8D9', alignItems: 'center', justifyContent: 'center' },

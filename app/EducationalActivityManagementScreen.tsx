@@ -5,12 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppHeader } from './DutySyncUI';
 import { colors } from './theme';
 import { useAppSession } from './session/AppSessionContext';
-import {
-  canCreateEducationalDraft,
-  canManagePublishedEducationalActivity,
-  canSeeEducationalManagementEntry,
-  normalizeEducationalRole,
-} from './educationalActivities/educationalActivityGovernance';
+import { normalizeEducationalRole } from './educationalActivities/educationalActivityGovernance';
 import {
   deleteEducationalActivityDraft,
   loadManagedEducationalActivities,
@@ -40,11 +35,11 @@ export default function EducationalActivityManagementScreen({ navigation, route 
   const isPortalPresentation = route?.params?.presentation === 'web';
   const entrySource = String(route?.params?.entrySource || '');
   const { width } = useWindowDimensions();
-  const allowed = appSession.verificationStatus === 'verified'
-    && canSeeEducationalManagementEntry(user?.role);
-  const canCreate = canCreateEducationalDraft(user?.role);
-  const canLoadManagement = canManagePublishedEducationalActivity(user?.role);
-  const owner = normalizeEducationalRole(user?.role) === 'owner';
+  const viewAsReadOnly = appSession.isViewAsActive;
+  const sessionReady = appSession.verificationStatus === 'verified';
+  const [accessState, setAccessState] = useState<'checking' | 'allowed' | 'denied'>('checking');
+  const canCreate = accessState === 'allowed' && !viewAsReadOnly;
+  const owner = normalizeEducationalRole(user?.role) === 'owner' && !viewAsReadOnly;
   const [items, setItems] = useState<EducationalActivity[]>([]);
   const itemsRef = useRef<EducationalActivity[]>([]);
   const [filter, setFilter] = useState<EducationalManagementFilter>('all');
@@ -63,28 +58,37 @@ export default function EducationalActivityManagementScreen({ navigation, route 
   );
 
   const load = useCallback(async (force = false) => {
-    if (!allowed || !canLoadManagement) {
+    if (!sessionReady) {
+      setAccessState('denied');
       setLoadState('empty');
+      setRefreshing(false);
       return;
     }
     setLoadState((current) => current === 'success' || current === 'empty' ? 'refreshing' : 'loading');
     try {
       setError('');
       const page = await loadManagedEducationalActivities(user, force, null);
+      setAccessState('allowed');
       itemsRef.current = page.activities;
       setItems(page.activities);
       setNextCursor(page.nextCursor);
       setLoadState(page.activities.length ? 'success' : 'empty');
     } catch (loadError: any) {
       console.log('Educational management load error:', loadError);
-      setError("Educational activities couldn't be loaded. Please try again.");
-      setLoadState((current) => current === 'refreshing'
-        ? (itemsRef.current.length ? 'success' : 'empty')
-        : 'error');
+      if (loadError?.kind === 'authorization') {
+        setAccessState('denied');
+        setError('');
+        setLoadState('empty');
+      } else {
+        setError("Educational activities couldn't be loaded. Pull to refresh or try again.");
+        setLoadState((current) => current === 'refreshing'
+          ? (itemsRef.current.length ? 'success' : 'empty')
+          : 'error');
+      }
     } finally {
       setRefreshing(false);
     }
-  }, [allowed, canLoadManagement, user?.employeeId, user?.role]);
+  }, [sessionReady, user?.authUid, user?.employeeDocumentId, user?.employeeId, user?.role]);
 
   useEffect(() => {
     void load();
@@ -93,7 +97,7 @@ export default function EducationalActivityManagementScreen({ navigation, route 
   }, [load, navigation]);
 
   async function loadMore() {
-    if (!nextCursor || loadingMore) return;
+    if (accessState !== 'allowed' || !nextCursor || loadingMore) return;
     setLoadingMore(true);
     try {
       setError('');
@@ -141,7 +145,7 @@ export default function EducationalActivityManagementScreen({ navigation, route 
                 console.log('Educational Draft delete error:', actionError);
                 Alert.alert(
                   'Draft could not be deleted',
-                  'The Draft could not be safely deleted in its current server state. Refresh the activity and try again.',
+                  'The draft can’t be deleted right now. Refresh the activity and try again.',
                 );
               })
               .finally(() => setDeletingDraftId(''));
@@ -151,9 +155,11 @@ export default function EducationalActivityManagementScreen({ navigation, route 
     );
   }
 
-  const backFallback = entrySource === 'profile'
-    ? { name: 'MainTabs', params: { screen: 'Profile' } }
-    : { name: 'EducationalActivities', params: { user, initialTab: 'available' } };
+  const backFallback = entrySource === 'educator_hub'
+    ? { name: 'EducatorHub', params: { user } }
+    : entrySource === 'profile'
+      ? { name: 'MainTabs', params: { screen: 'Profile' } }
+      : { name: 'EducationalActivities', params: { user, initialTab: 'available' } };
 
   return (
     <SafeAreaView style={educationalStyles.screen} edges={isPortalPresentation ? [] : ['top', 'bottom']}>
@@ -164,39 +170,36 @@ export default function EducationalActivityManagementScreen({ navigation, route 
       >
         <View style={localStyles.content}>
           {!isPortalPresentation && <AppHeader
-            title="Education"
-            subtitle="Learning operations"
+            title="Education Activities"
+            subtitle="Plan, publish and run sessions"
             user={user}
             navigation={navigation}
             backFallback={backFallback}
             showBack
           />}
 
-          {!allowed ? (
+          {accessState === 'denied' ? (
             <EducationalManagementEmpty
               title="Access restricted"
-              detail="Educational activity management is available to authorized learning operations roles."
+              detail="This workspace isn’t available for this account right now."
             />
-          ) : !canLoadManagement ? (
-            <EducationalManagementEmpty
-              title="No management actions available"
-              detail="Your current role does not include educational activity management."
-            />
+          ) : accessState === 'checking' && loadState === 'loading' ? (
+            <EducationalHubSkeleton count={columns === 1 ? 3 : 6} />
           ) : (
             <>
               <EducationalManagementHero
                 canCreate={canCreate}
-                onCreate={() => navigation.navigate('EducationalActivityEditor', { user })}
+                onCreate={() => navigation.navigate('EducationalActivityEditor', { user, managementAccessVerified: true, entrySource })}
               />
 
               <View style={localStyles.workspaceHeader}>
                 <View style={{ flex: 1 }}>
-                  <Text style={localStyles.workspaceKicker}>ACTIVITY WORKSPACE</Text>
+                  <Text style={localStyles.workspaceKicker}>EDUCATION ACTIVITIES</Text>
                   <Text style={localStyles.workspaceTitle}>Manage learning activities</Text>
                 </View>
                 <View style={localStyles.loadedPill}>
                   <Text style={localStyles.loadedPillValue}>{items.length}</Text>
-                  <Text style={localStyles.loadedPillLabel}>loaded</Text>
+                  <Text style={localStyles.loadedPillLabel}>shown</Text>
                 </View>
               </View>
 
@@ -224,9 +227,10 @@ export default function EducationalActivityManagementScreen({ navigation, route 
                             user,
                             activityId: item.id,
                             activityPreview: item,
+                            entrySource,
                           })}
                           onEditDraft={owner && item.status === 'draft'
-                            ? () => navigation.navigate('EducationalActivityEditor', { user, activityId: item.id })
+                            ? () => navigation.navigate('EducationalActivityEditor', { user, activityId: item.id, managementAccessVerified: true, entrySource })
                             : undefined}
                           onDeleteDraft={owner && item.status === 'draft'
                             ? () => confirmDeleteDraft(item)
@@ -249,7 +253,7 @@ export default function EducationalActivityManagementScreen({ navigation, route 
                   title="No activities yet"
                   detail="Create your first learning activity and manage it from planning through completion."
                   action={canCreate ? 'Create Activity' : undefined}
-                  onAction={canCreate ? () => navigation.navigate('EducationalActivityEditor', { user }) : undefined}
+                  onAction={canCreate ? () => navigation.navigate('EducationalActivityEditor', { user, managementAccessVerified: true, entrySource }) : undefined}
                 />
               )}
 
@@ -276,6 +280,12 @@ export default function EducationalActivityManagementScreen({ navigation, route 
 const localStyles = StyleSheet.create({
   scroll: { paddingHorizontal: 16 },
   content: { width: '100%', maxWidth: 1240, alignSelf: 'center' },
+  previewBanner: { minHeight: 64, borderRadius: 20, backgroundColor: '#F0EDFF', borderWidth: 1, borderColor: '#E1DAFF', paddingHorizontal: 12, paddingVertical: 10, marginBottom: 12, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  previewIcon: { minWidth: 46, height: 38, borderRadius: 13, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
+  previewIconText: { color: colors.purple, fontSize: 9, lineHeight: 11, fontWeight: '900', letterSpacing: 0.7 },
+  previewCopy: { flex: 1, minWidth: 0 },
+  previewTitle: { color: colors.text, fontSize: 13.5, lineHeight: 18, fontWeight: '900' },
+  previewText: { color: colors.mutedText, fontSize: 11.5, lineHeight: 16, fontWeight: '700', marginTop: 2 },
   workspaceHeader: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 2, marginBottom: 10, paddingHorizontal: 2 },
   workspaceKicker: { color: '#5A4FC4', fontSize: 10.5, fontWeight: '900', letterSpacing: 1.0 },
   workspaceTitle: { color: colors.text, fontSize: 22, fontWeight: '900', letterSpacing: -0.4, marginTop: 2 },

@@ -1,6 +1,6 @@
 const functions = require('firebase-functions');
 const functionsV1 = require('firebase-functions/v1');
-const { onRequest } = require('firebase-functions/v2/https');
+const { onCall, onRequest } = require('firebase-functions/v2/https');
 const crypto = require('crypto');
 const admin = require('firebase-admin');
 const { getFunctions } = require('firebase-admin/functions');
@@ -34,8 +34,10 @@ const {
   educationReminderDedupeKey,
   evaluateEducationMatches,
   isEducation9DCode,
+  resolveTargetContext,
 } = require('./orienteeMatching');
 const { normalizeRole } = require('./roles');
+const viewAsConfig = require('./shared/viewAsConfig.json');
 const {
   collectDeliveryTargets,
   createNotificationOnce,
@@ -52,8 +54,11 @@ const {
   SwapDecisionError,
   closeStartedSwapRequests,
   createSwapRequestTransaction,
+  validateSmartSwapDiscovery,
   finalizeSwapDecisionTransaction,
+  reconcileLegacySwapAcceptanceTransaction,
   respondToSwapTransaction,
+  shouldReconcileLegacyAcceptanceWrite,
 } = require('./swapDecision');
 const {
   DEFAULT_SWAP_AUTO_APPROVAL_SETTINGS,
@@ -87,8 +92,16 @@ const {
   pushContentForNotification,
 } = require('./eventNotificationContract');
 const { createEducationalActivitiesFunctions } = require('./educationalActivities');
-const { createEducatorHubCallable, createEducatorHubHandler } = require('./educatorHub');
+const { createEducatorHubCallable, createEducatorHubHandler, buildDutyRosterSnapshot, applyOperationalLocksToDutySnapshot } = require('./educatorHub');
 const { createTraineeAttendanceAutoCheckoutFunctions, createTraineeAttendanceCallable, createTraineeAttendanceHandler } = require('./traineeAttendance');
+const {
+  getDailyClinicalTemplate,
+  normalizeDailyClinicalArea,
+  resolveAmbulatoryTrack: resolveDailyClinicalAmbulatoryTrack,
+  isDailyClinicalSubmittedStatus,
+  dailyClinicalTraineeKey,
+  dailyClinicalProgressRecordId,
+} = require('./shared/domain/dailyClinicalProgress');
 const { createEducatorSummativeCallable, createEducatorSummativeHandler } = require('./educatorSummative');
 const { createAppControlHandlers } = require('./appControl');
 const { createOperationsPulseReadModel } = require('./operationsPulseReadModel');
@@ -98,6 +111,8 @@ const { createNotificationHealthHandler } = require('./notificationHealth');
 const { createActingSupervisorAccessHandler } = require('./actingSupervisorAccess');
 const { createShiftEventMutationHandler, processDueEventLifecycle } = require('./shiftEventMutation');
 const { createTimeBalanceFunctions } = require('./timeBalance');
+const { runDailyPersonnelNotifications } = require('./personnelNotifications');
+const { createRcaChallengesHandler } = require('./rcaChallenges');
 const {
   audienceLabel: getBroadcastAudienceLabel,
   normalizeAudience: normalizeBroadcastAudience,
@@ -125,14 +140,41 @@ const auth = admin.auth();
 const storage = admin.storage();
 const PRIMARY_OWNER_EMPLOYEE_ID = '7838';
 
-const educationalActivityFunctions = createEducationalActivitiesFunctions({
-  functions,
-  functionsV1,
+const rcaChallengesHandler = createRcaChallengesHandler({
   admin,
   db,
-  evaluateEmployeeAccess,
-  todayIsoRiyadh,
+  HttpsError: functions.https.HttpsError,
+  resolveAuthenticatedEmployee: (...args) => resolveAuthenticatedEmployee(...args),
+  normalizeRole,
 });
+
+exports.rcaChallengesApi = onCall({ timeoutSeconds: 60, memory: '256MiB' }, async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return rcaChallengesHandler(payload, context);
+});
+
+async function enqueueDailyClinicalProgressTimeoutTask({ recordId, directoryId, dueAtMs, expectedStatus = '', expectedRevision = 0 }) {
+  const cleanRecordId = String(recordId || '').trim();
+  const cleanDirectoryId = String(directoryId || '').trim();
+  const scheduledAtMs = Number(dueAtMs || 0);
+  if (!cleanRecordId || !cleanDirectoryId || !Number.isFinite(scheduledAtMs)) {
+    throw new Error('Daily Clinical Progress timeout task identity is invalid.');
+  }
+  // Cloud Tasks accepts a schedule in the immediate future. If a safety reconciler
+  // discovers an already-due record, dispatch it immediately rather than failing.
+  const scheduleTimeMs = Math.max(Date.now() + 1000, scheduledAtMs);
+  const queue = getFunctions().taskQueue('processDailyClinicalProgressTimeoutTask');
+  await queue.enqueue(
+    {
+      recordId: cleanRecordId,
+      directoryId: cleanDirectoryId,
+      dueAtMs: scheduledAtMs,
+      expectedStatus: String(expectedStatus || '').trim(),
+      expectedRevision: Number(expectedRevision || 0),
+    },
+    { scheduleTime: new Date(scheduleTimeMs), dispatchDeadlineSeconds: 120 },
+  );
+}
 
 const educatorHubHandler = createEducatorHubHandler({
   admin,
@@ -143,23 +185,57 @@ const educatorHubHandler = createEducatorHubHandler({
   evaluateEmployeeAccess,
   todayIsoRiyadh,
   isEducation9DCode,
+  scheduleDailyProgressTimeoutTask: enqueueDailyClinicalProgressTimeoutTask,
 });
+
+const educationalActivityFunctions = createEducationalActivitiesFunctions({
+  functions,
+  functionsV1,
+  admin,
+  db,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+  resolveEducatorHubAccess: (context, payload = {}) => educatorHubHandler({
+    ...(payload?.viewAsPreview ? { viewAsPreview: payload.viewAsPreview } : {}),
+    action: 'access',
+  }, context),
+});
+
 const educatorHubCallable = createEducatorHubCallable({
   handler: educatorHubHandler,
   normalizeCallableInvocation,
 });
 
-async function enqueueTraineeAttendanceAutoCheckoutTask({ sessionId, dueAtMs }) {
+async function enqueueTraineeAttendanceTask({ sessionId, dueAtMs, taskType = 'auto_checkout', activeBreakId = '' }) {
   const cleanSessionId = String(sessionId || '').trim();
   const scheduledAtMs = Number(dueAtMs || 0);
+  const cleanTaskType = String(taskType || 'auto_checkout').trim().toLowerCase();
+  const cleanBreakId = String(activeBreakId || '').trim();
   if (!cleanSessionId || !Number.isFinite(scheduledAtMs) || scheduledAtMs <= Date.now()) {
-    throw new Error('Trainee Attendance Auto Checkout schedule is invalid.');
+    throw new Error('Orientee Attendance task schedule is invalid.');
+  }
+  if (cleanTaskType !== 'auto_checkout' && cleanTaskType !== 'break_timeout') {
+    throw new Error('Orientee Attendance task type is invalid.');
+  }
+  if (cleanTaskType === 'break_timeout' && !cleanBreakId) {
+    throw new Error('Orientee Attendance break timeout identity is required.');
   }
   const queue = getFunctions().taskQueue('processTraineeAttendanceAutoCheckoutTask');
+  const payload = cleanTaskType === 'break_timeout'
+    ? { sessionId: cleanSessionId, dueAtMs: scheduledAtMs, taskType: cleanTaskType, activeBreakId: cleanBreakId }
+    : { sessionId: cleanSessionId, dueAtMs: scheduledAtMs };
   await queue.enqueue(
-    { sessionId: cleanSessionId, dueAtMs: scheduledAtMs },
+    payload,
     { scheduleTime: new Date(scheduledAtMs), dispatchDeadlineSeconds: 120 },
   );
+}
+
+function enqueueTraineeAttendanceAutoCheckoutTask(input) {
+  return enqueueTraineeAttendanceTask({ ...input, taskType: 'auto_checkout' });
+}
+
+function enqueueTraineeAttendanceBreakTimeoutTask(input) {
+  return enqueueTraineeAttendanceTask({ ...input, taskType: 'break_timeout' });
 }
 
 const traineeAttendanceHandler = createTraineeAttendanceHandler({
@@ -173,6 +249,7 @@ const traineeAttendanceHandler = createTraineeAttendanceHandler({
   todayIsoRiyadh,
   createNotificationOnce,
   scheduleAutoCheckoutTask: enqueueTraineeAttendanceAutoCheckoutTask,
+  scheduleBreakTimeoutTask: enqueueTraineeAttendanceBreakTimeoutTask,
 });
 const traineeAttendanceCallable = createTraineeAttendanceCallable({
   handler: traineeAttendanceHandler,
@@ -333,7 +410,7 @@ Object.entries(timeBalanceService.triggers).forEach(([name, handler]) => {
   exports[name] = handler;
 });
 
-exports.personnelFileControlApi = functions.https.onCall(async (requestOrData, responseOrContext) => {
+exports.personnelFileControlApi = onCall({ timeoutSeconds: 300, memory: '1GiB' }, async (requestOrData, responseOrContext) => {
   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   return personnelFilePlatform.handler(payload, context);
 });
@@ -348,6 +425,14 @@ Object.entries(educationalActivityFunctions).forEach(([name, handler]) => {
 });
 
 exports.educatorHubApi = functions.https.onCall(educatorHubCallable);
+exports.processDailyClinicalProgressTimeoutTask = functionsV1.tasks.taskQueue({
+  retryConfig: { maxAttempts: 5, minBackoffSeconds: 30 },
+  rateLimits: { maxConcurrentDispatches: 10 },
+}).onDispatch(async (payload) => educatorHubHandler.processDailyProgressTimeoutTask(payload || {}));
+exports.reconcileDailyClinicalProgressTimeouts = functionsV1.pubsub
+  .schedule('every 30 minutes')
+  .timeZone('Asia/Riyadh')
+  .onRun(async () => educatorHubHandler.reconcileDailyProgressTimeouts());
 exports.educatorSummativeApi = functions.https.onCall(educatorSummativeCallable);
 exports.traineeAttendanceApi = functions.https.onCall(traineeAttendanceCallable);
 exports.processTraineeAttendanceAutoCheckoutTask = functionsV1.tasks.taskQueue({
@@ -799,6 +884,32 @@ async function resolveAuthenticatedEmployee(context, payload = {}) {
   throw new functions.https.HttpsError('permission-denied', 'Employee profile is not linked to this account.');
 }
 
+
+async function resolveSmartSwapDiscoveryEmployee(context, payload = {}) {
+  const realEmployee = await resolveAuthenticatedEmployee(context, payload);
+  const preview = payload?.viewAsPreview && typeof payload.viewAsPreview === 'object' ? payload.viewAsPreview : null;
+  if (!preview) return realEmployee;
+
+  const configuredOwnerEmail = normalizeEmail(viewAsConfig?.ownerEmail);
+  const tokenEmail = normalizeEmail(context?.auth?.token?.email);
+  const realRole = normalizeRole(realEmployee?.data?.role);
+  if (!configuredOwnerEmail || realRole !== 'owner' || tokenEmail !== configuredOwnerEmail) {
+    throw new functions.https.HttpsError('permission-denied', 'View As is restricted to the configured Owner account.');
+  }
+  if (String(preview.mode || '').trim().toLowerCase() !== 'employee') {
+    throw new functions.https.HttpsError('permission-denied', 'Smart Swap View As requires a selected employee.');
+  }
+  const employeeDocumentId = String(preview.employeeDocumentId || '').trim();
+  if (!employeeDocumentId) throw new functions.https.HttpsError('invalid-argument', 'Select an employee to preview.');
+  const target = await db.collection('employees').doc(employeeDocumentId).get();
+  if (!target.exists) throw new functions.https.HttpsError('not-found', 'Preview employee was not found.');
+  const data = target.data() || {};
+  if (!evaluateEmployeeAccess(data, todayIsoRiyadh()).allowed) {
+    throw new functions.https.HttpsError('failed-precondition', 'Preview employee account is not active.');
+  }
+  return { id: target.id, ref: target.ref, data, callerUid: realEmployee.callerUid, viewAsPreview: true, realActorId: realEmployee.id };
+}
+
 function mapDeviceAccountBindingError(error) {
   if (!(error instanceof DeviceAccountBindingError)) return error;
   if (error.code === 'device-account-conflict') {
@@ -849,7 +960,7 @@ function swapAutoApprovalSettingsResponse(raw = {}) {
     configVersion: SWAP_AUTO_APPROVAL_CONFIG_VERSION,
     smartSwapsOnly: true,
     allowSameDaySwap: false,
-    minimumLeadHours: 12,
+    minimumLeadHours: 1,
     closeAtShiftStart: true,
     updatedAt: raw.updatedAt?.toDate ? raw.updatedAt.toDate().toISOString() : null,
     updatedByEmployeeId: String(raw.updatedByEmployeeId || ''),
@@ -888,7 +999,7 @@ exports.setSwapAutoApprovalEnabled = functions.https.onCall(async (requestOrData
     autoApprovalEnabled: payload.enabled,
     smartSwapsOnly: true,
     allowSameDaySwap: false,
-    minimumLeadHours: 12,
+    minimumLeadHours: 1,
     closeAtShiftStart: true,
   };
   const updatedByEmployeeId = String(employee.data?.employeeId || employee.data?.employeeIdNormalized || employee.id || '').trim();
@@ -909,11 +1020,38 @@ exports.setSwapAutoApprovalEnabled = functions.https.onCall(async (requestOrData
 
 exports.createSwapRequest = functions.https.onCall(async (requestOrData, responseOrContext) => {
   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
-  const toUserId = String(payload.toUserId || '').trim();
-  const yourShiftDate = String(payload.yourShiftDate || '').trim();
-  const colleagueShiftDate = String(payload.colleagueShiftDate || '').trim();
-  if (!toUserId || !yourShiftDate || !colleagueShiftDate) {
-    throw new functions.https.HttpsError('invalid-argument', 'toUserId, yourShiftDate, and colleagueShiftDate are required.');
+  const requestShape = String(payload.requestShape || 'single').trim().toLowerCase();
+  const discoveryOnly = payload.discoveryOnly === true;
+  if (discoveryOnly) {
+    if (String(payload.requestMode || '').trim().toLowerCase() !== 'smart') {
+      throw new functions.https.HttpsError('invalid-argument', 'Smart discovery validation requires Smart Swap mode.');
+    }
+    const candidates = Array.isArray(payload.candidates) ? payload.candidates : [];
+    if (!candidates.length) return { ok: true, requestShape: requestShape === 'linked' ? 'linked' : 'single', eligibleKeys: [] };
+    const employee = await resolveSmartSwapDiscoveryEmployee(context, payload);
+    try {
+      return await validateSmartSwapDiscovery({
+        db,
+        actor: employee,
+        payload: { ...payload, requestShape: requestShape === 'linked' ? 'linked' : 'single' },
+        now: new Date(),
+      });
+    } catch (error) {
+      throw mapSwapDecisionError(error);
+    }
+  }
+  if (requestShape === 'linked') {
+    const legs = Array.isArray(payload.linkedLegs) ? payload.linkedLegs : [];
+    if (legs.length !== 2 || legs.some((leg) => !String(leg?.toUserId || '').trim() || !String(leg?.yourShiftDate || '').trim() || !String(leg?.colleagueShiftDate || '').trim())) {
+      throw new functions.https.HttpsError('invalid-argument', 'Linked Swap requires two complete swap selections.');
+    }
+  } else {
+    const toUserId = String(payload.toUserId || '').trim();
+    const yourShiftDate = String(payload.yourShiftDate || '').trim();
+    const colleagueShiftDate = String(payload.colleagueShiftDate || '').trim();
+    if (!toUserId || !yourShiftDate || !colleagueShiftDate) {
+      throw new functions.https.HttpsError('invalid-argument', 'toUserId, yourShiftDate, and colleagueShiftDate are required.');
+    }
   }
 
   const employee = await resolveAuthenticatedEmployee(context, payload);
@@ -945,11 +1083,37 @@ exports.respondToSwap = functions.https.onCall(async (requestOrData, responseOrC
       actor: employee,
       swapId,
       response,
+      declineReasonCode: String(payload.declineReasonCode || '').trim(),
     });
   } catch (error) {
     throw mapSwapDecisionError(error);
   }
 });
+
+
+exports.reconcileLegacySwapAcceptance = functionsV1
+  .runWith({ timeoutSeconds: 300, memory: '256MB', failurePolicy: true })
+  .firestore.document('swaps/{swapId}')
+  .onWrite(async (change, context) => {
+    const before = change.before.exists ? change.before.data() || {} : null;
+    const after = change.after.exists ? change.after.data() || {} : null;
+    if (!shouldReconcileLegacyAcceptanceWrite(before, after)) return null;
+
+    const result = await reconcileLegacySwapAcceptanceTransaction({
+      db,
+      admin,
+      swapId: context.params.swapId,
+      now: new Date(),
+      observedBeforeStatus: String(before?.status || '').trim(),
+    });
+    console.log('Legacy swap acceptance reconciliation:', {
+      swapId: context.params.swapId,
+      outcome: result.outcome,
+      idempotent: result.idempotent === true,
+      repairedStatus: result.repairedStatus || null,
+    });
+    return null;
+  });
 
 exports.finalizeSwapDecision = functions.https.onCall(async (requestOrData, responseOrContext) => {
   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
@@ -972,6 +1136,9 @@ exports.finalizeSwapDecision = functions.https.onCall(async (requestOrData, resp
       actor: employee,
       swapId,
       decision,
+      reasonContractVersion: Number(payload.reasonContractVersion || 0),
+      reasonCode: String(payload.reasonCode || '').trim(),
+      reasonNote: String(payload.reasonNote || '').trim(),
     });
   } catch (error) {
     throw mapSwapDecisionError(error);
@@ -2680,7 +2847,7 @@ exports.notifyOrienteeTrainerAssignmentChanged = functionsV1.firestore
 
     const recipientId = await findOrienteeNotificationRecipient(after);
     if (!recipientId) {
-      console.log("Orientee trainer notification skipped: no recipient", context.params.assignmentId);
+      console.log("Orientee preceptor notification skipped: no recipient", context.params.assignmentId);
       return null;
     }
 
@@ -2688,16 +2855,16 @@ exports.notifyOrienteeTrainerAssignmentChanged = functionsV1.firestore
     if (!recipient || !isEligibleNotificationRecipient(recipient.data || {}, new Date())) return null;
     const newTrainerDisplayName = normalizeTrainerAssignmentText(after.trainerName || after.trainerEmployeeIdNormalized || after.trainerEmployeeId);
     if (!newTrainerDisplayName) return null;
-    const message = `Your assigned trainer has been changed to ${newTrainerDisplayName}.`;
+    const message = `Your assigned preceptor has been changed to ${newTrainerDisplayName}.`;
     await createNotificationOnce({
       db,
       admin,
       eventKey: `trainer_updated:${recipientId}:${context.params.assignmentId}:${afterTrainerKey}`,
       recipientEmployeeId: recipientId,
       type: 'trainer_updated',
-      title: 'Trainer Updated',
+      title: 'Preceptor Updated',
       body: message,
-      pushTitle: 'Trainer Updated',
+      pushTitle: 'Preceptor Updated',
       pushBody: message,
       entityType: 'orientee_manual_assignment',
       entityId: context.params.assignmentId,
@@ -2767,7 +2934,7 @@ function eventMessageForReason(event, reason) {
   if (reason === "updated") return `${label} for ${name}${datePart}${shiftPart} was updated.`;
   if (reason === "follow_up") return `${label} for ${name}${datePart}${shiftPart} needs follow-up.`;
   if (reason === "line_manager_closure") return `${label} for ${name}${datePart}${shiftPart} is ready for Line Manager closure.`;
-  if (reason === "orientee_unmatched") return `One or more orientees need trainer review${datePart}${shiftPart}.`;
+  if (reason === "orientee_unmatched") return `One or more orientees need preceptor review${datePart}${shiftPart}.`;
   return `${label} update for ${name}${datePart}${shiftPart}.`;
 }
 
@@ -3007,11 +3174,211 @@ async function createOrienteeEducationNotification({ recipientId, date, unmatche
   return { id: notificationRef.id, created };
 }
 
+function riyadhHour(date = new Date()) {
+  const hour = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Riyadh', hour: '2-digit', hourCycle: 'h23' }).format(date);
+  return Number(hour);
+}
+
+async function loadDailyClinicalReminderLocks(dateKey) {
+  const snapshot = await db.collection('shiftEventOperationalLocks').where('date', '==', dateKey).limit(321).get();
+  if (snapshot.size > 320) throw new Error(`Daily Clinical Progress reminder lock scope exceeded reviewed bound for ${dateKey}.`);
+  return snapshot.docs.map((document) => ({ id: document.id, ...(document.data() || {}) }));
+}
+
+async function loadDailyClinicalTraineeEventsForDate(dateKey) {
+  const snapshot = await db.collection('educatorHub').doc('traineeEvents').collection('events')
+    .where('affectedDates', 'array-contains', dateKey).limit(321).get();
+  if (snapshot.size > 320) throw new Error(`Daily Statistics and Evaluation event scope exceeded reviewed bound for ${dateKey}.`);
+  return snapshot.docs
+    .map((document) => ({ id: document.id, ...(document.data() || {}) }))
+    .filter((event) => String(event?.status || 'active').trim().toLowerCase() === 'active');
+}
+
+function dailyClinicalReminderHasEvent(activeEvents, employeeId, directory) {
+  const employeeKey = eventRecipientId(employeeId);
+  const directoryId = String(directory?.id || '').trim().toLowerCase();
+  const directoryData = directory?.data?.() || {};
+  const directoryEmployeeKey = eventRecipientId(directoryData.orienteeId || employeeId);
+  return (activeEvents || []).some((event) => {
+    const eventEmployeeKey = eventRecipientId(event?.orienteeId);
+    const eventDirectoryId = String(event?.directoryId || '').trim().toLowerCase();
+    return (!!employeeKey && eventEmployeeKey === employeeKey)
+      || (!!directoryEmployeeKey && eventEmployeeKey === directoryEmployeeKey)
+      || (!!directoryId && eventDirectoryId === directoryId);
+  });
+}
+
+function dailyClinicalReminderRequirement(row, clinicalDate) {
+  const source = row?.sourceMember || row || {};
+  const code = String(source?.orienteeCode || row?.shiftCode || source?.shiftCode || '').trim().toUpperCase();
+  const selectedShift = String(row?.shift || source?.sourceShift || '').trim().toLowerCase();
+  const resolved = resolveTargetContext(source, clinicalDate, selectedShift, row?.coverageArea || row?.category || '');
+  const area = normalizeDailyClinicalArea(resolved?.targetArea || row?.coverageArea || row?.category || source?.targetArea || source?.sourceRosterType || source?.rosterType);
+  const track = area === 'ambulatory' ? resolveDailyClinicalAmbulatoryTrack(code) : null;
+  const template = getDailyClinicalTemplate(area, track?.id || '');
+  if (!template || (area === 'ambulatory' && !track)) return null;
+  return { dateKey: clinicalDate, area, trackId: track?.id || '', trackLabel: track?.label || '', code };
+}
+
+async function resolveDailyClinicalReminderDirectory(employeeId) {
+  const cleanId = eventRecipientId(employeeId);
+  if (!cleanId) return null;
+  const direct = await db.collection('orienteeDirectory').doc(cleanId).get();
+  if (direct.exists) return direct;
+  const query = await db.collection('orienteeDirectory').where('orienteeId', '==', cleanId).limit(1).get();
+  return query.empty ? null : query.docs[0];
+}
+
+async function runDailyClinicalProgressReminderSweep(scheduledAt = new Date()) {
+  const hour = riyadhHour(scheduledAt);
+  if (hour !== 6 && hour !== 18) throw new Error(`Unsupported Daily Clinical Progress reminder hour: ${hour}`);
+  const runDate = toRiyadhIsoDate(scheduledAt);
+  const clinicalDate = hour === 6 ? addDaysIsoDate(runDate, -1) : runDate;
+  const slot = hour === 6 ? '06:00' : '18:00';
+  const expectedShift = hour === 18 ? 'Day' : ''; // 06:00 rechecks every unresolved trainee from the completed clinical day.
+  const [coverageDocs, locks, activeEvents] = await Promise.all([
+    loadTodayCoverageDocs(clinicalDate),
+    loadDailyClinicalReminderLocks(clinicalDate),
+    loadDailyClinicalTraineeEventsForDate(clinicalDate),
+  ]);
+  if (!coverageDocs.length) return { slot, clinicalDate, candidates: 0, reminded: 0, skippedSubmitted: 0, skippedEvent: 0, skippedIneligible: 0 };
+
+  const duty = applyOperationalLocksToDutySnapshot(buildDutyRosterSnapshot(coverageDocs), locks, canonicalEmployeeId);
+  const candidateMap = new Map();
+  for (const row of duty.trainees || []) {
+    if (expectedShift && String(row?.shift || '').trim() !== expectedShift) continue;
+    const id = eventRecipientId(row?.employeeId);
+    if (id && !candidateMap.has(id)) candidateMap.set(id, row);
+  }
+  // Ambulatory OR can be represented on the staff surface in the current roster projection.
+  for (const row of duty.staff || []) {
+    const code = String(row?.shiftCode || '').trim().toUpperCase();
+    const area = String(row?.coverageArea || row?.category || '').trim().toLowerCase();
+    const id = eventRecipientId(row?.employeeId);
+    if (id && code === 'OR' && area === 'ambulatory' && (!expectedShift || String(row?.shift || '').trim() === expectedShift) && !candidateMap.has(id)) candidateMap.set(id, row);
+  }
+
+  let reminded = 0;
+  let skippedSubmitted = 0;
+  let skippedEvent = 0;
+  let skippedIneligible = 0;
+  for (const [employeeId, row] of candidateMap.entries()) {
+    const requirement = dailyClinicalReminderRequirement(row, clinicalDate);
+    if (!requirement) { skippedIneligible += 1; continue; }
+    const directory = await resolveDailyClinicalReminderDirectory(employeeId);
+    if (!directory) { skippedIneligible += 1; continue; }
+    const directoryData = directory.data() || {};
+    if (directoryData.orienteeActive === false) { skippedIneligible += 1; continue; }
+    if (dailyClinicalReminderHasEvent(activeEvents, employeeId, directory)) { skippedEvent += 1; continue; }
+    const recordId = dailyClinicalProgressRecordId(directory.id, clinicalDate);
+    const recordRef = db.collection('educatorHub').doc('dailyClinicalProgress')
+      .collection('trainees').doc(dailyClinicalTraineeKey(directory.id))
+      .collection('items').doc(recordId);
+    const recordSnap = await recordRef.get();
+    const status = recordSnap.exists ? String(recordSnap.data()?.status || '').trim().toLowerCase() : '';
+    if (isDailyClinicalSubmittedStatus(status)) { skippedSubmitted += 1; continue; }
+    const returned = status === 'returned_to_trainee';
+    const title = 'Daily Statistics and Evaluation reminder';
+    const body = returned
+      ? 'Your Daily Statistics and Evaluation was returned for an update. Complete and resubmit it before check-out.'
+      : 'Your Daily Statistics and Evaluation is still pending. Complete and submit it before check-out.';
+    const result = await createNotificationOnce({
+      db,
+      admin,
+      eventKey: `daily-progress:reminder:${clinicalDate}:${slot}:${employeeId}`,
+      recipientEmployeeId: employeeId,
+      type: 'daily_clinical_progress',
+      title,
+      body,
+      pushTitle: title,
+      pushBody: body,
+      entityType: 'daily_clinical_progress',
+      entityId: recordId,
+      targetRoute: 'DailyClinicalProgress',
+      data: {
+        recordId,
+        directoryId: directory.id,
+        dateKey: clinicalDate,
+        dailyClinicalAudience: 'trainee',
+        reminderSlot: slot,
+        progressStatus: status || 'not_started',
+        area: requirement.area,
+        trackId: requirement.trackId,
+      },
+    });
+    if (result?.created) reminded += 1;
+  }
+  return { slot, clinicalDate, shiftScope: expectedShift || 'All', candidates: candidateMap.size, reminded, skippedSubmitted, skippedEvent, skippedIneligible };
+}
+
+function dailyClinicalEducatorSummaryRecipients(coverageDocs, locks) {
+  const duty = applyOperationalLocksToDutySnapshot(buildDutyRosterSnapshot(coverageDocs), locks, canonicalEmployeeId);
+  const recipients = new Map();
+  for (const row of duty.staff || []) {
+    const employeeId = eventRecipientId(row?.employeeId);
+    const code = String(row?.shiftCode || '').trim().toUpperCase();
+    if (!employeeId || !code) continue;
+    if (isEducation9DCode(code) || (employeeId === '8994' && code.startsWith('9'))) {
+      recipients.set(employeeId, { employeeId, code });
+    }
+  }
+  return Array.from(recipients.values());
+}
+
+async function runDailyClinicalEducatorQueueSummary(scheduledAt = new Date()) {
+  const dateKey = toRiyadhIsoDate(scheduledAt);
+  const [coverageDocs, locks, rootSnap] = await Promise.all([
+    loadTodayCoverageDocs(dateKey),
+    loadDailyClinicalReminderLocks(dateKey),
+    db.collection('educatorHub').doc('dailyClinicalProgress').get(),
+  ]);
+  const pendingEducator = Math.max(0, Number(rootSnap.data()?.pendingEducatorCount || 0));
+  if (!pendingEducator) return { dateKey, pendingEducator: 0, recipients: 0, sent: 0 };
+  if (!coverageDocs.length) return { dateKey, pendingEducator, recipients: 0, sent: 0 };
+
+  const recipients = dailyClinicalEducatorSummaryRecipients(coverageDocs, locks);
+  if (!recipients.length) return { dateKey, pendingEducator, recipients: 0, sent: 0 };
+
+  const title = 'Daily Statistics and Evaluation';
+  const body = pendingEducator === 1
+    ? '1 evaluation is waiting for Educator review.'
+    : `${pendingEducator} evaluations are waiting for Educator review.`;
+  let sent = 0;
+  for (const recipient of recipients) {
+    const result = await createNotificationOnce({
+      db,
+      admin,
+      eventKey: `daily-progress:educator-summary:${dateKey}:07:30:${recipient.employeeId}`,
+      recipientEmployeeId: recipient.employeeId,
+      type: 'daily_clinical_progress',
+      title,
+      body,
+      pushTitle: title,
+      pushBody: body,
+      entityType: 'daily_clinical_progress',
+      entityId: 'educator_queue',
+      targetRoute: 'EducatorHub',
+      data: {
+        dateKey,
+        dailyClinicalAudience: 'educator',
+        pendingEducatorCount: pendingEducator,
+        summarySlot: '07:30',
+      },
+    });
+    if (result?.created) sent += 1;
+  }
+  return { dateKey, pendingEducator, recipients: recipients.length, sent };
+}
+
 exports.dailyOrienteeEducationMatchingReminder = functionsV1.pubsub
-  .schedule("0 6 * * *")
+  .schedule("0 6,18 * * *")
   .timeZone("Asia/Riyadh")
-  .onRun(async () => {
-    const today = toRiyadhIsoDate();
+  .onRun(async (context) => {
+    const scheduledAt = context?.timestamp ? new Date(context.timestamp) : new Date();
+    const progressResult = await runDailyClinicalProgressReminderSweep(scheduledAt);
+    console.log('Daily Clinical Progress reminder sweep complete:', progressResult);
+    if (riyadhHour(scheduledAt) !== 6) return null; // Legacy orientee-matching reminder remains 06:00 only.
+    const today = toRiyadhIsoDate(scheduledAt);
     const coverageDocs = await loadTodayCoverageDocs(today);
     if (!coverageDocs.length) {
       console.log("dailyOrienteeEducationMatchingReminder skipped: no coverage docs", today);
@@ -3054,6 +3421,22 @@ exports.dailyOrienteeEducationMatchingReminder = functionsV1.pubsub
       if (notification.created) sent += 1;
     }
     console.log("dailyOrienteeEducationMatchingReminder sent:", sent, "date:", today);
+    return null;
+  });
+
+
+exports.dailyPersonnelWorkflowNotifications = functionsV1.pubsub
+  .schedule("30 7,8,11,13,14 * * *")
+  .timeZone("Asia/Riyadh")
+  .onRun(async (context) => {
+    const scheduledAt = context?.timestamp ? new Date(context.timestamp) : new Date();
+    if (riyadhHour(scheduledAt) === 7) {
+      const result = await runDailyClinicalEducatorQueueSummary(scheduledAt);
+      console.log("Daily Statistics and Evaluation Educator queue summary complete:", result);
+      return null;
+    }
+    const result = await runDailyPersonnelNotifications({ db, admin, now: scheduledAt });
+    console.log("dailyPersonnelWorkflowNotifications complete:", result);
     return null;
   });
 
@@ -3161,6 +3544,15 @@ exports.sendPushOnNotificationCreated = functionsV1.firestore.document("notifica
       loadStatsGroup: String(notification.loadStatsGroup || ""),
       loadStatsReminderStage: String(notification.loadStatsReminderStage || ""),
       loadStatsReminderRun: String(notification.loadStatsReminderRun || ""),
+      personnelNotificationKind: String(notification.personnelNotificationKind || ""),
+      personnelLane: String(notification.personnelLane || ""),
+      personnelRequirementKey: String(notification.personnelRequirementKey || ""),
+      personnelSubmissionId: String(notification.personnelSubmissionId || ""),
+      personnelSubmissionKind: String(notification.personnelSubmissionKind || ""),
+      personnelFilter: String(notification.personnelFilter || ""),
+      expiryDate: String(notification.expiryDate || ""),
+      queueCount: String(notification.queueCount || ""),
+      popupOnFirstAppEntry: notification.popupOnFirstAppEntry === true ? "true" : "false",
     };
     const pushContent = pushContentForNotification(notification, title, body);
     const messages = targets.map((target) => ({

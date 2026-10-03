@@ -523,7 +523,7 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
     return ["cc", "gc", "er", "cctt_bronch", "ambulatory", "education"].includes(area) ? area : base;
   }
   function usesCoverageStaff(area) {
-    return ["pft", "pr", "bronchoscopy", "ambulatory", "educator9d", "education", "cctt_bronch"].includes(clean(area).toLowerCase());
+    return ["pft", "pr", "bronchoscopy", "racd", "ambulatory", "educator9d", "education", "cctt_bronch"].includes(clean(area).toLowerCase());
   }
   function coverageStaffKey(member) {
     const id = normalizeEmployeeId(member?.employeeIdNormalized || member?.employeeId);
@@ -544,6 +544,7 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
     const dayStaff = [...(planDay.onDutyStaffDay || [])];
     const nightStaff = [...(planDay.onDutyStaffNight || [])];
     const coverageStaff = [...(planDay.coverageStaff || [])];
+    const baseRacdCoverageCount = countCategory(planDay.coverageStaff || [], "racd");
     const consumedUnavailable = new Set();
     orderedOperationalEvents(eventMap).forEach((event) => {
       if (!eventApplies(event, planDay.date)) return;
@@ -568,14 +569,20 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
         if (!member) return;
         const nextCode = event.newShiftCode || event.code || member.shiftCode;
         const nextArea = event.area || inferAreaFromShiftCode(nextCode, member.area);
+        const classifiedTarget = classifyScheduleCode(nextCode, { rosterType: nextArea || member.rosterType || member.area });
+        const nextCategory = classifiedTarget.classification === "clinic" && classifiedTarget.category
+          ? classifiedTarget.category
+          : usesCoverageStaff(nextArea)
+            ? nextArea
+            : (member.category === "cctt_bronch" ? "" : member.category);
         const updated = {
           ...member,
           area: nextArea,
-          category: usesCoverageStaff(nextArea) ? nextArea : (member.category === "cctt_bronch" ? "" : member.category),
+          category: nextCategory,
           shift,
           shiftCode: nextCode,
         };
-        (usesCoverageStaff(nextArea) ? coverageStaff : sourceList).push(updated);
+        (usesCoverageStaff(nextCategory || nextArea) ? coverageStaff : sourceList).push(updated);
         return;
       }
       if (SUPPORT_EVENT_TYPES.has(event.eventType)) {
@@ -595,11 +602,14 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
         (usesCoverageStaff(nextArea) ? coverageStaff : (shift === "night" ? nightStaff : dayStaff)).push(member);
       }
     });
+    const projectedCoverageStaff = deduplicateEventStaff(coverageStaff);
+    const racdCoverageDelta = countCategory(projectedCoverageStaff, "racd") - baseRacdCoverageCount;
     return recalcCoverage({
       ...planDay,
+      racdCoordinator: Math.max(0, safeNumber(planDay.racdCoordinator) + racdCoverageDelta),
       onDutyStaffDay: deduplicateEventStaff(dayStaff),
       onDutyStaffNight: deduplicateEventStaff(nightStaff),
-      coverageStaff: deduplicateEventStaff(coverageStaff),
+      coverageStaff: projectedCoverageStaff,
     });
   }
   function coverageValue(day, group, shift) {

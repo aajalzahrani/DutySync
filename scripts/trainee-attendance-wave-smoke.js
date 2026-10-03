@@ -4,7 +4,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const crypto = require('crypto');
 const {
   CHECK_IN_QR_EARLY_MINUTES,
   LATE_CHECK_IN_CONFIRMATION_MS,
@@ -22,6 +22,11 @@ const {
   signCompactQr,
   verifyCompactQr,
 } = require('../functions/traineeAttendance');
+const {
+  classifyScheduleCode,
+  isOrienteeCode,
+  resolveOrienteeTrainerTarget,
+} = require('../functions/shared/domain/scheduleCodes');
 
 const ROOT = path.resolve(__dirname, '..');
 const read = (name) => fs.readFileSync(path.join(ROOT, name), 'utf8');
@@ -31,8 +36,14 @@ const indexSource = read('functions/index.js');
 const scannerSource = read('app/TraineeAttendanceQrScannerScreen.tsx');
 const displaySource = read('app/TraineeAttendanceQrDisplayScreen.tsx');
 const serviceSource = read('app/traineeAttendance/traineeAttendanceService.ts');
+const typesSource = read('app/traineeAttendance/traineeAttendanceTypes.ts');
+const traineeScreenSource = read('app/TraineeAttendanceScreen.tsx');
+const matchingSource = read('functions/orienteeMatching.js');
+const scheduleCodeSource = read('functions/shared/domain/scheduleCodes.js');
 const repositorySource = read('app/educationOperations/educationTrainerRepository.ts');
 const educatorHubSource = read('functions/educatorHub.js');
+const educationSource = read('functions/educationalActivities.js').replace(/\r\n/g, '\n');
+const educationClientSource = read('app/educationalActivities/educationalActivityService.ts').replace(/\r\n/g, '\n');
 
 class TestHttpsError extends Error {
   constructor(code, message) { super(message); this.code = code; }
@@ -56,6 +67,7 @@ function check(label, run) {
   console.log(`PASS ${String(passes.length).padStart(2, '0')} ${label}`);
 }
 function includes(source, value, label = value) { assert(source.includes(value), `Missing ${label}`); }
+function assertNoOnSnapshotCall(source) { assert(!/\bonSnapshot\s*\(/.test(source)); }
 
 const automatic = resolveRelationships({ coverageDocs, manualAssignments: [], locks: [], dateKey, canonicalEmployeeId });
 assert.strictEqual(automatic.length, 1);
@@ -137,7 +149,7 @@ const checkoutBoundary = times.endMs + NORMAL_CHECKOUT_WINDOW_MINUTES * 60 * 100
 const afterCheckoutGrace = checkoutBoundary + 60 * 1000;
 const qrBaseMs = Date.parse(`${dateKey}T08:00:00+03:00`);
 
-check('eligible trainer can open check-in QR', () => { includes(attendanceSource, 'You do not currently control a trainee attendance session'); includes(attendanceSource, 'issue_qr_bundle'); });
+check('eligible trainer can open check-in QR', () => { includes(attendanceSource, 'You do not currently control an orientee attendance session'); includes(attendanceSource, 'issue_qr_bundle'); });
 check('unrelated trainer is denied', () => includes(attendanceSource, 'if (!assigned.length) throw new HttpsError("permission-denied"'));
 check('trainee can preview a valid check-in', () => includes(attendanceSource, 'confirmationToken: signPayload'));
 check('scan alone does not commit', () => { includes(scannerSource, "setState('preview')"); assert(!/previewTraineeAttendanceQr[\s\S]{0,180}confirmTraineeAttendance\(/.test(scannerSource)); });
@@ -154,7 +166,7 @@ check('wrong-purpose QR is denied', () => {
   assert.strictEqual(verifyCompactQr(secret, token, qrBaseMs + (QR_TOKEN_MS * 2) + 1000, TestHttpsError).action, 'check_out');
   includes(attendanceSource, 'expectedPurpose !== validated.action');
 });
-check('replaced or stale trainer is denied', () => includes(attendanceSource, 'This code was issued by a trainer who is no longer assigned to you'));
+check('replaced or stale trainer is denied', () => includes(attendanceSource, 'This code was issued by a preceptor who is no longer assigned to you'));
 check('explicit A to B reassignment transfers authority', () => { assert.strictEqual(base.trainerEmployeeId, 'a100'); assert.strictEqual(reassigned.trainerEmployeeId, 'b100'); assert.strictEqual(reassigned.sessionId, base.sessionId); });
 check('Trainer A old QR invalidates after transfer', () => { includes(attendanceSource, 'tokenIdentity(secret, relationship.trainerEmployeeId)'); includes(attendanceSource, 'confirmation.ih'); });
 check('Trainer B sees existing attendance by stable session identity', () => assert.strictEqual(reassigned.sessionId, base.sessionId));
@@ -176,7 +188,7 @@ check('Trainee Event Absence maps to factual absence rather than excused event-a
   assert.strictEqual(absenceAdjusted.attendanceExpected, false);
   assert.strictEqual(absenceAdjusted.eventAttendanceOutcome, 'ABSENT');
 });
-check('normal checkout before allowed window is denied', () => assert.throws(() => attendanceStateAllows('check_out', { status: 'CHECKED_IN' }, base, earlyNow, TestHttpsError), /Leaving early requires trainer approval/));
+check('normal checkout before allowed window is denied', () => assert.throws(() => attendanceStateAllows('check_out', { status: 'CHECKED_IN' }, base, earlyNow, TestHttpsError), /Leaving early requires preceptor approval/));
 check('normal checkout opens at scheduled shift end', () => assert.strictEqual(attendanceStateAllows('check_out', { status: 'CHECKED_IN' }, base, times.endMs, TestHttpsError), undefined));
 check('normal checkout remains open for exactly 60 post-shift minutes', () => {
   assert.strictEqual(NORMAL_CHECKOUT_WINDOW_MINUTES, 60);
@@ -200,29 +212,65 @@ check('another trainee cannot use Early Leave QR', () => includes(attendanceSour
 check('Early Leave preview does not commit', () => { includes(serviceSource, "callAttendance<{ confirmationToken: string; preview: TraineeAttendancePreview }>('preview'"); includes(scannerSource, "setState('preview')"); includes(scannerSource, 'Confirm ${attendanceActionLabel(preview.action)}'); });
 check('Early Leave confirm uses server timestamp', () => { includes(attendanceSource, 'checkOutAt: admin.firestore.FieldValue.serverTimestamp()'); includes(attendanceSource, 'earlyLeaveRequestStatus: "COMPLETED"'); });
 check('earlyLeaveMinutes uses authoritative schedule end', () => { assert.strictEqual(attendanceStateAllows('early_leave', { status: 'CHECKED_IN' }, base, earlyNow, TestHttpsError), undefined); includes(attendanceSource, '(times.endMs - serverNowMs) / 60000'); });
-check('trainer change between Early Leave issue and confirm is denied', () => { includes(attendanceSource, 'Trainer assignment changed. Scan a new code'); includes(attendanceSource, 'assertAuthoritySnapshot(relationship, assignmentSnapshot, eventCoverageSnapshot)'); includes(attendanceSource, 'Trainer coverage changed. Scan a new code'); });
+check('trainer change between Early Leave issue and confirm is denied', () => { includes(attendanceSource, 'Preceptor assignment changed. Scan a new code'); includes(attendanceSource, 'assertAuthoritySnapshot(relationship, assignmentSnapshot, eventCoverageSnapshot)'); includes(attendanceSource, 'Preceptor coverage changed. Scan a new code'); });
 check('Trainer B can issue replacement Early Leave approval', () => { assert.strictEqual(reassigned.status, 'manual'); assert.strictEqual(reassigned.trainerEmployeeId, 'b100'); });
 check('unavailable explicit trainer fails closed', () => assert.strictEqual(unavailableB.status, 'TRAINER_REASSIGNMENT_REQUIRED'));
 check('attendance does not synthesize a replacement trainer', () => { assert.strictEqual(unavailableB.trainer, null); assert.strictEqual(unavailableB.trainerEmployeeId, ''); });
 check('direct unauthorized assignment write is denied', () => { includes(rules, 'match /orienteeManualAssignments/{assignmentId}'); includes(rules, 'allow write: if false;'); includes(repositorySource, "httpsCallable(cloudFunctions, 'traineeAttendanceApi')"); assert(!repositorySource.includes('setDoc(assignmentRef'));; });
 check('direct attendance Firestore mutation is denied', () => { includes(rules, 'match /traineeAttendance/{document=**}'); includes(rules, 'match /traineeAttendanceSecrets/{document=**}'); });
-check('Educational Activities QR sources remain unchanged', () => {
-  const changed = execFileSync('git', ['diff', '--name-only', 'HEAD', '--', 'app/educationalActivities', 'app/EducationalActivityQrDisplayScreen.tsx', 'app/EducationalActivityQrScannerScreen.tsx', 'functions/educationalActivities.js', 'functions/educationalActivityV2.js'], { cwd: ROOT, encoding: 'utf8' }).trim();
-  assert.strictEqual(changed, '');
+check('Educational Activities QR contract remains unchanged', () => {
+  const sha256Text = (value) => crypto.createHash('sha256').update(String(value || '').replace(/\r\n/g, '\n'), 'utf8').digest('hex').toUpperCase();
+  const fileHash = (name) => sha256Text(read(name));
+  const sliceHash = (source, startMarker, endMarker) => {
+    const start = source.indexOf(startMarker);
+    const end = source.indexOf(endMarker, start + startMarker.length);
+    assert(start >= 0, `Missing QR contract start marker: ${startMarker}`);
+    assert(end > start, `Missing QR contract end marker: ${endMarker}`);
+    return sha256Text(source.slice(start, end));
+  };
+
+  const unchangedQrFiles = {
+    'app/EducationalActivityQrDisplayScreen.tsx': 'A3BD06992DB67F97703DFCCAB34723409285EBC7F0569C40F75CCC105194BE51',
+    'app/EducationalActivityQrScannerScreen.tsx': 'A9598B5A9044163A56FA4F3FD50DC99598256E809BA470A141D9FC44CC9E7864',
+    'app/educationalActivities/EducationalQrCode.tsx': '29C71D67DB27F062C28803904424B3B4CA9D051DE940BA8869D4CBA550E4AF62',
+    'app/educationalActivities/educationalAttendanceQr.ts': 'DC7FC93054DE0D5D12CBEFFFDBCFB2F7C748952A9FD1AB479A9E87A663C69A3D',
+    'app/educationalActivities/educationalQrEncoder.ts': '9B667FA4A54BC513AC58017118AAFF8ECEF975C94650CFCE53F3C9D87CF12B2A',
+    'functions/educationalActivityV2.js': '3D03159A5E08C20C17016DA9C56E5EAAFECCF92D8E0BB6C18448A6FDE289B0E5',
+  };
+  for (const [name, expectedHash] of Object.entries(unchangedQrFiles)) {
+    assert.strictEqual(fileHash(name), expectedHash, `${name} QR source changed`);
+  }
+
+  assert.strictEqual(
+    sliceHash(educationClientSource, 'export async function getEducationalSessionQr(sessionId: string, user?: any) {', 'export async function updateEducationalManualAttendance('),
+    'D51222CE1645A3E6017C1664E1722AF7B632F2A18F55EA05CC9D6871C286E338',
+    'Education client QR service contract changed',
+  );
+
+  const backendQrSlices = [
+    ['function parseEducationalQrPayload(payload) {', 'function qrCheckInEligibility({', '51DF4A7EEC1E7339010A19FB14B0BCBCBD2F39476C1555B790987FB62A9E9894'],
+    ['function qrCheckInEligibility({', 'function deterministicId(...parts) {', '0C961BB019B3A747C5833964758AC15CD96234ED9430767CBEBF01C6D81C9B6B'],
+    ['function qrAccessAllowed(activityStatus, sessionStatus) {', 'function requestDecisionHistory(data = {}) {', '603AD0F92FC4324E94CD8A204ABB88E02E18270114ACD1C28430C24230965F7B'],
+    ['  async function ensureQrSecret(session, actor, regenerate = false) {', '  async function writeNotification({', '31CC55A85DF230CCA890E8D348FB4F212AD78E22E957FB313450169EDF356094'],
+    ['  const getEducationalSessionQr = onEducationalCall(async (data, context) => {', '  const updateEducationalManualAttendance = onEducationalCall(async (data, context) => {', 'B4E852A77A3A2E8E07E5EDC129ED0B6283F7C028BC7A7FBF4BD8A2474EF3014A'],
+  ];
+  for (const [startMarker, endMarker, expectedHash] of backendQrSlices) {
+    assert.strictEqual(sliceHash(educationSource, startMarker, endMarker), expectedHash, `Education backend QR contract changed at ${startMarker}`);
+  }
 });
 check('existing Educator Hub matching behavior is preserved', () => { assert.strictEqual(base.status, 'matched'); includes(educatorHubSource, 'buildDutyContextForTrainee'); });
-check('existing Events Wave 3 authority is not used as attendance state', () => { assert(!attendanceSource.includes('shiftEventMutation')); includes(attendanceSource, 'immutableProjection: true'); includes(educatorHubSource, 'Attendance-linked Early Leave is managed from Trainee Attendance'); });
+check('existing Events Wave 3 authority is not used as attendance state', () => { assert(!attendanceSource.includes('shiftEventMutation')); includes(attendanceSource, 'immutableProjection: true'); includes(educatorHubSource, 'Attendance-linked Early Leave is managed from Orientee Attendance'); });
 check('separate DSTA1 namespace is used', () => { assert.strictEqual(QR_NAMESPACE, 'DSTA1'); assert.strictEqual(QR_BUNDLE_SIZE, 6); assert(!attendanceSource.includes('EAQR')); });
 check('all Attendance QR tokens remain exactly 15 seconds with zero overlap', () => {
   assert.strictEqual(QR_TOKEN_MS, 15000);
   assert.strictEqual(QR_TOKEN_OVERLAP_MS, 0);
 });
-check('QR bundle rotates locally without Firestore rotation writes', () => { includes(displaySource, 'setInterval'); includes(displaySource, 'bundle.tokens.find'); assert(!displaySource.includes('onSnapshot')); });
-check('preview and confirm revalidate authenticated trainee identity', () => { includes(attendanceSource, 'Attendance confirmation is available to trainees only'); includes(attendanceSource, 'confirmation belongs to another account'); });
+check('QR bundle rotates locally without Firestore rotation writes', () => { includes(displaySource, 'setInterval'); includes(displaySource, 'bundle.tokens.find'); assertNoOnSnapshotCall(displaySource); });
+check('preview and confirm revalidate authenticated trainee identity', () => { includes(attendanceSource, 'Attendance confirmation is available to orientees only'); includes(attendanceSource, 'confirmation belongs to another account'); });
 check('exact trainer actor identity is audited', () => { includes(attendanceSource, 'effectiveTrainerAuthUid'); includes(attendanceSource, 'approvedByAuthUid: clean(existing?.earlyLeaveDecisionByAuthUid, 200) || effectiveTrainerAuthUid'); });
 check('manual reassignment is revision guarded and audited', () => { includes(attendanceSource, 'expectedRevision'); includes(attendanceSource, 'orienteeManualAssignmentAudits'); includes(attendanceSource, 'systemSignals'); });
 check('attendance writes are revision guarded and audited', () => { includes(attendanceSource, 'traineeAttendanceAudits'); includes(attendanceSource, 'revision,'); includes(attendanceSource, 'lastClientRequestId'); });
-check('normal checkout cannot bypass Early Leave', () => includes(attendanceSource, 'Normal check-out opens when the shift ends. Leaving early requires trainer approval.'));
+check('normal checkout cannot bypass Early Leave', () => includes(attendanceSource, 'Normal check-out opens when the shift ends. Leaving early requires preceptor approval.'));
 check('completed attendance rejects a second checkout as idempotent no-op', () => assert.strictEqual(attendanceStateAllows('check_out', { status: 'EARLY_LEAVE_APPROVED' }, base, afterEnd, TestHttpsError), 'idempotent'));
 check('callable is exported as one bounded API surface', () => { includes(indexSource, 'exports.traineeAttendanceApi = functions.https.onCall'); includes(attendanceSource, '.limit(MANUAL_ASSIGNMENT_LIMIT + 1)'); includes(attendanceSource, '.limit(OPERATIONAL_LOCK_LIMIT + 1)'); });
 check('Auto Checkout is Cloud Tasks driven without a polling sweep or attendance create trigger', () => {
@@ -242,7 +290,7 @@ check('Auto Checkout scheduling fails closed before check-in transaction commit'
 });
 check('Auto Checkout notification retries are deduped instead of being swallowed', () => {
   includes(attendanceSource, 'const eventKey = `attendance:auto_checkout:${sessionId}:${dueAtMs}`;');
-  includes(attendanceSource, 'Trainee Attendance Auto Checkout notification error:');
+  includes(attendanceSource, 'Orientee Attendance Auto Checkout notification error:');
   const notifyStart = attendanceSource.indexOf('async function notifyAutoCheckout');
   const notifyEnd = attendanceSource.indexOf('async function onTask', notifyStart);
   assert(attendanceSource.slice(notifyStart, notifyEnd).includes('throw error;'));
@@ -253,7 +301,7 @@ check('no-show absence is server-derived and only correction creates factual att
 });
 check('Attendance reads Trainee Events through a bounded server query and adds no listeners', () => {
   includes(attendanceSource, '.limit(TRAINEE_EVENT_DAY_LIMIT + 1)');
-  assert(!attendanceSource.includes('onSnapshot'));
+  assertNoOnSnapshotCall(attendanceSource);
 });
 check('Trainee Event contract exposes exactly the seven reviewed choices and explicit effective shift for Code Change', () => {
   ['Sick Leave', 'Emergency Leave', 'Death Leave', 'Absence', 'Code Change', 'Early Leave', 'Late Coming'].forEach((label) => includes(educatorHubSource, label));
@@ -274,6 +322,137 @@ check('overnight attendance retains the prior service date through handover', ()
   const nightCoverage = [{ id: `${dateKey}_cc`, date: dateKey, rosterType: 'cc', orienteeStaff: [{ ...trainee, orienteeCode: 'ONC1', shiftCode: 'ONC1', sourceShift: 'night', startTime: '19:00', endTime: '07:00' }], onDutyStaffNight: [{ ...trainerA, shiftCode: 'N1', shift: 'night' }] }];
   const night = resolveRelationships({ coverageDocs: nightCoverage, manualAssignments: [], locks: [], dateKey, canonicalEmployeeId })[0];
   assert.strictEqual(relationshipWindowScore(night, Date.parse('2026-09-17T01:00:00+03:00')), 3);
+});
+
+const nineCoverageDocs = [
+  {
+    id: `${dateKey}_ambulatory`,
+    date: dateKey,
+    rosterType: 'ambulatory',
+    coverageStaff: [
+      { employeeId: 'T9OL', employeeName: 'Trainee 9OL', shiftCode: '9OL', rosterType: 'ambulatory', sourceRosterType: 'ambulatory', shift: 'admin', date: dateKey },
+      { employeeId: 'T9OR', employeeName: 'Trainee 9OR', shiftCode: '9OR', rosterType: 'ambulatory', sourceRosterType: 'ambulatory', shift: 'admin', date: dateKey },
+      { employeeId: 'T9OS', employeeName: 'Trainee 9OS', shiftCode: '9OS', rosterType: 'ambulatory', sourceRosterType: 'ambulatory', shift: 'admin', date: dateKey },
+      { employeeId: 'T9OH', employeeName: 'Trainee 9OH', shiftCode: '9OH', rosterType: 'ambulatory', sourceRosterType: 'ambulatory', shift: 'admin', date: dateKey },
+      { employeeId: 'P9', employeeName: 'Ambulatory 9P', shiftCode: '9P', rosterType: 'ambulatory', sourceRosterType: 'ambulatory', shift: 'admin', date: dateKey },
+      { employeeId: 'DA9', employeeName: 'Ambulatory 9DA', shiftCode: '9DA', rosterType: 'ambulatory', sourceRosterType: 'ambulatory', shift: 'admin', date: dateKey },
+    ],
+  },
+  {
+    id: `${dateKey}_cc`,
+    date: dateKey,
+    rosterType: 'cc',
+    coverageStaff: [
+      { employeeId: 'WRONG9P', employeeName: 'CC 9P', shiftCode: '9P', rosterType: 'cc', sourceRosterType: 'cc', shift: 'admin', date: dateKey },
+    ],
+  },
+];
+const nineRelationships = resolveRelationships({ coverageDocs: nineCoverageDocs, manualAssignments: [], locks: [], dateKey, canonicalEmployeeId });
+const nineByCode = new Map(nineRelationships.map((item) => [String(item.entry?.shiftCode || item.entry?.orienteeCode || '').toUpperCase(), item]));
+
+check('9OL 9OR 9OS and 9OH prefixes are canonical 9-hour Ambulatory trainee codes without changing other 9-duty codes', () => {
+  for (const code of ['9OL', '9OL2', '9OR', '9ORX', '9OS', '9OS1', '9OH', '9OH7']) {
+    assert.strictEqual(isOrienteeCode(code), true, code);
+    const classified = classifyScheduleCode(code, { rosterType: 'ambulatory' });
+    assert.strictEqual(classified.isOrientee, true, code);
+    assert.strictEqual(classified.shift, 'day', code);
+    assert.strictEqual(classified.durationHours, 9, code);
+    assert.strictEqual(classified.area, 'ambulatory', code);
+  }
+  assert.strictEqual(isOrienteeCode('9P'), false);
+  assert.strictEqual(isOrienteeCode('9DA'), false);
+  assert.strictEqual(isOrienteeCode('9O'), false);
+  assert.strictEqual(classifyScheduleCode('9O', { rosterType: 'ambulatory' }).classification, 'nine_duty');
+});
+check('9OL targets the unique Ambulatory 9P and never a same-code trainer from another roster', () => {
+  const target = resolveOrienteeTrainerTarget({ orienteeCode: '9OL22', sourceRosterType: 'ambulatory' });
+  assert.strictEqual(target.derivedTargetTrainerCode, '9P');
+  assert.strictEqual(target.targetArea, 'ambulatory');
+  assert.strictEqual(target.targetShift, 'day');
+  assert.strictEqual(target.targetDurationHours, 9);
+  const relationship = nineByCode.get('9OL');
+  assert(relationship);
+  assert.strictEqual(relationship.trainerEmployeeId, 'p9');
+  assert.strictEqual(relationship.status, 'matched');
+});
+check('9OR targets the unique Ambulatory 9DA', () => {
+  const target = resolveOrienteeTrainerTarget({ orienteeCode: '9OR', sourceRosterType: 'ambulatory' });
+  assert.strictEqual(target.derivedTargetTrainerCode, '9DA');
+  const relationship = nineByCode.get('9OR');
+  assert(relationship);
+  assert.strictEqual(relationship.trainerEmployeeId, 'da9');
+  assert.strictEqual(relationship.status, 'matched');
+});
+check('legacy 9O rows already stored in coverageStaff are promoted into the trainee population without a data backfill', () => {
+  assert.strictEqual(nineRelationships.length, 4);
+  for (const code of ['9OL', '9OR', '9OS', '9OH']) assert(nineByCode.has(code));
+  includes(matchingSource, 'legacyCoverageOrientees');
+  includes(educatorHubSource, "coverageArray(coverage, ['coverageStaff'])");
+  includes(educatorHubSource, 'if (isOrienteeCode(member?.orienteeCode || coverageMemberCode(member))) return;');
+});
+check('9OS and 9OH are standalone trainees with no synthesized trainer and 07:00-16:00 attendance windows', () => {
+  for (const code of ['9OS', '9OH']) {
+    const relationship = nineByCode.get(code);
+    assert(relationship);
+    assert.strictEqual(relationship.selfAttendanceAllowed, true);
+    assert.strictEqual(relationship.status, 'SELF_ATTENDANCE');
+    assert.strictEqual(relationship.trainer, null);
+    assert.strictEqual(relationship.trainerEmployeeId, '');
+    assert.strictEqual(relationship.context.targetArea, 'ambulatory');
+    assert.strictEqual(relationship.context.targetShift, 'day');
+    const nineTimes = scheduleTimes(relationship);
+    assert.strictEqual(nineTimes.startTime, '07:00');
+    assert.strictEqual(nineTimes.endTime, '16:00');
+  }
+  includes(scheduleCodeSource, 'targetResolutionType: "self_attendance"');
+});
+check('direct attendance remains authenticated to the trainee while QR mode preserves standalone 9OS or 9OH self attendance', () => {
+  includes(attendanceSource, 'if (action === "self_attendance") return handleSelfAttendance(payload, currentActor);');
+  includes(attendanceSource, 'ownTraineeRelationship(authority, currentActor, sessionId)');
+  includes(attendanceSource, 'resolveAttendanceVerificationMethod(relationship, action, verificationSettings, verificationSecret)');
+  includes(attendanceSource, 'isIndependentSelfAttendanceRelationship(relationship)');
+  includes(attendanceSource, 'ATTENDANCE_VERIFICATION_DEFAULT_MODE = "DIRECT"');
+  includes(attendanceSource, 'QR verification is required for this ${action === "check_in" ? "check-in" : "check-out"}.');
+});
+check('self check-in keeps fail-closed Auto Checkout scheduling before its attendance transaction', () => {
+  const start = attendanceSource.indexOf('async function handleSelfAttendance');
+  const scheduleAt = attendanceSource.indexOf('await scheduleAutoCheckoutTask({ sessionId: relationship.sessionId, dueAtMs });', start);
+  const transactionAt = attendanceSource.indexOf('const result = await db.runTransaction(async (transaction) => {', start);
+  assert(start >= 0 && scheduleAt > start && transactionAt > scheduleAt);
+  includes(attendanceSource, 'checkInMethod: isIndependentSelfAttendanceRelationship(relationship) ? "self_attendance" : "direct_attendance"');
+  includes(attendanceSource, 'checkoutMethod: isIndependentSelfAttendanceRelationship(relationship) ? "self_attendance" : "direct_attendance"');
+  includes(attendanceSource, 'authorityMode: isIndependentSelfAttendanceRelationship(relationship) ? "self_attendance" : "direct_attendance"');
+});
+check('self attendance preserves authoritative windows lateness justification audit and Auto Checkout lifecycle', () => {
+  includes(attendanceSource, 'attendanceStateAllows(action, existing, relationship, lifecycleAtMs, HttpsError)');
+  includes(attendanceSource, 'capturedLateness.isLate && !lateJustification');
+  includes(attendanceSource, 'Justification is required for a late check-in.');
+  includes(attendanceSource, 'writeCheckInAttemptAudit(checkInAttempt)');
+  includes(attendanceSource, 'autoCheckoutDueAtMs: times.endMs + NORMAL_CHECKOUT_WINDOW_MINUTES * 60 * 1000');
+  assert.strictEqual(attendanceStateAllows('check_in', null, nineByCode.get('9OS'), scheduleTimes(nineByCode.get('9OS')).startMs - 30 * 60000, TestHttpsError), undefined);
+  assert.strictEqual(attendanceStateAllows('check_out', { status: 'CHECKED_IN' }, nineByCode.get('9OS'), scheduleTimes(nineByCode.get('9OS')).endMs, TestHttpsError), undefined);
+});
+check('self-attendance trainees cannot be manually assigned a trainer and do not gain trainer Early Leave controls', () => {
+  includes(attendanceSource, 'This independent orientee duty does not use a preceptor assignment.');
+  includes(traineeScreenSource, 'const earlyLeaveOpen = !independentRotation');
+  includes(traineeScreenSource, "{!independentRotation && !terminal && beforeShiftEnd && requestStatus === 'PENDING'");
+  includes(traineeScreenSource, "{!independentRotation && !terminal && beforeShiftEnd && requestStatus === 'APPROVED_WAITING_SCAN'");
+});
+check('self-attendance client uses direct premium controls with no QR mutation path', () => {
+  includes(typesSource, 'selfAttendanceAllowed: boolean;');
+  includes(serviceSource, "'self_attendance', input");
+  includes(traineeScreenSource, 'INDEPENDENT ROTATION');
+  includes(traineeScreenSource, 'Self attendance');
+  includes(traineeScreenSource, 'no QR scan needed');
+  includes(traineeScreenSource, 'onSelfCheckIn(session)');
+  includes(traineeScreenSource, 'onSelfCheckOut(session)');
+  includes(traineeScreenSource, 'LATE CHECK-IN');
+});
+check('9O trainee support adds no listener polling native dependency or Function export', () => {
+  assertNoOnSnapshotCall(matchingSource);
+  assertNoOnSnapshotCall(traineeScreenSource);
+  assert(!traineeScreenSource.includes('expo-location'));
+  assert(!indexSource.includes('selfAttendanceApi'));
 });
 
 console.log(`\nTrainee Attendance Wave: ${passes.length} PASS, 0 FAIL`);

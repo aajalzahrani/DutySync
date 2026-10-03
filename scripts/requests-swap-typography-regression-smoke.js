@@ -12,6 +12,7 @@ const requestScreens = [
   'app/SwapRequestScreen.tsx',
   'app/SwapInboxScreen.tsx',
   'app/SwapApprovalsScreen.tsx',
+  'app/SwapRejectionReasonPanel.tsx',
   'app/RequestSettingsScreen.tsx',
 ];
 
@@ -47,8 +48,11 @@ has(requests, 'Swap Inbox', 'Requests swap inbox entry remains');
 has(requests, "navigation.navigate('NewRequest'", 'Vacation/Days Off creation navigation remains');
 has(requests, "navigation.navigate('SwapRequest'", 'Shift Swap navigation remains');
 has(requests, "navigation.navigate('RequestDetails'", 'Request Details navigation remains');
-has(requests, "where('status', '==', 'pending_supervisor')", 'Requests approval query remains');
-has(requests, 'finalizeSwapDecision(item.id, decision, verificationStatus)', 'Requests embedded swap decisions remain canonical');
+has(requests, "orderBy('updatedAt', 'desc'), limit(100)", 'Requests Swap Center reads the recent swap stream');
+has(requests, "item.status === 'pending_supervisor'", 'Requests Swap Center keeps server status as the action gate');
+has(requests, 'finalizeSwapDecision(item.id, decision, verificationStatus, reasonCode, reasonNote)', 'Requests embedded swap decisions remain canonical with a customer-facing reason code');
+has(requests, 'SwapCommandControls', 'Requests includes the premium Operation Swap Center controls');
+has(requests, 'canonicalSwapTimeline', 'Requests keeps legacy duplicate timeline display canonical');
 
 const create = sources.get('app/NewRequestScreen.tsx');
 has(create, "requestType === 'vacation'", 'Vacation creation branch remains');
@@ -78,7 +82,7 @@ has(inbox, 'MY SHIFT', 'Swap Inbox My Shift identity is present');
 has(inbox, 'THEIR SHIFT', 'Swap Inbox Their Shift identity is present');
 has(inbox, 'Needs Action', 'Swap Inbox action metric is present');
 has(inbox, "respondToSwap(item.id, 'accept')", 'Swap Inbox accept remains canonical');
-has(inbox, "respondToSwap(item.id, 'reject')", 'Swap Inbox reject remains canonical');
+has(inbox, "respondToSwap(item.id, 'reject', reason)", 'Swap Inbox reject remains canonical with a customer-facing reason code');
 has(inbox, "where('toUserId', '==', employeeId)", 'Swap Inbox received query remains');
 has(inbox, "where('fromUserId', '==', employeeId)", 'Swap Inbox sent query remains');
 lacks(inbox, "updateDoc(doc(db, 'swaps'", 'Swap Inbox does not directly update swap documents');
@@ -91,10 +95,10 @@ has(approvals, 'ApprovalsHero', 'Swap Approvals hero component is present');
 has(approvals, 'ApprovalExchange', 'Swap Approvals exchange canvas is present');
 has(approvals, 'Swap Auto Approval', 'Owner Swap Auto Approval control remains');
 has(approvals, 'Smart Shifter Only', 'Auto Approval Smart-only rule remains visible');
-has(approvals, '12-Hour Cutoff', 'Auto Approval cutoff remains visible');
+has(approvals, '1-Hour Cutoff', 'Auto Approval cutoff remains visible');
 has(approvals, 'Different Dates', 'Auto Approval same-date guard remains visible');
 has(approvals, "where('status', '==', 'pending_supervisor')", 'Swap Approvals pending query remains');
-has(approvals, 'finalizeSwapDecision(item.id, decision, verificationStatus)', 'Swap Approvals decision remains canonical');
+has(approvals, 'finalizeSwapDecision(item.id, decision, verificationStatus, reasonCode, reasonNote)', 'Swap Approvals decision remains canonical');
 has(approvals, 'setSwapAutoApprovalEnabled(enabled, verificationStatus)', 'Owner Auto Approval write remains canonical');
 has(approvals, 'Recent Swap History', 'Operation swap history remains');
 has(approvals, "approvalMode === 'on_call'", 'On-call approval mode remains');

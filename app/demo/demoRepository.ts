@@ -270,7 +270,7 @@ export const DEMO_PERSONAS: Record<DemoPersonaKey, DemoPersona> = {
   employee: persona('employee', 'DEMO-0001', 'Demo Employee 01', 'demo.employee01@example.invalid', '0000000001', '1001', 'Respiratory Care', 'CC', 'employee'),
   line_manager: persona('line_manager', 'DEMO-LM-0001', 'Demo Line Manager', 'demo.manager@example.invalid', '0000000001', '1001', 'Demo Department', 'CC', 'line_manager'),
   operation: persona('operation', 'DEMO-0101', 'Demo Operations Contact', 'demo.operations@example.invalid', '0000000101', '1101', 'RCA Operations', 'Operations', 'operation'),
-  speaker: persona('speaker', 'DEMO-0102', 'Demo Trainer', 'demo.trainer@example.invalid', '0000000102', '1102', 'Education', 'Education', 'supervisor'),
+  speaker: persona('speaker', 'DEMO-0102', 'Demo Preceptor', 'demo.trainer@example.invalid', '0000000102', '1102', 'Education', 'Education', 'supervisor'),
   owner: persona('owner', 'DEMO-0201', 'Demo Owner', 'demo.owner@example.invalid', '0000000201', '1201', 'RCA Administration', 'Administration', 'owner'),
 };
 

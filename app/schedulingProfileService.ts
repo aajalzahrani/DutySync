@@ -123,6 +123,11 @@ export const SCHEDULING_TYPE_OPTIONS: ScheduleType[] = ['12H', '9H', '6H', 'mixe
 export const SCHEDULING_RELIGION_OPTIONS: ReligionGroup[] = ['Muslim', 'Non-Muslim', 'Unknown'];
 export const SCHEDULING_HOME_AREA_OPTIONS: HomeScheduleArea[] = ['CC', 'GC', 'None', 'Needs Review'];
 export const SCHEDULING_CATEGORY_OPTIONS: SchedulingCategory[] = ['12-Hour Shift Staff', '9-Hour Staff', 'Trainee / Student', 'Special Role', 'Not Scheduled', 'Needs Review'];
+
+export function schedulingCategoryDisplayLabel(value: SchedulingCategory | string): string {
+  const category = String(value || '');
+  return category === 'Trainee / Student' ? 'Orientee / Student' : category;
+}
 export const SCHEDULING_CROSS_COVERAGE_OPTIONS: CrossCoverageEligibility[] = ['Yes', 'No', 'Needs Review'];
 export const SCHEDULING_PERIOD_EXCLUSION_REASON_OPTIONS: SchedulingPeriodExclusionReason[] = ['External Plan', 'Training', 'Temporary Assignment', 'Not Yet Started', 'Leaving During Period', 'Operational Exclusion', 'Medical or Administrative Exclusion', 'Other'];
 

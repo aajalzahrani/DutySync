@@ -4,9 +4,6 @@ import path from 'node:path';
 
 import {
   attendanceEvidencePatch,
-  canCreateEducationalDraft,
-  canManagePublishedEducationalActivity,
-  canSeeEducationalManagementEntry,
   educationalAttendanceCorrectionAllowed,
   educationalAudienceKeysForPerson,
   educationalCompletionBlockers,
@@ -37,20 +34,16 @@ const service = fs.readFileSync(path.join(root, 'app', 'educationalActivities', 
 const management = fs.readFileSync(path.join(root, 'app', 'EducationalActivityManagementDetailsScreen.tsx'), 'utf8');
 const editor = fs.readFileSync(path.join(root, 'app', 'EducationalActivityEditorScreen.tsx'), 'utf8');
 const profile = fs.readFileSync(path.join(root, 'app', 'ProfileScreen.tsx'), 'utf8');
+const educatorHub = fs.readFileSync(path.join(root, 'app', 'EducatorHubScreen.tsx'), 'utf8');
+const functionsIndex = fs.readFileSync(path.join(root, 'functions', 'index.js'), 'utf8');
 
-check(!canSeeEducationalManagementEntry('employee'), 'Employee management entry is hidden.');
-check(!canSeeEducationalManagementEntry('orientee'), 'Orientee management entry is hidden.');
-check(canSeeEducationalManagementEntry('line_manager'), 'Line Manager management entry is visible.');
-check(canSeeEducationalManagementEntry('operation'), 'Operation management entry is visible.');
-check(canSeeEducationalManagementEntry('owner'), 'Owner management entry is visible.');
-check(!canSeeEducationalManagementEntry('supervisor'), 'Unknown and non-management roles cannot see Activity Studio.');
-check(canCreateEducationalDraft('line_manager'), 'Line Manager can create Drafts.');
-check(canCreateEducationalDraft('owner'), 'Owner can create Drafts.');
-check(canCreateEducationalDraft('operation'), 'Operation can create Drafts.');
-check(canManagePublishedEducationalActivity('operation'), 'Operation can manage Published Activities.');
-check(profile.includes('canSeeEducationalManagementEntry'), 'Profile uses the production visibility gate.');
-check(editor.includes('canCreateEducationalDraft'), 'Editor uses the production Draft gate.');
-check(backend.includes('assertDraftCreator(actor)'), 'Backend enforces the Draft creator gate.');
+check(!profile.includes('canSeeEducationalManagementEntry'), 'Profile no longer carries the legacy management role gate.');
+check(!editor.includes('canCreateEducationalDraft'), 'Editor no longer carries the legacy Draft role gate.');
+check(educatorHub.includes("['owner', 'education_9d', 'employee_8994'].includes(accessReason)"), 'Educator Hub applies the intended global management reasons.');
+check(functionsIndex.includes('resolveEducatorHubAccess: (context, payload = {}) => educatorHubHandler({'), 'Backend reuses the canonical Educator Hub access resolver.');
+check(backend.includes("new Set(['owner', 'employee_8994', 'education_9d'])"), 'Backend excludes weekend-only Hub access from Education management.');
+check(backend.includes('assertDraftCreator(actor)'), 'Backend enforces the dynamic Draft creator gate.');
+check(backend.includes('canCreateDraft: managerAccess && actor.viewAsPreview !== true'), 'View As cannot create Drafts.');
 
 check(exactEducationalEmployeeId('001306') === '001306', 'Exact Employee ID keeps leading zeros.');
 check(legacyEducationalEmployeeId('001306') === '1306', 'Legacy adapter remains available.');

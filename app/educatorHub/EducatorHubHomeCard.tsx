@@ -7,7 +7,7 @@ import { colors } from '../theme';
 import { roleKey } from '../DutySyncUI';
 import { buildDashboardTimeContext } from '../dashboard/dashboardContext';
 import { canonicalEmployeeId } from '../employeeAccess';
-import { isEducation9DCode, normalizeScheduleCode } from '../scheduleCodeContract';
+import { isEducation9DCode, normalizeScheduleCode, weekendEducationBridgeDateKeys } from '../scheduleCodeContract';
 import type { RosterItem } from '../useRoster';
 import type { EducatorHubAccessReason } from './educatorHubTypes';
 
@@ -25,7 +25,7 @@ export function canUseEducatorHubFromHomeContext(input: {
   role: string;
   rosterItems: RosterItem[];
   now?: Date;
-}): { allowed: boolean; reason: EducatorHubAccessReason | null } {
+}): { allowed: boolean; reason: EducatorHubAccessReason | null; weekendContinuity?: boolean } {
   if (roleKey(input.role || input.user?.role) === 'owner') return { allowed: true, reason: 'owner' };
   let employeeId = '';
   try {
@@ -38,6 +38,14 @@ export function canUseEducatorHubFromHomeContext(input: {
   const todayRows = (input.rosterItems || []).filter((item) => item.date === todayDateKey);
   const hasEducationDuty = todayRows.some((item) => isEducation9DCode(item.shiftCode));
   if (hasEducationDuty) return { allowed: true, reason: 'education_9d' };
+
+  const weekendBridge = weekendEducationBridgeDateKeys(todayDateKey);
+  if (weekendBridge) {
+    const thursday9D = (input.rosterItems || []).some((item) => item.date === weekendBridge.thursdayDateKey && isEducation9DCode(item.shiftCode));
+    const sunday9D = (input.rosterItems || []).some((item) => item.date === weekendBridge.sundayDateKey && isEducation9DCode(item.shiftCode));
+    if (thursday9D && sunday9D) return { allowed: true, reason: 'education_9d', weekendContinuity: true };
+  }
+
   const hasWeekendDuty = isWeekendDateKey(todayDateKey)
     && todayRows.some((item) => WEEKEND_EDUCATOR_HUB_CODES.has(normalizeScheduleCode(item.shiftCode)));
   return hasWeekendDuty
@@ -57,16 +65,24 @@ function ClinicalPathGraphic() {
   );
 }
 
-export function EducatorHubHomeCard({ onPress }: { onPress: () => void }) {
+export function EducatorHubHomeCard({ onPress, weekendContinuity = false }: { onPress: () => void; weekendContinuity?: boolean }) {
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 380 || fontScale > 1.12;
   return (
     <TouchableOpacity onPress={onPress} activeOpacity={0.88} accessibilityRole="button" accessibilityLabel="Open Educator Hub">
       <LinearGradient colors={['#071C38', '#0B2347', '#06172D']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.card}>
         <View style={[s.copy, compact && s.copyCompact]}>
-          <Text style={s.kicker}>CLINICAL DEVELOPMENT</Text>
+          <View style={s.kickerRow}>
+            <Text style={s.kicker}>CLINICAL DEVELOPMENT</Text>
+            {weekendContinuity && (
+              <View style={s.weekendPill}>
+                <Ionicons name="calendar-outline" size={10} color="#DDF7E9" />
+                <Text style={s.weekendPillText}>WEEKEND</Text>
+              </View>
+            )}
+          </View>
           <Text style={s.title}>Educator Hub</Text>
-          <Text style={s.subtitle}>Spot checks, trainee progress & follow-up</Text>
+          <Text style={s.subtitle}>Spot checks, orientee progress & follow-up</Text>
           <View style={s.action}>
             <Text style={s.actionText}>Open workspace</Text>
             <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
@@ -96,7 +112,10 @@ const s = StyleSheet.create({
   },
   copy: { width: '72%', minWidth: 0, zIndex: 2 },
   copyCompact: { width: '100%' },
+  kickerRow: { flexDirection: 'row', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
   kicker: { color: '#AFC9EE', fontSize: 9.5, fontWeight: '900', letterSpacing: 1.05 },
+  weekendPill: { minHeight: 20, paddingHorizontal: 7, borderRadius: 999, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(65,164,118,0.20)', borderWidth: 1, borderColor: 'rgba(155,229,192,0.22)' },
+  weekendPillText: { color: '#DDF7E9', fontSize: 7.5, fontWeight: '900', letterSpacing: 0.75 },
   title: { color: '#FFFFFF', fontSize: 21, lineHeight: 25, fontWeight: '900', letterSpacing: 0, marginTop: 3 },
   subtitle: { color: '#D6E2F1', fontSize: 12.25, lineHeight: 17, fontWeight: '700', marginTop: 3 },
   action: { marginTop: 11, minHeight: 40, paddingHorizontal: 12, borderRadius: 13, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, backgroundColor: colors.coral },

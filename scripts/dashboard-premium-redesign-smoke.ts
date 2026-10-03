@@ -20,6 +20,7 @@ function fontSizeFor(source: string, styleName: string) {
 
 const screen = read('app/OperationsDashboardScreen.tsx');
 const trainerRepository = fs.readFileSync(path.resolve(process.cwd(), 'app/educationOperations/educationTrainerRepository.ts'), 'utf8');
+const traineeAttendanceBackend = fs.readFileSync(path.resolve(process.cwd(), 'functions/traineeAttendance.js'), 'utf8');
 const educationWorkspace = fs.readFileSync(path.resolve(process.cwd(), 'app/educatorHub/EducatorHubEducationWorkspace.tsx'), 'utf8');
 const experience = read('app/dashboard/OperationsDashboardExperience.tsx');
 const supervisors = read('app/dashboard/supervisors/OnDutySupervisorsCard.tsx');
@@ -110,11 +111,15 @@ check('supervisor phone action remains visually coral-coded without a heavy outl
 
 console.log('Dashboard premium redesign smoke passed.');
 
-check('manual trainer save verifies the persisted assignment before showing success',
+check('manual trainer save requires the authoritative callable assignment response before showing success',
   screen.includes('saveOrienteeManualAssignmentVerified(docId, assignment)')
-    && trainerRepository.includes('setDoc(assignmentRef, assignment, { merge: true })')
-    && trainerRepository.includes('const persistedAssignmentSnap = await getDoc(assignmentRef)')
+    && trainerRepository.includes("httpsCallable(cloudFunctions, 'traineeAttendanceApi')")
+    && trainerRepository.includes("action: 'save_manual_assignment'")
+    && trainerRepository.includes('const persisted = result?.data?.assignment')
     && trainerRepository.includes("trainer-assignment/readback-missing")
+    && traineeAttendanceBackend.includes('if (action === "save_manual_assignment") return handleAssignmentSave(payload, currentActor)')
+    && traineeAttendanceBackend.includes('transaction.set(ref, record, { merge: false })')
+    && traineeAttendanceBackend.includes('return { idempotent: false, assignment: { id: ref.id, ...record } }')
 );
 check('saturated date-wide manual assignment reads recover canonical current-tile documents without changing the normal path',
   trainerRepository.includes("where('date', '==', date), limit(200)")
@@ -122,4 +127,3 @@ check('saturated date-wide manual assignment reads recover canonical current-til
     && trainerRepository.includes('getRelevantEducationOrienteesForTile(tile)')
     && trainerRepository.includes("getDoc(doc(db, 'orienteeManualAssignments', item.docId))")
 );
-

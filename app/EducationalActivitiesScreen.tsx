@@ -29,11 +29,9 @@ import {
   EducationalEmpty,
   EducationalErrorState,
   EducationalHubSkeleton,
-  EducationalStudioEntryCard,
   EducationalTabs,
   educationalStyles,
 } from './educationalActivities/EducationalActivitiesUI';
-import { canSeeEducationalManagementEntry } from './educationalActivities/educationalActivityGovernance';
 import { startPerformancePhase } from './performance/performanceLogger';
 
 type LoadState = 'idle' | 'loading' | 'refreshing' | 'success' | 'empty' | 'error';
@@ -90,7 +88,6 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
   const lastLoadStartedAtRef = useRef(0);
   const speakerSequenceRef = useRef(0);
   const homePreviewAttemptedRef = useRef(routeAvailablePreview.length > 0);
-  const canManageEducation = canSeeEducationalManagementEntry(user?.role);
 
   const load = useCallback(async (force = false) => {
     const requestSequence = ++loadSequenceRef.current;
@@ -381,11 +378,6 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
           showBack
           backFallback={APP_HOME_FALLBACK}
         />
-        {canManageEducation && (
-          <EducationalStudioEntryCard
-            onPress={() => navigation.navigate('EducationalActivityManagement', { user })}
-          />
-        )}
         <EducationalTabs
           tabs={tabs}
           active={activeTab}

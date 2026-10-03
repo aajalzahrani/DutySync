@@ -83,7 +83,7 @@ function finiteNumber(value, min, max, label) {
 }
 function roundScore(value) { return Math.round(Number(value || 0) * 100) / 100; }
 function safeStatusLabel(status) {
-  if (status === STATUS.PENDING_TRAINEE) return 'Awaiting Trainee';
+  if (status === STATUS.PENDING_TRAINEE) return 'Awaiting Orientee';
   if (status === STATUS.PENDING_FINAL) return 'Final Approval';
   if (status === STATUS.REVIEW_REQUESTED) return 'Review Requested';
   if (status === STATUS.FINALIZED) return 'Approved';
@@ -547,7 +547,7 @@ function createEducatorSummativeHandler({ db, HttpsError, canonicalEmployeeId, e
   }
 
   async function resolveViewAsActor(realActor, preview) {
-    if (!isHubAdmin(realActor)) throw new HttpsError('permission-denied', 'Educator Hub administrator access is required for trainee preview.');
+    if (!isHubAdmin(realActor)) throw new HttpsError('permission-denied', 'Educator Hub administrator access is required for orientee preview.');
     if (clean(preview?.mode, 40) !== 'employee') throw new HttpsError('failed-precondition', 'Summative View As requires a specific employee.');
     const documentId = clean(preview?.employeeDocumentId, 250);
     if (!documentId) throw new HttpsError('invalid-argument', 'Preview employee is required.');
@@ -594,9 +594,9 @@ function createEducatorSummativeHandler({ db, HttpsError, canonicalEmployeeId, e
   }
 
   function orienteeFromDocument(document, requireActive = true) {
-    if (!document?.exists) throw new HttpsError('not-found', 'Trainee was not found.');
+    if (!document?.exists) throw new HttpsError('not-found', 'Orientee was not found.');
     const data = document.data() || {};
-    if (requireActive && data.orienteeActive === false) throw new HttpsError('failed-precondition', 'This trainee is not active.');
+    if (requireActive && data.orienteeActive === false) throw new HttpsError('failed-precondition', 'This orientee is not active.');
     const profile = data.orienteeProfile || {};
     return {
       directoryId: document.id,
@@ -611,7 +611,7 @@ function createEducatorSummativeHandler({ db, HttpsError, canonicalEmployeeId, e
 
   async function getOrientee(directoryId) {
     const id = clean(directoryId, 250);
-    if (!id) throw new HttpsError('invalid-argument', 'Trainee is required.');
+    if (!id) throw new HttpsError('invalid-argument', 'Orientee is required.');
     return orienteeFromDocument(await db.collection('orienteeDirectory').doc(id).get(), true);
   }
 
@@ -631,12 +631,12 @@ function createEducatorSummativeHandler({ db, HttpsError, canonicalEmployeeId, e
         return { trainee: orienteeFromDocument(document, false), traineeKey: stableTraineeKey(document.id) };
       }
     }
-    throw new HttpsError('not-found', 'Your trainee profile could not be resolved.');
+    throw new HttpsError('not-found', 'Your orientee profile could not be resolved.');
   }
 
   function assertOrienteeActor(actor) {
     const effective = normalizeRole(actor.data?.effectivePersonType);
-    if (actor.role !== 'orientee' && effective !== 'orientee') throw new HttpsError('permission-denied', 'My Evaluations is available to trainees only.');
+    if (actor.role !== 'orientee' && effective !== 'orientee') throw new HttpsError('permission-denied', 'My Evaluations is available to orientees only.');
   }
 
   async function loadDutyOperationalLocks(dateKey) {
@@ -724,7 +724,7 @@ function createEducatorSummativeHandler({ db, HttpsError, canonicalEmployeeId, e
         if (evaluateEmployeeAccess && !evaluateEmployeeAccess(data, actor.todayDateKey).allowed) throw new HttpsError('failed-precondition', 'Selected preceptor is not currently active.');
         const option = staffOption(document);
         if (option.employeeId.toLowerCase() !== requested.preceptorEmployeeId.toLowerCase()) throw new HttpsError('invalid-argument', 'Selected preceptor identity changed. Search again.');
-        if (option.employeeId.toLowerCase() === clean(trainee.orienteeId, 120).toLowerCase()) throw new HttpsError('invalid-argument', 'Trainee cannot be selected as their own preceptor.');
+        if (option.employeeId.toLowerCase() === clean(trainee.orienteeId, 120).toLowerCase()) throw new HttpsError('invalid-argument', 'Orientee cannot be selected as their own preceptor.');
         preceptor = option;
       }
     }
@@ -907,7 +907,7 @@ function createEducatorSummativeHandler({ db, HttpsError, canonicalEmployeeId, e
       const snap = await tx.get(ref);
       if (!snap.exists) throw new HttpsError('not-found', 'Evaluation was not found.');
       const current = { id: snap.id, ...(snap.data() || {}) };
-      if (current.traineeKey !== traineeKey) throw new HttpsError('permission-denied', 'This evaluation belongs to another trainee.');
+      if (current.traineeKey !== traineeKey) throw new HttpsError('permission-denied', 'This evaluation belongs to another orientee.');
       if (current.status !== STATUS.PENDING_TRAINEE) throw new HttpsError('failed-precondition', 'This evaluation is no longer awaiting your response.');
       const nextStatus = decision === 'accept' ? STATUS.PENDING_FINAL : STATUS.REVIEW_REQUESTED;
       evaluatorEmployeeId = clean(current.evaluatorEmployeeId, 120); evaluatorName = clean(current.evaluatorName, 250);
@@ -923,8 +923,8 @@ function createEducatorSummativeHandler({ db, HttpsError, canonicalEmployeeId, e
       tx.set(overviewRef(), { ...nextOverview(overview.exists ? overview.data() : {}, STATUS.PENDING_TRAINEE, nextStatus), updatedAtMs: nowMs }, { merge: true });
     });
     const nextStatus = decision === 'accept' ? STATUS.PENDING_FINAL : STATUS.REVIEW_REQUESTED;
-    const title = decision === 'accept' ? 'Trainee accepted evaluation' : 'Trainee requested review';
-    const body = decision === 'accept' ? 'The trainee accepted the Summative Evaluation. Final approval is ready.' : 'The trainee requested a review and added a reflection.';
+    const title = decision === 'accept' ? 'Orientee accepted evaluation' : 'Orientee requested review';
+    const body = decision === 'accept' ? 'The orientee accepted the Summative Evaluation. Final approval is ready.' : 'The orientee requested a review and added a reflection.';
     const traineeTitle = decision === 'accept' ? 'Response submitted' : 'Review request submitted';
     const traineeBody = decision === 'accept' ? 'Your response was submitted. The evaluation is awaiting final approval.' : 'Your review request was submitted. Your educator has been notified.';
     await Promise.all([
@@ -987,7 +987,7 @@ function createEducatorSummativeHandler({ db, HttpsError, canonicalEmployeeId, e
   async function handleMaintain(payload, actor) {
     const id = clean(payload?.evaluationId, 160);
     const response = cleanLong(payload?.response, MAX_TEXT);
-    if (response.length < 10) throw new HttpsError('invalid-argument', 'A response to the trainee review is required.');
+    if (response.length < 10) throw new HttpsError('invalid-argument', 'A response to the orientee review is required.');
     const nowMs = Date.now(); let orienteeId = ''; let notificationRound = 0;
     await db.runTransaction(async (tx) => {
       const ref = evaluations().doc(id); const snap = await tx.get(ref);
@@ -1016,7 +1016,7 @@ function createEducatorSummativeHandler({ db, HttpsError, canonicalEmployeeId, e
       const current = { id: snap.id, ...(snap.data() || {}) };
       if (![STATUS.PENDING_FINAL, STATUS.REVIEW_REQUESTED].includes(current.status)) throw new HttpsError('failed-precondition', 'Evaluation is not ready for final approval.');
       if (!canManageEvaluation(actor, current)) throw new HttpsError('permission-denied', 'Only the original evaluator or Educator Hub administrator can finalize this evaluation.');
-      if (!canFinalizeEvaluation(actor, current)) throw new HttpsError('failed-precondition', 'Resolve the first trainee review before final approval. Final override becomes available if the trainee requests review again.');
+      if (!canFinalizeEvaluation(actor, current)) throw new HttpsError('failed-precondition', 'Resolve the first orientee review before final approval. Final override becomes available if the orientee requests review again.');
       fromStatus = current.status; orienteeId = current.orienteeId; evaluatorEmployeeId = current.evaluatorEmployeeId;
       const overview = await tx.get(overviewRef()); const summaryRef = summaries().doc(current.traineeKey); const traineeSummaryRef = trainees().doc(current.traineeKey);
       const summarySnap = await tx.get(summaryRef); const traineeSummary = await tx.get(traineeSummaryRef);

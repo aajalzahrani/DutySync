@@ -161,7 +161,10 @@ function collectEducationOrientees(coverageDocs, date) {
     const coverageDate = String(coverage?.date || "").trim();
     if (requestedDate && coverageDate && coverageDate !== requestedDate) continue;
     const sourceRosterType = normalizeArea(coverage?.rosterType);
-    for (const item of Array.isArray(coverage?.orienteeStaff) ? coverage.orienteeStaff : []) {
+    const canonicalOrientees = Array.isArray(coverage?.orienteeStaff) ? coverage.orienteeStaff : [];
+    const legacyCoverageOrientees = (Array.isArray(coverage?.coverageStaff) ? coverage.coverageStaff : [])
+      .filter((item) => isOrienteeCode(item?.orienteeCode || item?.shiftCode));
+    for (const item of [...canonicalOrientees, ...legacyCoverageOrientees]) {
       const itemDate = String(item?.date || "").trim();
       if (requestedDate && itemDate && itemDate !== requestedDate) continue;
       const code = normalizeCode(item?.orienteeCode || item?.shiftCode);
@@ -242,18 +245,21 @@ function evaluateEducationMatches({ coverageDocs = [], manualAssignments = [], d
   const trainerPool = collectTrainerPool(coverageDocs, date);
   const rows = orientees.map((entry) => {
     const context = resolveTargetContext(entry, date, selectedShift, "education");
-    const manual = findManualAssignment(entry, context, manualAssignments);
-    const manualTrainer = findTrainerForManualAssignment(manual, trainerPool, context.targetShift);
-    const automaticTrainer = manual ? null : findUniqueTrainerMatch(trainerPool, entry, context.targetArea, context.targetShift);
-    const resolvedTrainer = manualTrainer || automaticTrainer;
+    const selfAttendanceAllowed = context.targetResolutionType === "self_attendance";
+    const manual = selfAttendanceAllowed ? null : findManualAssignment(entry, context, manualAssignments);
+    const manualTrainer = selfAttendanceAllowed ? null : findTrainerForManualAssignment(manual, trainerPool, context.targetShift);
+    const automaticTrainer = selfAttendanceAllowed || manual ? null : findUniqueTrainerMatch(trainerPool, entry, context.targetArea, context.targetShift);
+    const resolvedTrainer = selfAttendanceAllowed ? null : manualTrainer || automaticTrainer;
     const hasManualReference = !!String(manual?.trainerEmployeeIdNormalized || manual?.trainerEmployeeId || manual?.trainerName || "").trim();
-    const status = manualTrainer
-      ? "manual"
-      : automaticTrainer
-        ? "matched"
-        : context.derivedTargetTrainerCode || context.trainerNumber || hasManualReference
-          ? "unmatched"
-          : "unassigned";
+    const status = selfAttendanceAllowed
+      ? "unassigned"
+      : manualTrainer
+        ? "manual"
+        : automaticTrainer
+          ? "matched"
+          : context.derivedTargetTrainerCode || context.trainerNumber || hasManualReference
+            ? "unmatched"
+            : "unassigned";
     return { entry, context, manual, trainer: resolvedTrainer, status };
   });
   return {

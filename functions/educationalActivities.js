@@ -12,7 +12,6 @@ const {
   attendanceCounterTransition,
   attendanceEvidencePatch,
   attendanceStatusIsResolved,
-  canCreateDraft,
   completionBlockers,
   deterministicOperationId,
   exactEmployeeId,
@@ -50,7 +49,6 @@ const COLLECTIONS = {
   notifications: 'notifications',
 };
 
-const MANAGER_ROLES = new Set(['owner', 'operation', 'line_manager']);
 const ACTIVITY_TYPES = new Set(['mandatory', 'optional']);
 const DELIVERY_MODES = new Set(['online', 'physical', 'blended']);
 const ATTENDANCE_STATUSES = new Set([
@@ -1085,6 +1083,7 @@ function createEducationalActorResolver({
           role,
         },
         role,
+        viewAsPreview: true,
       };
     }
     if (mode === 'employee') {
@@ -1092,7 +1091,7 @@ function createEducationalActorResolver({
       if (!employeeDocumentId) throw new HttpsError('invalid-argument', 'Select an employee to preview.');
       const employeeDoc = await db.collection('employees').doc(employeeDocumentId).get();
       if (!employeeDoc.exists) throw new HttpsError('not-found', 'Employee profile unavailable.');
-      return actorFromEmployeeDoc(employeeDoc);
+      return { ...actorFromEmployeeDoc(employeeDoc), viewAsPreview: true };
     }
     throw new HttpsError('invalid-argument', 'Select a valid View As mode.');
   };
@@ -1105,16 +1104,57 @@ function createEducationalActivitiesFunctions({
   db,
   evaluateEmployeeAccess,
   todayIsoRiyadh,
+  resolveEducatorHubAccess,
 }) {
   const HttpsError = functions.https.HttpsError;
   const onEducationalCall = (handler) => createEducationalV2Callable(functions, handler);
-  const actorFor = createEducationalActorResolver({
+  const resolveActorFor = createEducationalActorResolver({
     admin,
     db,
     evaluateEmployeeAccess,
     todayIsoRiyadh,
     HttpsError,
   });
+  const EDUCATION_MANAGEMENT_ACCESS_REASONS = new Set(['owner', 'employee_8994', 'education_9d']);
+  async function actorFor(context, payload = {}, options = {}) {
+    const actor = await resolveActorFor(context, payload, options);
+    let managementAccessPromise = null;
+    Object.defineProperty(actor, 'resolveEducationalManagementAccess', {
+      enumerable: false,
+      configurable: false,
+      value: async () => {
+        if (!managementAccessPromise) {
+          managementAccessPromise = (async () => {
+            if (typeof resolveEducatorHubAccess !== 'function') {
+              return {
+                allowed: actor.role === 'owner' && actor.viewAsPreview !== true,
+                reason: actor.role === 'owner' && actor.viewAsPreview !== true ? 'owner' : 'not_authorized',
+              };
+            }
+            try {
+              const result = await resolveEducatorHubAccess(context, {
+                ...(payload?.viewAsPreview ? { viewAsPreview: payload.viewAsPreview } : {}),
+              });
+              const reason = clean(result?.reason, 40);
+              return {
+                allowed: result?.allowed === true && EDUCATION_MANAGEMENT_ACCESS_REASONS.has(reason),
+                reason: EDUCATION_MANAGEMENT_ACCESS_REASONS.has(reason) ? reason : 'not_authorized',
+                readOnly: result?.readOnly === true || actor.viewAsPreview === true,
+              };
+            } catch (error) {
+              const code = clean(error?.code, 120).toLowerCase();
+              if (code.includes('permission-denied')) {
+                return { allowed: false, reason: 'not_authorized', readOnly: actor.viewAsPreview === true };
+              }
+              throw error;
+            }
+          })();
+        }
+        return managementAccessPromise;
+      },
+    });
+    return actor;
+  }
   const legacyIdentityCache = new Map();
   const operationalCoverageCache = new Map();
   const OPERATIONAL_COVERAGE_CACHE_MS = 60 * 1000;
@@ -1287,36 +1327,44 @@ function createEducationalActivitiesFunctions({
     }
   }
 
-  function assertManager(actor) {
-    if (!MANAGER_ROLES.has(actor.role)) throw new HttpsError('permission-denied', 'Access restricted.');
+  async function resolveEducationalManagementAccess(actor) {
+    if (actor.educationalManagementAccess) return actor.educationalManagementAccess;
+    const resolver = actor?.resolveEducationalManagementAccess;
+    const decision = typeof resolver === 'function'
+      ? await resolver()
+      : { allowed: false, reason: 'not_authorized', readOnly: actor?.viewAsPreview === true };
+    const normalized = {
+      allowed: decision?.allowed === true,
+      reason: clean(decision?.reason, 40) || 'not_authorized',
+      readOnly: decision?.readOnly === true || actor?.viewAsPreview === true,
+    };
+    Object.defineProperty(actor, 'educationalManagementAccess', {
+      enumerable: false,
+      configurable: false,
+      writable: false,
+      value: normalized,
+    });
+    Object.defineProperty(actor, 'educationalManagementAllowed', {
+      enumerable: false,
+      configurable: false,
+      writable: false,
+      value: normalized.allowed,
+    });
+    return normalized;
   }
 
-  function assertDraftCreator(actor) {
-    if (!canCreateDraft(actor.role)) {
-      throw new HttpsError(
-        'permission-denied',
-        'Only Line Managers, Operation, and Owners can create or publish Drafts.',
-      );
-    }
+  async function assertManager(actor) {
+    const access = await resolveEducationalManagementAccess(actor);
+    if (!access.allowed) throw new HttpsError('permission-denied', 'You do not have access to manage Education Activities.');
+    return access;
   }
 
-  function canManageActivity(actor, activity, legacyUnique = false) {
-    if (['owner', 'operation'].includes(actor.role)) return true;
-    if (actor.role !== 'line_manager') return false;
-    if (clean(activity.createdByAuthUid || activity.createdByUid, 200)) {
-      return clean(activity.createdByAuthUid || activity.createdByUid, 200) === actor.uid;
-    }
-    if (clean(activity.createdByEmployeeDocumentId, 200)) {
-      return clean(activity.createdByEmployeeDocumentId, 200) === actor.employeeDocId;
-    }
-    if (exactEmployeeId(activity.createdByEmployeeIdExact || activity.createdByEmployeeIdRaw)) {
-      return exactEmployeeId(activity.createdByEmployeeIdExact || activity.createdByEmployeeIdRaw)
-        === actor.employeeIdExact;
-    }
-    return legacyUnique
-      && normalizeEmployeeId(
-        activity.createdByEmployeeIdNormalized || activity.createdByEmployeeId,
-      ) === actor.employeeIdLegacyNormalized;
+  async function assertDraftCreator(actor) {
+    return assertManager(actor);
+  }
+
+  function canManageActivity(actor) {
+    return actor?.educationalManagementAllowed === true;
   }
 
   function isAssignedSpeaker(actor, activity, legacyUnique = false) {
@@ -1355,7 +1403,7 @@ function createEducationalActivitiesFunctions({
   }
 
   function assertOperationalAccess(actor, activity, legacyUnique = false) {
-    if (!canManageActivity(actor, activity, legacyUnique)
+    if (!canManageActivity(actor)
       && !isAssignedSpeaker(actor, activity, legacyUnique)
       && !isAssignedOrganizer(actor, activity, legacyUnique)) {
       throw new HttpsError('permission-denied', 'Operational access is limited to assigned activities.');
@@ -1564,27 +1612,27 @@ function createEducationalActivitiesFunctions({
     return !!owner && owner.employeeDocumentId === actor.employeeDocId;
   }
 
-  async function canManageActivitySafe(actor, activity) {
-    if (canManageActivity(actor, activity, false)) return true;
-    if (actor.role !== 'line_manager') return false;
-    const legacyCreator = normalizeEmployeeId(
-      activity.createdByEmployeeIdNormalized || activity.createdByEmployeeId,
-    );
-    if (!legacyCreator || legacyCreator !== actor.employeeIdLegacyNormalized) return false;
-    return canManageActivity(actor, activity, await legacyIdentityIsUnique(actor));
+  async function canManageActivitySafe(actor) {
+    return (await resolveEducationalManagementAccess(actor)).allowed;
   }
 
   async function operationalLegacyUnique(actor, activity) {
-    if (canManageActivity(actor, activity, false)
-      || isAssignedSpeaker(actor, activity, false)
-      || isAssignedOrganizer(actor, activity, false)) {
+    if (isAssignedSpeaker(actor, activity, false)
+      || isAssignedOrganizer(actor, activity, false)
+      || await canManageActivitySafe(actor)) {
       return false;
     }
     return legacyIdentityIsUnique(actor);
   }
 
   async function assertOperationalAccessSafe(actor, activity) {
-    assertOperationalAccess(actor, activity, await operationalLegacyUnique(actor, activity));
+    if (isAssignedSpeaker(actor, activity, false)
+      || isAssignedOrganizer(actor, activity, false)
+      || await canManageActivitySafe(actor)) {
+      return;
+    }
+    const legacyUnique = await legacyIdentityIsUnique(actor);
+    assertOperationalAccess(actor, activity, legacyUnique);
   }
 
   function actorAudienceMatchesWithLegacy(audienceKeys, actor, legacyUnique) {
@@ -2407,7 +2455,7 @@ function createEducationalActivitiesFunctions({
 
   const saveEducationalActivityDraft = onEducationalCall(async (data, context) => {
     const actor = await actorFor(context, data);
-    assertDraftCreator(actor);
+    await assertDraftCreator(actor);
     const draft = normalizeDraft(data?.draft || {});
     if (!draft.organizer.employeeDocumentId && !draft.organizer.employeeIdExact) {
       draft.organizer = personIdentity(actor);
@@ -2425,7 +2473,7 @@ function createEducationalActivitiesFunctions({
     const existingSnap = await activityRef.get();
     const existing = existingSnap.exists ? existingSnap.data() || {} : null;
     if (existing) {
-      if (!await canManageActivitySafe(actor, existing)) {
+      if (!await canManageActivitySafe(actor)) {
         throw new HttpsError('permission-denied', 'Access restricted.');
       }
       if (existing.status !== 'draft') {
@@ -2550,7 +2598,7 @@ function createEducationalActivitiesFunctions({
 
   const updatePublishedEducationalActivity = onEducationalCall(async (data, context) => {
     const actor = await actorFor(context, data);
-    assertManager(actor);
+    await assertManager(actor);
     const activityId = clean(data?.activityId, 200);
     if (!activityId) throw new HttpsError('invalid-argument', 'Activity unavailable.');
     const activityRef = db.collection(COLLECTIONS.activities).doc(activityId);
@@ -2560,9 +2608,6 @@ function createEducationalActivitiesFunctions({
     const bookingHistoryQuery = db.collection(COLLECTIONS.bookings)
       .where('activityId', '==', activityId)
       .limit(1);
-    const managerLegacyUnique = actor.role === 'line_manager'
-      ? await legacyIdentityIsUnique(actor)
-      : false;
     const nowMs = Date.now();
     const audienceUpdateOperationId = deterministicId(
       'educational_audience_update',
@@ -2574,7 +2619,7 @@ function createEducationalActivitiesFunctions({
       const freshActivity = await transaction.get(activityRef);
       if (!freshActivity.exists) throw new HttpsError('not-found', 'Activity unavailable.');
       const activityData = freshActivity.data() || {};
-      if (!canManageActivity(actor, activityData, managerLegacyUnique)) {
+      if (!canManageActivity(actor)) {
         throw new HttpsError('permission-denied', 'Access restricted.');
       }
       if (!ACTIVE_ACTIVITY_STATUSES.has(activityData.status)) {
@@ -3192,8 +3237,8 @@ function createEducationalActivitiesFunctions({
   const publishEducationalActivity = onEducationalCall(async (data, context) => {
     const actor = await actorFor(context, data);
     const activity = await getActivity(data?.activityId);
-    assertDraftCreator(actor);
-    if (!await canManageActivitySafe(actor, activity.data)) {
+    await assertDraftCreator(actor);
+    if (!await canManageActivitySafe(actor)) {
       throw new HttpsError('permission-denied', 'Access restricted.');
     }
     const alreadyPublished = activity.data.status === 'published';
@@ -3428,7 +3473,7 @@ function createEducationalActivitiesFunctions({
       actor,
       { allowLegacy: true, legacyUnique },
     ));
-    const managerAccess = await canManageActivitySafe(actor, activity.data);
+    const managerAccess = await canManageActivitySafe(actor);
     if (!actorOwnsEnrollment && !managerAccess) {
       throw new HttpsError('permission-denied', 'Access restricted.');
     }
@@ -3504,9 +3549,9 @@ function createEducationalActivitiesFunctions({
 
   const assignEducationalParticipants = onEducationalCall(async (data, context) => {
     const actor = await actorFor(context, data);
-    assertManager(actor);
+    await assertManager(actor);
     const activity = await getActivity(data?.activityId);
-    if (!await canManageActivitySafe(actor, activity.data)) {
+    if (!await canManageActivitySafe(actor)) {
       throw new HttpsError('permission-denied', 'Access restricted.');
     }
     const policies = normalizeEducationalActivityPolicies(activity.data);
@@ -3847,12 +3892,18 @@ function createEducationalActivitiesFunctions({
     const actor = await actorFor(context, data, { allowViewAs: true });
     const activity = await getActivity(data?.activityId);
     const mode = clean(data?.mode, 30) === 'management' ? 'management' : 'employee';
-    const assignmentLegacyUnique = await operationalLegacyUnique(actor, activity.data);
+    const stableScopedAssignment = isAssignedSpeaker(actor, activity.data, false)
+      || isAssignedOrganizer(actor, activity.data, false);
+    const managerAccess = mode === 'management'
+      ? await canManageActivitySafe(actor)
+      : false;
+    const assignmentLegacyUnique = stableScopedAssignment || managerAccess
+      ? false
+      : await legacyIdentityIsUnique(actor);
     const speakerVisible = !['draft', 'cancelled'].includes(activity.data.status)
       && isAssignedSpeaker(actor, activity.data, assignmentLegacyUnique);
     const organizerVisible = !['draft', 'cancelled'].includes(activity.data.status)
       && isAssignedOrganizer(actor, activity.data, assignmentLegacyUnique);
-    const managerAccess = await canManageActivitySafe(actor, activity.data);
 
     let bookingSnap = null;
     let requestSnap = null;
@@ -3924,77 +3975,32 @@ function createEducationalActivitiesFunctions({
         canManage: managerAccess,
         isSpeaker: speakerVisible,
         isOrganizer: organizerVisible,
-        canCreateDraft: canCreateDraft(actor.role),
-        canPublish: canCreateDraft(actor.role),
+        canCreateDraft: managerAccess && actor.viewAsPreview !== true,
+        canPublish: managerAccess && actor.viewAsPreview !== true,
         canOperate: managerAccess || speakerVisible || organizerVisible,
-        canViewReport: ['owner', 'operation'].includes(actor.role)
-          || (actor.role === 'line_manager' && managerAccess),
+        canViewReport: managerAccess,
       },
     };
   });
 
   const loadManagedEducationalActivities = onEducationalCall(async (data, context) => {
     const actor = await actorFor(context, data, { allowViewAs: true });
-    assertManager(actor);
+    const access = await assertManager(actor);
     const pageSize = 20;
     const cursorMillis = Number(data?.cursorUpdatedAtMillis || 0);
     const cursorId = clean(data?.cursorId, 200);
-    const base = db.collection(COLLECTIONS.activities);
-    const applyCursor = (query) => {
-      if (cursorMillis > 0 && cursorId) {
-        return query.startAfter(admin.firestore.Timestamp.fromMillis(cursorMillis), cursorId);
-      }
-      return query;
-    };
-    let docs = [];
-    let hasMore = false;
-    let managerLegacyUnique = false;
-    if (['owner', 'operation'].includes(actor.role)) {
-      const query = applyCursor(
-        base.orderBy('updatedAt', 'desc')
-          .orderBy(admin.firestore.FieldPath.documentId(), 'desc'),
-      ).limit(pageSize + 1);
-      const snap = await query.get();
-      docs = snap.docs.slice(0, pageSize);
-      hasMore = snap.size > pageSize;
-    } else {
-      managerLegacyUnique = await legacyIdentityIsUnique(actor);
-      const modernQuery = applyCursor(
-        base.where('createdByAuthUid', '==', actor.uid)
-          .orderBy('updatedAt', 'desc')
-          .orderBy(admin.firestore.FieldPath.documentId(), 'desc'),
-      ).limit(pageSize + 1);
-      const legacyQuery = managerLegacyUnique
-        ? applyCursor(
-          base.where('createdByEmployeeIdNormalized', '==', actor.employeeIdLegacyNormalized)
-            .orderBy('updatedAt', 'desc')
-            .orderBy(admin.firestore.FieldPath.documentId(), 'desc'),
-        ).limit(pageSize + 1)
-        : null;
-      const [modernSnap, legacySnap] = await Promise.all([
-        modernQuery.get(),
-        legacyQuery ? legacyQuery.get() : Promise.resolve({ docs: [], size: 0 }),
-      ]);
-      const merged = new Map();
-      [...modernSnap.docs, ...legacySnap.docs].forEach((item) => merged.set(item.id, item));
-      const sorted = Array.from(merged.values()).sort((left, right) => {
-        const timeDifference = (right.data()?.updatedAt?.toMillis?.() || 0)
-          - (left.data()?.updatedAt?.toMillis?.() || 0);
-        return timeDifference || right.id.localeCompare(left.id);
-      });
-      docs = sorted.slice(0, pageSize);
-      hasMore = sorted.length > pageSize
-        || modernSnap.size > pageSize
-        || legacySnap.size > pageSize;
+    let query = db.collection(COLLECTIONS.activities)
+      .orderBy('updatedAt', 'desc')
+      .orderBy(admin.firestore.FieldPath.documentId(), 'desc');
+    if (cursorMillis > 0 && cursorId) {
+      query = query.startAfter(admin.firestore.Timestamp.fromMillis(cursorMillis), cursorId);
     }
-    const visibleDocs = docs.filter((item) => canManageActivity(
-      actor,
-      item.data() || {},
-      managerLegacyUnique,
-    ));
+    const snap = await query.limit(pageSize + 1).get();
+    const docs = snap.docs.slice(0, pageSize);
+    const hasMore = snap.size > pageSize;
     const last = docs[docs.length - 1];
     return {
-      activities: visibleDocs.map((item) => activityResponse(
+      activities: docs.map((item) => activityResponse(
         item.id,
         item.data() || {},
         { management: true },
@@ -4005,6 +4011,8 @@ function createEducationalActivitiesFunctions({
           cursorId: last.id,
         }
         : null,
+      accessReason: access.reason,
+      readOnly: access.readOnly === true,
     };
   });
 
@@ -4137,7 +4145,7 @@ function createEducationalActivitiesFunctions({
   const loadEducationalOperationalOverview = onEducationalCall(async (data, context) => {
     const actor = await actorFor(context, data, { allowViewAs: true });
     const activity = await getActivity(data?.activityId);
-    if (!await canManageActivitySafe(actor, activity.data)) {
+    if (!await canManageActivitySafe(actor)) {
       throw new HttpsError('permission-denied', 'Operational metrics are available to the Activity manager.');
     }
     const policies = normalizeEducationalActivityPolicies(activity.data);
@@ -4202,7 +4210,7 @@ function createEducationalActivitiesFunctions({
   const loadEducationalNotRegisteredEmployees = onEducationalCall(async (data, context) => {
     const actor = await actorFor(context, data, { allowViewAs: true });
     const activity = await getActivity(data?.activityId);
-    if (!await canManageActivitySafe(actor, activity.data)) {
+    if (!await canManageActivitySafe(actor)) {
       throw new HttpsError('permission-denied', 'Registration coverage is available to the Activity manager.');
     }
     const offset = Math.max(Number(data?.offset || 0), 0);
@@ -4772,7 +4780,8 @@ function createEducationalActivitiesFunctions({
     method = 'manual',
     operationId = '',
   }) {
-    const actorLegacyUnique = await legacyIdentityIsUnique(actor);
+    const managerAccess = await canManageActivitySafe(actor);
+    const actorLegacyUnique = managerAccess ? false : await legacyIdentityIsUnique(actor);
     await db.runTransaction(async (transaction) => {
       const bookingSnap = await transaction.get(bookingRef);
       if (!bookingSnap.exists || !ACTIVE_BOOKING_STATUSES.has(bookingSnap.data()?.status)) {
@@ -4800,8 +4809,7 @@ function createEducationalActivitiesFunctions({
       if (!isActiveSession && !isCompletedSession) {
         throw new HttpsError('failed-precondition', 'Attendance is unavailable until the Session starts.');
       }
-      const fullManager = ['owner', 'operation'].includes(actor.role)
-        || canManageActivity(actor, activityData, actorLegacyUnique);
+      const fullManager = managerAccess;
       if (!fullManager && endedAtMs && Date.now() > endedAtMs + ATTENDANCE_CORRECTION_MS) {
         throw new HttpsError('failed-precondition', 'The attendance correction window has closed.');
       }
@@ -5490,19 +5498,15 @@ function createEducationalActivitiesFunctions({
   }) {
     const activityRef = db.collection(COLLECTIONS.activities).doc(clean(activityId, 200));
     if (!activityRef.id) throw new HttpsError('invalid-argument', 'Activity unavailable.');
-    let managerLegacyUnique = false;
     if (actor) {
-      assertManager(actor);
-      managerLegacyUnique = actor.role === 'line_manager'
-        ? await legacyIdentityIsUnique(actor)
-        : false;
+      await assertManager(actor);
     }
     const leaseExpiresAt = admin.firestore.Timestamp.fromMillis(Date.now() + 10 * 60 * 1000);
     const campaignActivityData = await db.runTransaction(async (transaction) => {
       const freshActivity = await transaction.get(activityRef);
       if (!freshActivity.exists) throw new HttpsError('not-found', 'Activity unavailable.');
       const activityData = freshActivity.data() || {};
-      if (actor && !canManageActivity(actor, activityData, managerLegacyUnique)) {
+      if (actor && !canManageActivity(actor)) {
         throw new HttpsError('permission-denied', 'Access restricted.');
       }
       if (activityData.status === 'completing') {
@@ -6262,14 +6266,12 @@ function createEducationalActivitiesFunctions({
   }
 
   async function beginActivityCompletion(activity, actor) {
-    const managerLegacyUnique = actor.role === 'line_manager'
-      ? await legacyIdentityIsUnique(actor)
-      : false;
+    await canManageActivitySafe(actor);
     return db.runTransaction(async (transaction) => {
       const freshActivity = await transaction.get(activity.ref);
       if (!freshActivity.exists) throw new HttpsError('not-found', 'Activity unavailable.');
       const activityData = freshActivity.data() || {};
-      if (!canManageActivity(actor, activityData, managerLegacyUnique)) {
+      if (!canManageActivity(actor)) {
         throw new HttpsError('permission-denied', 'Access restricted.');
       }
       if (activityData.status === 'completed') {
@@ -6643,9 +6645,7 @@ function createEducationalActivitiesFunctions({
     operationId,
     reportId,
   }) {
-    const managerLegacyUnique = actor.role === 'line_manager'
-      ? await legacyIdentityIsUnique(actor)
-      : false;
+    await canManageActivitySafe(actor);
     const operationRef = completionOperationRef(activity.ref, operationId);
     const reportRef = activity.ref.collection('reports').doc(reportId);
     await db.runTransaction(async (transaction) => {
@@ -6655,7 +6655,7 @@ function createEducationalActivitiesFunctions({
         transaction.get(reportRef),
       ]);
       const activityData = freshActivity.data() || {};
-      if (!canManageActivity(actor, activityData, managerLegacyUnique)) {
+      if (!canManageActivity(actor)) {
         throw new HttpsError('permission-denied', 'Access restricted.');
       }
       if (activityData.status === 'completed') return;
@@ -6895,8 +6895,8 @@ function createEducationalActivitiesFunctions({
   const loadEducationalActivityReport = onEducationalCall(async (data, context) => {
     const actor = await actorFor(context, data, { allowViewAs: true });
     const activity = await getActivity(data?.activityId);
-    if (!await canManageActivitySafe(actor, activity.data)) {
-      throw new HttpsError('permission-denied', 'Reports are available to the Activity creator, Operation, and Owner.');
+    if (!await canManageActivitySafe(actor)) {
+      throw new HttpsError('permission-denied', 'You do not have access to this report.');
     }
     if (activity.data.status === 'completed') {
       const frozen = await loadFrozenEducationalReport(activity);
@@ -6989,7 +6989,7 @@ function createEducationalActivitiesFunctions({
 
   const updateEducationalActivityStatus = onEducationalCall(async (data, context) => {
     const actor = await actorFor(context, data);
-    assertManager(actor);
+    await assertManager(actor);
     const activityId = clean(data?.activityId, 200);
     if (!activityId) throw new HttpsError('invalid-argument', 'Activity unavailable.');
     const activityRef = db.collection(COLLECTIONS.activities).doc(activityId);
@@ -6999,14 +6999,11 @@ function createEducationalActivitiesFunctions({
     }
     if (status === 'completed') {
       const activity = await getActivity(activityId);
-      if (!await canManageActivitySafe(actor, activity.data)) {
+      if (!await canManageActivitySafe(actor)) {
         throw new HttpsError('permission-denied', 'Access restricted.');
       }
       return completeEducationalActivity(activity, actor);
     }
-    const managerLegacyUnique = actor.role === 'line_manager'
-      ? await legacyIdentityIsUnique(actor)
-      : false;
     const sessionsQuery = db.collection(COLLECTIONS.sessions)
       .where('activityId', '==', activityId)
       .limit(MAX_SESSIONS_PER_ACTIVITY + 1);
@@ -7017,7 +7014,7 @@ function createEducationalActivitiesFunctions({
       ]);
       if (!freshActivity.exists) throw new HttpsError('not-found', 'Activity unavailable.');
       const activityData = freshActivity.data() || {};
-      if (!canManageActivity(actor, activityData, managerLegacyUnique)) {
+      if (!canManageActivity(actor)) {
         throw new HttpsError('permission-denied', 'Access restricted.');
       }
       if (activityData.status === 'completing') {
@@ -7118,10 +7115,7 @@ function createEducationalActivitiesFunctions({
     const actor = await actorFor(context, data);
     const session = await getSession(data?.sessionId);
     const activity = await getActivity(session.data.activityId);
-    const managerLegacyUnique = actor.role === 'line_manager'
-      ? await legacyIdentityIsUnique(actor)
-      : false;
-    if (!canManageActivity(actor, activity.data, managerLegacyUnique)) {
+    if (!await canManageActivitySafe(actor)) {
       throw new HttpsError('permission-denied', 'Access restricted.');
     }
     const cancellationType = clean(data?.cancellationType, 30) === 'not_held'
@@ -7157,7 +7151,7 @@ function createEducationalActivitiesFunctions({
       }
       const sessionData = freshSession.data() || {};
       const activityData = freshActivity.data() || {};
-      if (!canManageActivity(actor, activityData, managerLegacyUnique)) {
+      if (!canManageActivity(actor)) {
         throw new HttpsError('permission-denied', 'Access restricted.');
       }
       if (sessionData.status === 'cancelled') {

@@ -33,8 +33,8 @@ function eventRows(report: TraineeEventReport) {
 export async function exportTraineeEventReportWorkbook(report: TraineeEventReport) {
   const workbook = XLSX.utils.book_new();
   const summaryRows = [
-    ['Trainee Event Report'],
-    ['Trainee', report.trainee.displayName],
+    ['Orientee Event Report'],
+    ['Orientee', report.trainee.displayName],
     ['Orientee ID', report.trainee.orienteeId],
     ['Generated', new Date(report.generatedAtMs || Date.now()).toLocaleString()],
     [],
@@ -73,7 +73,7 @@ export async function exportTraineeEventReportWorkbook(report: TraineeEventRepor
   if (await Sharing.isAvailableAsync()) {
     await Sharing.shareAsync(uri, {
       mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      dialogTitle: 'Export Trainee Event Report',
+      dialogTitle: 'Export Orientee Event Report',
     });
   }
   return { uri, fileName: name };
@@ -107,12 +107,12 @@ export async function exportTraineeEventOverviewWorkbook(report: TraineeEventOve
     { wch: 28 }, { wch: 14 }, { wch: 15 }, { wch: 16 },
     { wch: 12 }, { wch: 17 }, { wch: 13 }, { wch: 11 }, { wch: 14 }, { wch: 13 }, { wch: 13 }, { wch: 10 },
   ];
-  XLSX.utils.book_append_sheet(workbook, overviewSheet, 'Trainees');
+  XLSX.utils.book_append_sheet(workbook, overviewSheet, 'Orientees');
 
   const summaryRows = [
-    ['Trainee Events Overview'],
+    ['Orientee Events Overview'],
     ['Generated', new Date(report.generatedAtMs || Date.now()).toLocaleString()],
-    ['Active Trainees', report.summary.traineeCount],
+    ['Active Orientees', report.summary.traineeCount],
     ['Events', report.summary.eventCount],
     [],
     ['Event Type', 'Count'],
@@ -137,7 +137,7 @@ export async function exportTraineeEventOverviewWorkbook(report: TraineeEventOve
   if (await Sharing.isAvailableAsync()) {
     await Sharing.shareAsync(uri, {
       mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      dialogTitle: 'Export Trainee Events Overview',
+      dialogTitle: 'Export Orientee Events Overview',
     });
   }
   return { uri, fileName: name };

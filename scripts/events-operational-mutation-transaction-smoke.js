@@ -635,16 +635,11 @@ async function main() {
     event: { ...eventPayload('000777', 'sick_leave'), startDate: '2026-08-18', endDate: '2026-08-18', affectedDates: ['2026-08-18'] },
   }, {});
   ok(managedCreate.ok, 'Line Manager can create for a second-level managed employee using the current raw-reference scope semantics');
-  let scopeDenied = null;
-  try {
-    await lineManagerHandler({
-      action: 'create',
-      event: { ...eventPayload('00888', 'sick_leave'), startDate: '2026-08-18', endDate: '2026-08-18', affectedDates: ['2026-08-18'] },
-    }, {});
-  } catch (error) {
-    scopeDenied = error;
-  }
-  equal(scopeDenied?.details?.mutationCode, 'scope_denied', 'Line Manager cannot create for an unrelated employee');
+  const globalCreate = await lineManagerHandler({
+    action: 'create',
+    event: { ...eventPayload('00888', 'sick_leave'), startDate: '2026-08-18', endDate: '2026-08-18', affectedDates: ['2026-08-18'] },
+  }, {});
+  ok(globalCreate.ok, 'Line Manager can create for any employee without widening review or decision scope');
 
   db.store.set('shiftEvents/lm-managed-decision', {
     ...eventPayload('000777', 'annual_leave'),

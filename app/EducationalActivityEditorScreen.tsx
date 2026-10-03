@@ -31,10 +31,7 @@ import {
   validateCustomEducationalTimeSlot,
   validateEducationalActivityDraft,
 } from './educationalActivities/educationalActivityDomain';
-import {
-  canCreateEducationalDraft,
-  canSeeEducationalManagementEntry,
-} from './educationalActivities/educationalActivityGovernance';
+import { normalizeEducationalRole } from './educationalActivities/educationalActivityGovernance';
 import {
   formatEducationalDateTime,
   loadEducationalActivityBundle,
@@ -155,9 +152,14 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
   const appSession = useAppSession();
   const user = appSession.viewerUser || appSession.currentUser || route?.params?.user || {};
   const activityId = String(route?.params?.activityId || '');
-  const canCreate = canCreateEducationalDraft(user?.role);
+  const entrySource = String(route?.params?.entrySource || '');
+  const viewAsReadOnly = appSession.isViewAsActive;
+  const managementAccessVerified = route?.params?.managementAccessVerified === true
+    || (normalizeEducationalRole(user?.role) === 'owner' && !viewAsReadOnly);
   const allowed = appSession.verificationStatus === 'verified'
-    && (activityId ? canSeeEducationalManagementEntry(user?.role) : canCreate);
+    && !viewAsReadOnly
+    && managementAccessVerified;
+  const canCreate = allowed;
   const [draft, setDraft] = useState<EducationalActivityDraft>({ ...EMPTY_EDUCATIONAL_ACTIVITY_DRAFT });
   const [loading, setLoading] = useState(!!activityId);
   const [loadError, setLoadError] = useState('');
@@ -492,7 +494,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
             message: publishError?.message || 'The Activity remains saved as a Draft.',
             afterClose: () => navigation.replace(
               'EducationalActivityManagementDetails',
-              { user, activityId: result.activityId },
+              { user, activityId: result.activityId, entrySource },
             ),
           });
           return;
@@ -503,7 +505,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
         title: publish ? 'Activity published' : 'Draft saved',
         afterClose: () => navigation.replace(
           'EducationalActivityManagementDetails',
-          { user, activityId: result.activityId },
+          { user, activityId: result.activityId, entrySource },
         ),
       });
     } catch (error: any) {
@@ -559,7 +561,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
       allowNextExit();
       setNotice({
         title: 'Activity updated',
-        afterClose: () => navigation.replace('EducationalActivityManagementDetails', { user, activityId }),
+        afterClose: () => navigation.replace('EducationalActivityManagementDetails', { user, activityId, entrySource }),
       });
     } catch (error: any) {
       setNotice({ title: 'Could not save changes', message: error.message });
@@ -584,7 +586,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
           title="Educational Activity"
           user={user}
           navigation={navigation}
-          backFallback={{ name: 'EducationalActivityManagement', params: { user } }}
+          backFallback={{ name: 'EducationalActivityManagement', params: { user, entrySource } }}
           showBack
         />
         <Text style={educationalStyles.error}>Access restricted</Text>
@@ -602,7 +604,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
             : review ? 'Review' : ['Activity', 'People', 'Schedule', 'Audience', 'Policies'][editorStep] || 'Activity details'}
           user={user}
           navigation={navigation}
-          backFallback={{ name: 'EducationalActivityManagement', params: { user } }}
+          backFallback={{ name: 'EducationalActivityManagement', params: { user, entrySource } }}
           showBack
         />
         {!loading && !loadError && (
@@ -615,7 +617,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
         {loading ? <EducationalLoading /> : loadError ? (
           <EducationalErrorState
             message={loadError}
-            onRetry={() => navigation.replace('EducationalActivityEditor', { user, activityId })}
+            onRetry={() => navigation.replace('EducationalActivityEditor', { user, activityId, managementAccessVerified: true, entrySource })}
           />
         ) : editorMode === 'edit_published' && sourceActivity ? (
           publishedEditing ? (
@@ -864,14 +866,14 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
                     />
                   ))}
                   <Text style={educationalStyles.muted}>
-                    Audience changes create a new revision. Mandatory notifications and Auto Enrollment process newly added employees only. Audience changes stop when registration closes.
+                    If you update the target audience, only newly added employees receive the required alerts or automatic registration. Target audience changes stop when registration closes.
                   </Text>
                 </>
               ) : (
                 <View style={educationalStyles.panel}>
                   <Text style={educationalStyles.value}>{publishedAudienceLabel(draft)}</Text>
                   <Text style={educationalStyles.muted}>
-                    Target Audience is locked by this Activity's audience policy or because registration has closed.
+                    Target Audience can no longer be changed because registration is closed or the selected access settings are fixed.
                   </Text>
                 </View>
               )}

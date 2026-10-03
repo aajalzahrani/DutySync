@@ -60,7 +60,8 @@ function run() {
   const decision = read("functions/swapDecision.js");
   const reviewReason = read("app/swapReviewReason.ts");
 
-  assertIncludes(request, "createSwapRequest({", "Swap request callable integration");
+  assertIncludes(request, "await createSwapRequest(", "Swap request callable integration");
+  assertIncludes(request, "requestShape: 'linked'", "Linked Smart Swap callable integration");
   assert(!request.includes("addDoc(collection(db, 'swaps'"), "SwapRequestScreen must not write swaps directly");
   assertIncludes(inbox, "respondToSwap(item.id, 'accept')", "Swap response callable integration");
   assert(!inbox.includes("updateDoc(doc(db, 'swaps'"), "SwapInboxScreen must not write swaps directly");
@@ -73,7 +74,8 @@ function run() {
   assertIncludes(approvals, "OperationReviewSummary", "Operation review reason card");
   assertIncludes(approvals, "swapTimelineNoteLabel", "Operation timeline friendly reason mapping");
   assertIncludes(read("app/SwapInboxScreen.tsx"), "swapTimelineNoteLabel", "Employee timeline friendly reason mapping");
-  assertIncludes(read("app/SwapRequestScreen.tsx"), "Expired or missing required items must be resolved first.", "Personnel File request UX");
+  assertIncludes(read("app/SwapRequestScreen.tsx"), "Checking eligibility", "Premium Smart Check UX");
+  assert(!request.includes("checkPersonnelFileRequestAllowed"), "Swap request client must not duplicate authoritative Personnel reads");
   assertIncludes(reviewReason, "work_rest_pattern_invalid", "Work/rest review UX mapping");
   assertIncludes(reviewReason, "personnel_file_blocked", "Personnel File review UX mapping");
   assertIncludes(reviewReason, "not_server_validated_smart_swap", "Legacy technical reason compatibility mapping");
@@ -89,13 +91,22 @@ function run() {
   assertIncludes(dashboard, "doc(db, 'systemSignals', 'scheduleChanges')", "Dashboard live refresh signal");
   assertIncludes(dashboard, "loadDashboard(true, true)", "Dashboard forced refresh after swap");
   assertIncludes(dashboard, "scheduleChangeSignalInitializedRef", "Dashboard first schedule signal handling");
-  assertIncludes(suggestions, "dutysync:swap-suggestions:v5", "Smart Suggestions cache version");
-  assertIncludes(suggestions, "doc(db, 'systemSignals', 'scheduleChanges')", "Smart Suggestions live refresh signal");
+  assertIncludes(suggestions, "dutysync:swap-suggestions:v9", "Smart Suggestions cache version");
+  assertIncludes(suggestions, "doc(db, 'systemSignals', 'scheduleChanges')", "Smart Suggestions schedule staleness signal");
   assertIncludes(suggestions, "scheduleChangeSignalInitializedRef", "Smart Suggestions first schedule signal handling");
-  assertIncludes(suggestions, "requesterShift !== candidateShift", "Smart Suggestions same-shift guard");
+  assertIncludes(suggestions, "`${date}_${type}_${option}`", "Smart Suggestions shift-specific candidate index");
+  assertIncludes(suggestions, "`${day}_${type}_context`", "Smart browsing exact-date context prefilter");
+  assert(!suggestions.includes("VALIDATION_RADIUS_DAYS"), "Smart browsing must not restore the old context radius fan-out");
+  assertIncludes(suggestions, "validateSmartSwapCandidates", "Smart browsing authoritative server validation");
+  assertIncludes(suggestions, "setStale(true)", "Schedule signal marks suggestions stale without automatic fan-out refresh");
   assertIncludes(suggestions, "loadRequestRef", "Smart Suggestions stale-query guard");
   assertIncludes(request, "smartShiftType", "Smart Shifter roster-derived shift group");
-  assertIncludes(request, "suggestionDate", "Smart Shifter query gating");
+  assertIncludes(request, "primarySuggestions", "Smart Shifter query gating");
+  assertIncludes(request, "linkedSuggestions", "Linked Smart Shifter query gating");
+  assertIncludes(request, "linkedPrimaryLeg", "Linked Smart Shifter grouped candidate validation");
+  assertIncludes(request, "validateSmartSwapCandidates", "Smart submit final authoritative revalidation");
+  assertIncludes(service, "discoveryOnly: true", "Smart discovery read-only callable mode");
+  assertIncludes(functionsIndex, "validateSmartSwapDiscovery", "Existing create callable read-only validator");
   assertIncludes(autoApproval, "smartShiftGroupMatch", "Server Smart Shifter same-shift guard");
 
   [

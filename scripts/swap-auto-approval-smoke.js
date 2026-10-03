@@ -6,7 +6,10 @@ const path = require("path");
 const {
   closeStartedSwapRequests,
   createSwapRequestTransaction,
+  validateSmartSwapDiscovery,
+  reconcileLegacySwapAcceptanceTransaction,
   respondToSwapTransaction,
+  shouldReconcileLegacyAcceptanceWrite,
 } = require("../functions/swapDecision");
 const { normalizeSwapAutoApprovalSettings } = require("../functions/swapAutoApproval");
 
@@ -338,7 +341,7 @@ function baseSeed(autoApprovalEnabled) {
       smartSwapsOnly: true,
       fallbackToOperation: true,
       allowSameDaySwap: false,
-      minimumLeadHours: 12,
+      minimumLeadHours: 1,
       closeAtShiftStart: true,
     },
     "settings/personnelFile": { enabled: false, enforcement: { enabled: false, blockSwap: false } },
@@ -373,6 +376,89 @@ function baseSeed(autoApprovalEnabled) {
   return seed;
 }
 
+
+function linkedSeed(autoApprovalEnabled = true) {
+  const seed = baseSeed(autoApprovalEnabled);
+  seed["employees/1003"] = { employeeId: "1003", employeeIdNormalized: "1003", fullName: "Receiver C", role: "employee", isActive: true };
+  const allDates = [];
+  for (let day = 4; day <= 24; day += 1) allDates.push(`2026-08-${String(day).padStart(2, "0")}`);
+  const requesterRoster = seed["employeeRosters/cc_1001_2026_p8"];
+  const receiverBRoster = seed["employeeRosters/cc_1002_2026_p8"];
+  allDates.forEach((date) => {
+    if (!requesterRoster.shifts[date]) requesterRoster.shifts[date] = shift("OFF");
+    if (!receiverBRoster.shifts[date]) receiverBRoster.shifts[date] = shift("OFF");
+  });
+  requesterRoster.shifts["2026-08-20"] = shift("D");
+  requesterRoster.shifts["2026-08-21"] = shift("D");
+  const cWorkDates = new Set(["2026-08-13", "2026-08-14", "2026-08-15", "2026-08-16", "2026-08-19"]);
+  const cCodes = Object.fromEntries(allDates.map((date) => [date, cWorkDates.has(date) ? "D" : "OFF"]));
+  seed["employeeRosters/cc_1003_2026_p8"] = roster("1003", cCodes);
+
+  function rowFor(id, name, code) {
+    const normalized = String(code || "OFF").toUpperCase();
+    const working = normalized !== "OFF";
+    const shiftKey = normalized.startsWith("N") ? "night" : working ? "day" : null;
+    return {
+      employeeId: id,
+      employeeIdNormalized: id,
+      employeeName: name,
+      rosterType: "cc",
+      sourceRosterType: "cc",
+      area: "cc",
+      shiftCode: normalized,
+      shiftLabel: normalized,
+      shift: shiftKey,
+      isWorking: working,
+      prevWork: false,
+      nextWork: false,
+      workRunLength: 0,
+      workRunPosition: 0,
+      isMiddleOfWorkRun: false,
+      hasSupervisorShift: false,
+    };
+  }
+
+  allDates.forEach((date) => {
+    const aCode = requesterRoster.shifts[date]?.code || "OFF";
+    const bCode = receiverBRoster.shifts[date]?.code || "OFF";
+    const cCode = cCodes[date] || "OFF";
+    const employees = [rowFor("1001", "Employee 1001", aCode), rowFor("1002", "Employee 1002", bCode), rowFor("1003", "Employee 1003", cCode)];
+    seed[`swapAvailabilityIndex/${date}_cc_context`] = { id: `${date}_cc_context`, date, rosterType: "cc", sourceFile: "linked-smoke.xlsx", employees, hash: "linked-seed" };
+    ["day", "night"].forEach((shiftKey) => {
+      const candidates = employees.filter((employee) => employee.isWorking && employee.shift === shiftKey).map((employee) => ({ ...employee, date }));
+      const key = `swapAvailabilityIndex/${date}_cc_${shiftKey}`;
+      if (candidates.length) seed[key] = { id: `${date}_cc_${shiftKey}`, date, rosterType: "cc", shift: shiftKey, sourceFile: "linked-smoke.xlsx", candidates, hash: "linked-seed" };
+      else delete seed[key];
+    });
+  });
+
+  seed["rosterDailyCoverage/2026-08-10_cc"] = coverageSummary("2026-08-10", "1001", "");
+  seed["rosterDailyCoverage/2026-08-13_cc"] = coverageSummary("2026-08-13", "1002", "");
+  seed["rosterDailyCoverage/2026-08-16_cc"] = coverageSummary("2026-08-16", "1003", "");
+  seed["rosterDailyCoverage/2026-08-18_cc"] = coverageSummary("2026-08-18", "1001", "");
+  return seed;
+}
+
+const LINKED_CREATE_PAYLOAD = {
+  requestMode: "smart",
+  requestShape: "linked",
+  linkedLegs: [
+    { toUserId: "1002", yourShiftDate: "2026-08-10", colleagueShiftDate: "2026-08-13" },
+    { toUserId: "1003", yourShiftDate: "2026-08-18", colleagueShiftDate: "2026-08-16" },
+  ],
+  note: "Linked smoke test",
+};
+
+async function createLinked(db, now = NOW) {
+  return createSwapRequestTransaction({
+    db,
+    admin,
+    actor: actor("1001", "Requester"),
+    payload: LINKED_CREATE_PAYLOAD,
+    now,
+  });
+}
+
 function actor(employeeId, fullName) {
   return {
     id: employeeId,
@@ -400,6 +486,37 @@ async function create(db, requestMode = "smart") {
   });
 }
 
+
+function legacyAccept(db, swapId, count = 1, base = new Date("2026-08-05T12:05:00Z")) {
+  const before = db.data(`swaps/${swapId}`);
+  const timeline = Array.isArray(before.timeline) ? [...before.timeline] : [];
+  for (let index = 0; index < count; index += 1) {
+    const at = new Date(base.getTime() + index * 9000).toISOString();
+    timeline.push({
+      step: "employee_accepted",
+      label: "Employee Accepted",
+      by: "Receiver",
+      note: "",
+      at,
+    });
+  }
+  db.patch(`swaps/${swapId}`, {
+    status: "pending_supervisor",
+    employeeBResponse: "Accepted",
+    respondedByBAt: timeline.at(-1)?.at || base.toISOString(),
+    updatedAt: timeline.at(-1)?.at || base.toISOString(),
+    timeline,
+  });
+  return { before, after: db.data(`swaps/${swapId}`) };
+}
+
+function employeeAcceptedCount(swap) {
+  return (Array.isArray(swap?.timeline) ? swap.timeline : []).filter((event) => (
+    String(event?.step || "").trim().toLowerCase() === "employee_accepted"
+    || String(event?.label || "").trim().toLowerCase() === "employee accepted"
+  )).length;
+}
+
 function sourceContractChecks() {
   const root = path.resolve(__dirname, "..");
   const indexSource = fs.readFileSync(path.join(root, "functions", "index.js"), "utf8");
@@ -408,6 +525,9 @@ function sourceContractChecks() {
   const approvalsSource = fs.readFileSync(path.join(root, "app", "SwapApprovalsScreen.tsx"), "utf8");
   assert(indexSource.includes("exports.createSwapRequest"));
   assert(indexSource.includes("exports.respondToSwap"));
+  assert(indexSource.includes("exports.reconcileLegacySwapAcceptance"));
+  assert(indexSource.includes("shouldReconcileLegacyAcceptanceWrite"));
+  assert(indexSource.includes("reconcileLegacySwapAcceptanceTransaction"));
   assert(indexSource.includes("exports.getSwapAutoApprovalSettings"));
   assert(indexSource.includes("exports.setSwapAutoApprovalEnabled"));
   assert(indexSource.includes("exports.closeStartedSwapRequests"));
@@ -415,23 +535,125 @@ function sourceContractChecks() {
   assert(indexSource.includes("role !== 'owner'"));
   assert(inboxSource.includes("respondToSwap(item.id, 'accept')"));
   assert(!inboxSource.includes("updateDoc(doc(db, 'swaps'"));
-  assert(requestSource.includes("createSwapRequest({"));
+  assert(requestSource.includes("await createSwapRequest("));
+  assert(requestSource.includes("requestShape: 'linked'"));
+  assert(!requestSource.includes("checkPersonnelFileRequestAllowed"));
   assert(!requestSource.includes("addDoc(collection(db, 'swaps'"));
   assert(approvalsSource.includes("Swap Auto Approval"));
   assert(approvalsSource.includes("role === 'owner'"));
   assert(indexSource.includes("swapDerivedScheduleSync"));
   assert(approvalsSource.includes("Recent Swap History"));
-  assert(fs.readFileSync(path.join(root, "functions", "swapDecision.js"), "utf8").includes("swapOpenDeadlines"));
+  const swapDecisionSource = fs.readFileSync(path.join(root, "functions", "swapDecision.js"), "utf8");
+  assert(swapDecisionSource.includes("swapOpenDeadlines"));
+  assert(swapDecisionSource.includes('const SWAP_ACCEPTANCE_GUARD_COLLECTION = "swapAcceptanceGuardStates"'));
+  assert(swapDecisionSource.includes('"respond_to_swap_callable"'));
+  assert(swapDecisionSource.includes('"legacy_acceptance_reconciliation"'));
   assert(fs.readFileSync(path.join(root, "functions", "swapAutoApproval.js"), "utf8").includes("SWAP_AUTO_APPROVAL_CONFIG_VERSION"));
   assert(fs.readFileSync(path.join(root, "functions", "swapAutoApproval.js"), "utf8").includes("smartShiftGroupMatch"));
   assert(requestSource.includes("smartShiftType"));
-  assert(requestSource.includes("suggestionDate"));
+  assert(requestSource.includes("primarySuggestions"));
+  const suggestionsSource = fs.readFileSync(path.join(root, "app", "useSwapSuggestions.ts"), "utf8");
+  assert(!suggestionsSource.includes("VALIDATION_RADIUS_DAYS"));
+  assert(suggestionsSource.includes("_context"));
+  assert(suggestionsSource.includes("validateSmartSwapCandidates"));
+  assert(suggestionsSource.includes("setCandidates([])"));
+  assert(suggestionsSource.includes("setStale(true)"));
+  assert(indexSource.includes("discoveryOnly"));
+  assert(swapDecisionSource.includes("validateSmartSwapDiscovery"));
+  assert(approvalsSource.includes("1-Hour Cutoff"));
 }
 
 async function run() {
   sourceContractChecks();
   assert.equal(normalizeSwapAutoApprovalSettings({ autoApprovalEnabled: true }).autoApprovalEnabled, false);
   assert.equal(normalizeSwapAutoApprovalSettings({ configVersion: 2, autoApprovalEnabled: true }).autoApprovalEnabled, true);
+
+
+  // Smart discovery is read-only and fail-closed against the authoritative Single validator.
+  {
+    const db = new MockFirestore(baseSeed(true));
+    const eligible = await validateSmartSwapDiscovery({
+      db,
+      actor: actor("1001", "Requester"),
+      payload: {
+        requestShape: "single",
+        candidates: [{
+          key: "1002",
+          toUserId: "1002",
+          yourShiftDate: "2026-08-10",
+          colleagueShiftDate: "2026-08-13",
+        }],
+      },
+      now: NOW,
+    });
+    assert.deepEqual(eligible.eligibleKeys, ["1002"]);
+    assert.equal(db.entries("swaps/").length, 0);
+
+    const insideCutoff = await validateSmartSwapDiscovery({
+      db,
+      actor: actor("1001", "Requester"),
+      payload: {
+        requestShape: "single",
+        candidates: [{
+          key: "1002",
+          toUserId: "1002",
+          yourShiftDate: "2026-08-10",
+          colleagueShiftDate: "2026-08-13",
+        }],
+      },
+      now: new Date("2026-08-10T03:30:00Z"),
+    });
+    assert.deepEqual(insideCutoff.eligibleKeys, []);
+
+    const started = await validateSmartSwapDiscovery({
+      db,
+      actor: actor("1001", "Requester"),
+      payload: {
+        requestShape: "single",
+        candidates: [{
+          key: "1002",
+          toUserId: "1002",
+          yourShiftDate: "2026-08-10",
+          colleagueShiftDate: "2026-08-13",
+        }],
+      },
+      now: new Date("2026-08-10T04:01:00Z"),
+    });
+    assert.deepEqual(started.eligibleKeys, []);
+  }
+
+  // Linked discovery validates the full A+B+C package, not two independent legs.
+  {
+    const db = new MockFirestore(linkedSeed(true));
+    const eligible = await validateSmartSwapDiscovery({
+      db,
+      actor: actor("1001", "Requester"),
+      payload: {
+        requestShape: "linked",
+        candidates: [{ key: "linked", linkedLegs: LINKED_CREATE_PAYLOAD.linkedLegs }],
+      },
+      now: NOW,
+    });
+    assert.deepEqual(eligible.eligibleKeys, ["linked"]);
+    assert.equal(db.entries("swaps/").length, 0);
+
+    const duplicateReceiver = await validateSmartSwapDiscovery({
+      db,
+      actor: actor("1001", "Requester"),
+      payload: {
+        requestShape: "linked",
+        candidates: [{
+          key: "invalid-linked",
+          linkedLegs: [
+            LINKED_CREATE_PAYLOAD.linkedLegs[0],
+            { ...LINKED_CREATE_PAYLOAD.linkedLegs[1], toUserId: "1002" },
+          ],
+        }],
+      },
+      now: NOW,
+    });
+    assert.deepEqual(duplicateReceiver.eligibleKeys, []);
+  }
 
   {
     const seed = baseSeed(true);
@@ -514,10 +736,10 @@ async function run() {
     assert.equal(created.autoApprovalCandidate, true);
     assert.equal(db.data(`swaps/${created.swapId}`).serverValidatedSmartSwap, true);
     assert.equal(db.data(`swaps/${created.swapId}`).status, "pending_b");
-    assert.equal(db.data(`swaps/${created.swapId}`).autoApprovalLeadHours, 12);
+    assert.equal(db.data(`swaps/${created.swapId}`).autoApprovalLeadHours, 1);
     assert.equal(db.data(`swaps/${created.swapId}`).closesAtShiftStart, true);
     assert.equal(db.data(`swaps/${created.swapId}`).earliestShiftStartAt, "2026-08-10T04:00:00.000Z");
-    assert.equal(db.data(`swaps/${created.swapId}`).autoApprovalCutoffAt, "2026-08-09T16:00:00.000Z");
+    assert.equal(db.data(`swaps/${created.swapId}`).autoApprovalCutoffAt, "2026-08-10T03:00:00.000Z");
     assert.equal(db.data(`swapOpenDeadlines/${created.swapId}`).earliestShiftStartAt, "2026-08-10T04:00:00.000Z");
     const accepted = await respondToSwapTransaction({
       db,
@@ -794,6 +1016,7 @@ async function run() {
     });
     assert.equal(rejected.outcome, "rejected");
     assert.equal(db.data(`swaps/${created.swapId}`).status, "rejected_by_b");
+    assert.equal(db.data(`swapAcceptanceGuardStates/${created.swapId}`).finalStatus, "rejected_by_b");
     assert.equal(db.data(`swapOpenDeadlines/${created.swapId}`), undefined);
   }
 
@@ -813,7 +1036,7 @@ async function run() {
       actor: actor("1002", "Receiver"),
       swapId: created.swapId,
       response: "accept",
-      now: new Date("2026-08-09T16:00:00Z"),
+      now: new Date("2026-08-10T03:00:00Z"),
     });
     assert.equal(accepted.outcome, "pending_operation");
     assert.equal(accepted.validation.checks.leadTimeValid, false);
@@ -846,6 +1069,7 @@ async function run() {
     });
     assert.equal(accepted.outcome, "closed_shift_started");
     assert.equal(db.data(`swaps/${created.swapId}`).status, "closed_shift_started");
+    assert.equal(db.data(`swapAcceptanceGuardStates/${created.swapId}`).finalStatus, "closed_shift_started");
   }
 
   {
@@ -859,6 +1083,8 @@ async function run() {
     assert.equal(closed.scannedCount, 1);
     assert.equal(closed.closedCount, 1);
     assert.equal(db.data(`swaps/${created.swapId}`).status, "closed_shift_started");
+    assert.equal(db.data(`swapAcceptanceGuardStates/${created.swapId}`).source, "shift_start_closure");
+    assert.equal(db.data(`swapAcceptanceGuardStates/${created.swapId}`).finalStatus, "closed_shift_started");
     assert.equal(db.data(`swapOpenDeadlines/${created.swapId}`), undefined);
   }
 
@@ -893,6 +1119,454 @@ async function run() {
       }),
       (error) => error && error.code === "permission-denied"
     );
+  }
+
+
+  // Legacy-client direct acceptance is reconciled through the same server validation path.
+  {
+    const db = new MockFirestore(baseSeed(true));
+    const created = await create(db);
+    const transition = legacyAccept(db, created.swapId, 8);
+    assert.equal(shouldReconcileLegacyAcceptanceWrite(transition.before, transition.after), true);
+
+    const reconciled = await reconcileLegacySwapAcceptanceTransaction({
+      db,
+      admin,
+      swapId: created.swapId,
+      now: new Date("2026-08-05T12:07:00Z"),
+    });
+    assert.equal(reconciled.outcome, "auto_approved");
+    const stored = db.data(`swaps/${created.swapId}`);
+    assert.equal(stored.status, "approved");
+    assert.equal(stored.autoApproved, true);
+    assert.equal(stored.autoApprovalEvaluation.source, "legacy_acceptance_reconciliation");
+    assert.equal(stored.legacyAcceptanceReconciliation.state, "completed");
+    assert.equal(stored.legacyAcceptanceReconciliation.finalStatus, "approved");
+    assert.equal(stored.legacyAcceptanceReconciliation.observedEmployeeAcceptedCount, 8);
+    assert.equal(stored.legacyAcceptanceReconciliation.suppressedDuplicateEmployeeAcceptedCount, 7);
+    assert.equal(employeeAcceptedCount(stored), 1);
+    const guardState = db.data(`swapAcceptanceGuardStates/${created.swapId}`);
+    assert.equal(guardState.state, "completed");
+    assert.equal(guardState.source, "legacy_acceptance_reconciliation");
+    assert.equal(guardState.finalStatus, "approved");
+    assert.equal(guardState.observedEmployeeAcceptedCount, 8);
+    assert.equal(guardState.suppressedDuplicateEmployeeAcceptedCount, 7);
+
+    const notificationCount = db.entries("notifications/").length;
+    const requesterRoster = JSON.stringify(db.data("employeeRosters/cc_1001_2026_p8"));
+    const receiverRoster = JSON.stringify(db.data("employeeRosters/cc_1002_2026_p8"));
+    for (let index = 0; index < 7; index += 1) {
+      const repeated = await reconcileLegacySwapAcceptanceTransaction({
+        db,
+        admin,
+        swapId: created.swapId,
+        now: new Date(`2026-08-05T12:${String(8 + index).padStart(2, "0")}:00Z`),
+      });
+      assert.equal(repeated.idempotent, true);
+    }
+    assert.equal(db.entries("notifications/").length, notificationCount);
+    assert.equal(JSON.stringify(db.data("employeeRosters/cc_1001_2026_p8")), requesterRoster);
+    assert.equal(JSON.stringify(db.data("employeeRosters/cc_1002_2026_p8")), receiverRoster);
+
+    // A late legacy retry cannot regress a completed server Auto Approval.
+    const regression = legacyAccept(db, created.swapId, 1, new Date("2026-08-05T12:30:00Z"));
+    assert.equal(shouldReconcileLegacyAcceptanceWrite(regression.before, regression.after), true);
+    const repaired = await reconcileLegacySwapAcceptanceTransaction({
+      db,
+      admin,
+      swapId: created.swapId,
+      now: new Date("2026-08-05T12:31:00Z"),
+    });
+    assert.equal(repaired.outcome, "terminal_status_repaired");
+    assert.equal(db.data(`swaps/${created.swapId}`).status, "approved");
+    assert.equal(employeeAcceptedCount(db.data(`swaps/${created.swapId}`)), 1);
+    assert.equal(db.entries("notifications/").length, notificationCount);
+    assert.equal(JSON.stringify(db.data("employeeRosters/cc_1001_2026_p8")), requesterRoster);
+    assert.equal(JSON.stringify(db.data("employeeRosters/cc_1002_2026_p8")), receiverRoster);
+  }
+
+  // Auto Approval OFF: legacy acceptance remains pending Operation with a friendly server reason.
+  {
+    const db = new MockFirestore(baseSeed(false));
+    const created = await create(db);
+    legacyAccept(db, created.swapId, 3);
+    const result = await reconcileLegacySwapAcceptanceTransaction({ db, admin, swapId: created.swapId, now: NOW });
+    assert.equal(result.outcome, "pending_operation");
+    const stored = db.data(`swaps/${created.swapId}`);
+    assert.equal(stored.status, "pending_supervisor");
+    assert.equal(stored.operationReviewReason, "auto_approval_disabled");
+    assert.equal(stored.legacyAcceptanceReconciliation.finalStatus, "pending_supervisor");
+    assert.equal(employeeAcceptedCount(stored), 1);
+    assert.equal(db.data(`swapAcceptanceGuardStates/${created.swapId}`).finalStatus, "pending_supervisor");
+
+    // Repeated old-client writes after reconciliation stay canonical without replaying notifications.
+    const notificationCount = db.entries("notifications/").length;
+    for (let index = 0; index < 4; index += 1) {
+      const retry = legacyAccept(db, created.swapId, 1, new Date(`2026-08-05T13:${String(index).padStart(2, "0")}:00Z`));
+      assert.equal(shouldReconcileLegacyAcceptanceWrite(retry.before, retry.after), true);
+      const repaired = await reconcileLegacySwapAcceptanceTransaction({
+        db,
+        admin,
+        swapId: created.swapId,
+        now: new Date(`2026-08-05T13:${String(index).padStart(2, "0")}:30Z`),
+      });
+      assert.equal(repaired.outcome, "duplicate_acceptance_repaired");
+      assert.equal(employeeAcceptedCount(db.data(`swaps/${created.swapId}`)), 1);
+      assert.equal(db.entries("notifications/").length, notificationCount);
+    }
+  }
+
+  // Personnel File is re-read at legacy acceptance time and can defer the swap.
+  {
+    const seed = baseSeed(true);
+    seed["settings/personnelFile"] = {
+      enabled: true,
+      enforcement: { enabled: true, blockSwap: true },
+      rules: { expiredBlocks: true, missingRequiredBlocks: true, nearlyExpiredBlocks: false, bookedDoesNotBlock: true },
+      blockingCertificateKeys: { bls_certificate: true },
+    };
+    seed["personnelFiles/1001"] = { items: [{ certificateKey: "bls_certificate", status: "Active", blocksSwap: true }] };
+    seed["personnelFiles/1002"] = { items: [{ certificateKey: "bls_certificate", status: "Active", blocksSwap: true }] };
+    const db = new MockFirestore(seed);
+    const created = await create(db);
+    db.patch("personnelFiles/1002", { items: [{ certificateKey: "bls_certificate", status: "Expired", blocksSwap: true }] });
+    legacyAccept(db, created.swapId, 2);
+    const result = await reconcileLegacySwapAcceptanceTransaction({ db, admin, swapId: created.swapId, now: NOW });
+    assert.equal(result.outcome, "pending_operation");
+    const stored = db.data(`swaps/${created.swapId}`);
+    assert.equal(stored.operationReviewReason, "personnel_file_blocked");
+    assert(stored.operationReviewHardReasons.includes("personnel_file_blocked"));
+    assert.equal(employeeAcceptedCount(stored), 1);
+  }
+
+  // One-hour cutoff is re-evaluated on the server for legacy acceptance.
+  {
+    const db = new MockFirestore(baseSeed(true));
+    const created = await create(db);
+    legacyAccept(db, created.swapId, 1, new Date("2026-08-10T02:59:00Z"));
+    const result = await reconcileLegacySwapAcceptanceTransaction({
+      db,
+      admin,
+      swapId: created.swapId,
+      now: new Date("2026-08-10T03:00:00Z"),
+    });
+    assert.equal(result.outcome, "pending_operation");
+    assert.equal(db.data(`swaps/${created.swapId}`).operationReviewReason, "minimum_lead_time_not_met");
+  }
+
+  // Shift Started closes a legacy acceptance instead of approving or leaving it open.
+  {
+    const db = new MockFirestore(baseSeed(true));
+    const created = await create(db);
+    legacyAccept(db, created.swapId, 1, new Date("2026-08-10T04:00:30Z"));
+    const result = await reconcileLegacySwapAcceptanceTransaction({
+      db,
+      admin,
+      swapId: created.swapId,
+      now: new Date("2026-08-10T04:01:00Z"),
+    });
+    assert.equal(result.outcome, "closed_shift_started");
+    const stored = db.data(`swaps/${created.swapId}`);
+    assert.equal(stored.status, "closed_shift_started");
+    assert.equal(stored.legacyAcceptanceReconciliation.finalStatus, "closed_shift_started");
+    assert.equal(employeeAcceptedCount(stored), 1);
+  }
+
+  // Manual swaps never become Auto Approved through the legacy guard.
+  {
+    const db = new MockFirestore(baseSeed(true));
+    const created = await create(db, "manual");
+    legacyAccept(db, created.swapId, 4);
+    const result = await reconcileLegacySwapAcceptanceTransaction({ db, admin, swapId: created.swapId, now: NOW });
+    assert.equal(result.outcome, "pending_operation");
+    const stored = db.data(`swaps/${created.swapId}`);
+    assert.equal(stored.operationReviewReason, "manual_swap_requires_operation");
+    assert.equal(stored.autoApproved, false);
+    assert.equal(employeeAcceptedCount(stored), 1);
+  }
+
+  // A current-client pending Operation acceptance may wake the Firestore guard, but the
+  // separate server-owned state makes that trigger idempotent without replaying side effects.
+  {
+    const db = new MockFirestore(baseSeed(false));
+    const created = await create(db);
+    const before = db.data(`swaps/${created.swapId}`);
+    await respondToSwapTransaction({
+      db,
+      admin,
+      actor: actor("1002", "Receiver"),
+      swapId: created.swapId,
+      response: "accept",
+      now: NOW,
+    });
+    const after = db.data(`swaps/${created.swapId}`);
+    assert.equal(after.status, "pending_supervisor");
+    assert(after.autoApprovalEvaluation);
+    assert.equal(db.data(`swapAcceptanceGuardStates/${created.swapId}`).source, "respond_to_swap_callable");
+    assert.equal(shouldReconcileLegacyAcceptanceWrite(before, after), true);
+    const notificationCount = db.entries("notifications/").length;
+    const guardRun = await reconcileLegacySwapAcceptanceTransaction({
+      db,
+      admin,
+      swapId: created.swapId,
+      now: new Date("2026-08-05T12:12:00Z"),
+      observedBeforeStatus: before.status,
+    });
+    assert.equal(guardRun.idempotent, true);
+    assert.equal(guardRun.outcome, "pending_operation");
+    assert.equal(db.entries("notifications/").length, notificationCount);
+  }
+
+  // A late old client cannot regress a swap auto-approved by the normal callable path.
+  {
+    const db = new MockFirestore(baseSeed(true));
+    const created = await create(db);
+    await respondToSwapTransaction({
+      db,
+      admin,
+      actor: actor("1002", "Receiver"),
+      swapId: created.swapId,
+      response: "accept",
+      now: NOW,
+    });
+    const approved = db.data(`swaps/${created.swapId}`);
+    assert.equal(approved.status, "approved");
+    assert.equal(approved.autoApproved, true);
+    assert.equal(db.data(`swapAcceptanceGuardStates/${created.swapId}`).source, "respond_to_swap_callable");
+    const notificationCount = db.entries("notifications/").length;
+    const requesterRoster = JSON.stringify(db.data("employeeRosters/cc_1001_2026_p8"));
+    const receiverRoster = JSON.stringify(db.data("employeeRosters/cc_1002_2026_p8"));
+    const regression = legacyAccept(db, created.swapId, 1, new Date("2026-08-05T12:20:00Z"));
+    assert.equal(shouldReconcileLegacyAcceptanceWrite(regression.before, regression.after), true);
+    const repaired = await reconcileLegacySwapAcceptanceTransaction({
+      db,
+      admin,
+      swapId: created.swapId,
+      now: new Date("2026-08-05T12:21:00Z"),
+      observedBeforeStatus: regression.before.status,
+    });
+    assert.equal(repaired.outcome, "terminal_status_repaired");
+    assert.equal(db.data(`swaps/${created.swapId}`).status, "approved");
+    assert.equal(db.entries("notifications/").length, notificationCount);
+    assert.equal(JSON.stringify(db.data("employeeRosters/cc_1001_2026_p8")), requesterRoster);
+    assert.equal(JSON.stringify(db.data("employeeRosters/cc_1002_2026_p8")), receiverRoster);
+  }
+
+  // Existing completed production records that predate the new server-owned state are
+  // repaired from the observed terminal transition only; no roster or notification replay.
+  {
+    const db = new MockFirestore(baseSeed(true));
+    const created = await create(db);
+    db.patch(`swaps/${created.swapId}`, {
+      status: "approved",
+      employeeBResponse: "Accepted",
+      autoApproved: false,
+      operationDecision: "Approved",
+      scheduleApplied: true,
+      timeline: [
+        { step: "submitted", label: "Submitted", by: "Requester", at: "2026-08-05T10:00:00.000Z" },
+        { step: "employee_accepted", label: "Employee Accepted", by: "Receiver", at: "2026-08-05T10:05:00.000Z" },
+        { step: "operation_approved", label: "Approved", by: "Owner", at: "2026-08-05T10:10:00.000Z" },
+      ],
+    });
+    const notificationCount = db.entries("notifications/").length;
+    const requesterRoster = JSON.stringify(db.data("employeeRosters/cc_1001_2026_p8"));
+    const receiverRoster = JSON.stringify(db.data("employeeRosters/cc_1002_2026_p8"));
+    const regression = legacyAccept(db, created.swapId, 2, new Date("2026-08-05T12:40:00Z"));
+    assert.equal(regression.before.status, "approved");
+    assert.equal(shouldReconcileLegacyAcceptanceWrite(regression.before, regression.after), true);
+    const repaired = await reconcileLegacySwapAcceptanceTransaction({
+      db,
+      admin,
+      swapId: created.swapId,
+      now: new Date("2026-08-05T12:41:00Z"),
+      observedBeforeStatus: regression.before.status,
+    });
+    const stored = db.data(`swaps/${created.swapId}`);
+    assert.equal(repaired.outcome, "terminal_status_repaired");
+    assert.equal(stored.status, "approved");
+    assert.equal(stored.autoApproved, false);
+    assert.equal(stored.operationDecision, "Approved");
+    assert.equal(employeeAcceptedCount(stored), 1);
+    assert.equal(db.data(`swapAcceptanceGuardStates/${created.swapId}`).source, "legacy_guard_terminal_observation");
+    assert.equal(db.entries("notifications/").length, notificationCount);
+    assert.equal(JSON.stringify(db.data("employeeRosters/cc_1001_2026_p8")), requesterRoster);
+    assert.equal(JSON.stringify(db.data("employeeRosters/cc_1002_2026_p8")), receiverRoster);
+  }
+
+
+  // Linked Smart Swap: one request, two private responses, one grouped finalization.
+  {
+    const db = new MockFirestore(linkedSeed(true));
+    const created = await createLinked(db);
+    const storedAtCreation = db.data(`swaps/${created.swapId}`);
+    assert.equal(storedAtCreation.requestShape, "linked");
+    assert(/^LS-/.test(storedAtCreation.requestCode));
+    assert.equal(storedAtCreation.linkedLegs.length, 2);
+    assert.equal(storedAtCreation.responseSummary.required, 2);
+    assert.equal(storedAtCreation.responseSummary.accepted, 0);
+    assert.equal(db.entries("notifications/").filter(([, value]) => ["1002", "1003"].includes(value.recipientEmployeeId)).length, 2);
+
+    const requesterBefore = JSON.stringify(db.data("employeeRosters/cc_1001_2026_p8"));
+    const receiverBBefore = JSON.stringify(db.data("employeeRosters/cc_1002_2026_p8"));
+    const receiverCBefore = JSON.stringify(db.data("employeeRosters/cc_1003_2026_p8"));
+    const first = await respondToSwapTransaction({
+      db,
+      admin,
+      actor: actor("1002", "Receiver B"),
+      swapId: created.swapId,
+      response: "accept",
+      now: new Date("2026-08-05T12:05:00Z"),
+    });
+    assert.equal(first.outcome, "waiting_for_linked_participant");
+    const afterFirst = db.data(`swaps/${created.swapId}`);
+    assert.equal(afterFirst.status, "pending_b");
+    assert.equal(afterFirst.responseSummary.accepted, 1);
+    assert.equal(afterFirst.linkedLegs[0].responseStatus, "accepted");
+    assert.equal(afterFirst.linkedLegs[1].responseStatus, "waiting");
+    assert.equal(JSON.stringify(db.data("employeeRosters/cc_1001_2026_p8")), requesterBefore);
+    assert.equal(JSON.stringify(db.data("employeeRosters/cc_1002_2026_p8")), receiverBBefore);
+    assert.equal(JSON.stringify(db.data("employeeRosters/cc_1003_2026_p8")), receiverCBefore);
+    assert.equal(afterFirst.scheduleApplied, undefined);
+
+    const repeatedFirst = await respondToSwapTransaction({
+      db,
+      admin,
+      actor: actor("1002", "Receiver B"),
+      swapId: created.swapId,
+      response: "accept",
+      now: new Date("2026-08-05T12:06:00Z"),
+    });
+    assert.equal(repeatedFirst.idempotent, true);
+    assert.equal(db.data(`swaps/${created.swapId}`).responseSummary.accepted, 1);
+
+    const second = await respondToSwapTransaction({
+      db,
+      admin,
+      actor: actor("1003", "Receiver C"),
+      swapId: created.swapId,
+      response: "accept",
+      now: new Date("2026-08-05T12:07:00Z"),
+    });
+    assert.equal(second.outcome, "auto_approved");
+    const approved = db.data(`swaps/${created.swapId}`);
+    assert.equal(approved.status, "approved");
+    assert.equal(approved.autoApproved, true);
+    assert.equal(approved.responseSummary.accepted, 2);
+    assert.equal(approved.scheduleMutationVersion, 4);
+    assert.equal(db.data("employeeRosters/cc_1001_2026_p8").shifts["2026-08-10"].code, "OFF");
+    assert.equal(db.data("employeeRosters/cc_1001_2026_p8").shifts["2026-08-13"].code, "D");
+    assert.equal(db.data("employeeRosters/cc_1001_2026_p8").shifts["2026-08-18"].code, "OFF");
+    assert.equal(db.data("employeeRosters/cc_1001_2026_p8").shifts["2026-08-16"].code, "D");
+    assert.equal(db.data("employeeRosters/cc_1002_2026_p8").shifts["2026-08-10"].code, "D");
+    assert.equal(db.data("employeeRosters/cc_1002_2026_p8").shifts["2026-08-13"].code, "OFF");
+    assert.equal(db.data("employeeRosters/cc_1003_2026_p8").shifts["2026-08-18"].code, "D");
+    assert.equal(db.data("employeeRosters/cc_1003_2026_p8").shifts["2026-08-16"].code, "OFF");
+    assert.equal(shouldReconcileLegacyAcceptanceWrite(afterFirst, approved), false);
+
+    const notificationCount = db.entries("notifications/").length;
+    const repeatedSecond = await respondToSwapTransaction({
+      db,
+      admin,
+      actor: actor("1003", "Receiver C"),
+      swapId: created.swapId,
+      response: "accept",
+      now: new Date("2026-08-05T12:08:00Z"),
+    });
+    assert.equal(repeatedSecond.idempotent, true);
+    assert.equal(db.entries("notifications/").length, notificationCount);
+  }
+
+  // Linked rejection closes the entire request and preserves a human reason.
+  {
+    const db = new MockFirestore(linkedSeed(true));
+    const created = await createLinked(db);
+    await respondToSwapTransaction({ db, admin, actor: actor("1002", "Receiver B"), swapId: created.swapId, response: "accept", now: NOW });
+    const rejected = await respondToSwapTransaction({
+      db,
+      admin,
+      actor: actor("1003", "Receiver C"),
+      swapId: created.swapId,
+      response: "reject",
+      declineReasonCode: "schedule_conflict",
+      now: new Date("2026-08-05T12:10:00Z"),
+    });
+    assert.equal(rejected.outcome, "rejected");
+    const stored = db.data(`swaps/${created.swapId}`);
+    assert.equal(stored.status, "rejected_by_b");
+    assert.equal(stored.rejectionReasonCode, "schedule_conflict");
+    assert.equal(stored.rejectionReasonLabel, "Schedule conflict");
+    assert.equal(stored.linkedLegs[1].declineReasonLabel, "Schedule conflict");
+    assert.equal(db.data("employeeRosters/cc_1001_2026_p8").shifts["2026-08-10"].code, "D");
+  }
+
+  // Linked request with Auto Approval disabled waits for Operation only after both responses.
+  {
+    const db = new MockFirestore(linkedSeed(false));
+    const created = await createLinked(db);
+    const first = await respondToSwapTransaction({ db, admin, actor: actor("1002", "Receiver B"), swapId: created.swapId, response: "accept", now: NOW });
+    assert.equal(first.outcome, "waiting_for_linked_participant");
+    const second = await respondToSwapTransaction({ db, admin, actor: actor("1003", "Receiver C"), swapId: created.swapId, response: "accept", now: new Date("2026-08-05T12:10:00Z") });
+    assert.equal(second.outcome, "pending_operation");
+    assert.equal(db.data(`swaps/${created.swapId}`).status, "pending_supervisor");
+    assert.equal(db.data("employeeRosters/cc_1001_2026_p8").shifts["2026-08-10"].code, "D");
+  }
+
+  // Linked final acceptance inside the cutoff is routed to final review, not partially applied.
+  {
+    const db = new MockFirestore(linkedSeed(true));
+    const created = await createLinked(db);
+    await respondToSwapTransaction({ db, admin, actor: actor("1002", "Receiver B"), swapId: created.swapId, response: "accept", now: NOW });
+    const second = await respondToSwapTransaction({
+      db,
+      admin,
+      actor: actor("1003", "Receiver C"),
+      swapId: created.swapId,
+      response: "accept",
+      now: new Date("2026-08-10T03:30:00Z"),
+    });
+    assert.equal(second.outcome, "pending_operation");
+    assert.equal(db.data(`swaps/${created.swapId}`).status, "pending_supervisor");
+    assert.equal(db.data(`swaps/${created.swapId}`).operationReviewReason, "minimum_lead_time_not_met");
+    assert.equal(db.data("employeeRosters/cc_1001_2026_p8").shifts["2026-08-10"].code, "D");
+  }
+
+  // Linked final acceptance after the earliest shift start closes without schedule mutation.
+  {
+    const db = new MockFirestore(linkedSeed(true));
+    const created = await createLinked(db);
+    await respondToSwapTransaction({ db, admin, actor: actor("1002", "Receiver B"), swapId: created.swapId, response: "accept", now: NOW });
+    const second = await respondToSwapTransaction({
+      db,
+      admin,
+      actor: actor("1003", "Receiver C"),
+      swapId: created.swapId,
+      response: "accept",
+      now: new Date("2026-08-10T04:01:00Z"),
+    });
+    assert.equal(second.outcome, "closed_shift_started");
+    assert.equal(db.data(`swaps/${created.swapId}`).status, "closed_shift_started");
+    assert.equal(db.data("employeeRosters/cc_1001_2026_p8").shifts["2026-08-10"].code, "D");
+  }
+
+  // Personnel enforcement covers all three linked participants before any request is created.
+  {
+    const seed = linkedSeed(true);
+    seed["settings/personnelFile"] = {
+      enabled: true,
+      enforcement: { enabled: true, blockSwap: true },
+      rules: { expiredBlocks: true, missingRequiredBlocks: true, nearlyExpiredBlocks: false, bookedDoesNotBlock: true },
+      blockingCertificateKeys: { bls_certificate: true },
+    };
+    seed["personnelFiles/1001"] = { items: [{ certificateKey: "bls_certificate", status: "Active", blocksSwap: true }] };
+    seed["personnelFiles/1002"] = { items: [{ certificateKey: "bls_certificate", status: "Active", blocksSwap: true }] };
+    seed["personnelFiles/1003"] = { items: [{ certificateKey: "bls_certificate", status: "Expired", blocksSwap: true }] };
+    const db = new MockFirestore(seed);
+    await assert.rejects(
+      () => createLinked(db),
+      (error) => error && error.code === "failed-precondition" && /Personnel File/i.test(error.message)
+    );
+    assert.equal(db.entries("swaps/").length, 0);
   }
 
   console.log("PASS: swap auto approval workflow smoke");

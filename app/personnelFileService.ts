@@ -19,6 +19,11 @@ export type PersonnelFileItem = {
   waived?: boolean;
   blocksSwap?: boolean;
   blocksDaysOff?: boolean;
+  evidenceSubmissionId?: string;
+  verificationStatus?: string;
+  verificationMethod?: string;
+  expirySource?: string;
+  documentDetails?: Record<string, any> | null;
 };
 
 export type PersonnelFileRecord = {

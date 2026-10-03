@@ -25,6 +25,7 @@ export default function TraineeAttendanceQrScannerScreen({ navigation, route }: 
   const [preview, setPreview] = useState<TraineeAttendancePreview | null>(null);
   const [confirmationToken, setConfirmationToken] = useState('');
   const [message, setMessage] = useState('');
+  const [progressRequiredDateKey, setProgressRequiredDateKey] = useState('');
   const [lateJustification, setLateJustification] = useState('');
   const requestIdRef = useRef('');
   const close = () => goBackOrFallback(navigation, fallback);
@@ -53,7 +54,15 @@ export default function TraineeAttendanceQrScannerScreen({ navigation, route }: 
       setPreview((current) => current ? { ...current, ...result.session } : current);
       setState('success');
     } catch (error: any) {
-      setMessage(String(error?.message || 'Attendance could not be confirmed.'));
+      const nextMessage = String(error?.message || 'Attendance could not be confirmed.');
+      const details = error?.details && typeof error.details === 'object' ? error.details : {};
+      if (expectedPurpose === 'check_out' && (details?.code === 'daily_clinical_progress_required' || /(?:Daily Clinical Progress|Daily Statistics and Evaluation).*before checking out/i.test(nextMessage))) {
+        setProgressRequiredDateKey(String(details?.dateKey || preview?.date || route?.params?.dateKey || '').trim());
+        setMessage('Complete and submit your Daily Statistics and Evaluation before checking out.');
+      } else {
+        setProgressRequiredDateKey('');
+        setMessage(nextMessage);
+      }
       setState('error');
     }
   }
@@ -83,9 +92,14 @@ export default function TraineeAttendanceQrScannerScreen({ navigation, route }: 
   }
 
   if (state === 'error') {
+    const progressBlocked = !!progressRequiredDateKey;
     return (
-      <MessageLayout title="Code not accepted" eyebrow="SCAN FAILED" message={message}>
-        <PrimaryButton label="Scan Again" icon="scan-outline" onPress={() => { setMessage(''); setPreview(null); setConfirmationToken(''); requestIdRef.current = ''; setState('camera'); }} />
+      <MessageLayout title={progressBlocked ? 'Statistics and evaluation required' : 'Code not accepted'} eyebrow={progressBlocked ? 'CHECK-OUT BLOCKED' : 'SCAN FAILED'} message={message}>
+        {progressBlocked ? (
+          <PrimaryButton label="Complete Daily Statistics and Evaluation" icon="school-outline" onPress={() => navigation.navigate('DailyClinicalProgress', { dateKey: progressRequiredDateKey })} />
+        ) : (
+          <PrimaryButton label="Scan Again" icon="scan-outline" onPress={() => { setMessage(''); setPreview(null); setConfirmationToken(''); requestIdRef.current = ''; setState('camera'); }} />
+        )}
         <PrimaryButton label="Back" icon="arrow-back" onPress={close} secondary />
       </MessageLayout>
     );
@@ -125,7 +139,7 @@ export default function TraineeAttendanceQrScannerScreen({ navigation, route }: 
               )}
             </View>
           </View>
-          <Text style={styles.instruction}>Scan the trainer QR</Text>
+          <Text style={styles.instruction}>Scan the preceptor QR</Text>
         </View>
       </SafeAreaView>
     </View>
@@ -176,8 +190,8 @@ function AttendancePreview({ preview, busy, justification, onJustificationChange
           </LinearGradient>
 
           <View style={styles.details}>
-            <Detail label="Trainee" value={preview.traineeName} icon="person-outline" />
-            <Detail label="Trainer" value={preview.trainerName} icon="school-outline" />
+            <Detail label="Orientee" value={preview.traineeName} icon="person-outline" />
+            <Detail label="Preceptor" value={preview.trainerName} icon="school-outline" />
             <Detail label="Placement" value={preview.area.toUpperCase()} icon="medical-outline" />
             <Detail label="Shift" value={`${preview.shift === 'night' ? 'Night' : 'Day'} \u00B7 ${preview.startTime}\u2013${preview.endTime}`} icon="time-outline" />
             <Detail label="Date" value={preview.date} icon="calendar-outline" last={preview.action !== 'early_leave'} />

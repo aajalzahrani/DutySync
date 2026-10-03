@@ -3,7 +3,9 @@ export type SpotCheckResponseState = 'done' | 'review';
 export type SpotCheckDecision = 'approved' | 'rejected';
 export type SpotCheckStatus = 'pending_trainee_review' | 'pending_final_approval' | 'finalized';
 export type SpotCheckLevel = 'beginner' | 'intermediate' | 'advanced';
-export type TraineeReviewType = 'spot_check' | 'summative';
+import type { DailyClinicalPreceptorInsights, DailyClinicalTrainerContent } from '../dailyClinicalProgress/dailyClinicalProgressTypes';
+
+export type TraineeReviewType = 'spot_check' | 'summative' | 'daily_clinical_progress';
 
 export type TraineeEventImpactKind = 'unavailable' | 'code_change' | 'timing' | 'support' | 'other';
 export type TraineeEventStatus = 'active' | 'cancelled';
@@ -182,6 +184,9 @@ export type OrienteeHubRecord = {
   startDate: string;
   finishDate: string;
   orienteeActive: boolean;
+  assignedEducatorEmployeeId?: string;
+  assignedEducatorName?: string;
+  assignedEducatorAssignedAtMs?: number;
   dutyContext?: EducatorDutyContext;
   activeEvent?: TraineeEventItem | null;
 };
@@ -323,6 +328,26 @@ export type SubmitSpotCheckInput = {
   templateVersion: number;
 };
 
+export type TraineeReviewHistoryItem = {
+  directoryId: string;
+  orienteeId: string;
+  traineeName: string;
+  dateKey: string;
+  shift: string;
+  shiftCode: string;
+  area: string;
+  areaLabel: string;
+  trackId: string;
+  trackLabel: string;
+  assignmentSource: 'manual' | 'roster';
+  preceptorInsights: DailyClinicalPreceptorInsights;
+};
+
+export type TraineeReviewHistoryData = {
+  dateKey: string;
+  items: TraineeReviewHistoryItem[];
+};
+
 export type TraineeReviewListItem = {
   id: string;
   reviewType: TraineeReviewType;
@@ -333,6 +358,7 @@ export type TraineeReviewListItem = {
   traineeFinishDate: string;
   dateKey: string;
   evaluatorName: string;
+  dailyClinicalTrackLabel?: string;
   createdAtMs: number;
   expiresAtMs: number;
   viewedAtMs: number;
@@ -367,7 +393,7 @@ export type TraineeReviewSummativeContent = {
   finalizedAtMs: number;
   finalizedByName: string;
 };
-export type TraineeReviewDetailsItem = TraineeReviewListItem & { content: TraineeReviewSpotContent | TraineeReviewSummativeContent };
+export type TraineeReviewDetailsItem = TraineeReviewListItem & { content: TraineeReviewSpotContent | TraineeReviewSummativeContent | DailyClinicalTrainerContent };
 
 export type SpotCheckProgressData = { trainees: TraineeSpotCheckSummary[] };
 export type TraineeReviewHomeAvailability = { hasReviews: boolean; availableUntilMs: number };

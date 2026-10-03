@@ -149,7 +149,7 @@ export default function CalendarScreen({ navigation, route }: any) {
           requestedDate: trainerSelectionDate,
           selectedDate,
         })) {
-          console.log('Orientee calendar trainer load error:', error);
+          console.log('Orientee calendar preceptor load error:', error);
           setTrainerResult({
             status: 'not_found',
             name: '',
@@ -503,7 +503,7 @@ function SelectedDayPanel({
               <Ionicons name="people-outline" size={19} color={colors.purple} />
             </View>
             <View style={s.trainerContent}>
-              <Text style={s.trainerLabel}>TRAINER</Text>
+              <Text style={s.trainerLabel}>PRECEPTOR</Text>
               {trainerLoading ? (
                 <ActivityIndicator size="small" color={colors.coral} style={{ alignSelf: 'flex-start', marginTop: 3 }} />
               ) : trainerResult?.status === 'matched' || trainerResult?.status === 'manual' ? (
@@ -512,9 +512,9 @@ function SelectedDayPanel({
                   <View style={s.trainerCodePill}><Text style={s.trainerCode}>{trainerResult.code || trainerResult.expectedCode}</Text></View>
                 </View>
               ) : trainerResult?.status === 'not_found' ? (
-                <Text style={s.trainerEmpty}>Trainer not found</Text>
+                <Text style={s.trainerEmpty}>Preceptor not found</Text>
               ) : (
-                <Text style={s.trainerEmpty}>Trainer not assigned</Text>
+                <Text style={s.trainerEmpty}>Preceptor not assigned</Text>
               )}
             </View>
           </View>

@@ -405,12 +405,6 @@ export function isEducationalBookingCompleted(booking: EducationalBooking): bool
     || booking.sessionStatus === 'cancelled';
 }
 
-export function canCreateEducationalActivities(role: unknown): boolean {
-  return ['owner', 'operation', 'line_manager'].includes(
-    String(role || '').trim().toLowerCase().replace(/[\s-]+/g, '_'),
-  );
-}
-
 export function hasEducationalSpeakerAssignment(
   activities: Array<{ speakerEmployeeIdsNormalized?: string[] }>,
   employeeId: unknown,

@@ -59,11 +59,11 @@ pass('Assigned rotation never falls through to Production when entitlement chang
 pass('Assigned banner does not expose Return-to-Owner exit action', banner.includes("const assigned = session.isAssignedShowcaseSession") && banner.includes('{!assigned && ('));
 pass('Assigned sign-out cannot trigger the Owner-preview navigation callback', banner.includes('!wasAssignedRef.current') && banner.includes('wasAssignedRef.current = session.isAssignedShowcaseSession'));
 pass('Assigned user can sign out cleanly from Profile', profile.includes('if (session.isAssignedShowcaseSession)') && profile.includes('signOutSafely({ force: true })'));
-pass('Owner control now directs assignment through Employee Management', control.includes("navigation.navigate('EmployeeManagement')") && control.includes('separate employee login'));
+pass('Owner control now directs assignment through Employee Management', control.includes("navigation.navigate('EmployeeManagement')") && control.includes('separate employee account'));
 pass('Owner control no longer starts a self Showcase session', !control.includes('startExecutiveShowcase(') && !control.includes('Start 30-Minute Showcase'));
 pass('Firestore production mutations remain hard blocked while Showcase runtime is active', guardedFirestore.includes('assertExecutiveShowcaseProductionAllowed'));
 pass('Cloud Functions remain hard blocked while Showcase runtime is active', guardedFunctions.includes('assertExecutiveShowcaseProductionAllowed'));
-pass('Employee Management explains production isolation', employee.includes('production Firestore mutations and Cloud Functions remain hard-blocked'));
+pass('Employee Management explains preview isolation without implementation copy', employee.includes('30-minute preview') && employee.includes('changes stay in the preview and do not affect live data') && !employee.includes('production Firestore mutations and Cloud Functions remain hard-blocked'));
 pass('Primary Owner protection is visibly explained in Employee Management', employee.includes('Owner account protected') && employee.includes('cannot be assigned Executive Showcase access'));
 
 console.log(`executive-showcase-user-assignment-smoke: ${assertions} assertions passed`);

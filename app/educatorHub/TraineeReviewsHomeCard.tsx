@@ -28,9 +28,9 @@ export default function TraineeReviewsHomeCard({ cacheIdentity, activeTrainer, o
     if (!key) { setLocalAccessUntil(0); setServerAvailable(false); return; }
     let active = true;
     const hintPromise = loadTraineeReviewHomeHint(key).catch(() => 0);
-    const availabilityPromise = activeTrainer
-      ? Promise.resolve({ hasReviews: false, availableUntilMs: 0 })
-      : loadTraineeReviewHomeAvailability(key).catch(() => ({ hasReviews: false, availableUntilMs: 0 }));
+    // Always ask the server. Daily Clinical Progress requests are intentionally
+    // independent of today's active trainee assignment and do not expire.
+    const availabilityPromise = loadTraineeReviewHomeAvailability(key).catch(() => ({ hasReviews: false, availableUntilMs: 0 }));
     void Promise.all([hintPromise, availabilityPromise]).then(([hintUntil, availability]) => {
       if (!active) return;
       setLocalAccessUntil(Number(hintUntil || availability.availableUntilMs || 0));
@@ -47,17 +47,17 @@ export default function TraineeReviewsHomeCard({ cacheIdentity, activeTrainer, o
       onPress={onPress}
       activeOpacity={0.88}
       accessibilityRole="button"
-      accessibilityLabel="Trainee Reviews. Spot Checks and Summative Evaluations for your trainees."
+      accessibilityLabel="Orientee Reviews. Daily Statistics and Evaluation, Spot Checks and Summative Evaluations."
     >
       <LinearGradient colors={['#142A4A', '#21466A', '#172A51']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.card}>
         <View style={s.orbA} /><View style={s.orbB} />
         <View style={[s.copy, compact && s.copyCompact]}>
           <View style={s.titleRow}>
             <View style={s.icon}><Ionicons name="people-outline" size={19} color="#FFFFFF" /></View>
-            <View style={{ flex: 1, minWidth: 0 }}><Text style={s.kicker}>TRAINER EXPERIENCE</Text><Text style={s.title}>Trainee Reviews</Text></View>
+            <View style={{ flex: 1, minWidth: 0 }}><Text style={s.kicker}>PRECEPTOR EXPERIENCE</Text><Text style={s.title}>Orientee Reviews</Text></View>
           </View>
           <View style={s.statusRow}><View style={s.statusDot} /><Text style={s.statusText}>Reviews available</Text></View>
-          <View style={s.metaRow}><Text style={s.meta} numberOfLines={1}>Spot Checks + Summative Evaluations</Text><Ionicons name="arrow-forward" size={16} color="#FFFFFF" /></View>
+          <View style={s.metaRow}><Text style={s.meta} numberOfLines={1}>Daily Progress + Spot + Summative</Text><Ionicons name="arrow-forward" size={16} color="#FFFFFF" /></View>
         </View>
         {!compact && <ReviewStackGraphic />}
       </LinearGradient>

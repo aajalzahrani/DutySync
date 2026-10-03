@@ -10,6 +10,7 @@ export type ExecutiveShowcaseFeatureKey =
   | 'dashboard'
   | 'education'
   | 'schedule'
+  | 'rcaChallenges'
   | 'pulse';
 
 export type ExecutiveShowcaseConfig = {
@@ -43,6 +44,7 @@ export const DEFAULT_EXECUTIVE_SHOWCASE_CONFIG: ExecutiveShowcaseConfig = {
     dashboard: true,
     education: true,
     schedule: true,
+    rcaChallenges: true,
     pulse: false,
   },
 };
@@ -60,6 +62,7 @@ export const EXECUTIVE_SHOWCASE_FEATURE_META: Array<{
   { key: 'dashboard', title: 'Dashboard', subtitle: 'Operational coverage overview.', icon: 'grid-outline' },
   { key: 'education', title: 'Education', subtitle: 'Activities, sessions, booking, and attendance.', icon: 'school-outline' },
   { key: 'schedule', title: 'Schedule', subtitle: 'Monthly roster and duty calendar.', icon: 'calendar-outline' },
+  { key: 'rcaChallenges', title: 'RCA Challenges', subtitle: 'Clinical competitions, league, rewards, and achievements.', icon: 'trophy-outline' },
 ];
 
 export function normalizeExecutiveShowcaseConfig(input: any): ExecutiveShowcaseConfig {
@@ -74,6 +77,7 @@ export function normalizeExecutiveShowcaseConfig(input: any): ExecutiveShowcaseC
       dashboard: typeof features.dashboard === 'boolean' ? features.dashboard : defaults.dashboard,
       education: typeof features.education === 'boolean' ? features.education : defaults.education,
       schedule: typeof features.schedule === 'boolean' ? features.schedule : defaults.schedule,
+      rcaChallenges: typeof features.rcaChallenges === 'boolean' ? features.rcaChallenges : defaults.rcaChallenges,
       pulse: false,
     },
   };

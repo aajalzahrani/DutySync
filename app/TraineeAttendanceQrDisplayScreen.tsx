@@ -85,7 +85,7 @@ export default function TraineeAttendanceQrDisplayScreen({ navigation, route }: 
           </View>
           <View style={styles.heroMain}>
             <View style={styles.heroCopy}>
-              <Text style={styles.kicker}>TRAINEE ATTENDANCE</Text>
+              <Text style={styles.kicker}>ORIENTEE ATTENDANCE</Text>
               <Text style={styles.heroTitle}>{title}</Text>
               <Text style={styles.heroSubtitle}>{purpose === 'early_leave' ? 'Approved request · 15-second code' : 'Live code · 15 seconds'}</Text>
             </View>
@@ -110,7 +110,7 @@ export default function TraineeAttendanceQrDisplayScreen({ navigation, route }: 
                   <View style={styles.contextIcon}><Ionicons name="person-outline" size={22} color={colors.coral} /></View>
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={styles.contextKicker}>APPROVED FOR</Text>
-                    <Text style={styles.contextTitle}>{traineeName || 'Trainee'}</Text>
+                    <Text style={styles.contextTitle}>{traineeName || 'Orientee'}</Text>
                   </View>
                 </View>
               ) : null}

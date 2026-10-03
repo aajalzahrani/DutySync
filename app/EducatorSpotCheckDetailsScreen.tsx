@@ -31,7 +31,7 @@ export default function EducatorSpotCheckDetailsScreen({ navigation, route }: an
     if (blocked || !directoryId || !spotCheckId) return;
     setLoading(true);
     try { const [result, eventStatus] = await Promise.all([loadEducatorSpotCheckDetails(directoryId, spotCheckId), loadTraineeEventDayStatus(riyadhDateKey())]); setItem(result.item); setActiveEvent(matchTraineeEvent(eventStatus?.items, { directoryId, orienteeId: trainee?.orienteeId })); setCanFinalize(result.canFinalize === true); setCanDelete(result.canDelete === true); setError(''); }
-    catch (loadError: any) { console.log('Spot Check details load error:', loadError); setError(loadError?.message || 'Could not load this Spot Check.'); }
+    catch (loadError: any) { console.log('Spot Check details load error:', loadError); setError('Could not load this Spot Check. Please try again.'); }
     finally { setLoading(false); }
   }, [blocked, directoryId, spotCheckId]);
   React.useEffect(() => { if (focused) void load(); }, [focused, load]);
@@ -40,7 +40,7 @@ export default function EducatorSpotCheckDetailsScreen({ navigation, route }: an
     if (!canFinalize || finalizing) return;
     setFinalizing(true); setError('');
     try { await finalizeEducatorSpotCheck(directoryId, spotCheckId); await load(); }
-    catch (finalizeError: any) { setError(finalizeError?.message || 'Could not give final approval.'); }
+    catch (finalizeError: any) { console.log('Spot Check final approval error:', finalizeError); setError('Could not complete final approval. Please try again.'); }
     finally { setFinalizing(false); }
   }
 
@@ -55,7 +55,7 @@ export default function EducatorSpotCheckDetailsScreen({ navigation, route }: an
       setItem(null);
       goBackOrFallback(navigation, { name: 'EducatorTraineeProfile', params: { user: session.viewerUser || session.currentUser || route?.params?.user || {}, directoryId } });
     } catch (deleteError: any) {
-      setError(deleteError?.message || 'Could not delete this Spot Check.');
+      console.log('Spot Check delete error:', deleteError); setError('Could not delete this Spot Check. Please try again.');
     } finally { setDeleting(false); }
   }
 
@@ -65,7 +65,7 @@ export default function EducatorSpotCheckDetailsScreen({ navigation, route }: an
     if (reason.length < 10) { setDeleteReasonError('Enter at least 10 characters.'); return; }
     Alert.alert(
       'Delete Spot Check?',
-      'This removes the Spot Check from active history and linked trainer views. An audit tombstone is retained.',
+      'This removes the Spot Check from active history and linked preceptor views.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Delete', style: 'destructive', onPress: () => void performDelete() },
@@ -77,7 +77,7 @@ export default function EducatorSpotCheckDetailsScreen({ navigation, route }: an
   return <SafeAreaView style={ui.screen} edges={['top', 'bottom']}><ScrollView contentContainerStyle={[s.scroll, { paddingBottom: 48 }]} showsVerticalScrollIndicator={false}><View style={s.shell}>
     <EducatorHubHero eyebrow="CLINICAL SPOT CHECK" title={trainee?.displayName || 'Spot Check'} subtitle={item ? `${item.dateKey}${item.shift ? ` · ${item.shift}` : ''} · ${placement}` : 'Clinical feedback'} onBack={() => goBackOrFallback(navigation, { name: 'EducatorTraineeProfile', params: { user: session.viewerUser || session.currentUser || route?.params?.user || {}, directoryId } })} />
     {activeEvent ? <View style={s.eventRow}><TraineeEventBadge event={activeEvent} /></View> : null}
-    {blocked ? <EmptyBox title="Unavailable in preview" subtitle="This screen is unavailable in preview mode." /> : loading && !item ? <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading submitted Spot Check...</Text></View> : error && !item ? <EmptyBox title="Could not load Spot Check" subtitle={error} /> : !item ? <EmptyBox title="Spot Check unavailable" subtitle="This submitted record could not be resolved." /> : <>
+    {blocked ? <EmptyBox title="Not available" /> : loading && !item ? <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading submitted Spot Check...</Text></View> : error && !item ? <EmptyBox title="Could not load Spot Check" subtitle={error} /> : !item ? <EmptyBox title="Spot Check unavailable" subtitle="This submitted record could not be resolved." /> : <>
       {!!error && <View style={s.error}><Ionicons name="alert-circle-outline" size={18} color="#B4483E" /><Text style={s.errorText}>{error}</Text></View>}
       <PremiumCard style={s.summaryCard}><View style={s.summaryTop}><View style={{ flex: 1, minWidth: 0 }}><Text style={s.eyebrow}>SPOT CHECK</Text><Text style={s.title}>Clinical Spot Check</Text><Text style={s.meta}>Submitted {formatSubmitted(item.submittedAtMs)}</Text></View><SpotCheckStatusPill status={item.status} legacyDecision={item.decision} /></View>
         <Info label="Date" value={item.dateKey} /><Info label="Shift" value={item.shift || 'Not entered'} /><Info label="Clinical Placement" value={placement} /><Info label="Preceptor" value={item.preceptorName ? `${item.preceptorName}${item.preceptorEmployeeId ? ` · ${item.preceptorEmployeeId}` : ''}` : item.preceptorEmail || 'Not selected'} /><Info label="Level" value={item.level ? item.level.replace(/^./, (value) => value.toUpperCase()) : 'Not recorded'} /><Info label="Months in Training" value={String(item.totalMonths || 0)} /><Info label="Educator" value={item.educatorName || item.educatorEmail || 'Recorded educator'} last />
@@ -86,10 +86,10 @@ export default function EducatorSpotCheckDetailsScreen({ navigation, route }: an
       <ReadOnlyNote label="Assignment & Notes" value={item.educatorComments} prominent />
       <ReadOnlyNote label="Preceptor Recommendations" value={item.preceptorRecommendations} />
       <ReadOnlyNote label="Preceptee Recommendations" value={item.precepteeReflectionStatus} />
-      <SectionHeading title="Trainee response" subtitle={item.status === 'pending_trainee_review' ? 'Waiting for trainee acknowledgement' : 'Acknowledgement recorded'} icon="person-outline" />
-      <ReadOnlyNote label="Trainee comment" value={item.traineeComment} prominent={!!item.traineeComment} />
-      {item.traineeAcknowledgedAtMs > 0 && <PremiumCard style={s.ackCard}><View style={s.ackIcon}><Ionicons name="checkmark" size={18} color="#2B7655" /></View><View style={{ flex: 1 }}><Text style={s.ackTitle}>Acknowledged by trainee</Text><Text style={s.ackText}>{formatSubmitted(item.traineeAcknowledgedAtMs)}</Text></View></PremiumCard>}
-      {canFinalize && !viewAsPreview && <PremiumCard style={s.finalCard}><View style={s.finalHead}><View style={s.finalIcon}><Ionicons name="shield-checkmark-outline" size={22} color="#2B7655" /></View><View style={{ flex: 1 }}><Text style={s.eyebrow}>FINAL APPROVAL</Text><Text style={s.finalTitle}>Trainee response is ready</Text><Text style={s.finalCopy}>Approve the completed Spot Check.</Text></View></View><TouchableOpacity style={[s.finalButton, finalizing && s.finalButtonOff]} disabled={finalizing} onPress={() => void finalize()} activeOpacity={0.86}>{finalizing ? <ActivityIndicator color="#FFFFFF" /> : <><Text style={s.finalButtonText}>Give Final Approval</Text><Ionicons name="checkmark-circle-outline" size={18} color="#FFFFFF" /></>}</TouchableOpacity></PremiumCard>}
+      <SectionHeading title="Orientee response" subtitle={item.status === 'pending_trainee_review' ? 'Waiting for orientee acknowledgement' : 'Acknowledgement recorded'} icon="person-outline" />
+      <ReadOnlyNote label="Orientee comment" value={item.traineeComment} prominent={!!item.traineeComment} />
+      {item.traineeAcknowledgedAtMs > 0 && <PremiumCard style={s.ackCard}><View style={s.ackIcon}><Ionicons name="checkmark" size={18} color="#2B7655" /></View><View style={{ flex: 1 }}><Text style={s.ackTitle}>Acknowledged by orientee</Text><Text style={s.ackText}>{formatSubmitted(item.traineeAcknowledgedAtMs)}</Text></View></PremiumCard>}
+      {canFinalize && !viewAsPreview && <PremiumCard style={s.finalCard}><View style={s.finalHead}><View style={s.finalIcon}><Ionicons name="shield-checkmark-outline" size={22} color="#2B7655" /></View><View style={{ flex: 1 }}><Text style={s.eyebrow}>FINAL APPROVAL</Text><Text style={s.finalTitle}>Orientee response is ready</Text><Text style={s.finalCopy}>Approve the completed Spot Check.</Text></View></View><TouchableOpacity style={[s.finalButton, finalizing && s.finalButtonOff]} disabled={finalizing} onPress={() => void finalize()} activeOpacity={0.86}>{finalizing ? <ActivityIndicator color="#FFFFFF" /> : <><Text style={s.finalButtonText}>Give Final Approval</Text><Ionicons name="checkmark-circle-outline" size={18} color="#FFFFFF" /></>}</TouchableOpacity></PremiumCard>}
       {item.status === 'finalized' && <PremiumCard style={s.approvedCard}><Ionicons name="shield-checkmark" size={22} color="#2B7655" /><View style={{ flex: 1 }}><Text style={s.approvedTitle}>Final approval complete</Text><Text style={s.approvedText}>{item.finalizedByName ? `Approved by ${item.finalizedByName}` : 'Spot Check finalized'}{item.finalizedAtMs ? ` · ${formatSubmitted(item.finalizedAtMs)}` : ''}</Text></View></PremiumCard>}
       {canDelete && !viewAsPreview && <PremiumCard style={s.deleteCard}>
         <View style={s.deleteHead}><View style={s.deleteIcon}><Ionicons name="trash-outline" size={20} color="#A8433B" /></View><View style={{ flex: 1, minWidth: 0 }}><Text style={s.deleteEyebrow}>ADMINISTRATIVE DELETE</Text><Text style={s.deleteTitle}>Delete Spot Check</Text><Text style={s.deleteCopy}>Available only to Owner and employee 8994. The deletion is audited.</Text></View></View>

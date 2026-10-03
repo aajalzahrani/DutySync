@@ -92,7 +92,7 @@ test('known high-risk grids use the production adaptive-grid path', () => {
     'app/EventsScreen.tsx': ['<AdaptiveGrid minItemWidth={130}'],
     'app/LoadStatsScreen.tsx': ['<AdaptiveGrid minItemWidth={134}'],
     'app/RequestAccessScreen.tsx': ['<AdaptiveGrid minItemWidth={126}'],
-    'app/StaffPersonnelFileLookupScreen.tsx': ['<AdaptiveGrid minItemWidth={92}'],
+    'app/StaffPersonnelFileLookupScreen.tsx': ['<AdaptiveGrid minItemWidth={100}'],
     'app/StaffScheduleLookupScreen.tsx': ['<AdaptiveGrid minItemWidth={128}'],
     'app/viewAs/ViewAsSheet.tsx': ['<AdaptiveGrid minItemWidth={132}'],
   };

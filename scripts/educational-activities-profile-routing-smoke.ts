@@ -2,23 +2,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import {
-  canSeeEducationalManagementEntry,
-  scopedEducationalAssignment,
-} from '../app/educationalActivities/educationalActivityGovernance';
+import { scopedEducationalAssignment } from '../app/educationalActivities/educationalActivityGovernance';
 
 let assertions = 0;
 function check(value: unknown, message: string) {
   assert.ok(value, message);
   assertions += 1;
 }
-
-check(!canSeeEducationalManagementEntry('employee'), 'Employee Profile entry is hidden.');
-check(!canSeeEducationalManagementEntry('orientee'), 'Orientee Profile entry is hidden.');
-check(!canSeeEducationalManagementEntry('supervisor'), 'Supervisor Profile entry is hidden.');
-check(canSeeEducationalManagementEntry('line_manager'), 'Line Manager sees the Profile management entry.');
-check(canSeeEducationalManagementEntry('operation'), 'Operation sees the Profile management entry.');
-check(canSeeEducationalManagementEntry('owner'), 'Owner sees the Profile management entry.');
 
 const activity = {
   speakers: [{
@@ -68,8 +58,8 @@ const profile = fs.readFileSync(
   path.resolve(__dirname, '..', 'app', 'ProfileScreen.tsx'),
   'utf8',
 );
-const profileGroup = fs.readFileSync(
-  path.resolve(__dirname, '..', 'app', 'ProfileGroupDetailScreen.tsx'),
+const educatorHub = fs.readFileSync(
+  path.resolve(__dirname, '..', 'app', 'EducatorHubScreen.tsx'),
   'utf8',
 );
 const management = fs.readFileSync(
@@ -77,16 +67,13 @@ const management = fs.readFileSync(
   'utf8',
 );
 
-check(profile.includes("key: 'education'"), 'Educational Activities is a direct Profile row.');
-check(
-  /const canViewEducationManagement = verifiedForManagement\s*&& \(!showcase \|\| showcaseFeatures\?\.education === true\)\s*&& canSeeEducationalManagementEntry\(user\?\.role\)/.test(profile),
-  'Direct Profile row requires both the Showcase feature gate and canonical role gate.',
-);
-check(profile.includes("visible: canViewEducationManagement"), 'Direct Profile row uses the verified management gate.');
-check(profile.includes("navigation.navigate('EducationalActivityManagement', { user, entrySource: 'profile' })"), 'Direct Profile row opens management with Profile source context.');
-check(profile.includes("session.viewerUser || session.currentUser"), 'Profile visibility continues to respect View As identity.');
-check(!profileGroup.includes("key: 'educational-activities'"), 'Educational Activities is removed from Management Tools.');
-check(management.includes("entrySource === 'profile'"), 'Management back fallback recognizes direct Profile entry.');
-check(management.includes("name: 'MainTabs', params: { screen: 'Profile' }"), 'Profile entry fallback returns to the Profile tab.');
+check(!profile.includes("key: 'education'"), 'Educational Activities is removed from Profile.');
+check(!profile.includes("navigation.navigate('EducationalActivityManagement'"), 'Profile no longer exposes management navigation.');
+check(profile.includes("session.viewerUser || session.currentUser"), 'Profile continues to respect View As identity.');
+check(educatorHub.includes("['owner', 'education_9d', 'employee_8994'].includes(accessReason)"), 'Educator Hub applies the non-weekend Education management gate.');
+check(educatorHub.includes("navigation.navigate('EducationalActivityManagement', { user, entrySource: 'educator_hub' })"), 'Educator Hub opens management with Hub source context.');
+check(management.includes("entrySource === 'educator_hub'"), 'Management back fallback recognizes Educator Hub entry.');
+check(management.includes("name: 'EducatorHub'"), 'Educator Hub entry returns to the Hub.');
+check(management.includes("entrySource === 'profile'"), 'Legacy Profile source remains recognized for route compatibility.');
 
-console.log(`Educational Activities Profile routing smoke passed: ${assertions} assertions.`);
+console.log(`Educational Activities Educator Hub routing smoke passed: ${assertions} assertions.`);

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 
@@ -8,6 +8,7 @@ import Ionicons from './icons/DutySyncIonicons';
 import { AppHeader, FieldRow } from './DutySyncUI';
 import { colors } from './theme';
 import { useAppSession } from './session/AppSessionContext';
+import { keyboardAwareScrollProps } from './layout/keyboardAwareScroll';
 import {
   EDUCATIONAL_ATTENDANCE_LABELS,
   EDUCATIONAL_REQUEST_STATUS_LABELS,
@@ -86,6 +87,8 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
   const appSession = useAppSession();
   const user = appSession.viewerUser || appSession.currentUser || route?.params?.user || {};
   const activityId = String(route?.params?.activityId || '');
+  const entrySource = String(route?.params?.entrySource || '');
+  const viewAsReadOnly = appSession.isViewAsActive;
   const routeActivityPreview = route?.params?.activityPreview
     && typeof route.params.activityPreview === 'object'
     ? route.params.activityPreview as EducationalActivity
@@ -131,12 +134,15 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
   const notRegisteredCoverageTokenRef = useRef('');
 
   const policy = educationalPolicyDefaults(activity || {});
-  const owner = normalizeEducationalRole(user?.role) === 'owner';
-  const manager = permissions.canManage;
-  const speaker = permissions.isSpeaker;
-  const organizer = permissions.isOrganizer;
-  const operationalAccess = permissions.canOperate || manager || speaker || organizer;
-  const readOnly = ['completing', 'completed', 'cancelled'].includes(activity?.status || '');
+  const managerReadAccess = permissions.canManage;
+  const speakerReadAccess = permissions.isSpeaker;
+  const organizerReadAccess = permissions.isOrganizer;
+  const owner = normalizeEducationalRole(user?.role) === 'owner' && !viewAsReadOnly;
+  const manager = managerReadAccess && !viewAsReadOnly;
+  const speaker = speakerReadAccess && !viewAsReadOnly;
+  const organizer = organizerReadAccess && !viewAsReadOnly;
+  const operationalAccess = permissions.canOperate || managerReadAccess || speakerReadAccess || organizerReadAccess;
+  const readOnly = viewAsReadOnly || ['completing', 'completed', 'cancelled'].includes(activity?.status || '');
   const activityOperational = ['published', 'booking_closed', 'in_progress'].includes(activity?.status || '');
   const selectedSession = sessions.find((item) => item.id === selectedSessionId) || sessions[0];
   const selectedSessionReadOnly = readOnly
@@ -197,7 +203,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
       setSelectedSessionId((current) => current || bundle.sessions[0]?.id || '');
       setLoadState('success');
     } catch (loadError: any) {
-      setError(loadError.message || 'Activity unavailable.');
+      console.log('Educational activity load error:', loadError); setError('Could not load this activity. Please try again.');
       setLoadState((current) => current === 'refreshing' ? 'success' : 'error');
     } finally {
       setRefreshing(false);
@@ -233,7 +239,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
         setRequestsNextCursor(result.requestsNextCursor);
       }
     } catch (operationsError: any) {
-      setError(operationsError.message || 'Session details are unavailable.');
+      console.log('Educational session operations load error:', operationsError); setError('Could not load session details. Please try again.');
     } finally {
       setLoadingOperations(false);
     }
@@ -258,7 +264,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
     append = false,
     refreshCoverage = false,
   ) {
-    if (!activityId || !manager) return;
+    if (!activityId || !managerReadAccess) return;
     if (!notRegisteredCoverageTokenRef.current) {
       notRegisteredCoverageTokenRef.current = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     }
@@ -282,7 +288,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
         return { ...next, employees: Array.from(byKey.values()) };
       });
     } catch (listError: any) {
-      setNotice({ title: 'Registration coverage unavailable', message: listError?.message });
+      console.log('Educational registration coverage load error:', listError); setNotice({ title: 'Registration coverage unavailable', message: 'Please try again.' });
     } finally {
       setLoadingNotRegistered(false);
     }
@@ -397,12 +403,13 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
       setNotice({ title: success });
       refreshAfterAction(options);
     } catch (actionError: any) {
-      const rawMessage = actionError?.message || 'The action could not be completed.';
+      const rawMessage = typeof actionError?.message === 'string' ? actionError.message : '';
+      console.log('Educational activity action error:', label, actionError);
       const attendanceEarly = label.startsWith('attendance_')
         && /near the session time|not available yet/i.test(rawMessage);
       setNotice({
         title: attendanceEarly ? 'Attendance unavailable' : actionErrorTitle(label),
-        message: attendanceEarly ? 'Attendance is not available yet.' : rawMessage,
+        message: attendanceEarly ? 'Attendance is not available yet.' : 'Please try again.',
       });
       // Multi-step operations can commit their primary state before a later delivery step fails.
       // Reconcile silently without delaying the error feedback shown to the manager.
@@ -435,7 +442,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
   }
 
   function confirmAnnouncement() {
-    Alert.alert('Retry mandatory notifications?', 'Automatic delivery runs when a mandatory activity is published. Retry sends only to employees missing from the current audience revision.', [
+    Alert.alert('Retry mandatory notifications?', 'Automatic delivery runs when a mandatory activity is published. Retry sends alerts only to employees who have not received one yet.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Send',
@@ -463,11 +470,11 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
             busyRef.current = 'delete_draft';
             setBusy('delete_draft');
             void deleteEducationalActivityDraft(activityId, user)
-              .then(() => navigation.replace('EducationalActivityManagement', { user }))
+              .then(() => navigation.replace('EducationalActivityManagement', { user, entrySource }))
               .catch((actionError: any) => {
                 setNotice({
                   title: 'Draft could not be deleted',
-                  message: actionError?.message || 'The Draft could not be deleted.',
+                  message: 'Please try again.',
                 });
               })
               .finally(() => {
@@ -522,7 +529,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
     const cancellationType = markNotHeld ? 'not_held' : 'cancelled';
     const title = markNotHeld ? 'Mark session as Not Held?' : 'Cancel session?';
     const message = markNotHeld
-      ? 'The session was not started. Its bookings will be cancelled and the session will remain in the audit history.'
+      ? 'The session was not started. Its bookings will be cancelled and the session will remain in history.'
       : 'Bookings will no longer be available for this session.';
     Alert.alert(title, message, [
       { text: 'Keep Session', style: 'cancel' },
@@ -565,18 +572,14 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
     setBusy('assign_participants');
     try {
       const result = await assignEducationalParticipants(activityId, assignmentPeople, user);
-      const failedMessages = result.results
-        .filter((item) => item.status === 'failed' && item.message)
-        .slice(0, 3)
-        .map((item) => `${item.employeeName || 'Employee'}: ${item.message}`);
       setNotice({
         title: 'Course assignments processed',
-        message: `Assigned ${result.assigned}, unchanged ${result.unchanged}, failed ${result.failed}.${failedMessages.length ? `\n${failedMessages.join('\n')}` : ''}`,
+        message: `Assigned ${result.assigned}, unchanged ${result.unchanged}, failed ${result.failed}.`,
       });
       setAssignmentPeople([]);
       void Promise.allSettled([load(true), loadOperational(true)]);
     } catch (assignmentError: any) {
-      setNotice({ title: 'Assignments unavailable', message: assignmentError?.message });
+      console.log('Educational assignment error:', assignmentError); setNotice({ title: 'Assignments unavailable', message: 'Please try again.' });
     } finally {
       setBusy('');
     }
@@ -589,7 +592,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
       setReport(next);
       if (exportFile) await shareEducationalActivityReport(next);
     } catch (reportError: any) {
-      setNotice({ title: 'Report unavailable', message: reportError?.message });
+      console.log('Educational activity report error:', reportError); setNotice({ title: 'Report unavailable', message: 'Please try again.' });
     } finally {
       setBusy('');
     }
@@ -598,6 +601,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
   return (
     <SafeAreaView style={educationalStyles.screen} edges={['top', 'bottom']}>
       <ScrollView
+        {...keyboardAwareScrollProps}
         contentContainerStyle={educationalStyles.scroll}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void Promise.all([load(), loadOperational(true)]); }} />}
       >
@@ -608,7 +612,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
             : 'Management'}
           user={user}
           navigation={navigation}
-          backFallback={{ name: 'EducationalActivityManagement', params: { user } }}
+          backFallback={{ name: 'EducationalActivityManagement', params: { user, entrySource } }}
           showBack
         />
         {!!busy && (
@@ -616,7 +620,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
             <ActivityIndicator size="small" color={colors.purple} />
             <View style={{ flex: 1 }}>
               <Text style={operationalStyles.actionProgressTitle}>{actionProgressLabel(busy)}</Text>
-              <Text style={operationalStyles.actionProgressDetail}>The secure server operation is in progress. You can keep this screen open.</Text>
+              <Text style={operationalStyles.actionProgressDetail}>This update is still being completed. You can keep this screen open.</Text>
             </View>
           </View>
         )}
@@ -630,12 +634,12 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
             <EducationalActivityCommandHero
               activity={activity}
               sessions={sessions}
-              audienceCount={manager ? targetAudienceCount : undefined}
-              registeredCount={manager && targetAudienceCount > 0 ? registeredTargetCount : undefined}
+              audienceCount={managerReadAccess ? targetAudienceCount : undefined}
+              registeredCount={managerReadAccess && targetAudienceCount > 0 ? registeredTargetCount : undefined}
             />
             {manager && !readOnly && (activity.status !== 'draft' || permissions.canCreateDraft) && (
               <View style={educationalStyles.actionRow}>
-                <EducationalButton title="Edit" icon="create-outline" onPress={() => navigation.navigate('EducationalActivityEditor', { user, activityId })} secondary style={{ flex: 1 }} />
+                <EducationalButton title="Edit" icon="create-outline" onPress={() => navigation.navigate('EducationalActivityEditor', { user, activityId, managementAccessVerified: true, entrySource })} secondary style={{ flex: 1 }} />
                 {activity.status === 'draft' && permissions.canPublish && <EducationalButton
                   title={busy === 'publish' ? 'Publishing...' : 'Publish'}
                   onPress={confirmPublish}
@@ -699,7 +703,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
               <>
                 <EducationalOverviewPanel
                   title="Activity setup"
-                  subtitle="Core learning, delivery and policy settings"
+                  subtitle="Learning, delivery and attendance settings"
                   icon="options-outline"
                 >
                   <FieldRow label="Status" value={activity.status.replace(/_/g, ' ')} />
@@ -712,8 +716,8 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
                   <FieldRow label="Organizer" value={activity.organizer?.fullName || 'Not assigned'} />
                   <FieldRow label="Structure" value={policy.structureMode === 'multi_session_course' ? 'Multi-session Course' : 'Repeated Offering'} />
                   <FieldRow label="Registration" value={policy.registrationMode === 'auto_enroll' ? 'Auto Enroll' : policy.registrationMode === 'manager_assignment' ? 'Manager Assignment' : 'Self Booking'} />
-                  <FieldRow label="Capacity Policy" value={policy.capacityPolicy === 'waitlist' ? 'Waitlist' : policy.capacityPolicy === 'strict_capacity' ? 'Strict Capacity' : `Approved Extra · Max ${policy.maxExtraAttendees}`} />
-                  <FieldRow label="Attendance Policy" value={policy.attendancePolicy === 'fixed_time_window' ? `Fixed QR (${policy.attendanceOpenMinutesBefore} before / ${policy.attendanceCloseMinutesAfter} after)` : 'Manual Open / Close'} />
+                  <FieldRow label="Capacity" value={policy.capacityPolicy === 'waitlist' ? 'Waitlist' : policy.capacityPolicy === 'strict_capacity' ? 'Strict Capacity' : `Approved Extra · Max ${policy.maxExtraAttendees}`} />
+                  <FieldRow label="Attendance" value={policy.attendancePolicy === 'fixed_time_window' ? `Fixed QR (${policy.attendanceOpenMinutesBefore} before / ${policy.attendanceCloseMinutesAfter} after)` : 'Manual Open / Close'} />
                   <FieldRow label="Sessions" value={sessions.length || activity.sessionCount || 0} />
                   {policy.structureMode === 'multi_session_course' && (
                     <FieldRow label="Registered Employees" value={activity.registeredEmployeeCount || 0} />
@@ -725,11 +729,11 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
                     </>
                   )}
                   {activity.audienceSnapshotRevision ? (
-                    <FieldRow label="Audience Revision" value={`#${activity.audienceSnapshotRevision} · ${activity.audienceSnapshotCount || 0} employees`} />
+                    <FieldRow label="Target Audience" value={`${activity.audienceSnapshotCount || 0} employees`} />
                   ) : null}
                 </EducationalOverviewPanel>
 
-                {manager && activity.status !== 'draft' && targetAudienceCount > 0 && (
+                {managerReadAccess && activity.status !== 'draft' && targetAudienceCount > 0 && (
                   <RegistrationCoverageCard
                     targetAudienceCount={targetAudienceCount}
                     registeredCount={registeredTargetCount}
@@ -742,7 +746,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
                     onOpenWaitlist={openNotRegistered}
                   />
                 )}
-                {manager && activity.status !== 'draft' && (
+                {managerReadAccess && activity.status !== 'draft' && (
                   <EducationalOperationalStatusCard
                     overview={operationalOverview}
                     loading={loadingOperationalOverview}
@@ -1252,7 +1256,7 @@ function RegistrationCoverageCard({
           <View style={{ flex: 1 }}>
             <Text style={operationalStyles.coverageKicker}>REGISTRATION COVERAGE</Text>
             <Text style={operationalStyles.coverageTitle}>{registrationRate}% of the target audience</Text>
-            <Text style={operationalStyles.coverageSubtitle}>Audience revision #{audienceRevision}</Text>
+            <Text style={operationalStyles.coverageSubtitle}>Current target group</Text>
           </View>
           {loading ? (
             <ActivityIndicator size="small" color={colors.white} />
@@ -1364,10 +1368,10 @@ function EducationalOperationalStatusCard({
           icon="notifications-outline"
           title="Mandatory campaign"
           detail={campaignComplete
-            ? `${overview?.mandatoryCampaign.latestRecipientCount || 0} employee alerts created for revision #${overview?.mandatoryCampaign.currentRevision || 1}`
+            ? `${overview?.mandatoryCampaign.latestRecipientCount || 0} employee alerts sent to the current target group`
             : campaignStatus === 'processing'
-              ? 'Notification delivery is currently processing'
-              : 'Current audience revision still requires delivery'}
+              ? 'Employee alerts are being sent'
+              : 'Some employees in the current target group still need an alert'}
           status={campaignComplete ? 'Issued' : campaignStatus === 'processing' ? 'Processing' : 'Attention'}
           tone={campaignComplete ? 'success' : campaignStatus === 'processing' ? 'progress' : 'warning'}
         />
@@ -1455,7 +1459,11 @@ function NotRegisteredEmployeesModal({
   return (
     <Modal visible={visible} transparent animationType="slide" presentationStyle="overFullScreen" onRequestClose={onClose}>
       <SafeAreaView style={operationalStyles.modalBackdrop}>
-        <View style={operationalStyles.peopleModal}>
+        <KeyboardAvoidingView
+          style={operationalStyles.modalKeyboard}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <View style={operationalStyles.peopleModal}>
           <View style={operationalStyles.modalHandle} />
           <View style={operationalStyles.modalHeader}>
             <View style={operationalStyles.modalHeaderIcon}>
@@ -1465,7 +1473,7 @@ function NotRegisteredEmployeesModal({
               <Text style={operationalStyles.modalKicker}>REGISTRATION COVERAGE</Text>
               <Text style={operationalStyles.modalTitle}>Not Registered Employees</Text>
               <Text style={operationalStyles.modalSubtitle}>
-                Audience revision #{page?.audienceRevision || 1}
+                Current target group
               </Text>
             </View>
             <TouchableOpacity style={operationalStyles.modalClose} onPress={onClose} accessibilityLabel="Close">
@@ -1494,7 +1502,7 @@ function NotRegisteredEmployeesModal({
             </TouchableOpacity>
           </View>
 
-          <ScrollView style={operationalStyles.peopleList} contentContainerStyle={operationalStyles.peopleListContent} showsVerticalScrollIndicator={false}>
+          <ScrollView {...keyboardAwareScrollProps} style={operationalStyles.peopleList} contentContainerStyle={operationalStyles.peopleListContent} showsVerticalScrollIndicator={false}>
             {loading && !page ? (
               <View style={operationalStyles.modalLoading}>
                 <ActivityIndicator color={colors.coral} />
@@ -1536,7 +1544,8 @@ function NotRegisteredEmployeesModal({
             )}
             {loading && !!page && <ActivityIndicator color={colors.coral} style={{ marginVertical: 14 }} />}
           </ScrollView>
-        </View>
+          </View>
+        </KeyboardAvoidingView>
       </SafeAreaView>
     </Modal>
   );
@@ -1628,6 +1637,7 @@ const operationalStyles = StyleSheet.create({
   statusDanger: { backgroundColor: '#FFE9E7' },
   statusPillText: { color: colors.text, fontSize: 9, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 0.35 },
   modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(6,27,53,0.60)' },
+  modalKeyboard: { flex: 1, justifyContent: 'flex-end' },
   peopleModal: { maxHeight: '91%', minHeight: '64%', backgroundColor: colors.cream, borderTopLeftRadius: 30, borderTopRightRadius: 30, overflow: 'hidden', paddingTop: 8 },
   modalHandle: { width: 46, height: 5, borderRadius: 999, alignSelf: 'center', backgroundColor: 'rgba(16,33,61,0.16)', marginBottom: 7 },
   modalHeader: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 18, paddingBottom: 14 },

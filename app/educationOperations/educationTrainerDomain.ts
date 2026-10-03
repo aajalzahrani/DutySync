@@ -356,8 +356,8 @@ export function buildEducationOrienteeDetailsRows(
       : status === 'manual'
         ? 'Manually assigned'
         : status === 'unmatched'
-          ? 'Trainer unavailable'
-          : 'No trainer number in code';
+          ? 'Preceptor unavailable'
+          : 'No preceptor number in code';
 
     return {
       key,

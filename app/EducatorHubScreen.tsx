@@ -22,6 +22,7 @@ import { EducatorHubHero, SectionHeading, SpotProgressCard, TraineeCard } from '
 import { EducatorHubEducationWorkspace } from './educatorHub/EducatorHubEducationWorkspace';
 import EducatorHubToolCards from './educatorHub/EducatorHubToolCards';
 import TraineeReviewsWorkspace from './educatorHub/TraineeReviewsWorkspace';
+import ClinicalProgressWorkspace from './dailyClinicalProgress/ClinicalProgressWorkspace';
 import TraineeEventsWorkspace from './educatorHub/TraineeEventsWorkspace';
 import TraineeAttendanceControlPanelScreen from './TraineeAttendanceControlPanelScreen';
 import {
@@ -54,11 +55,12 @@ export default function EducatorHubScreen(props: any) {
   const user = props?.route?.params?.user || {};
   useAndroidNoHistoryBackFallback(
     props?.navigation,
-    routeMode === 'spotCheck' || routeMode === 'traineeEvents' || routeMode === 'traineeReviews' || routeMode === 'attendanceControl'
+    routeMode === 'spotCheck' || routeMode === 'traineeEvents' || routeMode === 'traineeReviews' || routeMode === 'clinicalProgress' || routeMode === 'attendanceControl'
       ? { name: 'EducatorHub', params: { user } }
       : APP_HOME_FALLBACK,
   );
   if (routeMode === 'traineeReviews') return <TraineeReviewsWorkspace {...props} />;
+  if (routeMode === 'clinicalProgress') return <ClinicalProgressWorkspace {...props} />;
   if (routeMode === 'traineeEvents') return <TraineeEventsWorkspace {...props} />;
   if (routeMode === 'attendanceControl') return <TraineeAttendanceControlPanelScreen {...props} />;
   return <EducatorHubWorkspace {...props} />;
@@ -276,8 +278,8 @@ function EducatorHubWorkspace({ navigation, route }: any) {
       if (destination === 'spot') navigation.navigate('EducatorSpotCheck', { user, trainee, dutyContext: option.dutyContext });
       else openTrainee(trainee);
     } catch (resolveError: any) {
-      console.log('Educator on-duty trainee resolve error:', resolveError);
-      setError(resolveError?.message || 'Could not open this on-duty trainee.');
+      console.log('Educator on-duty orientee resolve error:', resolveError);
+      setError(resolveError?.message || 'Could not open this on-duty orientee.');
     } finally {
       setResolvingRosterIdentity('');
     }
@@ -298,7 +300,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
           <EducatorHubHero
             eyebrow={spotCenterRoute ? 'CLINICAL ASSESSMENTS' : 'CLINICAL DEVELOPMENT'}
             title={spotCenterRoute ? 'Spot Check Center' : 'Educator Hub'}
-            subtitle={spotCenterRoute ? 'Create and follow clinical Spot Checks.' : 'Clinical education and trainee development.'}
+            subtitle={spotCenterRoute ? 'Create and follow clinical Spot Checks.' : 'Clinical education and orientee development.'}
             onBack={() => goBackOrFallback(navigation, spotCenterRoute ? { name: 'EducatorHub', params: { user } } : APP_HOME_FALLBACK)}
           />
 
@@ -309,8 +311,8 @@ function EducatorHubWorkspace({ navigation, route }: any) {
               <View style={s.accessStateGraphic}>
                 <Ionicons name="shield-outline" size={24} color={colors.coral} />
               </View>
-              <Text style={s.accessStateTitle}>Access verification failed</Text>
-              <Text style={s.accessStateText}>Unable to verify Educator access.</Text>
+              <Text style={s.accessStateTitle}>Couldn’t open Educator Hub</Text>
+              <Text style={s.accessStateText}>We couldn’t confirm access. Try again.</Text>
               <TouchableOpacity
                 style={s.accessRetry}
                 onPress={() => setAccessAttempt((value) => value + 1)}
@@ -318,7 +320,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
                 accessibilityRole="button"
               >
                 <Ionicons name="refresh-outline" size={18} color="#FFFFFF" />
-                <Text style={s.accessRetryText}>Retry verification</Text>
+                <Text style={s.accessRetryText}>Try again</Text>
               </TouchableOpacity>
             </PremiumCard>
           ) : accessLoading || verifiedAccessKey !== accessIdentityKey ? (
@@ -326,18 +328,66 @@ function EducatorHubWorkspace({ navigation, route }: any) {
               <View style={s.accessStateRow}>
                 <ActivityIndicator color={colors.purple} />
                 <View style={s.accessStateCopy}>
-                  <Text style={s.accessStateTitle}>Verifying Educator access</Text>
-                  <Text style={s.accessStateText}>Checking access...</Text>
+                  <Text style={s.accessStateTitle}>Opening Educator Hub</Text>
+                  <Text style={s.accessStateText}>Checking your access...</Text>
                 </View>
               </View>
             </PremiumCard>
           ) : activeTool === 'landing' ? (
             <>
+              {['owner', 'education_9d', 'employee_8994'].includes(accessReason) && (
+                <View style={s.toolSection}>
+                  <SectionHeading title="Education Activities" subtitle="Plan and run learning activities" icon="school-outline" />
+                  <TouchableOpacity
+                    style={s.activityToolCard}
+                    onPress={() => navigation.navigate('EducationalActivityManagement', { user, entrySource: 'educator_hub' })}
+                    activeOpacity={0.88}
+                    accessibilityRole="button"
+                    accessibilityLabel={viewAsPreview ? 'Education Activities. Read-only preview.' : 'Education Activities. Plan, publish and run learning activities.'}
+                    accessibilityHint="Opens Education Activities"
+                  >
+                    <View pointerEvents="none" style={s.activityToolOrbA} />
+                    <View pointerEvents="none" style={s.activityToolOrbB} />
+                    <View style={s.activityToolIcon}>
+                      <Ionicons name="school-outline" size={25} color="#FFFFFF" />
+                    </View>
+                    <View style={s.activityToolCopy}>
+                      <View style={s.activityToolTopRow}>
+                        <Text style={s.activityToolKicker}>EDUCATION</Text>
+                        <View style={s.activityToolStatus}>
+                          <Ionicons name={viewAsPreview ? 'eye-outline' : 'sparkles-outline'} size={13} color="#DDEEFF" />
+                          <Text style={s.activityToolStatusText}>{viewAsPreview ? 'Preview' : 'Manage'}</Text>
+                        </View>
+                      </View>
+                      <Text style={s.activityToolTitle}>Education Activities</Text>
+                      <Text style={s.activityToolSub}>
+                        {viewAsPreview ? 'Review activities, sessions and attendance.' : 'Plan, publish and run learning activities from one place.'}
+                      </Text>
+                      <View style={s.activityToolFlow} pointerEvents="none">
+                        {['Plan', 'Publish', 'Sessions'].map((label, index) => (
+                          <React.Fragment key={label}>
+                            {index > 0 && <View style={s.activityToolFlowLine} />}
+                            <View style={s.activityToolFlowStep}>
+                              <View style={s.activityToolFlowDot} />
+                              <Text style={s.activityToolFlowText}>{label}</Text>
+                            </View>
+                          </React.Fragment>
+                        ))}
+                      </View>
+                    </View>
+                    <View style={s.activityToolArrow}>
+                      <Ionicons name="arrow-forward" size={19} color={colors.navy} />
+                    </View>
+                  </TouchableOpacity>
+                </View>
+              )}
+
               <View style={s.toolSection}>
-                <SectionHeading title="Clinical Assessments" subtitle="Create and follow trainee evaluations" icon="medical-outline" />
+                <SectionHeading title="Clinical Assessments" subtitle="Create and follow orientee evaluations" icon="medical-outline" />
                 <EducatorHubToolCards
                   onSpotCheck={() => navigation.navigate('EducatorSpotCheckCenter', { user, mode: 'spotCheck' })}
                   onSummative={() => navigation.navigate('EducatorEvaluationCenter', { user, todayCoverageTile })}
+                  onClinicalProgress={() => navigation.navigate('EducatorHub', { user, mode: 'clinicalProgress' })}
                   onTraineeEvents={() => navigation.navigate('EducatorTraineeEvents', { user })}
                   onAttendanceControl={['owner', 'education_9d', 'employee_8994'].includes(accessReason) && !viewAsPreview
                     ? () => navigation.navigate('EducatorAttendanceControl', { user })
@@ -346,10 +396,10 @@ function EducatorHubWorkspace({ navigation, route }: any) {
               </View>
 
               <View style={s.toolSection}>
-                <SectionHeading title="Education Operations" subtitle="9D coverage and trainer assignment" icon="briefcase-outline" />
+                <SectionHeading title="Education Operations" subtitle="9D coverage and preceptor assignment" icon="briefcase-outline" />
                 <TouchableOpacity style={s.operationsToggle} onPress={() => setOperationsOpen((value) => !value)} activeOpacity={0.86} accessibilityRole="button" accessibilityState={{ expanded: operationsOpen }}>
                   <View style={s.operationsIcon}><Ionicons name="people-outline" size={20} color="#6651C7" /></View>
-                  <View style={s.operationsCopy}><Text style={s.operationsTitle}>Education Operations</Text><Text style={s.operationsMeta}>{'9D coverage \u00B7 Trainer Assignment'}</Text></View>
+                  <View style={s.operationsCopy}><Text style={s.operationsTitle}>Education Operations</Text><Text style={s.operationsMeta}>{'9D coverage \u00B7 Preceptor Assignment'}</Text></View>
                   <Ionicons name={operationsOpen ? 'chevron-up' : 'chevron-down'} size={20} color={colors.mutedText} />
                 </TouchableOpacity>
                 {operationsOpen ? <EducatorHubEducationWorkspace user={user} navigation={navigation} cacheIdentity={`${accessIdentityKey}:${todayDateKey || 'riyadh-today'}`} onTodayCoverageReady={setTodayCoverageTile} /> : null}
@@ -376,7 +426,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
 
               <View style={s.spotCenterHead}>
                 <View style={s.spotCenterIcon}><Ionicons name="clipboard-outline" size={24} color="#FFFFFF" /></View>
-                <View style={{ flex: 1, minWidth: 0 }}><Text style={s.spotCenterKicker}>SPOT CHECK CENTER</Text><Text style={s.spotCenterTitle}>Clinical feedback</Text><Text style={s.spotCenterSub}>Create a Spot Check or follow each trainee's workflow.</Text></View>
+                <View style={{ flex: 1, minWidth: 0 }}><Text style={s.spotCenterKicker}>SPOT CHECK CENTER</Text><Text style={s.spotCenterTitle}>Clinical feedback</Text><Text style={s.spotCenterSub}>Create a Spot Check or follow each orientee's workflow.</Text></View>
               </View>
               <View style={s.segment}>
                 <TouchableOpacity style={[s.segmentBtn, spotView === 'new' && s.segmentBtnOn]} onPress={() => setSpotView('new')} accessibilityRole="button" accessibilityState={{ selected: spotView === 'new' }}><Ionicons name="add-circle-outline" size={17} color={spotView === 'new' ? '#FFFFFF' : colors.navy} /><Text style={[s.segmentText, spotView === 'new' && s.segmentTextOn]}>New Spot Check</Text></TouchableOpacity>
@@ -384,7 +434,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
               </View>
 
               {spotView === 'progress' ? <View style={s.section}>
-                <SectionHeading title="Spot Check Progress" subtitle="Workflow by trainee" icon="analytics-outline" />
+                <SectionHeading title="Spot Check Progress" subtitle="Workflow by orientee" icon="analytics-outline" />
                 {!!progressError && <View style={s.errorCard}><Ionicons name="alert-circle-outline" size={20} color="#B85247" /><Text style={s.errorText}>{progressError}</Text></View>}
                 {progressLoading && !progressTrainees.length ? <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading progress...</Text></View> : progressTrainees.length ? progressTrainees.map((summary) => <SpotProgressCard key={summary.stableKey || summary.directoryId} summary={summary} expanded={expandedDirectoryId === summary.directoryId} history={historyByDirectory[summary.directoryId] || []} loadingHistory={historyLoadingDirectoryId === summary.directoryId} onToggle={() => void toggleProgressTrainee(summary)} onOpenRecord={(item) => navigation.navigate('EducatorSpotCheckDetails', { user, trainee: traineeFromSummary(summary), directoryId: summary.directoryId, spotCheckId: item.id })} />) : <EmptyBox title="No Spot Checks yet" subtitle="New workflow activity will appear here." />}
               </View> : <>
@@ -395,7 +445,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
                   icon="today-outline"
                 />
                 {loading ? (
-                  <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading today's trainees...</Text></View>
+                  <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading today's orientees...</Text></View>
                 ) : onDuty.length ? (
                   onDuty.map((option) => {
                     const resolving = resolvingRosterIdentity === option.rosterIdentity;
@@ -418,7 +468,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
                     );
                   })
                 ) : (
-                  <EmptyBox title="No on-duty trainees found" subtitle="Search for a trainee below." />
+                  <EmptyBox title="No on-duty orientees found" subtitle="Search for an orientee below." />
                 )}
               </View>
 
@@ -426,7 +476,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
                 <View style={s.searchHeading}>
                   <View style={s.searchIcon}><Ionicons name="search" size={20} color="#6651C7" /></View>
                   <View style={{ flex: 1 }}>
-                    <Text style={s.searchTitle}>Find trainee</Text>
+                    <Text style={s.searchTitle}>Find orientee</Text>
                     <Text style={s.searchHelper}>Search by orientee name or ID.</Text>
                   </View>
                 </View>
@@ -440,7 +490,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
                     autoCapitalize="none"
                     returnKeyType="search"
                     onSubmitEditing={() => void runSearch()}
-                    accessibilityLabel="Search trainee"
+                    accessibilityLabel="Search orientee"
                   />
                   <TouchableOpacity
                     style={[s.searchBtn, (queryText.trim().length < 2 || searching) && s.disabledBtn]}
@@ -458,7 +508,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
 
               {searched && !searching ? (
                 <View style={s.section}>
-                  <SectionHeading title="Search results" subtitle={results.length ? `${results.length} matching trainee${results.length === 1 ? '' : 's'}` : 'No matching active trainee'} icon="search-outline" />
+                  <SectionHeading title="Search results" subtitle={results.length ? `${results.length} matching orientee${results.length === 1 ? '' : 's'}` : 'No matching active orientee'} icon="search-outline" />
                   {results.map((trainee) => (
                     <TraineeCard
                       key={trainee.directoryId}
@@ -468,14 +518,14 @@ function EducatorHubWorkspace({ navigation, route }: any) {
                       onStart={() => startSpotCheck(trainee)}
                     />
                   ))}
-                  {!results.length && <EmptyBox title="No matching trainees" subtitle="Try another name or orientee ID." />}
+                  {!results.length && <EmptyBox title="No matching orientees" subtitle="Try another name or orientee ID." />}
                 </View>
               ) : null}
 
               <View style={s.section}>
-                <SectionHeading title="Recent trainees" subtitle="Previous Spot Checks" icon="people-outline" />
+                <SectionHeading title="Recent orientees" subtitle="Previous Spot Checks" icon="people-outline" />
                 {loading ? (
-                  <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading recent trainee records...</Text></View>
+                  <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading recent orientee records...</Text></View>
                 ) : recent.length ? (
                   recent.map((summary) => {
                     const trainee = traineeFromSummary(summary);
@@ -490,7 +540,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
                     );
                   })
                 ) : (
-                  <EmptyBox title="No Spot Checks yet" subtitle="Search for an active trainee above to create the first Spot Check." />
+                  <EmptyBox title="No Spot Checks yet" subtitle="Search for an active orientee above to create the first Spot Check." />
                 )}
               </View>
               </>}
@@ -514,6 +564,23 @@ const s = StyleSheet.create({
   accessRetry: { minHeight: 44, borderRadius: 15, backgroundColor: colors.navy, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 16, marginTop: 13 },
   accessRetryText: { color: '#FFFFFF', fontSize: 12.5, lineHeight: 16, fontWeight: '900' },
   toolSection: { marginTop: 2, marginBottom: 12 },
+  activityToolCard: { minHeight: 154, borderRadius: 28, backgroundColor: colors.navy, paddingHorizontal: 15, paddingVertical: 16, flexDirection: 'row', alignItems: 'center', gap: 12, overflow: 'hidden' },
+  activityToolOrbA: { position: 'absolute', width: 178, height: 178, borderRadius: 89, right: -52, top: -82, backgroundColor: 'rgba(115,191,236,0.15)' },
+  activityToolOrbB: { position: 'absolute', width: 126, height: 126, borderRadius: 63, left: 72, bottom: -88, backgroundColor: 'rgba(244,116,99,0.12)' },
+  activityToolIcon: { width: 58, height: 58, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.11)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.11)', alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  activityToolCopy: { flex: 1, minWidth: 0 },
+  activityToolTopRow: { minHeight: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  activityToolKicker: { color: '#BFDFF1', fontSize: 10.5, lineHeight: 14, fontWeight: '900', letterSpacing: 0.72 },
+  activityToolStatus: { minHeight: 24, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.10)', paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  activityToolStatusText: { color: '#DDEEFF', fontSize: 10.5, lineHeight: 14, fontWeight: '900' },
+  activityToolTitle: { color: '#FFFFFF', fontSize: 19, lineHeight: 24, fontWeight: '900', letterSpacing: -0.2, marginTop: 5 },
+  activityToolSub: { color: 'rgba(255,255,255,0.72)', fontSize: 12, lineHeight: 17, fontWeight: '700', marginTop: 3 },
+  activityToolFlow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', rowGap: 5, marginTop: 10 },
+  activityToolFlowStep: { minHeight: 22, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  activityToolFlowDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#7DD3FC' },
+  activityToolFlowLine: { width: 13, height: 1, marginHorizontal: 4, backgroundColor: 'rgba(255,255,255,0.22)' },
+  activityToolFlowText: { color: 'rgba(255,255,255,0.82)', fontSize: 10.5, lineHeight: 14, fontWeight: '800' },
+  activityToolArrow: { width: 44, height: 44, borderRadius: 15, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   spotToolCard: { minHeight: 126, borderRadius: 26, backgroundColor: colors.navy, paddingHorizontal: 15, paddingVertical: 15, flexDirection: 'row', alignItems: 'center', gap: 12, overflow: 'hidden' },
   spotToolOrbA: { position: 'absolute', width: 148, height: 148, borderRadius: 74, right: -45, top: -66, backgroundColor: 'rgba(115,191,236,0.12)' },
   spotToolOrbB: { position: 'absolute', width: 104, height: 104, borderRadius: 52, left: 68, bottom: -76, backgroundColor: 'rgba(244,116,99,0.10)' },

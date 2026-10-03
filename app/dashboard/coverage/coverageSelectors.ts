@@ -28,6 +28,7 @@ export const COVERAGE_ADJUSTMENT_LABELS: Record<string, string> = {
   pft: 'PFT Clinic',
   pr: 'PR Clinic',
   bronchoscopy: 'Bronchoscopy Clinic',
+  racd: 'RACD Coordinator',
   ambulatory: 'Ambulatory Clinic',
   education: 'Education',
 };
@@ -197,54 +198,81 @@ function collectCoverageStaff(docs: readonly CoverageDocumentInput[]) {
 
 function collectOrienteeStaff(docs: readonly CoverageDocumentInput[]) {
   const seen = new Set<string>();
+  const canonicalIdentityCodes = new Set<string>();
   const staff: OrienteeStaffMember[] = [];
-  docs.forEach((coverageDocument) => {
-    const list = Array.isArray(coverageDocument?.orienteeStaff) ? coverageDocument.orienteeStaff : [];
-    list.forEach((item: any) => {
-      const employeeId = String(item?.employeeIdNormalized || item?.employeeId || '').trim();
-      const employeeName = String(item?.employeeName || '').trim();
-      const orienteeCode = String(item?.orienteeCode || item?.shiftCode || '').trim().toUpperCase();
-      if (!employeeName || !orienteeCode) return;
-      const key = [
-        employeeId || employeeName,
-        orienteeCode,
-        String(item?.trainerRosterType || item?.targetArea || '').trim().toLowerCase(),
-        String(item?.trainerShift || item?.targetShift || '').trim().toLowerCase(),
-      ].join('|');
-      if (seen.has(key)) return;
-      seen.add(key);
-      staff.push({
-        employeeId: String(item?.employeeId || '').trim(),
-        employeeIdNormalized: employeeId,
-        employeeName,
-        rosterType: String(item?.rosterType || '').trim().toLowerCase(),
-        sourceRosterType: String(item?.sourceRosterType || coverageDocument?.rosterType || '').trim().toLowerCase(),
-        sourceCoverageDocId: String(item?.sourceCoverageDocId || item?.coverageDocumentId || coverageDocument?.coverageDocumentId || coverageDocument?.id || '').trim(),
-        coverageDocumentId: String(item?.coverageDocumentId || item?.sourceCoverageDocId || coverageDocument?.coverageDocumentId || coverageDocument?.id || '').trim(),
-        orienteeCode,
-        trainerNumber: String(item?.trainerNumber || '').trim(),
-        trainerScope: String(item?.trainerScope || '').trim().toLowerCase(),
-        trainerRosterType: String(item?.trainerRosterType || '').trim().toLowerCase(),
-        trainerShift: String(item?.trainerShift || '').trim().toLowerCase(),
-        targetArea: String(item?.targetArea || '').trim().toLowerCase(),
-        targetShift: String(item?.targetShift || '').trim().toLowerCase(),
-        sourceShift: String(item?.sourceShift || item?.shift || coverageDocument?.shift || '').trim().toLowerCase(),
-        date: String(item?.date || coverageDocument?.date || '').trim(),
-        sourceSheetName: String(item?.sourceSheetName || '').trim(),
-        derivedTargetTrainerCode: String(item?.derivedTargetTrainerCode || '').trim().toUpperCase(),
-        targetResolutionType: String(item?.targetResolutionType || '').trim(),
-        specialTargetCode: String(item?.specialTargetCode || '').trim().toUpperCase(),
-        orienteeMetadataNumber: String(item?.orienteeMetadataNumber || '').trim(),
-        targetCategory: String(item?.targetCategory || '').trim(),
-        targetDurationHours: item?.targetDurationHours == null || item?.targetDurationHours === ''
-          ? null
-          : Number.isFinite(Number(item.targetDurationHours)) ? Number(item.targetDurationHours) : null,
-        orienteeUnassigned: item?.orienteeUnassigned === true,
-        shiftCode: String(item?.shiftCode || '').trim(),
-        shiftLabel: String(item?.shiftLabel || '').trim(),
-      });
+
+  function identityCodeKey(item: any, coverageDocument: CoverageDocumentInput) {
+    const employeeId = normalizeCoverageEmployeeId(item?.employeeIdNormalized || item?.employeeId);
+    const employeeName = String(item?.employeeName || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const orienteeCode = String(item?.orienteeCode || item?.shiftCode || '').trim().toUpperCase();
+    const sourceRoster = String(item?.sourceRosterType || item?.rosterType || coverageDocument?.rosterType || '').trim().toLowerCase();
+    const identity = employeeId ? `id:${employeeId}` : employeeName ? `name:${employeeName}:${sourceRoster || 'unknown'}` : '';
+    return identity && orienteeCode ? `${identity}|${orienteeCode}` : '';
+  }
+
+  function addItem(item: any, coverageDocument: CoverageDocumentInput, source: 'canonical' | 'legacy') {
+    const employeeId = String(item?.employeeIdNormalized || item?.employeeId || '').trim();
+    const employeeName = String(item?.employeeName || '').trim();
+    const orienteeCode = String(item?.orienteeCode || item?.shiftCode || '').trim().toUpperCase();
+    if (!employeeName || !orienteeCode) return;
+    if (source === 'legacy' && !isOrienteeShiftCode(orienteeCode)) return;
+
+    const identityCode = identityCodeKey(item, coverageDocument);
+    if (source === 'legacy' && identityCode && canonicalIdentityCodes.has(identityCode)) return;
+    if (source === 'canonical' && identityCode) canonicalIdentityCodes.add(identityCode);
+
+    const key = [
+      employeeId || employeeName,
+      orienteeCode,
+      String(item?.trainerRosterType || item?.targetArea || '').trim().toLowerCase(),
+      String(item?.trainerShift || item?.targetShift || '').trim().toLowerCase(),
+    ].join('|');
+    if (seen.has(key)) return;
+    seen.add(key);
+    staff.push({
+      employeeId: String(item?.employeeId || '').trim(),
+      employeeIdNormalized: employeeId,
+      employeeName,
+      rosterType: String(item?.rosterType || '').trim().toLowerCase(),
+      sourceRosterType: String(item?.sourceRosterType || item?.rosterType || coverageDocument?.rosterType || '').trim().toLowerCase(),
+      sourceCoverageDocId: String(item?.sourceCoverageDocId || item?.coverageDocumentId || coverageDocument?.coverageDocumentId || coverageDocument?.id || '').trim(),
+      coverageDocumentId: String(item?.coverageDocumentId || item?.sourceCoverageDocId || coverageDocument?.coverageDocumentId || coverageDocument?.id || '').trim(),
+      orienteeCode,
+      trainerNumber: String(item?.trainerNumber || '').trim(),
+      trainerScope: String(item?.trainerScope || '').trim().toLowerCase(),
+      trainerRosterType: String(item?.trainerRosterType || '').trim().toLowerCase(),
+      trainerShift: String(item?.trainerShift || '').trim().toLowerCase(),
+      targetArea: String(item?.targetArea || '').trim().toLowerCase(),
+      targetShift: String(item?.targetShift || '').trim().toLowerCase(),
+      sourceShift: String(item?.sourceShift || item?.shift || coverageDocument?.shift || '').trim().toLowerCase(),
+      date: String(item?.date || coverageDocument?.date || '').trim(),
+      sourceSheetName: String(item?.sourceSheetName || '').trim(),
+      derivedTargetTrainerCode: String(item?.derivedTargetTrainerCode || '').trim().toUpperCase(),
+      targetResolutionType: String(item?.targetResolutionType || '').trim(),
+      specialTargetCode: String(item?.specialTargetCode || '').trim().toUpperCase(),
+      orienteeMetadataNumber: String(item?.orienteeMetadataNumber || '').trim(),
+      targetCategory: String(item?.targetCategory || '').trim(),
+      targetDurationHours: item?.targetDurationHours == null || item?.targetDurationHours === ''
+        ? null
+        : Number.isFinite(Number(item.targetDurationHours)) ? Number(item.targetDurationHours) : null,
+      orienteeUnassigned: item?.orienteeUnassigned === true,
+      shiftCode: String(item?.shiftCode || '').trim(),
+      shiftLabel: String(item?.shiftLabel || '').trim(),
     });
+  }
+
+  // Canonical orienteeStaff always wins. Existing rosterDailyCoverage documents
+  // can still carry pre-promotion trainee rows in coverageStaff, so add those
+  // only as a read-time fallback without mutating or backfilling Production.
+  docs.forEach((coverageDocument) => {
+    const canonical = Array.isArray(coverageDocument?.orienteeStaff) ? coverageDocument.orienteeStaff : [];
+    canonical.forEach((item: any) => addItem(item, coverageDocument, 'canonical'));
   });
+  docs.forEach((coverageDocument) => {
+    const legacy = Array.isArray(coverageDocument?.coverageStaff) ? coverageDocument.coverageStaff : [];
+    legacy.forEach((item: any) => addItem(item, coverageDocument, 'legacy'));
+  });
+
   return staff.sort((left, right) => left.employeeName.localeCompare(right.employeeName, 'en'));
 }
 
@@ -391,7 +419,7 @@ function inferAreaFromShiftCode(code: any, fallback: string) {
 }
 
 function isClinicArea(area: string) {
-  return ['pft', 'pr', 'bronchoscopy', 'ambulatory', 'educator9d', 'education'].includes(String(area || '').toLowerCase());
+  return ['pft', 'pr', 'bronchoscopy', 'racd', 'ambulatory', 'educator9d', 'education'].includes(String(area || '').toLowerCase());
 }
 
 function usesCoverageStaff(area: string) {
@@ -407,6 +435,13 @@ function eventCodePlacement(code: any, area: string, shift: CoverageShiftKey, ro
       usesCoverageStaff: true,
       category: supervisorShift === 'night' ? 'supervisorNight' : 'supervisorDay',
       categoryLabel: supervisorShift === 'night' ? 'Supervisor Night' : 'Supervisor Day',
+    };
+  }
+  if (classified.classification === 'clinic' && classified.category) {
+    return {
+      usesCoverageStaff: true,
+      category: classified.category,
+      categoryLabel: COVERAGE_ADJUSTMENT_LABELS[classified.category] || classified.displayLabel || coverageStaffAreaLabel(classified.category),
     };
   }
   if (usesCoverageStaff(normalizedArea)) {
@@ -480,6 +515,7 @@ export function selectCoverageDayWithEventImpacts(day: CoverageDay, events: read
   const dayStaff = [...day.onDutyStaffDay];
   const nightStaff = [...day.onDutyStaffNight];
   const coverageStaff = [...day.coverageStaff];
+  const baseRacdCoverageCount = countCoverageCategory(day.coverageStaff, 'racd');
   const consumedUnavailableEvents = new Set<string>();
   orderedCoverageEventImpacts(events).forEach((event) => {
     if (!coverageEventAppliesOnDate(event, day.date)) return;
@@ -539,11 +575,14 @@ export function selectCoverageDayWithEventImpacts(day: CoverageDay, events: read
       (usesCoverageStaff(nextArea) ? coverageStaff : (shift === 'night' ? nightStaff : dayStaff)).push(member);
     }
   });
+  const projectedCoverageStaff = sortStaffMembers(deduplicateStaff(coverageStaff));
+  const racdCoverageDelta = countCoverageCategory(projectedCoverageStaff, 'racd') - baseRacdCoverageCount;
   return recalculateCoverageDay({
     ...day,
+    racdCoordinator: Math.max(0, safeNumber(day.racdCoordinator) + racdCoverageDelta),
     onDutyStaffDay: sortStaffMembers(deduplicateStaff(dayStaff)),
     onDutyStaffNight: sortStaffMembers(deduplicateStaff(nightStaff)),
-    coverageStaff: sortStaffMembers(deduplicateStaff(coverageStaff)),
+    coverageStaff: projectedCoverageStaff,
   });
 }
 

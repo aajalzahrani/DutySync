@@ -24,21 +24,29 @@ function check(condition, message) {
 
 check(contract.projectId === 'staff-request-app', 'production project is pinned to staff-request-app');
 check(contract.databaseId === '(default)', 'default Firestore database is pinned');
-check(contract.expectedFunctions.length === 144, 'function architecture contract contains 144 reviewed Functions including Device Account Binding, Trainee Attendance Auto Checkout, Personnel File platform functions, employee authority mutation and employee directory read');
+check(contract.expectedFunctions.length === 149, 'function architecture contract contains 149 reviewed Functions including Daily Clinical Progress timeout processing and reconciliation');
 check(new Set(contract.expectedFunctions.map((item) => item.name)).size === contract.expectedFunctions.length, 'function architecture contract has no duplicate names');
 check(contract.expectedRuntime.functionsNode === '22', 'authoritative Functions runtime contract requires Node 22');
-check(contract.expectedFunctions.every((item) => item.runtime === 'nodejs22'), 'all 144 contracted Functions require nodejs22');
+check(contract.expectedFunctions.every((item) => item.runtime === 'nodejs22'), 'all 149 contracted Functions require nodejs22');
 check(contract.requiredSmokeChecks.some((item) => item.label === 'Node 22 runtime compatibility' && item.command === 'node' && item.args?.[0] === 'scripts/node-runtime-22-smoke.js'), 'Node 22 runtime compatibility is part of every reviewed Firebase release');
 check(typeof contract.protectedFiles['scripts/firebase-production-release-gate.js'] === 'string' && typeof contract.protectedFiles['scripts/node-runtime-22-smoke.js'] === 'string', 'release gate and Node 22 proof are byte-for-byte protected');
 check(contract.expectedFunctions.some((item) => item.name === 'educatorHubApi' && item.version === 'v2' && item.trigger === 'callable'), 'Educator Hub callable is explicitly contracted');
 check(contract.expectedFunctions.some((item) => item.name === 'educatorSummativeApi' && item.version === 'v2' && item.trigger === 'callable'), 'Educator Summative callable is explicitly contracted');
 check(contract.expectedFunctions.some((item) => item.name === 'traineeAttendanceApi' && item.version === 'v2' && item.trigger === 'callable'), 'Trainee Attendance callable is explicitly contracted');
 check(contract.expectedFunctions.some((item) => item.name === 'technicalSupportApi' && item.version === 'v2' && item.trigger === 'callable'), 'Technical Support callable is explicitly contracted');
+check(contract.expectedFunctions.some((item) => item.name === 'rcaChallengesApi' && item.version === 'v2' && item.trigger === 'callable'), 'RCA Challenges callable is explicitly contracted');
+check(contract.expectedFunctions.some((item) => item.name === 'reconcileLegacySwapAcceptance' && item.version === 'v1' && item.trigger === 'providers/cloud.firestore/eventTypes/document.write' && item.runtime === 'nodejs22'), 'Swap Legacy Acceptance reconciliation trigger is explicitly contracted on Node 22');
 check(contract.expectedFunctions.some((item) => item.name === 'processTraineeAttendanceAutoCheckoutTask' && item.version === 'v1' && item.trigger === 'taskQueue' && item.runtime === 'nodejs22'), 'Trainee Attendance Auto Checkout Cloud Task worker is explicitly contracted on Node 22');
+check(contract.expectedFunctions.some((item) => item.name === 'processDailyClinicalProgressTimeoutTask' && item.version === 'v1' && item.trigger === 'taskQueue' && item.runtime === 'nodejs22'), 'Daily Clinical Progress timeout Cloud Task worker is explicitly contracted on Node 22');
+check(contract.expectedFunctions.some((item) => item.name === 'reconcileDailyClinicalProgressTimeouts' && item.version === 'v1' && item.trigger === 'scheduled' && item.runtime === 'nodejs22'), 'Daily Clinical Progress timeout reconciler is explicitly contracted on Node 22');
 const attendanceQueueIam = contract.requiredTaskQueueIamBindings.find((item) => item.id === 'trainee-attendance-auto-checkout-enqueuer');
 check(attendanceQueueIam?.queue === 'processTraineeAttendanceAutoCheckoutTask', 'Trainee Attendance Auto Checkout queue IAM is explicitly contracted');
 check(attendanceQueueIam?.role === 'roles/cloudtasks.enqueuer', 'Trainee Attendance callable requires the least-privilege Cloud Tasks Enqueuer role');
 check(attendanceQueueIam?.member === 'serviceAccount:440521834388-compute@developer.gserviceaccount.com', 'Trainee Attendance queue IAM is pinned to the deployed Gen2 runtime service account');
+const dailyProgressQueueIam = contract.requiredTaskQueueIamBindings.find((item) => item.id === 'daily-clinical-progress-timeout-enqueuer');
+check(dailyProgressQueueIam?.queue === 'processDailyClinicalProgressTimeoutTask', 'Daily Clinical Progress timeout queue IAM is explicitly contracted');
+check(dailyProgressQueueIam?.role === 'roles/cloudtasks.enqueuer', 'Educator Hub callable requires the least-privilege Cloud Tasks Enqueuer role');
+check(dailyProgressQueueIam?.member === 'serviceAccount:440521834388-compute@developer.gserviceaccount.com', 'Daily Clinical Progress queue IAM is pinned to the deployed Gen2 runtime service account');
 check(gate.hasIamBinding({ bindings: [{ role: attendanceQueueIam.role, members: [attendanceQueueIam.member] }] }, attendanceQueueIam), 'queue IAM validator accepts the exact required binding');
 check(!gate.hasIamBinding({ bindings: [{ role: attendanceQueueIam.role, members: ['serviceAccount:other@example.iam.gserviceaccount.com'] }] }, attendanceQueueIam), 'queue IAM validator rejects the wrong principal');
 check(!gate.hasIamBinding({ bindings: [{ role: 'roles/cloudtasks.viewer', members: [attendanceQueueIam.member] }] }, attendanceQueueIam), 'queue IAM validator rejects a role without enqueue permission');
@@ -57,6 +65,10 @@ check(contract.expectedFunctions.some((item) => item.name === 'scheduleBroadcast
 check(contract.expectedFunctions.some((item) => item.name === 'cancelScheduledBroadcast' && item.version === 'v2' && item.trigger === 'callable'), 'Broadcast cancel callable is explicitly contracted');
 check(contract.expectedFunctions.some((item) => item.name === 'processScheduledBroadcastTask' && item.version === 'v1' && item.trigger === 'taskQueue'), 'Broadcast Cloud Task worker is explicitly contracted');
 check(contract.requiredSmokeChecks.some((item) => item.label === 'Broadcast v1.6.1' && item.command === 'node' && item.args?.[0] === 'scripts/broadcast-v161-smoke.js'), 'Broadcast v1.6.1 regression is part of every reviewed Firebase release');
+check(contract.requiredSmokeChecks.some((item) => item.label === 'Swap client direct-write guard' && item.command === 'node' && item.args?.[0] === 'scripts/swap-client-direct-write-guard.js'), 'client direct swap writes are blocked by every reviewed Firebase release');
+check(contract.requiredSmokeChecks.some((item) => item.label === 'Swap Smart consumption contract' && item.command === 'node' && item.args?.[0] === 'scripts/swap-smart-consumption-contract-smoke.js'), 'Single and Linked Smart Swap read/write budget is enforced by every reviewed Firebase release');
+check(typeof contract.protectedFiles['scripts/swap-smart-consumption-contract-smoke.js'] === 'string', 'Smart Swap consumption contract is byte-for-byte protected');
+check(contract.requiredSmokeChecks.some((item) => item.label === 'Requests Swap Center' && item.command === 'node' && item.args?.[0] === 'scripts/requests-main-workspace-regression-smoke.js'), 'Requests Swap Center regression is part of every reviewed Firebase release');
 check(gate.deployedTriggerClass('providers/cloud.firestore/eventTypes/document.update') === 'firestore:write', 'Firestore document.update is normalized to the write trigger class');
 
 const directTable = 'â”‚ mutateShiftEventOperational â”‚ v2 â”‚ callable â”‚ us-central1 â”‚ 256 â”‚ nodejs20 â”‚';
@@ -85,6 +97,11 @@ const gateSource = fs.readFileSync(path.join(__dirname, 'firebase-production-rel
 check(gateSource.includes("mode === 'offline' || !productionDiscoveryAvailable"), 'function parity does not cascade false missing-inventory errors after discovery failure');
 check(gateSource.includes('discovery.deployedIndexesAvailable !== false') && gateSource.includes('discovery.indexStatesAvailable !== false'), 'index parity/readiness do not cascade false NOT_FOUND errors after discovery failure');
 check(gateSource.includes("'tasks', 'queues', 'get-iam-policy'") && gateSource.includes('verifyTaskQueueIamBindings(contract, mode, report)'), 'live release gate validates required Cloud Tasks queue IAM before smoke execution');
+check(gateSource.includes("{ env: { DEBUG: '' } }"), 'Firestore index discovery suppresses inherited Firebase DEBUG logs before JSON parsing');
+check(gateSource.includes('DUTYSYNC_RELEASE_GATE_ALLOW_PENDING_QUEUE_IAM') && gateSource.includes('valid only in predeploy mode'), 'pending queue IAM allowance is explicit and predeploy-only');
+check(gateSource.includes('pending queue IAM requires matching pending Function create allowance'), 'pending queue IAM allowance requires the exact corresponding Function create allowance');
+check(gateSource.includes('pending-create allowance is stale because the queue already exists'), 'pending queue IAM allowance fails closed once the queue exists');
+check(gateSource.includes('DUTYSYNC_RELEASE_GATE_ALLOW_PENDING_CREATE is valid only in predeploy mode'), 'pending Function creation allowance is rejected outside predeploy mode');
 
 function transitionReport() {
   const rows = [];
@@ -189,6 +206,70 @@ try {
   else process.env.DUTYSYNC_RELEASE_GATE_DEPLOY_TARGETS = previousDeployTargets;
 }
 
+const previousFunctionChangeManifest = process.env.DUTYSYNC_RELEASE_GATE_FUNCTION_CHANGE_MANIFEST;
+const previousFunctionDeployTargets = process.env.DUTYSYNC_RELEASE_GATE_DEPLOY_TARGETS;
+const functionChangeTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'dutysync-function-change-'));
+const functionChangeManifestPath = path.join(functionChangeTemp, 'change.json');
+const functionChangeContract = {
+  projectId: 'staff-request-app',
+  expectedFunctions: [
+    { name: 'personnelFileControlApi', version: 'v2', trigger: 'callable', location: 'us-central1', memory: '1024', runtime: 'nodejs22' },
+  ],
+};
+const functionChangeLocal = [{ name: 'personnelFileControlApi', version: 'v2', triggerClass: 'callable' }];
+const functionChangeDeployed = [{ name: 'personnelFileControlApi', version: 'v2', trigger: 'callable', location: 'us-central1', memory: '256', runtime: 'nodejs22' }];
+function writeFunctionChangeManifest(overrides = {}) {
+  fs.writeFileSync(functionChangeManifestPath, `${JSON.stringify({
+    schemaVersion: 1,
+    projectId: 'staff-request-app',
+    changes: [{
+      name: 'personnelFileControlApi',
+      from: { version: 'v2', trigger: 'callable', location: 'us-central1', memory: '256', runtime: 'nodejs22' },
+      to: { version: 'v2', trigger: 'callable', location: 'us-central1', memory: '1024', runtime: 'nodejs22' },
+    }],
+    ...overrides,
+  }, null, 2)}\n`, 'utf8');
+}
+try {
+  process.env.DUTYSYNC_RELEASE_GATE_FUNCTION_CHANGE_MANIFEST = functionChangeManifestPath;
+  process.env.DUTYSYNC_RELEASE_GATE_DEPLOY_TARGETS = 'personnelFileControlApi';
+  writeFunctionChangeManifest();
+
+  const exactChangeReport = transitionReport();
+  gate.compareFunctionContract(functionChangeContract, functionChangeLocal, functionChangeDeployed, 'predeploy', exactChangeReport, true);
+  check(!exactChangeReport.rows.some((row) => row.status === 'FAIL'), 'exact Function topology manifest allows only the declared predeploy memory transition');
+
+  const wrongProductionStateReport = transitionReport();
+  gate.compareFunctionContract(functionChangeContract, functionChangeLocal, [{ ...functionChangeDeployed[0], memory: '512' }], 'predeploy', wrongProductionStateReport, true);
+  check(wrongProductionStateReport.rows.some((row) => row.status === 'FAIL' && row.label === 'Production Function generation/runtime contract'), 'Function topology manifest rejects an undeclared production from-state');
+
+  process.env.DUTYSYNC_RELEASE_GATE_DEPLOY_TARGETS = 'anotherFunction';
+  const wrongTargetReport = transitionReport();
+  gate.compareFunctionContract(functionChangeContract, functionChangeLocal, functionChangeDeployed, 'predeploy', wrongTargetReport, true);
+  check(wrongTargetReport.rows.some((row) => row.status === 'FAIL' && row.label === 'Production Function change manifest'), 'Function topology manifest requires deploy targets to exactly match its changes');
+
+  process.env.DUTYSYNC_RELEASE_GATE_DEPLOY_TARGETS = 'personnelFileControlApi';
+  writeFunctionChangeManifest({ changes: [{
+    name: 'personnelFileControlApi',
+    from: { version: 'v2', trigger: 'callable', location: 'us-central1', memory: '256', runtime: 'nodejs22' },
+    to: { version: 'v2', trigger: 'callable', location: 'us-central1', memory: '512', runtime: 'nodejs22' },
+  }] });
+  const wrongToStateReport = transitionReport();
+  gate.compareFunctionContract(functionChangeContract, functionChangeLocal, functionChangeDeployed, 'predeploy', wrongToStateReport, true);
+  check(wrongToStateReport.rows.some((row) => row.status === 'FAIL' && row.label === 'Production Function change manifest'), 'Function topology manifest to-state must exactly match the reviewed contract');
+
+  writeFunctionChangeManifest();
+  const strictFunctionChangeReport = transitionReport();
+  gate.compareFunctionContract(functionChangeContract, functionChangeLocal, functionChangeDeployed, 'strict', strictFunctionChangeReport, true);
+  check(strictFunctionChangeReport.rows.some((row) => row.status === 'FAIL' && row.label === 'Production Function change manifest'), 'strict production verification rejects a Function topology transition manifest');
+} finally {
+  fs.rmSync(functionChangeTemp, { recursive: true, force: true });
+  if (previousFunctionChangeManifest === undefined) delete process.env.DUTYSYNC_RELEASE_GATE_FUNCTION_CHANGE_MANIFEST;
+  else process.env.DUTYSYNC_RELEASE_GATE_FUNCTION_CHANGE_MANIFEST = previousFunctionChangeManifest;
+  if (previousFunctionDeployTargets === undefined) delete process.env.DUTYSYNC_RELEASE_GATE_DEPLOY_TARGETS;
+  else process.env.DUTYSYNC_RELEASE_GATE_DEPLOY_TARGETS = previousFunctionDeployTargets;
+}
+
 
 const windowsNode = gate.prepareSpawn('node', ['example.js'], 'win32', { ComSpec: 'cmd.exe' });
 check(windowsNode.executable === 'node' && windowsNode.args[0] === 'example.js', 'Windows node executable remains a direct spawn');
@@ -198,11 +279,22 @@ check(linuxNpm.executable === 'npm', 'non-Windows npm remains a direct spawn');
 const tsxBin = packageLock.packages?.['node_modules/tsx']?.bin?.tsx;
 check(tsxBin === 'dist/cli.mjs', 'installed tsx package exposes the reviewed local CLI path');
 const tsxSmokeChecks = contract.requiredSmokeChecks.filter((item) => String(item.args?.[0] || '').includes('tsx/dist/cli.mjs'));
-check(tsxSmokeChecks.length === 7, 'all seven TypeScript smoke regressions use the local tsx CLI directly');
+check(tsxSmokeChecks.length === 11, 'all eleven TypeScript smoke regressions use the local tsx CLI directly');
 check(tsxSmokeChecks.every((item) => item.command === 'node'), 'TypeScript smoke regressions bypass npx/npm shell resolution');
 check(!contract.requiredSmokeChecks.some((item) => item.command === 'npx'), 'release-gate regression contract contains no npx commands');
+check(contract.requiredSmokeChecks.some((item) => item.label === 'Ambulatory Code Change End-to-End' && item.command === 'node' && item.args?.[0] === 'scripts/events-ambulatory-code-change-e2e-smoke.js'), 'Ambulatory Code Change server/domain regression is part of every reviewed Firebase release');
+check(contract.requiredSmokeChecks.some((item) => item.label === 'Ambulatory Code Change Client + Dashboard' && item.command === 'node' && item.args?.[0] === 'node_modules/tsx/dist/cli.mjs'), 'Ambulatory Code Change client/dashboard regression is part of every reviewed Firebase release');
 check(contract.requiredSmokeChecks.some((item) => item.label === 'Time Balance + Coverage' && item.args?.[0] === 'scripts/time-balance-production-regression-smoke.js'), 'Time Balance + Coverage regression is part of every reviewed Firebase release');
+check(contract.requiredSmokeChecks.some((item) => item.label === 'Daily Clinical Progress v1.0.0' && item.args?.[0] === 'scripts/daily-clinical-progress-v100-smoke.js'), 'Daily Clinical Progress base contract is part of every reviewed Firebase release');
+check(contract.requiredSmokeChecks.some((item) => item.label === 'Daily Clinical Progress Reminders + Checkout Gate v1.1.0' && item.args?.[0] === 'scripts/daily-clinical-progress-v110-notifications-checkout-smoke.js'), 'Daily Clinical Progress reminders and checkout gate regression is part of every reviewed Firebase release');
+check(typeof contract.protectedFiles['scripts/daily-clinical-progress-v110-notifications-checkout-smoke.js'] === 'string', 'Daily Clinical Progress v1.1.0 smoke is release-gate protected');
+check(contract.requiredSmokeChecks.some((item) => item.args?.includes('scripts/notification-routing-smoke.ts')), 'Daily Statistics and Evaluation notification routing regression is part of every reviewed Firebase release');
+check(contract.requiredSmokeChecks.some((item) => item.args?.includes('scripts/load-stats-orientee-reminder-smoke.ts')), 'Daily Statistics and Evaluation reminder coexistence regression is part of every reviewed Firebase release');
+check(contract.requiredSmokeChecks.some((item) => item.label === 'Daily Statistics and Evaluation v1.2.1 UX + Back + Keyboard' && item.args?.[0] === 'scripts/daily-statistics-evaluation-v121-ux-smoke.js'), 'Daily Statistics and Evaluation v1.2.1 UX and note-quality regression is part of every reviewed Firebase release');
+check(typeof contract.protectedFiles['scripts/daily-statistics-evaluation-v121-ux-smoke.js'] === 'string', 'Daily Statistics and Evaluation v1.2.1 UX smoke is release-gate protected');
 check(contract.requiredSmokeChecks.some((item) => item.label === 'Trainee Attendance Lifecycle + Trainee Events' && item.args?.[0] === 'scripts/trainee-attendance-wave-smoke.js'), 'Trainee Attendance lifecycle regression is part of every reviewed Firebase release');
+check(contract.requiredSmokeChecks.some((item) => item.label === 'Trainee Attendance Breaks' && item.command === 'node' && item.args?.[0] === 'scripts/trainee-attendance-breaks-smoke.js'), 'Trainee Attendance Breaks regression is part of every reviewed Firebase release');
+check(typeof contract.protectedFiles['scripts/trainee-attendance-breaks-smoke.js'] === 'string', 'Trainee Attendance Breaks smoke is release-gate protected');
 check(contract.requiredSmokeChecks.some((item) => item.label === 'Device Account Binding' && item.command === 'node' && item.args?.[0] === 'scripts/device-account-binding-smoke.js'), 'Device Account Binding regression is part of every reviewed Firebase release');
 
 const canonical = gate.canonicalIndex({
@@ -245,6 +337,13 @@ const expectedMultiRangeKeys = new Set(contract.criticalQueryIndexes.map(gate.qu
 check(actualMultiRangeKeys.size === expectedMultiRangeKeys.size, 'all multi-field inequality query sites are explicitly contracted');
 for (const key of expectedMultiRangeKeys) check(actualMultiRangeKeys.has(key), `multi-range query contract is present: ${key}`);
 
+const reviewedQuerySurfaceInput = Object.entries(contract.querySurface.files)
+  .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  .map(([name, hash]) => `${name}:${hash}`)
+  .join('\n');
+const reviewedQuerySurfaceSha = crypto.createHash('sha256').update(reviewedQuerySurfaceInput).digest('hex').toUpperCase();
+check(reviewedQuerySurfaceSha === contract.querySurface.overallSha256, 'reviewed Firestore query-surface contract digest is internally consistent');
+
 const surface = gate.computeQuerySurface();
 check(surface.overallSha256 === contract.querySurface.overallSha256, 'Firestore query surface matches reviewed SHA256 fingerprint');
 check(surface.fileCount === contract.querySurface.fileCount, 'Firestore query-bearing file count matches contract');
@@ -271,5 +370,10 @@ check(typeof contract.protectedFiles['functions/deviceAccountBinding.js'] === 's
 check(typeof contract.protectedFiles['functions/employeeAuthorityMutation.js'] === 'string', 'Device reset authorization path is release-gate protected');
 check(typeof contract.protectedFiles['scripts/device-account-binding-smoke.js'] === 'string', 'Device Account Binding smoke is release-gate protected');
 check(contract.requiredSmokeChecks.length >= 10, 'release gate includes broad authorization/runtime regression coverage');
+check(contract.requiredSmokeChecks.some((item) => item.label === 'Smart Swap permanent policy contract' && item.command === 'node' && item.args?.[0] === 'scripts/swap-smart-permanent-policy-contract-smoke.js'), 'Smart Swap permanent policy regression is mandatory on every reviewed Firebase release');
+check(typeof contract.protectedFiles['scripts/smart-swap-permanent-policy.contract.json'] === 'string', 'Smart Swap permanent policy definition is byte-for-byte protected');
+check(typeof contract.protectedFiles['scripts/swap-smart-permanent-policy-contract-smoke.js'] === 'string', 'Smart Swap permanent policy smoke is byte-for-byte protected');
+check(contract.smartSwapPermanentPolicy?.status === 'LOCKED', 'Smart Swap permanent policy is explicitly marked LOCKED in the release contract');
+check(contract.smartSwapPermanentPolicy?.contractFile === 'scripts/smart-swap-permanent-policy.contract.json' && contract.smartSwapPermanentPolicy?.smokeFile === 'scripts/swap-smart-permanent-policy-contract-smoke.js', 'release contract points to the reviewed Smart Swap permanent policy artifacts');
 
 console.log(`\nFirebase production release gate smoke passed: ${assertions} assertions.`);

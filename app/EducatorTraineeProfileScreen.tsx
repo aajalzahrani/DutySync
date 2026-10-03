@@ -66,8 +66,8 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
       .then((result) => { if (active) { setBundle(result); setError(''); } })
       .catch((loadError: any) => {
         if (!active) return;
-        console.log('Educator trainee load error:', loadError);
-        setError(loadError?.message || 'Could not load this trainee.');
+        console.log('Educator orientee load error:', loadError);
+        console.log('Orientee profile load error:', loadError); setError('Could not load this orientee.');
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -95,8 +95,8 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
       setEventsLoaded(true);
       setError('');
     } catch (loadError: any) {
-      console.log('Educator trainee events load error:', loadError);
-      if (activeRef.current) setError(loadError?.message || 'Could not load Trainee Events.');
+      console.log('Educator orientee events load error:', loadError);
+      if (activeRef.current) { console.log('Orientee Events load error:', loadError); setError('Could not load Orientee Events.'); }
     } finally {
       if (activeRef.current) setLoadingEvents(false);
     }
@@ -121,8 +121,8 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
       setHistoryLoaded(true);
       setError('');
     } catch (loadError: any) {
-      console.log('Educator trainee history load error:', loadError);
-      if (activeRef.current) setError(loadError?.message || 'Could not load Spot Check history.');
+      console.log('Educator orientee history load error:', loadError);
+      if (activeRef.current) { console.log('Spot Check history load error:', loadError); setError('Could not load Spot Check history.'); }
     } finally {
       if (activeRef.current) setLoadingHistory(false);
     }
@@ -140,8 +140,8 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
         nextCursorKey: page.nextCursorKey,
       } : current);
     } catch (loadError: any) {
-      console.log('Educator trainee history load error:', loadError);
-      if (activeRef.current) setError(loadError?.message || 'Could not load earlier Spot Checks.');
+      console.log('Educator orientee history load error:', loadError);
+      if (activeRef.current) { console.log('Earlier Spot Checks load error:', loadError); setError('Could not load earlier Spot Checks.'); }
     } finally {
       if (activeRef.current) setLoadingMore(false);
     }
@@ -160,8 +160,8 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
     return (
       <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
         <ScrollView contentContainerStyle={s.scroll}>
-          <EducatorHubHero eyebrow="TRAINEE DEVELOPMENT" title="Educator Hub" subtitle="Clinical records are unavailable in preview sessions." onBack={() => goBackOrFallback(navigation, { name: 'EducatorHub', params: { user } })} />
-          <EmptyBox title="Unavailable in preview" subtitle="Exit View As or Executive Showcase before opening Spot Check records." />
+          <EducatorHubHero eyebrow="ORIENTEE DEVELOPMENT" title="Educator Hub" subtitle="Clinical development" onBack={() => goBackOrFallback(navigation, { name: 'EducatorHub', params: { user } })} />
+          <EmptyBox title="Unavailable in preview" />
         </ScrollView>
       </SafeAreaView>
     );
@@ -175,8 +175,8 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
       >
         <View style={s.shell}>
           <EducatorHubHero
-            eyebrow="TRAINEE DEVELOPMENT"
-            title={trainee?.displayName || 'Trainee Profile'}
+            eyebrow="ORIENTEE DEVELOPMENT"
+            title={trainee?.displayName || 'Orientee Profile'}
             subtitle={[
               trainee?.orienteeId ? `Orientee ID ${trainee.orienteeId}` : '',
               trainee?.level || '',
@@ -204,13 +204,13 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
           {!!error && <View style={s.errorCard}><Ionicons name="alert-circle-outline" size={20} color="#B85247" /><Text style={s.errorText}>{error}</Text></View>}
 
           {loading ? (
-            <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading trainee development...</Text></View>
+            <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading orientee development...</Text></View>
           ) : !trainee ? (
-            <EmptyBox title="Trainee unavailable" subtitle="This Orientee Directory record could not be resolved." />
+            <EmptyBox title="Orientee unavailable" subtitle="This Orientee Directory record could not be resolved." />
           ) : tab === 'overview' ? (
             <>
               <View style={s.section}>
-                <SectionHeading title="Spot Check progress" subtitle="Current workflow status" icon="analytics-outline" />
+                <SectionHeading title="Spot Check progress" subtitle="Current status" icon="analytics-outline" />
                 <SpotWorkflowSummaryCard summary={summary} />
               </View>
 
@@ -235,16 +235,16 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
           ) : (
             <View style={s.section}>
               <View style={s.eventsHeadingRow}>
-                <View style={{ flex: 1, minWidth: 0 }}><SectionHeading title="Trainee Events" subtitle="Schedule-impact timeline and operational history" icon="calendar-outline" /></View>
+                <View style={{ flex: 1, minWidth: 0 }}><SectionHeading title="Orientee Events" subtitle="Schedule history" icon="calendar-outline" /></View>
                 <TouchableOpacity style={s.manageEvents} onPress={openTraineeEvents} activeOpacity={0.86} accessibilityRole="button">
                   <Ionicons name="options-outline" size={16} color="#FFFFFF" />
                   <Text style={s.manageEventsText}>{viewAsPreview ? 'View' : 'Manage'}</Text>
                 </TouchableOpacity>
               </View>
               {loadingEvents ? (
-                <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading Trainee Events...</Text></View>
+                <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading Orientee Events...</Text></View>
               ) : eventItems.length ? eventItems.map((item) => <TraineeEventTimelineCard key={item.id} item={item} />) : (
-                <EmptyBox title="No Trainee Events" subtitle="No schedule-impact events have been recorded for this trainee." />
+                <EmptyBox title="No Orientee Events" subtitle="No schedule-impact events have been recorded for this orientee." />
               )}
             </View>
           )}

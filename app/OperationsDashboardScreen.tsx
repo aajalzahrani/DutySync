@@ -2210,6 +2210,7 @@ function CoverageStaffModal({
       shift: getTileDefaultShift(currentSelected),
       excludedEmployeeId: quickCodeChangeMember?.employeeIdNormalized || quickCodeChangeMember?.employeeId || '',
       includeSupervisor: true,
+      includeAmbulatoryCodeChange: true,
     });
   }, [currentSelected, quickCodeChangeMember?.employeeId, quickCodeChangeMember?.employeeIdNormalized]);
   const requiresManualShiftCode = assignableShiftCodes.length > 0;
@@ -2386,7 +2387,7 @@ function CoverageStaffModal({
     } catch (error) {
       console.log('Orientee manual assignments refresh error:', error);
       setMatchesRefreshMessage('Could not refresh matches.');
-      Alert.alert('Refresh failed', 'Could not refresh trainer matches. Please try again.');
+      Alert.alert('Refresh failed', 'Could not refresh preceptor matches. Please try again.');
     } finally {
       setRefreshingMatches(false);
     }
@@ -2549,7 +2550,7 @@ function CoverageStaffModal({
             {memberOrientees.length ? (
               <View style={[s.orienteeBadgeBox, s.orienteeBadgeBoxDense]}>
                 <Text style={[s.orienteeBadgeTitle, s.orienteeBadgeTitleDense]}>
-                  {memberOrientees.length === 1 ? 'Trainee' : `Trainees ${memberOrientees.length}`}
+                  {memberOrientees.length === 1 ? 'Orientee' : `Orientees ${memberOrientees.length}`}
                 </Text>
                 <Text style={[s.orienteeBadgeNames, s.orienteeBadgeNamesDense]} numberOfLines={2}>
                   {memberOrientees.map((entry) => `${entry.employeeName} (${entry.orienteeCode || 'O'})`).join(', ')}
@@ -2586,7 +2587,7 @@ function CoverageStaffModal({
             {memberOrientees.length ? (
               <View style={s.orienteeBadgeBox}>
                 <Text style={s.orienteeBadgeTitle}>
-                  {memberOrientees.length === 1 ? 'Trainee' : `Trainees (${memberOrientees.length})`}
+                  {memberOrientees.length === 1 ? 'Orientee' : `Orientees (${memberOrientees.length})`}
                 </Text>
                 <Text style={s.orienteeBadgeNames} numberOfLines={2}>
                   {memberOrientees.map((entry) => `${entry.employeeName} (${entry.orienteeCode || 'O'})`).join(', ')}
@@ -2885,10 +2886,10 @@ function CoverageStaffModal({
       const rawName = String(errorRecord?.name || '').trim();
       const diagnosticCode = (rawCode || rawName || 'unknown').slice(0, 80);
       const customerMessage = diagnosticCode === 'view-as/read-only'
-        ? 'View As is read-only. Exit preview mode before assigning a trainer.'
+        ? 'View As is read-only. Exit preview mode before assigning a preceptor.'
         : diagnosticCode === 'executive-showcase/production-blocked'
-          ? 'Trainer assignment is unavailable while Executive Showcase is active.'
-          : 'Could not assign trainer to this trainee.';
+          ? 'Preceptor assignment is unavailable while Executive Showcase is active.'
+          : 'Could not assign preceptor to this orientee.';
       Alert.alert(
         'Assignment failed',
         `${customerMessage}\n\nDiagnostic code: ${diagnosticCode}`,
@@ -2993,6 +2994,7 @@ function CoverageStaffModal({
           shift: getTileDefaultShift(currentSelected),
           excludedEmployeeId: member.employeeIdNormalized || member.employeeId || '',
           includeSupervisor: true,
+          includeAmbulatoryCodeChange: true,
         })
       : [];
     const preferred = targets.find((item) => item.code !== originalCode || item.area !== originalArea) || targets[0] || null;
@@ -3045,6 +3047,7 @@ function CoverageStaffModal({
         shift: targetShift,
         excludedEmployeeId: employeeId,
         includeSupervisor: true,
+        includeAmbulatoryCodeChange: true,
       });
       const targetStillAvailable = freshTargets.some((target) =>
         target.area === quickCodeChangeTarget.area && target.code === newShiftCode);
@@ -3134,8 +3137,8 @@ function CoverageStaffModal({
   const loadGap = loadCurrent - loadFinalNeed;
   const clinicRow = clinicRowKey ? loadStatsAreas?.[clinicRowKey] : null;
   const isEducationTile = selectedArea === 'educator9d' || selectedArea === 'education';
-  const secondaryTabLabel = isEducationTile ? 'Trainer Matches' : 'Load Stats';
-  const secondaryTabAccessibilityLabel = isEducationTile ? 'Trainer matches' : 'Load stats';
+  const secondaryTabLabel = isEducationTile ? 'Preceptor Matches' : 'Load Stats';
+  const secondaryTabAccessibilityLabel = isEducationTile ? 'Preceptor matches' : 'Load stats';
 
   return (
     <Modal
@@ -3338,7 +3341,7 @@ function CoverageStaffModal({
               <View style={s.loadStatsHeaderRow}>
                 <View style={s.loadStatsHeaderText}>
                   <Text style={s.loadStatsHeaderTitle}>
-                    {isEducationTile ? 'Trainer Matches' : `Load Stats | ${String(currentSelected?.area || '').toUpperCase()}`}
+                    {isEducationTile ? 'Preceptor Matches' : `Load Stats | ${String(currentSelected?.area || '').toUpperCase()}`}
                   </Text>
                   <Text style={s.loadStatsHeaderSub}>
                     {isEducationTile
@@ -3436,9 +3439,9 @@ function CoverageStaffModal({
                         >
                           <View style={[s.orienteeDetailTop, isEducationTile && s.educationOrienteeDetailTop]}>
                             <Text style={[s.loadAreaName, isEducationTile && s.educationMatchName]} numberOfLines={2}>{index + 1}. {row.orienteeName} - {row.orienteeCode}</Text>
-                            <Text style={[s.orienteeStatusPill, isEducationTile && s.educationStatusPill, row.status === 'matched' || row.status === 'manual' ? s.orienteeStatusMatched : row.status === 'unmatched' ? s.orienteeStatusUnmatched : s.orienteeStatusUnassigned]}>{row.status === 'manual' ? 'ASSIGNED' : row.status === 'matched' ? 'MATCHED' : row.status === 'unmatched' ? 'NEEDS TRAINER' : 'UNASSIGNED'}</Text>
+                            <Text style={[s.orienteeStatusPill, isEducationTile && s.educationStatusPill, row.status === 'matched' || row.status === 'manual' ? s.orienteeStatusMatched : row.status === 'unmatched' ? s.orienteeStatusUnmatched : s.orienteeStatusUnassigned]}>{row.status === 'manual' ? 'ASSIGNED' : row.status === 'matched' ? 'MATCHED' : row.status === 'unmatched' ? 'NEEDS PRECEPTOR' : 'UNASSIGNED'}</Text>
                           </View>
-                          <Text style={[s.loadAreaMetric, isEducationTile && s.educationMatchMetric]}>Trainer: {row.trainerName}{row.trainerCode ? ` (${row.trainerCode})` : ''}</Text>
+                          <Text style={[s.loadAreaMetric, isEducationTile && s.educationMatchMetric]}>Preceptor: {row.trainerName}{row.trainerCode ? ` (${row.trainerCode})` : ''}</Text>
                           <Text style={[s.loadAreaMetric, isEducationTile && s.educationMatchMetric]}>Target: {row.targetAreaLabel} {row.targetShiftLabel}</Text>
                           {canOpenTrainerPicker ? (
                             <TouchableOpacity
@@ -3451,7 +3454,7 @@ function CoverageStaffModal({
                               hitSlop={HIT_SLOP_8}
                             >
                               <Text style={[s.trainerActionText, isChangeTrainer && s.trainerActionTextChange]}>
-                                {isChangeTrainer ? 'Change Trainer' : 'Select Trainer'}
+                                {isChangeTrainer ? 'Change Preceptor' : 'Select Preceptor'}
                               </Text>
                             </TouchableOpacity>
                           ) : null}
@@ -3590,9 +3593,9 @@ function CoverageStaffModal({
                   <View style={s.actionIconBox}>
                     <Ionicons name="person-add-outline" size={30} color={colors.coral} />
                   </View>
-                  <Text style={s.actionTitle}>{assignOrientee.status === 'matched' || assignOrientee.status === 'manual' ? 'Change Trainer' : 'Assign Trainer'}</Text>
+                  <Text style={s.actionTitle}>{assignOrientee.status === 'matched' || assignOrientee.status === 'manual' ? 'Change Preceptor' : 'Assign Preceptor'}</Text>
                   <View style={s.orienteePickerHeader}>
-                    <Text style={s.orienteePickerLabel}>Trainee</Text>
+                    <Text style={s.orienteePickerLabel}>Orientee</Text>
                     <Text style={s.orienteePickerName}>{assignOrientee.orienteeName}</Text>
                     <Text style={s.orienteePickerMeta}>{assignOrientee.orienteeCode} · {assignOrientee.targetAreaLabel} {assignOrientee.targetShiftLabel}</Text>
                   </View>
@@ -3600,16 +3603,16 @@ function CoverageStaffModal({
                     <View style={s.trainerConfirmBox}>
                       <Text style={s.trainerConfirmTitle}>
                         {pendingOrienteeAssignment.row.status === 'matched' || pendingOrienteeAssignment.row.status === 'manual'
-                          ? 'Confirm Trainer Change'
-                          : 'Confirm Trainer Assignment'}
+                          ? 'Confirm Preceptor Change'
+                          : 'Confirm Preceptor Assignment'}
                       </Text>
                       <View style={s.trainerConfirmLine}>
-                        <Text style={s.trainerConfirmLabel}>Trainee</Text>
-                        <Text style={s.trainerConfirmValue}>{pendingOrienteeAssignment.row.orienteeName || 'Trainee'} ({pendingOrienteeAssignment.row.orienteeCode || '-'})</Text>
+                        <Text style={s.trainerConfirmLabel}>Orientee</Text>
+                        <Text style={s.trainerConfirmValue}>{pendingOrienteeAssignment.row.orienteeName || 'Orientee'} ({pendingOrienteeAssignment.row.orienteeCode || '-'})</Text>
                       </View>
                       <View style={s.trainerConfirmLine}>
-                        <Text style={s.trainerConfirmLabel}>Trainer</Text>
-                        <Text style={s.trainerConfirmValue}>{pendingOrienteeAssignment.trainer.employeeName || 'Trainer'} ({pendingOrienteeAssignment.trainer.shiftCode || '-'})</Text>
+                        <Text style={s.trainerConfirmLabel}>Preceptor</Text>
+                        <Text style={s.trainerConfirmValue}>{pendingOrienteeAssignment.trainer.employeeName || 'Preceptor'} ({pendingOrienteeAssignment.trainer.shiftCode || '-'})</Text>
                       </View>
                       <Text style={s.trainerConfirmMeta}>
                         {formatShortDate(currentSelected?.date || '')} | {pendingOrienteeAssignment.row.targetAreaLabel} {pendingOrienteeAssignment.row.targetShiftLabel}
@@ -3646,7 +3649,7 @@ function CoverageStaffModal({
                         <TextInput
                           value={trainerSearch}
                           onChangeText={setTrainerSearch}
-                          placeholder="Search trainers or area"
+                          placeholder="Search preceptors or area"
                           placeholderTextColor={colors.mutedText}
                           style={s.staffSearchInput}
                           autoCorrect={false}
@@ -3673,7 +3676,7 @@ function CoverageStaffModal({
                               hitSlop={HIT_SLOP_8}
                               accessibilityRole="button"
                               accessibilityState={{ disabled: trainerDisabled }}
-                              accessibilityLabel={`${trainer.employeeName || 'Trainer'}, ${formatAreaLabel(trainer.area || trainer.category)}, ${trainer.shiftCode || ''}`}
+                              accessibilityLabel={`${trainer.employeeName || 'Preceptor'}, ${formatAreaLabel(trainer.area || trainer.category)}, ${trainer.shiftCode || ''}`}
                             >
                               <View style={s.trainerCandidateAvatar}>
                                 <Text style={s.trainerCandidateAvatarText}>{initials(trainer.employeeName)}</Text>
@@ -3704,7 +3707,7 @@ function CoverageStaffModal({
                         }) : (
                           <View style={s.staffEmptyBox}>
                             <Ionicons name="information-circle-outline" size={24} color={colors.mutedText} />
-                            <Text style={s.emptyText}>No trainers found</Text>
+                            <Text style={s.emptyText}>No preceptors found</Text>
                           </View>
                         )}
                         <TouchableOpacity style={[s.trainerPickerCancel, savingOrienteeAssignment && s.actionButtonDisabled]} onPress={() => { if (savingOrienteeAssignment) return; setPendingOrienteeAssignment(null); setAssignOrientee(null); setTrainerSearch(''); }} activeOpacity={savingOrienteeAssignment ? 1 : 0.88} disabled={savingOrienteeAssignment} hitSlop={HIT_SLOP_8}>

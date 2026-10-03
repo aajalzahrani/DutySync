@@ -12,6 +12,7 @@ const files = {
   swap: 'app/SwapRequestScreen.tsx',
   inbox: 'app/SwapInboxScreen.tsx',
   approvals: 'app/SwapApprovalsScreen.tsx',
+  rejection: 'app/SwapRejectionReasonPanel.tsx',
   settings: 'app/RequestSettingsScreen.tsx',
   ui: 'app/DutySyncUI.tsx',
   tokens: 'app/requests/requestExperienceTokens.ts',
@@ -94,34 +95,55 @@ has('details', 'width: 44,\n    height: 44', 'Details back target is 44pt');
 has('details', 'hitSlop={REQUEST_TOUCH_HIT_SLOP}', 'Details back target has touch padding');
 
 // Smart / Manual Swap.
-has('swap', "'Select a Match'", 'Smart Shifter alert casing is polished');
-has('swap', 'Your swap request was sent. Track it in Swap Inbox.', 'Swap submission confirmation uses the current Inbox name');
+has('swap', 'Choose your swap flow', 'Smart Shifter explains Single and Linked format in customer language');
+has('swap', 'label="Single"', 'Single Smart Swap remains a first-class format');
+has('swap', 'label="Linked"', 'Linked Smart Swap is available inside Smart Shifter');
+has('swap', '2 matches · 1 request', 'Linked format communicates the bundled request clearly');
+has('swap', "label: 'Checking eligibility'", 'Smart Check starts with eligibility feedback');
+has('swap', "label: 'Reviewing schedules'", 'Smart Check communicates schedule review');
+has('swap', "label: 'Checking work & rest'", 'Smart Check communicates work and rest review');
+has('swap', "label: 'Reviewing coverage'", 'Smart Check communicates coverage review');
+has('swap', 'Check 3 Employees & Send', 'Linked submit action is explicit without technical language');
+has('swap', 'Check & Send', 'Single Smart submit action uses the shared premium journey');
+has('swap', 'Ready and sent', 'Smart success state is customer-facing and concise');
+has('swap', 'Both employees received the part that belongs to them.', 'Linked success confirms private per-employee delivery');
+has('swap', 'Track Request', 'Smart success provides a clear next action');
 has('swap', 'modeTab: { flex: 1, minHeight: 44', 'Smart/Manual mode tabs meet 44pt');
-has('swap', 'toggleBtn: { flex: 1, minHeight: 44', 'Demo shift toggles meet 44pt');
+has('swap', 'shapeButton: { flex: 1, minHeight: 64', 'Single/Linked format cards provide generous touch targets');
 has('swap', 'modeText: { color: requestExperienceColors.mutedText, fontSize: 13.5', 'Mode labels are readable');
 has('swap', 'smartMeta: { color: requestExperienceColors.mutedText, fontSize: 12.5', 'Smart candidate metadata is readable');
 has('swap', 'smartShiftDate: { color: requestExperienceColors.mutedText, fontSize: 12.5', 'Smart candidate dates are readable');
 has('swap', 'accessibilityState={{ selected: active }}', 'Smart/Manual tabs expose selected state');
 has('swap', 'smartShiftType', 'Same-shift Smart Shifter guard remains present');
+lacks('swap', 'checkPersonnelFileRequestAllowed', 'Smart submit does not duplicate Personnel File validation on the client');
+lacks('swap', 'personnelFileService', 'Smart submit keeps authoritative Personnel validation on the server');
 
 // Swap Inbox.
-has('inbox', 'Sent and received shift swaps', 'Inbox hero copy describes both directions');
-has('inbox', 'Accept Shift Swap?', 'Swap acceptance confirmation is explicit');
-has('inbox', 'If all approval conditions are met, the schedule may update immediately.', 'Swap acceptance warns about immediate schedule impact without implementation detail');
-has('inbox', 'Swap Rejected', 'Swap rejection confirmation is concise');
+has('inbox', 'Single and Linked Smart Swaps in one place', 'Inbox hero copy describes the unified Smart experience');
+has('inbox', 'Accept My Part', 'Linked receiver action is scoped to the employee part');
+has('inbox', 'Accept Swap', 'Single receiver action remains clear');
+has('inbox', 'Smart Check in progress', 'Acceptance uses a premium Smart Check state instead of a technical spinner');
+has('inbox', 'DECLINE REASON', 'Decline flow exposes customer-facing reason choices inline');
+has('inbox', 'Not available', 'Decline choices include availability without technical codes');
+has('inbox', 'Schedule conflict', 'Decline choices include schedule conflict without technical codes');
+has('inbox', 'Personal commitment', 'Decline choices include a private personal option');
+has('inbox', 'Your shift details are shown here. The other response stays private.', 'Linked receiver experience protects the other employee response');
+has('inbox', 'item.requestCode', 'Inbox surfaces the human-friendly request code');
 has('inbox', 'tab: { flex: 1, minHeight: 44', 'Inbox tabs meet 44pt');
 has('inbox', 'tabText: { color: requestExperienceColors.mutedText, fontSize: 13', 'Inbox tab labels are readable');
-has('inbox', 'cardMeta: { color: requestExperienceColors.mutedText, fontSize: 12.5, lineHeight: 17', 'Inbox card timestamps are readable');
+has('inbox', 'cardTime: { color: requestExperienceColors.mutedText, fontSize: 11.5, lineHeight: 16', 'Inbox card timestamps are readable');
 has('inbox', 'timelineMeta: { color: requestExperienceColors.mutedText, fontSize: 12, lineHeight: 16', 'Inbox journey timestamps are readable');
-has('inbox', '<StatusBadge status={displayStatus(item.status, receiver)} highContrast />', 'Inbox statuses use high-contrast mode');
+has('inbox', '<StatusBadge status={displayStatus(item, receiver)} highContrast />', 'Inbox statuses use high-contrast mode');
 has('inbox', 'accessibilityState={{ selected: active }}', 'Inbox tabs expose selected state');
 
 // Swap Approvals.
 has('approvals', 'Smart Shifter Only', 'Auto Approval rule uses product language');
-has('approvals', 'Eligible Smart Shifter swaps will be approved automatically until 12 hours before the earliest shift.', 'Auto Approval confirmation uses the Smart Shifter product name');
+has('approvals', 'Eligible Smart Shifter swaps will be approved automatically until 1 hour before the earliest shift.', 'Auto Approval confirmation uses the Smart Shifter product name');
 has('approvals', 'Approve Shift Swap?', 'Approval confirmation clearly names the action');
-has('approvals', 'Reject Shift Swap?', 'Rejection confirmation clearly names the action');
-has('approvals', '12-Hour Cutoff', 'Auto Approval cutoff is written clearly');
+has('approvals', 'SwapRejectionReasonPanel', 'Rejection uses the shared premium reason experience');
+has('rejection', 'Reject Request', 'Rejection confirmation clearly names the action');
+has('rejection', 'SUGGESTED', 'Rejection flow highlights the suggested reason visually');
+has('approvals', '1-Hour Cutoff', 'Auto Approval one-hour cutoff is written clearly');
 has('approvals', 'Different Dates', 'Same-date guard is written in customer language');
 has('approvals', 'No Pending Swap Approvals', 'Empty-state capitalization is consistent');
 has('approvals', 'Recent Swap History', 'History heading is consistently titled');

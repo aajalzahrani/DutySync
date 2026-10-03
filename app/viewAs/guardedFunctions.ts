@@ -33,12 +33,17 @@ const VIEW_AS_READ_ONLY_CALLABLES = new Set([
 
 const EDUCATOR_HUB_VIEW_AS_READ_ACTIONS = new Set([
   'access', 'home', 'recent', 'search_orientee', 'duty_context', 'trainee', 'history', 'details', 'my_spot_list', 'my_spot_details',
-  'trainer_reviews_home', 'trainer_reviews_list', 'trainer_review_details',
+  'trainer_reviews_home', 'trainer_reviews_list', 'trainer_review_details', 'trainer_review_history',
   'trainee_event_home', 'trainee_event_list', 'trainee_event_day_status', 'trainee_event_form_context', 'trainee_event_report',
+  'daily_progress_home', 'daily_progress_dashboard', 'daily_progress_search', 'daily_progress_profile', 'daily_progress_educator_record',
 ]);
 
 const SUMMATIVE_VIEW_AS_READ_ACTIONS = new Set([
   'my_summary', 'my_list', 'my_details',
+]);
+
+const RCA_CHALLENGES_VIEW_AS_READ_ACTIONS = new Set([
+  'hub', 'challenge',
 ]);
 
 const TRAINEE_ATTENDANCE_VIEW_AS_READ_ACTIONS = new Set([
@@ -65,6 +70,21 @@ function isTraineeAttendanceViewAsRead(name: string, data: any) {
   return isViewAsEmployeePreview()
     && name === 'traineeAttendanceApi'
     && TRAINEE_ATTENDANCE_VIEW_AS_READ_ACTIONS.has(educatorHubAction(data));
+}
+
+
+function isSmartSwapDiscoveryViewAsRead(name: string, data: any) {
+  return isViewAsEmployeePreview()
+    && name === 'createSwapRequest'
+    && data && typeof data === 'object' && !Array.isArray(data)
+    && data.discoveryOnly === true
+    && String(data.requestMode || '').trim().toLowerCase() === 'smart';
+}
+
+function isRcaChallengesViewAsRead(name: string, data: any) {
+  return isViewAsEmployeePreview()
+    && name === 'rcaChallengesApi'
+    && RCA_CHALLENGES_VIEW_AS_READ_ACTIONS.has(educatorHubAction(data));
 }
 
 
@@ -95,6 +115,8 @@ function assertCallableAllowed(name: unknown, data?: any) {
   if (isEducatorHubViewAsRead(callableName, data)) return;
   if (isSummativeViewAsRead(callableName, data)) return;
   if (isTraineeAttendanceViewAsRead(callableName, data)) return;
+  if (isRcaChallengesViewAsRead(callableName, data)) return;
+  if (isSmartSwapDiscoveryViewAsRead(callableName, data)) return;
   assertViewAsMutationAllowed(`Cloud Function ${callableName || 'call'}`);
 }
 
@@ -102,7 +124,9 @@ function previewPayload(name: string, data: any) {
   const educatorRead = isEducatorHubViewAsRead(name, data);
   const summativeRead = isSummativeViewAsRead(name, data);
   const attendanceRead = isTraineeAttendanceViewAsRead(name, data);
-  if (!isViewAsActive() || (!VIEW_AS_CONTEXT_CALLABLES.has(name) && !educatorRead && !summativeRead && !attendanceRead)) return data;
+  const rcaRead = isRcaChallengesViewAsRead(name, data);
+  const smartSwapDiscoveryRead = isSmartSwapDiscoveryViewAsRead(name, data);
+  if (!isViewAsActive() || (!VIEW_AS_CONTEXT_CALLABLES.has(name) && !educatorRead && !summativeRead && !attendanceRead && !rcaRead && !smartSwapDiscoveryRead)) return data;
   const preview = educationalViewAsRequest();
   if (!preview) return data;
   const base = data && typeof data === 'object' && !Array.isArray(data) ? data : {};

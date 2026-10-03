@@ -53,6 +53,16 @@ pass("SCFHS remains blocking with a 60 day warning but uses internal document re
   assert.strictEqual(platform.BUILTIN_REQUIREMENTS.scfhs_license.bookable, false);
 });
 
+pass("official verification disposition rejects only authoritative negative results", () => {
+  assert.strictEqual(verification.officialVerificationDisposition("officially_verified"), "approve");
+  assert.strictEqual(verification.officialVerificationDisposition("official_invalid"), "reject");
+  assert.strictEqual(verification.officialVerificationDisposition("official_mismatch"), "reject");
+  assert.strictEqual(verification.officialVerificationDisposition("revoked"), "reject");
+  assert.strictEqual(verification.officialVerificationDisposition("source_unavailable"), "review");
+  assert.strictEqual(verification.officialVerificationDisposition("preliminary_mismatch"), "review");
+  assert.strictEqual(verification.officialVerificationDisposition("needs_review"), "review");
+});
+
 pass("legacy SCFHS official settings are normalized back to internal review", () => {
   const normalized = platform.sanitizeRequirementInput({
     key: "scfhs_license",
@@ -110,7 +120,7 @@ pass("SHA eCertificate ID survives OCR spacing", () => {
   assert.strictEqual(verification.extractLookupValue("eCertificate ID : 007 010 115 078 61", "sha"), "00701011507861");
 });
 
-pass("AHA eCard Code survives OCR spacing and unique AHA-context 12 digit fallback", () => {
+pass("AHA eCard Code survives OCR spacing while unlabeled numeric text is rejected", () => {
   assert.strictEqual(verification.extractLookupValue("eCard Code: 265 603 122 934", "aha"), "265603122934");
   const candidate = verification.buildVerificationCandidate({
     key: "bls_certificate",
@@ -120,7 +130,7 @@ pass("AHA eCard Code survives OCR spacing and unique AHA-context 12 digit fallba
     barcodeValues: [],
   });
   assert.strictEqual(candidate.provider, "aha");
-  assert.strictEqual(candidate.lookupValue, "265603122934");
+  assert.strictEqual(candidate.lookupValue, "");
 });
 
 pass("AHA generic international route is never mistaken for an eCard Code", () => {
@@ -224,13 +234,13 @@ pass("Unicode lookalike SHA hostname is never trusted", () => {
   assert.strictEqual(candidate.directUrl, "");
 });
 
-pass("AHA trusted QR produces preliminary barcode candidate and extracts eCard code from URL", () => {
+pass("AHA trusted QR extracts only an explicitly labeled eCard code from URL", () => {
   const candidate = verification.buildVerificationCandidate({
     key: "acls_certificate",
     signalText: "American Heart Association ACLS Provider Renew By: Jun 2028",
     legacyVerificationUrl: null,
     source: verification.DEFAULT_VERIFICATION_SOURCES.acls_certificate,
-    barcodeValues: ["https://ecards.heart.org/student/myecards?eCard=123456789012"],
+    barcodeValues: ["https://ecards.heart.org/student/myecards?ecardcode=123456789012"],
   });
   assert.strictEqual(candidate.provider, "aha");
   assert.strictEqual(candidate.status, "preliminary_pending");
@@ -238,8 +248,8 @@ pass("AHA trusted QR produces preliminary barcode candidate and extracts eCard c
   assert.strictEqual(candidate.officialUrl, "https://ecards.heart.org/student/myecards?pid=ahaecard.employerStudentSearch");
 });
 
-pass("AHA trusted RQI URL extracts one unambiguous certificate code", () => {
-  assert.strictEqual(verification.extractAhaCodeFromTrustedUrl("https://certificates.rqi1stop.com/verify/AB12CD345678"), "AB12CD345678");
+pass("AHA documented RQI route extracts one explicitly labeled certificate code", () => {
+  assert.strictEqual(verification.extractAhaCodeFromTrustedUrl("https://heart.org/RQIverify?code=AB12CD345678"), "AB12CD345678");
 });
 
 pass("SHA live form parser preserves hidden browser fields and discovers the certificate input", () => {
@@ -253,7 +263,7 @@ pass("untrusted AHA-looking barcode is not trusted", () => {
   assert.strictEqual(verification.trustedAhaBarcodeUrl("https://example.com/ecard/123"), null);
 });
 
-pass("trusted AHA URL embedded in a PDF is treated as a trusted QR/link signal", () => {
+pass("printed AHA URL remains document text and never becomes trusted QR evidence", () => {
   const candidate = verification.buildVerificationCandidate({
     key: "bls_certificate",
     signalText: "American Heart Association BLS Provider TEST USER has successfully completed Renew By: Jun 2027 eCard Code: 265603122934 https://ecards.heart.org/international",
@@ -268,8 +278,10 @@ pass("trusted AHA URL embedded in a PDF is treated as a trusted QR/link signal",
     barcodeValues: [],
   });
   assert.strictEqual(candidate.status, "preliminary_pending");
-  assert.strictEqual(facts.barcodeTrusted, true);
-  assert.strictEqual(facts.barcodeDetected, true);
+  assert.strictEqual(facts.barcodeTrusted, null);
+  assert.strictEqual(facts.barcodeDetected, false);
+  assert.strictEqual(facts.securityEvidence.qrPresent, false);
+  assert.strictEqual(facts.printedOfficialUrl, "https://ecards.heart.org/international");
 });
 
 
@@ -307,13 +319,14 @@ pass("SCFHS keeps document parsing but creates no online verification candidate"
   assert.strictEqual(facts.expiryDate, "2027-08-14");
 });
 
-const shaHtml = ({ name, course, from, expiry }) => `
+const shaHtml = ({ name, course, from, expiry, status = "Active" }) => `
 <html><body>
 <h1>Certificate Details</h1>
 <div>Certificate Holder Name: ${name}</div>
 <div>Course Name: ${course}</div>
 <div>Certificate Valid From:${from}</div>
 <div>Certificate Expiry Date:${expiry}</div>
+${status == null ? "" : `<div>Certificate Status: ${status}</div>`}
 <h3>About Us</h3>
 </body></html>`;
 
@@ -328,6 +341,7 @@ for (const [key, course] of [
     assert.strictEqual(parsed.status, "found");
     assert.strictEqual(parsed.courseName, course);
     assert.strictEqual(parsed.expiryDate, "2028-02-07");
+    assert.strictEqual(parsed.credentialStatus, "Active");
   });
 }
 
@@ -365,7 +379,40 @@ pass("name comparison tolerates extra middle names but not another person", () =
     let shaLookupCalls = 0;
     global.fetch = async (url, options = {}) => {
       shaLookupCalls += 1;
-      if (shaLookupCalls === 1) {
+      assert.strictEqual(String(url), "https://shacpr.org.sa/Certificates/VerifyECertificate/29962122514");
+      assert.strictEqual(String(options.method || "GET").toUpperCase(), "GET");
+      return {
+        status: 200,
+        ok: true,
+        headers: { get: () => null },
+        text: async () => shaHtml({ name: "TEST USER", course: "SHA BLS Provider", from: "17-Feb-2025", expiry: "17-Feb-2027" }),
+      };
+    };
+    const idResult = await verification.resolveSubmissionVerification({
+      key: "bls_certificate",
+      buffer: Buffer.from("%PDF-1.4 eCertificate ID: 29962122514 Expires: 17/02/2027"),
+      ocrText: "Saudi Heart Association TEST USER SHA BLS Provider eCertificate ID: 29962122514 Expires: 17/02/2027",
+      barcodeValues: [],
+      legacyVerificationUrl: null,
+      source: verification.DEFAULT_VERIFICATION_SOURCES.bls_certificate,
+      employeeName: "TEST USER",
+      documentExpiryDate: "2027-02-17",
+    });
+    assert.strictEqual(idResult.status, "officially_verified");
+    assert.strictEqual(idResult.lookupValue, "29962122514");
+    assert.strictEqual(idResult.expiryDate, "2027-02-17");
+    assert.strictEqual(idResult.officialEvidence.credentialStatus, "Active");
+    assert.strictEqual(shaLookupCalls, 1);
+    console.log("PASS SHA eCertificate ID direct official result is preferred and status-aware"); checks += 1;
+
+    let shaFallbackCalls = 0;
+    global.fetch = async (url, options = {}) => {
+      shaFallbackCalls += 1;
+      if (shaFallbackCalls === 1) {
+        assert.strictEqual(String(url), "https://shacpr.org.sa/Certificates/VerifyECertificate/29962122514");
+        return { status: 404, ok: false, headers: { get: () => null }, text: async () => "" };
+      }
+      if (shaFallbackCalls === 2) {
         assert.strictEqual(String(url), "https://shacpr.org.sa/home/Index");
         assert.strictEqual(options.method, "GET");
         return {
@@ -387,7 +434,7 @@ pass("name comparison tolerates extra middle names but not another person", () =
         text: async () => shaHtml({ name: "TEST USER", course: "SHA BLS Provider", from: "17-Feb-2025", expiry: "17-Feb-2027" }),
       };
     };
-    const idResult = await verification.resolveSubmissionVerification({
+    const fallbackResult = await verification.resolveSubmissionVerification({
       key: "bls_certificate",
       buffer: Buffer.from("%PDF-1.4 eCertificate ID: 29962122514 Expires: 17/02/2027"),
       ocrText: "Saudi Heart Association TEST USER SHA BLS Provider eCertificate ID: 29962122514 Expires: 17/02/2027",
@@ -397,11 +444,29 @@ pass("name comparison tolerates extra middle names but not another person", () =
       employeeName: "TEST USER",
       documentExpiryDate: "2027-02-17",
     });
-    assert.strictEqual(idResult.status, "officially_verified");
-    assert.strictEqual(idResult.lookupValue, "29962122514");
-    assert.strictEqual(idResult.expiryDate, "2027-02-17");
-    console.log("PASS SHA eCertificate ID lookup can return direct in-app official result"); checks += 1;
+    assert.strictEqual(fallbackResult.status, "officially_verified");
+    assert.strictEqual(fallbackResult.officialEvidence.credentialStatus, "Active");
+    assert.strictEqual(shaFallbackCalls, 3);
+    console.log("PASS SHA ID lookup safely falls back to the official form when direct ID route is unavailable"); checks += 1;
 
+    let ahaEmployerCalls = 0;
+    global.fetch = async () => {
+      ahaEmployerCalls += 1;
+      if (ahaEmployerCalls === 1) {
+        return {
+          status: 200,
+          ok: true,
+          headers: { getSetCookie: () => [], get: () => null },
+          text: async () => `<form method="post" action="/student/myecards?pid=ahaecard.employerStudentSearch"><span>Employer verification</span><input name="ecardcode" placeholder="eCard Code"><button type="submit">Verify</button></form>`,
+        };
+      }
+      return {
+        status: 200,
+        ok: true,
+        headers: { get: () => null },
+        text: async () => `<table><tr><td>265603122934</td><td>TEST USER</td><td>BLS Provider</td><td>Jun 2027</td><td>Active</td></tr></table>`,
+      };
+    };
     const aha = await verification.resolveSubmissionVerification({
       key: "bls_certificate",
       buffer: Buffer.from("%PDF-1.4"),
@@ -412,11 +477,12 @@ pass("name comparison tolerates extra middle names but not another person", () =
       employeeName: "TEST USER",
       documentExpiryDate: "2027-06-30",
     });
-    assert.strictEqual(aha.status, "preliminary_match");
+    assert.strictEqual(aha.status, "officially_verified");
     assert.strictEqual(aha.lookupValue, "265603122934");
     assert.strictEqual(aha.barcodeTrusted, true);
     assert.strictEqual(aha.expiryDate, "2027-06-30");
-    console.log("PASS AHA trusted barcode + name + course + expiry yields preliminary match"); checks += 1;
+    assert.strictEqual(ahaEmployerCalls, 2);
+    console.log("PASS AHA employer verification + holder + course + expiry yields official verification"); checks += 1;
 
     global.fetch = async () => ({
       status: 200,
@@ -457,8 +523,29 @@ pass("name comparison tolerates extra middle names but not another person", () =
       documentExpiryDate: "2027-02-17",
     });
     assert.strictEqual(invalidId.status, "official_invalid");
-    assert.strictEqual(invalidId.errorCode, "sha_official_invalid");
+    assert.strictEqual(invalidId.officialEvidence.status, "invalid");
+    assert.strictEqual(invalidId.errorCode, "");
     console.log("PASS SHA official invalid ID is surfaced as an official result without approval"); checks += 1;
+
+    global.fetch = async () => ({
+      status: 200,
+      ok: true,
+      headers: { get: () => null },
+      text: async () => shaHtml({ name: "TEST USER", course: "SHA BLS Provider", from: "17-Feb-2025", expiry: "17-Feb-2027", status: null }),
+    });
+    const missingStatus = await verification.resolveSubmissionVerification({
+      key: "bls_certificate",
+      buffer: Buffer.from("%PDF-1.4 https://shacpr.org.sa/Certificates/VerifyCertificate?param=AbC%3D%3D"),
+      ocrText: "Saudi Heart Association TEST USER SHA BLS Provider Expires: 17/02/2027",
+      barcodeValues: [],
+      legacyVerificationUrl: null,
+      source: verification.DEFAULT_VERIFICATION_SOURCES.bls_certificate,
+      employeeName: "TEST USER",
+      documentExpiryDate: "2027-02-17",
+    });
+    assert.strictEqual(missingStatus.status, "official_inconclusive");
+    assert.strictEqual(missingStatus.officialCredentialStatusAcceptable, false);
+    console.log("PASS SHA positive-looking result without credential status remains human review"); checks += 1;
 
     global.fetch = async () => { throw new Error("network_down"); };
     const unavailable = await verification.resolveSubmissionVerification({

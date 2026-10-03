@@ -33,6 +33,7 @@ const cases = [
   ['orientee_matching', {}, 'orientee', 'Alerts', 'notificationId'],
   ['orientee_matching_review', {}, 'owner', 'Alerts', 'notificationId'],
   ['management', { entityId: 'A001306' }, 'owner', 'EmployeeManagement', 'employeeId'],
+  ['daily_clinical_progress', { recordId: 'DCP-TRAINEE-1', dateKey: '2026-09-29', dailyClinicalAudience: 'trainee' }, 'orientee', 'DailyClinicalProgress', 'dateKey'],
   ['broadcast', {}, 'employee', 'Alerts', 'notificationId'],
 ] as const;
 
@@ -47,6 +48,28 @@ test('every visible canonical type resolves through the production resolver', ()
     }
   });
   assert(CANONICAL_NOTIFICATION_TYPES.includes('schedule_sync'));
+});
+
+test('Daily Clinical Progress routing preserves audience and clinical date across Expo normalization', () => {
+  const trainerRaw = { type: 'daily_clinical_progress', recordId: 'DCP-TRAINER-1', entityId: 'DCP-TRAINER-1', dailyClinicalAudience: 'trainer', dateKey: '2026-09-29' };
+  const trainer = resolveNotificationRoute(trainerRaw, 'employee', '9001');
+  assert.equal(trainer.route, 'MyEvaluationDetails');
+  assert.equal(trainer.params.trainerReviewId, 'DCP-TRAINER-1');
+
+  const pending = minimalPendingResponse({
+    actionIdentifier: 'default',
+    notification: { date: Date.now(), request: { identifier: 'DCP-NOTIFICATION', content: { data: trainerRaw } } },
+  });
+  assert.equal(pending.dailyClinicalAudience, 'trainer');
+  assert.equal(pending.recordId, 'DCP-TRAINER-1');
+  assert.equal(pending.dateKey, '2026-09-29');
+  const pushed = resolveNotificationRoute(pending, 'employee', '9001');
+  assert.equal(pushed.route, 'MyEvaluationDetails');
+  assert.equal(pushed.params.trainerReviewId, 'DCP-TRAINER-1');
+
+  const educator = resolveNotificationRoute({ type: 'daily_clinical_progress', recordId: 'DCP-ED-1', dailyClinicalAudience: 'educator' }, 'employee', '8994');
+  assert.equal(educator.route, 'EducatorHub');
+  assert.equal(educator.params.mode, 'clinicalProgress');
 });
 
 test('CC-style leading-zero and alphanumeric IDs survive route resolution', () => {

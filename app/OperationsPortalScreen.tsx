@@ -33,13 +33,14 @@ import { formatDateTime, formatHumanDate, PremiumCard, roleKey } from './DutySyn
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { getPeriodForDate } from './usePeriodCalculation';
 import { RequestTimelineEvent, makeTimelineEvent } from './requestTimeline';
-import { finalizeSwapDecision } from './swapDecisionService';
+import { finalizeSwapDecision, type SwapOperationReasonCode } from './swapDecisionService';
 import RosterImport from './components/RosterImport';
 import SemanticTextInput from './components/SemanticTextInput';
 import { BOOKING_LEAVE_TYPES, normalizeLeaveTypeName } from './leaveTypes';
 import { buildClientNotificationDocument } from './notifications/notificationDocument';
 import { addDoc, updateDoc, writeBatch } from './viewAs/guardedFirestore';
 import ProfileJourneyHero from './profile/ProfileJourneyChrome';
+import SwapRejectionReasonPanel from './SwapRejectionReasonPanel';
 
 type PortalQueueKey = 'requests' | 'bookings' | 'swaps' | 'access';
 
@@ -88,6 +89,10 @@ type PortalSwap = {
   createdAt?: any;
   updatedAt?: any;
   timeline?: any[];
+  operationReviewReason?: string;
+  operationReviewReasons?: string[];
+  operationReviewHardReasons?: string[];
+  autoApprovalEvaluation?: any;
 };
 
 type PortalAccessRequest = {
@@ -541,9 +546,9 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
     }
   }
 
-  async function decideSwap(item: PortalSwap, decision: 'approved' | 'rejected_by_supervisor') {
+  async function decideSwap(item: PortalSwap, decision: 'approved' | 'rejected_by_supervisor', reasonCode?: SwapOperationReasonCode, reasonNote?: string) {
     try {
-      await finalizeSwapDecision(item.id, decision, verificationStatus);
+      await finalizeSwapDecision(item.id, decision, verificationStatus, reasonCode, reasonNote);
 
       await loadPortal(true);
     } catch (error: any) {
@@ -882,7 +887,7 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
                             <SwapDetail
                               item={selectedItem as PortalSwap}
                               onApprove={() => void decideSwap(selectedItem as PortalSwap, 'approved')}
-                              onReject={() => void decideSwap(selectedItem as PortalSwap, 'rejected_by_supervisor')}
+                              onReject={(code, note) => void decideSwap(selectedItem as PortalSwap, 'rejected_by_supervisor', code, note)}
                             />
                           )}
                           {activeQueue === 'access' && (
@@ -1033,8 +1038,9 @@ function SwapDetail({
 }: {
   item: PortalSwap;
   onApprove: () => void;
-  onReject: () => void;
+  onReject: (code: SwapOperationReasonCode, note: string) => void;
 }) {
+  const [rejectOpen, setRejectOpen] = useState(false);
   return (
     <ScrollView showsVerticalScrollIndicator={false}>
       <Text style={p.detailTitle}>Shift Swap Approval</Text>
@@ -1050,8 +1056,16 @@ function SwapDetail({
       />
       <ActionRow>
         <PortalButton title="Approve Swap" tone="sage" onPress={onApprove} />
-        <PortalButton title="Reject Swap" tone="red" onPress={onReject} />
+        <PortalButton title="Reject Swap" tone="red" onPress={() => setRejectOpen((current) => !current)} />
       </ActionRow>
+      {rejectOpen && (
+        <SwapRejectionReasonPanel
+          swap={item}
+          compact
+          onCancel={() => setRejectOpen(false)}
+          onSubmit={(code, note) => { setRejectOpen(false); onReject(code, note); }}
+        />
+      )}
     </ScrollView>
   );
 }
@@ -1246,6 +1260,10 @@ function normalizeSwap(id: string, raw: any): PortalSwap {
     createdAt: raw?.createdAt || null,
     updatedAt: raw?.updatedAt || null,
     timeline: Array.isArray(raw?.timeline) ? raw.timeline : [],
+    operationReviewReason: String(raw?.operationReviewReason || ''),
+    operationReviewReasons: Array.isArray(raw?.operationReviewReasons) ? raw.operationReviewReasons.map((value: any) => String(value || '')).filter(Boolean) : [],
+    operationReviewHardReasons: Array.isArray(raw?.operationReviewHardReasons) ? raw.operationReviewHardReasons.map((value: any) => String(value || '')).filter(Boolean) : [],
+    autoApprovalEvaluation: raw?.autoApprovalEvaluation || null,
   };
 }
 

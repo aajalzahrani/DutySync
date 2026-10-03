@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { defaultCoverageSettings } from '../app/coverageSettings';
+import { selectEducationCoverageForDate } from '../app/dashboard/educationCalendarContext';
+import { resolveOrienteeTargetContext } from '../app/orienteeUtils';
 import {
   selectCoverageDayFromDocuments,
   selectCoverageDayWithAdjustments,
@@ -260,6 +262,48 @@ test('supervisors remain separate from CC GC ER card rows', () => {
   assert.equal(day.coverageStaff.length, 2);
   const block = selectCoverageShiftBlock({ day, shift: 'day', coverageSettings: settings, loadStatsByContext, keyPrefix: 'supervisor' });
   assert.deepEqual(block.items.map((item) => item.staff.length), [0, 0, 0]);
+});
+
+test('legacy Ambulatory 9O coverageStaff is promoted into 9D Coverage orientees without backfill or duplication', () => {
+  const day = selectCoverageDayFromDocuments(deepFreeze({
+    date: DATE,
+    currentSlot,
+    docs: [{
+      date: DATE,
+      rosterType: 'ambulatory',
+      coverageDocumentId: `${DATE}_ambulatory`,
+      coverageStaff: [
+        staff('TR-9OL', 'Legacy 9OL Trainee', 'ambulatory', '9OL', { rosterType: 'ambulatory', category: 'ambulatory' }),
+        staff('TR-9OR', 'Legacy 9OR Trainee', 'ambulatory', '9OR', { rosterType: 'ambulatory', category: 'ambulatory' }),
+        staff('TR-9OS', 'Legacy 9OS Trainee', 'ambulatory', '9OS', { rosterType: 'ambulatory', category: 'ambulatory' }),
+        staff('TR-9OH', 'Legacy 9OH Trainee', 'ambulatory', '9OH', { rosterType: 'ambulatory', category: 'ambulatory' }),
+        staff('TRAINER-9P', 'Ambulatory 9P Trainer', 'ambulatory', '9P', { rosterType: 'ambulatory', category: 'ambulatory' }),
+        staff('TRAINER-9DA', 'Ambulatory 9DA Trainer', 'ambulatory', '9DA', { rosterType: 'ambulatory', category: 'ambulatory' }),
+      ],
+      orienteeStaff: [
+        orientee('TR-9OL', 'Canonical 9OL Trainee', '9OL', { sourceRosterType: 'ambulatory', rosterType: 'ambulatory' }),
+      ],
+    }],
+  }));
+
+  assert.deepEqual(day.coverageStaff.map((row) => row.shiftCode).sort(), ['9DA', '9P']);
+  assert.deepEqual(day.orienteeStaff.map((row) => row.orienteeCode).sort(), ['9OH', '9OL', '9OR', '9OS']);
+  assert.equal(day.orienteeStaff.filter((row) => row.orienteeCode === '9OL').length, 1);
+  assert.ok(day.orienteeStaff.every((row) => row.sourceRosterType === 'ambulatory'));
+
+  const selected = selectEducationCoverageForDate([day], DATE);
+  assert.equal(selected.orientees.length, 4);
+
+  const contexts = Object.fromEntries(selected.orientees.map((entry) => [
+    entry.orienteeCode,
+    resolveOrienteeTargetContext(entry, DATE, 'day', 'ambulatory'),
+  ]));
+  assert.equal(contexts['9OL']?.targetResolutionType, 'special_schedule_code');
+  assert.equal(contexts['9OL']?.specialTargetCode, '9P');
+  assert.equal(contexts['9OR']?.targetResolutionType, 'special_schedule_code');
+  assert.equal(contexts['9OR']?.specialTargetCode, '9DA');
+  assert.equal(contexts['9OS']?.targetResolutionType, 'self_attendance');
+  assert.equal(contexts['9OH']?.targetResolutionType, 'self_attendance');
 });
 
 test('source boundary is pure and excludes runtime services', () => {

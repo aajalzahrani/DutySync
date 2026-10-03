@@ -30,23 +30,27 @@ if (afterRefresh) {
 }
 
 assert(Number(expected.fileCount || 0) > 0, "Verification Resolver must start from a non-empty authoritative query contract");
-assert.deepStrictEqual(changed, [], "Verification Resolver v1.0.0 must preserve the reviewed Firestore query surface exactly");
+assert.deepStrictEqual(changed, [], "Verification Resolver must match the refreshed reviewed Firestore query surface exactly");
 assert.strictEqual(current.fileCount, Number(expected.fileCount || 0), "Verification Resolver query-bearing file count must match the authoritative gate contract");
+assert.strictEqual(current.overallSha256, expected.overallSha256, "Verification Resolver query-surface aggregate SHA must match the authoritative gate contract");
 assert.strictEqual(gate.scanMultiRangeQueries().length, 3, "Verification Resolver v1.0.0 must not add a multi-range query");
 
 const source = fs.readFileSync(path.join(root, "functions", "personnelSubmission.js"), "utf8").replace(/\r\n/g, "\n");
 const count = (needle) => source.split(needle).length - 1;
-assert.strictEqual(count("db.collection("), 21, "Verification Resolver v1.0.0 must preserve the reviewed personnelSubmission Firestore collection callsite count");
-assert.strictEqual(count(".where("), 9, "Verification Resolver v1.0.0 must preserve the personnelSubmission where-query callsite count");
-assert.strictEqual(count(".limit("), 8, "Verification Resolver v1.0.0 must preserve the personnelSubmission bounded-limit callsite count");
-assert(source.includes('.where("status", "==", "needs_review").limit(MAX_REVIEW_QUEUE)'), "Review queue queries must remain bounded equality queries");
+assert.strictEqual(count("db.collection("), 28, "Unified Action Center must match the reviewed personnelSubmission Firestore collection callsite count");
+assert.strictEqual(count(".where("), 12, "Unified Action Center must match the reviewed personnelSubmission where-query callsite count");
+assert.strictEqual(count(".limit("), 11, "Unified Action Center must match the reviewed personnelSubmission bounded-limit callsite count");
+assert(/\.where\("status",\s*"==",\s*"needs_review"\)[\s\S]{0,120}\.limit\(MAX_REVIEW_QUEUE(?: \+ 1)?\)/.test(source), "Review queue queries must remain bounded equality queries");
 assert(source.includes('.where("storageDeletionPending", "==", true).limit(MAX_LIFECYCLE_QUEUE)'), "Lifecycle cleanup queries must remain bounded equality queries");
 assert(source.includes('db.collection(VERIFICATION_SOURCES).limit(100).get()'), "Verification source lookup must keep its existing bounded collection read");
+assert(source.includes('.where("bookingDate", ">=", todayDateKey)'), "Active bookings must use the reviewed single-field bookingDate range query");
+assert(source.includes('upcomingQuery = upcomingQuery.startAfter(cursorSnap)'), "Active booking pagination must use the reviewed document cursor");
+assert(source.includes('upcomingQuery.limit(MAX_BOOKING_REGISTER_PAGE + 1).get()'), "Active booking pagination must stay bounded");
 assert(!source.includes('where("verification'), "Verification automation must not add a Firestore verification query");
 
 console.log("PASS Verification Resolver v1.0.0 Firestore query review");
-console.log("Changed query-bearing files: NONE");
+console.log("Changed query-bearing files: NONE versus refreshed operating-model contract");
 console.log(`Query-bearing files: ${current.fileCount} (UNCHANGED)`);
-console.log("Firestore collection/where/limit callsites: 21 / 9 / 8 (REVIEWED)");
+console.log("Firestore collection/where/limit callsites: 28 / 12 / 11 (REVIEWED)");
 console.log("Composite index delta: ZERO by reviewed query shape");
 console.log(`Prospective query surface SHA256: ${current.overallSha256}`);

@@ -176,12 +176,12 @@ function TraineeOverviewCard({ row, width, onPress }: { row: TraineeEventOvervie
   const compact = width < 430;
   const columns = width >= 900 ? 7 : width >= 640 ? 4 : 2;
   return (
-    <TouchableOpacity activeOpacity={0.9} onPress={onPress} accessibilityRole="button" accessibilityLabel={`Open ${row.trainee.displayName} Trainee Events`}>
+    <TouchableOpacity activeOpacity={0.9} onPress={onPress} accessibilityRole="button" accessibilityLabel={`Open ${row.trainee.displayName} Orientee Events`}>
       <PremiumCard style={s.overviewTraineeCard}>
         <View style={s.overviewTraineeHead}>
           <View style={s.overviewAvatar}><Text style={s.overviewAvatarText}>{(row.trainee.displayName || row.trainee.orienteeId || 'T').slice(0, 2).toUpperCase()}</Text></View>
           <View style={s.overviewTraineeCopy}>
-            <Text style={[s.overviewTraineeName, compact && s.overviewTraineeNameCompact]} numberOfLines={1}>{row.trainee.displayName || 'Trainee'}</Text>
+            <Text style={[s.overviewTraineeName, compact && s.overviewTraineeNameCompact]} numberOfLines={1}>{row.trainee.displayName || 'Orientee'}</Text>
             <Text style={s.overviewTraineeMeta} numberOfLines={1}>{[row.trainee.orienteeId, row.trainee.level].filter(Boolean).join(' · ')}</Text>
           </View>
           <View style={s.trainingAgePill}><Text style={s.trainingAgeValue}>{trainingMonthsLabel(row)}</Text><Text style={s.trainingAgeLabel}>in training</Text></View>
@@ -277,7 +277,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
     setLoadingSelected(true);
     loadEducatorHubTrainee(initialDirectoryId)
       .then((bundle) => { if (active) setSelected(bundle.trainee); })
-      .catch((loadError: any) => { if (active) setError(loadError?.message || 'Could not load trainee.'); })
+      .catch((loadError: any) => { if (active) console.log('Orientee Event orientee load error:', loadError); setError('Could not load orientee.'); })
       .finally(() => { if (active) setLoadingSelected(false); });
     return () => { active = false; };
   }, [initialDirectoryId, selected?.directoryId, blocked]);
@@ -311,7 +311,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
           if (scheduleShift === 'day' || scheduleShift === 'night') setNewShift(scheduleShift);
         }
       })
-      .catch((loadError: any) => { if (active) setError(loadError?.message || 'Could not load trainee schedule context.'); })
+      .catch((loadError: any) => { if (active) console.log('Orientee Event schedule load error:', loadError); setError('Could not load orientee schedule.'); })
       .finally(() => { if (active) setContextLoading(false); });
     return () => { active = false; };
   }, [editorOpen, selected?.directoryId, startDate, blocked]);
@@ -327,7 +327,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
       setResults(Array.isArray(response?.items) ? response.items : []);
       setError('');
     } catch (searchError: any) {
-      if (requestId === requestRef.current) setError(searchError?.message || 'Could not search trainees.');
+      if (requestId === requestRef.current) console.log('Orientee Event search error:', searchError); setError('Could not search orientees.');
     } finally {
       if (requestId === requestRef.current) setSearching(false);
     }
@@ -341,7 +341,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
       setItems(Array.isArray(response?.items) ? response.items : []);
       setError('');
     } catch (loadError: any) {
-      setError(loadError?.message || 'Could not load Trainee Events.');
+      console.log('Orientee Events load error:', loadError); setError('Could not load Orientee Events.');
     } finally { setLoadingItems(false); }
   }
 
@@ -415,10 +415,10 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
         setEditing(null);
         await refreshItems();
       } catch (saveError: any) {
-        setError(saveError?.message || 'Could not save Trainee Event.');
+        console.log('Orientee Event save error:', saveError); setError('Could not save Orientee Event.');
       } finally { setSaving(false); }
     };
-    Alert.alert(editing ? 'Update Trainee Event?' : 'Create Trainee Event?', `${selected.displayName}\n${selectedEventMeta?.label || 'Event'} · ${formatDate(startDate)}${isCodeChange || startDate === endDate ? '' : ` → ${formatDate(endDate)}`}`, [
+    Alert.alert(editing ? 'Update Orientee Event?' : 'Create Orientee Event?', `${selected.displayName}\n${selectedEventMeta?.label || 'Event'} · ${formatDate(startDate)}${isCodeChange || startDate === endDate ? '' : ` → ${formatDate(endDate)}`}`, [
       { text: 'Cancel', style: 'cancel' },
       { text: editing ? 'Update' : 'Create', onPress: () => void run() },
     ]);
@@ -433,7 +433,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
       setEditing(null);
       await refreshItems();
     } catch (cancelError: any) {
-      setError(cancelError?.message || 'Could not cancel Trainee Event.');
+      console.log('Orientee Event cancel error:', cancelError); setError('Could not cancel Orientee Event.');
     } finally { setSaving(false); }
   }
 
@@ -447,7 +447,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
       setOverview(result);
       setError('');
     } catch (reportError: any) {
-      if (requestId === reportRequestRef.current) setError(reportError?.message || 'Could not load trainee overview.');
+      if (requestId === reportRequestRef.current) console.log('Orientee Event overview error:', reportError); setError('Could not load orientee overview.');
     } finally {
       if (requestId === reportRequestRef.current) setReportLoading(false);
     }
@@ -459,7 +459,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
       setExporting(true);
       await exportTraineeEventOverviewWorkbook(overview);
     } catch (exportError: any) {
-      setError(exportError?.message || 'Could not export overview.');
+      console.log('Orientee Event export error:', exportError); setError('Could not export overview.');
     } finally { setExporting(false); }
   }
 
@@ -476,7 +476,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
   }
 
   if (blocked) {
-    return <SafeAreaView style={ui.screen}><View style={s.centerState}><Ionicons name="lock-closed-outline" size={28} color={colors.coral} /><Text style={s.centerTitle}>Trainee Events unavailable</Text><Text style={s.centerText}>Exit the current preview mode to continue.</Text></View></SafeAreaView>;
+    return <SafeAreaView style={ui.screen}><View style={s.centerState}><Ionicons name="lock-closed-outline" size={28} color={colors.coral} /><Text style={s.centerTitle}>Orientee Events unavailable</Text><Text style={s.centerText}>Available after exiting View As.</Text></View></SafeAreaView>;
   }
 
   return (
@@ -489,12 +489,12 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
               <TouchableOpacity style={s.heroBack} onPress={() => navigation.navigate('EducatorHub', { user })} accessibilityRole="button"><Ionicons name="arrow-back" size={20} color="#FFFFFF" /></TouchableOpacity>
               <View style={s.heroSignal}><View style={s.signalDot} /><View style={s.signalLine} /><View style={s.signalDot} /><View style={s.signalLine} /><View style={[s.signalDot, { backgroundColor: '#FF8A78' }]} /></View>
             </View>
-            <Text style={[s.heroTitle, compactLayout && s.heroTitleCompact, wideLayout && s.heroTitleWide]}>Trainee Events</Text>
-            <Text style={[s.heroSub, compactLayout && s.heroSubCompact, wideLayout && s.heroSubWide]}>Manage trainee events and reports in one place.</Text>
+            <Text style={[s.heroTitle, compactLayout && s.heroTitleCompact, wideLayout && s.heroTitleWide]}>Orientee Events</Text>
+            <Text style={[s.heroSub, compactLayout && s.heroSubCompact, wideLayout && s.heroSubWide]}>Manage orientee events and reports in one place.</Text>
             <AdaptiveGrid minItemWidth={92} maxColumns={3} gap={8} style={s.heroMetrics}>
-              <View style={s.heroMetric}><Text style={s.heroMetricValue}>{mode === 'report' ? (overview?.summary.traineeCount ?? '—') : selected ? items.filter((item) => item.status === 'active').length : '—'}</Text><Text style={s.heroMetricLabel}>{mode === 'report' ? 'Trainees' : 'Active'}</Text></View>
+              <View style={s.heroMetric}><Text style={s.heroMetricValue}>{mode === 'report' ? (overview?.summary.traineeCount ?? '—') : selected ? items.filter((item) => item.status === 'active').length : '—'}</Text><Text style={s.heroMetricLabel}>{mode === 'report' ? 'Orientees' : 'Active'}</Text></View>
               <View style={s.heroMetric}><Text style={s.heroMetricValue}>{mode === 'report' ? (overview?.summary.eventCount ?? '—') : selected ? items.length : '—'}</Text><Text style={s.heroMetricLabel}>Events</Text></View>
-              <View style={s.heroMetric}><Text style={s.heroMetricValue}>{mode === 'report' ? reportPeriods.length : (selected?.orienteeId || 'Select')}</Text><Text style={s.heroMetricLabel}>{mode === 'report' ? (reportPeriods.length === 1 ? 'Period' : 'Periods') : 'Trainee ID'}</Text></View>
+              <View style={s.heroMetric}><Text style={s.heroMetricValue}>{mode === 'report' ? reportPeriods.length : (selected?.orienteeId || 'Select')}</Text><Text style={s.heroMetricLabel}>{mode === 'report' ? (reportPeriods.length === 1 ? 'Period' : 'Periods') : 'Orientee ID'}</Text></View>
             </AdaptiveGrid>
           </LinearGradient>
 
@@ -506,7 +506,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
           {mode === 'manage' && <PremiumCard style={s.selectorCard}>
             <View style={s.selectorHeader}>
               <View style={s.selectorIcon}><Ionicons name="person-outline" size={20} color={colors.purple} /></View>
-              <View style={{ flex: 1 }}><Text style={s.selectorTitle}>{selected ? selected.displayName : 'Select trainee'}</Text><Text style={s.selectorSub}>{selected ? [selected.orienteeId, selected.level].filter(Boolean).join(' · ') : 'Search by trainee name or orientee ID.'}</Text></View>
+              <View style={{ flex: 1 }}><Text style={s.selectorTitle}>{selected ? selected.displayName : 'Select orientee'}</Text><Text style={s.selectorSub}>{selected ? [selected.orienteeId, selected.level].filter(Boolean).join(' · ') : 'Search by orientee name or orientee ID.'}</Text></View>
               {loadingSelected ? <ActivityIndicator color={colors.coral} /> : null}
             </View>
             <View style={s.searchRow}>
@@ -519,12 +519,12 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
           {!!error && <View style={s.error}><Ionicons name="alert-circle-outline" size={18} color="#B54539" /><Text style={s.errorText}>{error}</Text><TouchableOpacity onPress={() => setError('')}><Ionicons name="close" size={17} color="#B54539" /></TouchableOpacity></View>}
 
           {mode === 'manage' ? (
-            !selected ? <EmptyBox title="Choose a trainee" subtitle="Events will appear here." /> : <>
+            !selected ? <EmptyBox title="Choose an orientee" subtitle="Events will appear here." /> : <>
               <View style={s.sectionHead}><View><Text style={s.sectionTitle}>Events</Text></View>{!readOnly && <TouchableOpacity style={s.primaryMini} onPress={() => resetEditor(null)}><Ionicons name="add" size={17} color="#fff" /><Text style={s.primaryMiniText}>Add Event</Text></TouchableOpacity>}</View>
 
               {editorOpen && (
                 <PremiumCard style={s.editorCard}>
-                  <View style={s.editorHead}><View style={s.editorHeadIcon}><Ionicons name={editing ? 'create-outline' : 'sparkles-outline'} size={20} color={colors.purple} /></View><View style={{ flex: 1 }}><Text style={s.editorKicker}>{editing ? 'EDIT EVENT' : 'NEW TRAINEE EVENT'}</Text><Text style={s.editorTitle}>{selected.displayName}</Text></View><TouchableOpacity style={s.close} onPress={() => setEditorOpen(false)} disabled={saving}><Ionicons name="close" size={20} color={colors.navy} /></TouchableOpacity></View>
+                  <View style={s.editorHead}><View style={s.editorHeadIcon}><Ionicons name={editing ? 'create-outline' : 'sparkles-outline'} size={20} color={colors.purple} /></View><View style={{ flex: 1 }}><Text style={s.editorKicker}>{editing ? 'EDIT EVENT' : 'NEW ORIENTEE EVENT'}</Text><Text style={s.editorTitle}>{selected.displayName}</Text></View><TouchableOpacity style={s.close} onPress={() => setEditorOpen(false)} disabled={saving}><Ionicons name="close" size={20} color={colors.navy} /></TouchableOpacity></View>
 
                   <Text style={s.fieldLabel}>Event type</Text>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRail}>
@@ -538,7 +538,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
                     <View style={s.dateIcon}><Ionicons name="calendar-outline" size={19} color={colors.purple} /></View>
                     <View style={{ flex: 1 }}><Text style={s.fieldLabel}>Event period</Text><Text style={s.dateValue}>{formatDate(startDate)}{isCodeChange || startDate === endDate ? '' : ` → ${formatDate(endDate)}`}</Text></View><Ionicons name="chevron-forward" size={18} color={colors.mutedText} />
                   </TouchableOpacity>
-                  {calendarOpen && <DutySyncDateRangeCalendar mode={isCodeChange ? 'single' : 'range'} title={isCodeChange ? 'Code Change Date' : 'Trainee Event Period'} subtitle={isCodeChange ? 'Select the date.' : 'Select the event period.'} startDate={isoToDate(startDate)} endDate={isoToDate(endDate)} singleDate={isoToDate(startDate)} fallbackDate={isoToDate(startDate)} onApplyDate={(date) => { const next = dateToIso(date); setStartDate(next); setEndDate(next); setCalendarOpen(false); }} onApplyRange={(start, end) => { setStartDate(dateToIso(start)); setEndDate(dateToIso(end)); setCalendarOpen(false); }} onClose={() => setCalendarOpen(false)} />}
+                  {calendarOpen && <DutySyncDateRangeCalendar mode={isCodeChange ? 'single' : 'range'} title={isCodeChange ? 'Code Change Date' : 'Orientee Event Period'} subtitle={isCodeChange ? 'Select the date.' : 'Select the event period.'} startDate={isoToDate(startDate)} endDate={isoToDate(endDate)} singleDate={isoToDate(startDate)} fallbackDate={isoToDate(startDate)} onApplyDate={(date) => { const next = dateToIso(date); setStartDate(next); setEndDate(next); setCalendarOpen(false); }} onApplyRange={(start, end) => { setStartDate(dateToIso(start)); setEndDate(dateToIso(end)); setCalendarOpen(false); }} onClose={() => setCalendarOpen(false)} />}
 
                   {!isCodeChange && <Stepper label="Duration" value={duration} suffix={duration === 1 ? 'day' : 'days'} onMinus={() => setDuration(duration - 1)} onPlus={() => setDuration(duration + 1)} disabled={saving} />}
 
@@ -572,15 +572,14 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
                   {cancelOpen && <View style={s.cancelPanel}><Text style={s.cancelTitle}>Cancellation reason</Text><TextInput value={cancelReason} onChangeText={setCancelReason} style={s.longInput} placeholder="At least 5 characters" placeholderTextColor={colors.mutedText} multiline maxLength={4000} /><View style={s.actionRow}><TouchableOpacity style={s.secondaryAction} onPress={() => setCancelOpen(false)}><Text style={s.secondaryActionText}>Keep Event</Text></TouchableOpacity><TouchableOpacity style={[s.dangerAction, cancelReason.trim().length < 5 && s.disabled]} disabled={cancelReason.trim().length < 5 || saving} onPress={() => void commitCancel()}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={s.dangerActionText}>Confirm Cancel</Text>}</TouchableOpacity></View></View>}
 
                   {!readOnly && <TouchableOpacity style={[s.saveButton, !canSave && s.disabled]} disabled={!canSave} onPress={() => void commitSave()}>{saving ? <ActivityIndicator color="#fff" /> : <><Ionicons name="checkmark-circle-outline" size={18} color="#fff" /><Text style={s.saveText}>{editing ? 'Update Event' : 'Create Event'}</Text></>}</TouchableOpacity>}
-                  {readOnly && <View style={s.readOnly}><Ionicons name="eye-outline" size={16} color={colors.purple} /><Text style={s.readOnlyText}>View As is read-only.</Text></View>}
                 </PremiumCard>
               )}
 
-              {loadingItems ? <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading Trainee Events…</Text></View> : items.length ? items.map((item) => <EventCard key={item.id} item={item} readOnly={readOnly} onEdit={() => resetEditor(item)} />) : <EmptyBox title="No Trainee Events" subtitle="Add the first event for this trainee." />}
+              {loadingItems ? <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading Orientee Events…</Text></View> : items.length ? items.map((item) => <EventCard key={item.id} item={item} readOnly={readOnly} onEdit={() => resetEditor(item)} />) : <EmptyBox title="No Orientee Events" subtitle="Add the first event for this orientee." />}
             </>
           ) : (
             <>
-              <View style={s.sectionHead}><View><Text style={s.sectionTitle}>All Trainees</Text><Text style={s.sectionCaption}>A simple event count for every active trainee.</Text></View></View>
+              <View style={s.sectionHead}><View><Text style={s.sectionTitle}>All Orientees</Text><Text style={s.sectionCaption}>A simple event count for every active orientee.</Text></View></View>
               <PremiumCard style={s.reportControls}>
                 <View style={s.reportControlHead}>
                   <View style={s.reportControlIcon}><Ionicons name="calendar-outline" size={19} color={colors.purple} /></View>
@@ -600,18 +599,18 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
                 {reportCalendarOpen && <DutySyncDateRangeCalendar mode="range" title="Report Period" subtitle="Select a date range." fallbackDate={new Date()} onApplyRange={addReportPeriod} onClose={() => setReportCalendarOpen(false)} />}
               </PremiumCard>
 
-              {reportLoading && !overview ? <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading trainee overview…</Text></View> : overview ? <>
+              {reportLoading && !overview ? <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading orientee overview…</Text></View> : overview ? <>
                 <LinearGradient colors={['#0A2340', '#173D68', '#4B3D92']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.overviewHero}>
                   <View style={s.overviewHeroOrb} />
                   <View style={s.overviewHeroTop}>
                     <View style={s.overviewHeroIcon}><Ionicons name="people-outline" size={22} color="#FFFFFF" /></View>
-                    <View style={{ flex: 1 }}><Text style={s.overviewHeroKicker}>TRAINEE OVERVIEW</Text><Text style={s.overviewHeroTitle}>Events at a glance</Text><Text style={s.overviewHeroSub}>{overview.periods.length} {overview.periods.length === 1 ? 'period' : 'periods'} · updated {formatDate(overview.asOfDate)}</Text></View>
-                    <TouchableOpacity style={s.overviewExport} onPress={() => void exportReport()} disabled={exporting} accessibilityLabel="Export trainee events overview">{exporting ? <ActivityIndicator color="#fff" /> : <Ionicons name="share-outline" size={19} color="#fff" />}</TouchableOpacity>
+                    <View style={{ flex: 1 }}><Text style={s.overviewHeroKicker}>ORIENTEE OVERVIEW</Text><Text style={s.overviewHeroTitle}>Events at a glance</Text><Text style={s.overviewHeroSub}>{overview.periods.length} {overview.periods.length === 1 ? 'period' : 'periods'} · updated {formatDate(overview.asOfDate)}</Text></View>
+                    <TouchableOpacity style={s.overviewExport} onPress={() => void exportReport()} disabled={exporting} accessibilityLabel="Export orientee events overview">{exporting ? <ActivityIndicator color="#fff" /> : <Ionicons name="share-outline" size={19} color="#fff" />}</TouchableOpacity>
                   </View>
                   <AdaptiveGrid minItemWidth={96} maxColumns={3} gap={8} style={s.overviewHeroMetrics}>
-                    <View style={s.overviewHeroMetric}><Text style={s.overviewHeroMetricValue}>{overview.summary.traineeCount}</Text><Text style={s.overviewHeroMetricLabel}>Trainees</Text></View>
+                    <View style={s.overviewHeroMetric}><Text style={s.overviewHeroMetricValue}>{overview.summary.traineeCount}</Text><Text style={s.overviewHeroMetricLabel}>Orientees</Text></View>
                     <View style={s.overviewHeroMetric}><Text style={s.overviewHeroMetricValue}>{overview.summary.eventCount}</Text><Text style={s.overviewHeroMetricLabel}>Events</Text></View>
-                    <View style={s.overviewHeroMetric}><Text style={s.overviewHeroMetricValue}>{overview.summary.traineeCount ? (overview.summary.eventCount / overview.summary.traineeCount).toFixed(1) : '0.0'}</Text><Text style={s.overviewHeroMetricLabel}>Per trainee</Text></View>
+                    <View style={s.overviewHeroMetric}><Text style={s.overviewHeroMetricValue}>{overview.summary.traineeCount ? (overview.summary.eventCount / overview.summary.traineeCount).toFixed(1) : '0.0'}</Text><Text style={s.overviewHeroMetricLabel}>Per orientee</Text></View>
                   </AdaptiveGrid>
                 </LinearGradient>
 
@@ -620,9 +619,9 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
                   {REPORT_EVENT_META.map((item) => <OverviewTypeBar key={item.key} item={item} value={Number(overview.summary.typeTotals?.[item.key] || 0)} maximum={Math.max(1, ...REPORT_EVENT_META.map((meta) => Number(overview.summary.typeTotals?.[meta.key] || 0)))} />)}
                 </PremiumCard>
 
-                <View style={s.sectionHead}><View><Text style={s.sectionTitle}>Trainees</Text><Text style={s.sectionCaption}>Training months and event counts for each trainee.</Text></View><View style={s.countPill}><Text style={s.countPillText}>{overview.rows.length}</Text></View></View>
-                {overview.rows.length ? overview.rows.map((row) => <TraineeOverviewCard key={row.trainee.directoryId} row={row} width={width} onPress={() => { chooseTrainee(row.trainee); setMode('manage'); }} />) : <EmptyBox title="No active trainees" subtitle="No trainees are available for this overview." />}
-              </> : <EmptyBox title="Trainee overview" subtitle="Choose a period to view all trainees." />}
+                <View style={s.sectionHead}><View><Text style={s.sectionTitle}>Orientees</Text><Text style={s.sectionCaption}>Training months and event counts for each orientee.</Text></View><View style={s.countPill}><Text style={s.countPillText}>{overview.rows.length}</Text></View></View>
+                {overview.rows.length ? overview.rows.map((row) => <TraineeOverviewCard key={row.trainee.directoryId} row={row} width={width} onPress={() => { chooseTrainee(row.trainee); setMode('manage'); }} />) : <EmptyBox title="No active orientees" subtitle="No orientees are available for this overview." />}
+              </> : <EmptyBox title="Orientee overview" subtitle="Choose a period to view all orientees." />}
             </>
           )}
         </View>

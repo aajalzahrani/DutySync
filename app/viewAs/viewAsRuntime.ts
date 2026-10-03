@@ -24,13 +24,13 @@ const INACTIVE_STATE: ViewAsRuntimeState = Object.freeze({
 let runtimeState: ViewAsRuntimeState = INACTIVE_STATE;
 
 export const VIEW_AS_OWNER_EMAIL = String(config.ownerEmail || '').trim().toLowerCase();
-export const VIEW_AS_READ_ONLY_MESSAGE = 'View As is read-only. Exit preview mode to perform this action.';
+export const VIEW_AS_READ_ONLY_MESSAGE = "This action isn't available in View As.";
 
 export class ViewAsReadOnlyError extends Error {
   code = 'view-as/read-only';
 
   constructor(action?: string) {
-    super(action ? `${VIEW_AS_READ_ONLY_MESSAGE} (${action})` : VIEW_AS_READ_ONLY_MESSAGE);
+    super(VIEW_AS_READ_ONLY_MESSAGE);
     this.name = 'ViewAsReadOnlyError';
   }
 }

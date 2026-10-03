@@ -5,6 +5,8 @@ import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { db } from './firebaseConfig';
 import { RosterType, normalizeEmployeeId } from './useRoster';
 import { getDemoEmployees, isDemoUser } from './demoData';
+import { classifyScheduleCode } from './scheduleCodeContract';
+import { LinkedSwapLegInput, validateSmartSwapCandidates } from './swapDecisionService';
 
 export type SwapCandidate = {
   employeeId: string;
@@ -24,24 +26,24 @@ export type SwapCandidate = {
   workRunPosition?: number;
   isMiddleOfWorkRun?: boolean;
   hasSupervisorShift?: boolean;
-  receiverDateIsWorking?: boolean;
-  createsSingleWorkDay?: boolean;
 };
 
-const ROSTER_TYPES: RosterType[] = ['cc', 'gc', 'ambulatory', 'admin'];
-const CACHE_PREFIX = 'dutysync:swap-suggestions:v5';
-const VALIDATION_RADIUS_DAYS = 6;
-const SUPERVISOR_SHIFT_CODES = new Set(['NS', 'PN', 'AN', 'GNS', 'DS', 'AD', 'PD', 'GDS']);
+export type SmartSuggestionLinkedPrimaryLeg = LinkedSwapLegInput;
 
 type SwapDailyContext = {
   employeeIdNormalized: string;
   isWorking: boolean;
-  shift?: 'day' | 'night' | null;
-  shiftCode?: string;
-  hasSupervisorShift?: boolean;
+  shift: 'day' | 'night' | null;
+  shiftCode: string;
+  hasSupervisorShift: boolean;
 };
 
 type EmployeeContextMap = Map<string, Map<string, SwapDailyContext>>;
+
+const ROSTER_TYPES: RosterType[] = ['cc', 'gc', 'ambulatory', 'admin'];
+const CACHE_PREFIX = 'dutysync:swap-suggestions:v9';
+const SMART_SWAP_EXCLUDED_SHIFT_CODES = new Set(['DS', 'NS', 'AD', 'PD', 'AN', 'PN', 'GNS', 'GDS']);
+const SUPERVISOR_SHIFT_CODES = SMART_SWAP_EXCLUDED_SHIFT_CODES;
 
 function normalizedShiftOptions(value: any): ('day' | 'night')[] {
   const text = String(value || '').toLowerCase();
@@ -49,16 +51,25 @@ function normalizedShiftOptions(value: any): ('day' | 'night')[] {
   return text.includes('night') ? ['night'] : ['day'];
 }
 
-function cacheKey(date: string, shiftKey: string, receiverDate: string, employeeId: string) {
-  return `${CACHE_PREFIX}:${employeeId || 'unknown'}:${date}:${shiftKey}:${receiverDate || 'no-receiver-date'}`;
+function linkedFingerprint(leg?: SmartSuggestionLinkedPrimaryLeg) {
+  if (!leg) return 'single';
+  return [
+    normalizeEmployeeId(leg.toUserId),
+    String(leg.yourShiftDate || ''),
+    String(leg.colleagueShiftDate || ''),
+  ].join(':');
+}
+
+function cacheKey(date: string, shiftKey: string, requesterDate: string, employeeId: string, linkedLeg?: SmartSuggestionLinkedPrimaryLeg) {
+  return `${CACHE_PREFIX}:${employeeId || 'unknown'}:${requesterDate || 'no-requester-date'}:${date}:${shiftKey}:${linkedFingerprint(linkedLeg)}`;
 }
 
 function normalizeCandidate(raw: any): SwapCandidate {
   return {
-    employeeId: String(raw?.employeeId || ''),
-    employeeIdNormalized: String(raw?.employeeIdNormalized || ''),
-    employeeName: String(raw?.employeeName || raw?.fullName || ''),
-    fullName: String(raw?.fullName || raw?.employeeName || ''),
+    employeeId: String(raw?.employeeId || raw?.employeeIdNormalized || ''),
+    employeeIdNormalized: String(raw?.employeeIdNormalized || raw?.employeeId || ''),
+    employeeName: String(raw?.employeeName || raw?.fullName || raw?.employeeId || ''),
+    fullName: String(raw?.fullName || raw?.employeeName || raw?.employeeId || ''),
     rosterType: raw?.rosterType,
     sourceRosterType: raw?.sourceRosterType,
     area: String(raw?.area || raw?.rosterType || ''),
@@ -72,8 +83,6 @@ function normalizeCandidate(raw: any): SwapCandidate {
     workRunPosition: Number(raw?.workRunPosition || 0),
     isMiddleOfWorkRun: Boolean(raw?.isMiddleOfWorkRun),
     hasSupervisorShift: Boolean(raw?.hasSupervisorShift),
-    receiverDateIsWorking: Boolean(raw?.receiverDateIsWorking),
-    createsSingleWorkDay: Boolean(raw?.createsSingleWorkDay),
   };
 }
 
@@ -85,66 +94,45 @@ function isSupervisorShiftCode(value: any) {
   return SUPERVISOR_SHIFT_CODES.has(normalizeShiftCode(value));
 }
 
-function startsWithLetterCode(value: any) {
-  return /^[A-Z]/.test(normalizeShiftCode(value));
+function isDaSmartSwapCode(value: any) {
+  return normalizeShiftCode(value).startsWith('DA');
 }
 
-function normalizeContextEmployee(raw: any) {
+function smartSwapPairCodeEligible(requesterCode: any, candidateCode: any) {
+  const requester = normalizeShiftCode(requesterCode);
+  const candidate = normalizeShiftCode(candidateCode);
+  if (!requester || !candidate) return false;
+  if (SMART_SWAP_EXCLUDED_SHIFT_CODES.has(requester) || SMART_SWAP_EXCLUDED_SHIFT_CODES.has(candidate)) return false;
+  return isDaSmartSwapCode(requester) === isDaSmartSwapCode(candidate);
+}
+
+function normalizeContextEmployee(raw: any): SwapDailyContext {
   return {
-    employeeIdNormalized: String(raw?.employeeIdNormalized || raw?.employeeId || ''),
+    employeeIdNormalized: normalizeEmployeeId(raw?.employeeIdNormalized || raw?.employeeId || ''),
     isWorking: Boolean(raw?.isWorking),
     shift: raw?.shift === 'night' || raw?.shift === 'day' ? raw.shift : null,
     shiftCode: normalizeShiftCode(raw?.shiftCode),
-    prevWork: Boolean(raw?.prevWork),
-    nextWork: Boolean(raw?.nextWork),
     hasSupervisorShift: Boolean(raw?.hasSupervisorShift),
   };
 }
 
-function parseIsoDate(date: string) {
-  return new Date(`${date}T00:00:00`);
-}
-
-function addDaysIso(date: string, days: number) {
-  const value = parseIsoDate(date);
-  value.setDate(value.getDate() + days);
-  const y = value.getFullYear();
-  const m = String(value.getMonth() + 1).padStart(2, '0');
-  const d = String(value.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function validationDates(dates: string[]) {
-  const set = new Set<string>();
-  dates.filter(Boolean).forEach((date) => {
-    for (let offset = -VALIDATION_RADIUS_DAYS; offset <= VALIDATION_RADIUS_DAYS; offset += 1) {
-      set.add(addDaysIso(date, offset));
-    }
-  });
-  return Array.from(set).sort();
-}
-
 function setEmployeeContext(context: EmployeeContextMap, date: string, raw: any) {
-  const normalized = normalizeEmployeeId(raw.employeeIdNormalized);
-  if (!normalized) return;
-
-  if (!context.has(normalized)) context.set(normalized, new Map());
-  const employeeMap = context.get(normalized)!;
+  const row = normalizeContextEmployee(raw);
+  if (!row.employeeIdNormalized || !date) return;
+  if (!context.has(row.employeeIdNormalized)) context.set(row.employeeIdNormalized, new Map());
+  const employeeMap = context.get(row.employeeIdNormalized)!;
   const existing = employeeMap.get(date);
-
   employeeMap.set(date, {
-    employeeIdNormalized: normalized,
-    isWorking: Boolean(existing?.isWorking || raw.isWorking),
-    shift: raw.isWorking ? raw.shift : existing?.shift || null,
-    shiftCode: raw.isWorking ? normalizeShiftCode(raw.shiftCode) : existing?.shiftCode || '',
-    hasSupervisorShift: Boolean(existing?.hasSupervisorShift || raw.hasSupervisorShift),
+    employeeIdNormalized: row.employeeIdNormalized,
+    isWorking: Boolean(existing?.isWorking || row.isWorking),
+    shift: row.isWorking ? row.shift : existing?.shift || null,
+    shiftCode: row.isWorking ? row.shiftCode : existing?.shiftCode || '',
+    hasSupervisorShift: Boolean(existing?.hasSupervisorShift || row.hasSupervisorShift),
   });
 }
 
-function isWorkingOn(employeeMap: Map<string, SwapDailyContext> | undefined, date: string, fallback = false) {
-  if (!employeeMap || !date) return fallback;
-  const row = employeeMap.get(date);
-  return row ? row.isWorking : fallback;
+function isWorkingOn(employeeMap: Map<string, SwapDailyContext> | undefined, date: string) {
+  return Boolean(employeeMap?.get(date)?.isWorking);
 }
 
 function employeeHasSupervisorShift(employeeMap: Map<string, SwapDailyContext> | undefined, candidate?: SwapCandidate) {
@@ -153,118 +141,141 @@ function employeeHasSupervisorShift(employeeMap: Map<string, SwapDailyContext> |
   return Array.from(employeeMap.values()).some((row) => row.hasSupervisorShift || isSupervisorShiftCode(row.shiftCode));
 }
 
-function simulatedFlag(employeeMap: Map<string, SwapDailyContext> | undefined, date: string, onDate: string, offDate: string) {
-  if (date === onDate) return true;
-  if (date === offDate) return false;
-  return isWorkingOn(employeeMap, date, false);
-}
-
-function runLengthAt(flags: { date: string; isWorking: boolean }[], date: string) {
-  const index = flags.findIndex((row) => row.date === date);
-  if (index < 0) return { isWorking: false, length: 0 };
-
-  const target = flags[index].isWorking;
-  let start = index;
-  let end = index;
-  while (start > 0 && flags[start - 1].isWorking === target) start -= 1;
-  while (end < flags.length - 1 && flags[end + 1].isWorking === target) end += 1;
-
-  return { isWorking: target, length: end - start + 1 };
-}
-
-function validRun(run: { isWorking: boolean; length: number }) {
-  if (!run.length) return false;
-  if (run.isWorking) return run.length >= 2 && run.length <= 4;
-  return run.length >= 2 && run.length <= 5;
-}
-
-function employeePassesSwapRules(
-  employeeMap: Map<string, SwapDailyContext> | undefined,
-  dates: string[],
-  onDate: string,
-  offDate: string
-) {
-  if (!employeeMap || !onDate || !offDate) return false;
-
-  const flags = dates
-    .filter((date) => employeeMap.has(date) || date === onDate || date === offDate)
-    .map((date) => ({ date, isWorking: simulatedFlag(employeeMap, date, onDate, offDate) }))
-    .sort((a, b) => a.date.localeCompare(b.date));
-
-  const touchedDates = Array.from(new Set([
-    onDate,
-    offDate,
-    addDaysIso(onDate, -1),
-    addDaysIso(onDate, 1),
-    addDaysIso(offDate, -1),
-    addDaysIso(offDate, 1),
-  ]));
-
-  return touchedDates.every((date) => {
-    if (!flags.some((row) => row.date === date)) return true;
-    return validRun(runLengthAt(flags, date));
+function isSmartBrowseEligibleCandidate(candidate: SwapCandidate) {
+  const analysis = classifyScheduleCode(candidate.shiftCode || candidate.shiftLabel || '', {
+    rosterType: candidate.rosterType || candidate.sourceRosterType || '',
+    sourceRosterType: candidate.sourceRosterType || candidate.rosterType || '',
   });
-}
-
-function isValidSwapCandidate(
-  candidate: SwapCandidate,
-  requesterId: string,
-  requesterDate: string,
-  candidateDate: string,
-  dates: string[],
-  context: EmployeeContextMap
-) {
-  if (!requesterDate || !candidateDate) return false;
-
-  const candidateId = normalizeEmployeeId(candidate.employeeIdNormalized || candidate.employeeId);
-  if (!candidateId || candidateId === requesterId) return false;
-
-  const requesterMap = context.get(requesterId);
-  const candidateMap = context.get(candidateId);
-  const requesterDay = requesterMap?.get(requesterDate);
-  const candidateDay = candidateMap?.get(candidateDate);
-  const requesterCode = requesterDay?.shiftCode || '';
-  const candidateCode = candidate.shiftCode || candidateDay?.shiftCode || '';
-  const requesterShift = requesterDay?.shift || null;
-  const candidateShift = candidate.shift || candidateDay?.shift || null;
-
-  if (!isWorkingOn(requesterMap, requesterDate)) return false;
-  if (!requesterShift || !candidateShift || requesterShift !== candidateShift) return false;
-  if (!startsWithLetterCode(requesterCode)) return false;
-  if (!startsWithLetterCode(candidateCode)) return false;
-  if (isWorkingOn(requesterMap, candidateDate)) return false;
-  if (!isWorkingOn(candidateMap, candidateDate, true)) return false;
-  if (isWorkingOn(candidateMap, requesterDate)) return false;
-  if (isSupervisorShiftCode(requesterDay?.shiftCode) && !employeeHasSupervisorShift(candidateMap, candidate)) return false;
-  if (isSupervisorShiftCode(candidate.shiftCode || candidateDay?.shiftCode) && !employeeHasSupervisorShift(requesterMap)) return false;
-
-  return (
-    employeePassesSwapRules(requesterMap, dates, candidateDate, requesterDate) &&
-    employeePassesSwapRules(candidateMap, dates, requesterDate, candidateDate)
+  const indexedShift = candidate.shift === 'night' ? 'night' : 'day';
+  return Boolean(
+    analysis.recognized
+    && analysis.isWorking
+    && !analysis.isOrientee
+    && !analysis.isNineDuty
+    && !SMART_SWAP_EXCLUDED_SHIFT_CODES.has(normalizeShiftCode(candidate.shiftCode || candidate.shiftLabel || ''))
+    && analysis.durationHours === 12
+    && (analysis.shift === 'day' || analysis.shift === 'night')
+    && analysis.shift === indexedShift
   );
 }
 
-export function useSwapSuggestions(date: string, shiftType: string, employeeId: string, receiverDate = '') {
+function localContextEligibleCandidate(
+  candidate: SwapCandidate,
+  currentEmployeeId: string,
+  requesterDate: string,
+  candidateDate: string,
+  context: EmployeeContextMap,
+) {
+  const candidateId = normalizeEmployeeId(candidate.employeeIdNormalized || candidate.employeeId);
+  if (!candidateId || candidateId === currentEmployeeId || !requesterDate || !candidateDate) return false;
+  if (!isSmartBrowseEligibleCandidate(candidate)) return false;
+
+  const requesterMap = context.get(currentEmployeeId);
+  const candidateMap = context.get(candidateId);
+  const requesterOwnDay = requesterMap?.get(requesterDate);
+  const candidateOwnDay = candidateMap?.get(candidateDate);
+  if (!requesterOwnDay?.isWorking || !candidateOwnDay?.isWorking) return false;
+  if (!requesterOwnDay.shift || !candidateOwnDay.shift || requesterOwnDay.shift !== candidateOwnDay.shift) return false;
+  if (candidate.shift && candidateOwnDay.shift !== candidate.shift) return false;
+  if (!smartSwapPairCodeEligible(requesterOwnDay.shiftCode, candidateOwnDay.shiftCode || candidate.shiftCode)) return false;
+  if (isWorkingOn(requesterMap, candidateDate)) return false;
+  if (isWorkingOn(candidateMap, requesterDate)) return false;
+  if (isSupervisorShiftCode(requesterOwnDay.shiftCode) && !employeeHasSupervisorShift(candidateMap, candidate)) return false;
+  if (isSupervisorShiftCode(candidateOwnDay.shiftCode || candidate.shiftCode) && !employeeHasSupervisorShift(requesterMap)) return false;
+  return true;
+}
+
+function locallyRelevantCandidates(
+  rows: SwapCandidate[],
+  currentEmployeeId: string,
+  requesterDate: string,
+  candidateDate: string,
+  context: EmployeeContextMap,
+) {
+  const seen = new Set<string>();
+  return rows.filter((candidate) => {
+    const normalized = normalizeEmployeeId(candidate.employeeIdNormalized || candidate.employeeId);
+    if (!normalized || seen.has(normalized)) return false;
+    if (!localContextEligibleCandidate(candidate, currentEmployeeId, requesterDate, candidateDate, context)) return false;
+    seen.add(normalized);
+    return true;
+  }).slice(0, 50);
+}
+
+function staticFallbackCandidates(rows: SwapCandidate[], currentEmployeeId: string) {
+  const seen = new Set<string>();
+  return rows.filter((candidate) => {
+    const normalized = normalizeEmployeeId(candidate.employeeIdNormalized || candidate.employeeId);
+    if (!normalized || normalized === currentEmployeeId || seen.has(normalized)) return false;
+    if (!isSmartBrowseEligibleCandidate(candidate)) return false;
+    seen.add(normalized);
+    return true;
+  }).slice(0, 50);
+}
+
+/**
+ * Smart Match discovery is fail-closed. Existing swapAvailabilityIndex data is
+ * used only to find and cheaply pre-filter possible matches. Before any name is
+ * rendered, the exact Single or Linked exchange is checked server-side through
+ * the same authoritative eligibility engine used by the swap workflow.
+ */
+export function useSwapSuggestions(
+  date: string,
+  shiftType: string,
+  employeeId: string,
+  requesterDate = '',
+  linkedPrimaryLeg?: SmartSuggestionLinkedPrimaryLeg,
+) {
   const demo = isDemoUser(employeeId);
   const shiftOptions = useMemo(() => normalizedShiftOptions(shiftType), [shiftType]);
   const shiftKey = useMemo(() => shiftOptions.join('_'), [shiftOptions]);
   const currentEmployeeId = useMemo(() => normalizeEmployeeId(employeeId), [employeeId]);
+  const linkedLegKey = useMemo(() => linkedFingerprint(linkedPrimaryLeg), [linkedPrimaryLeg]);
   const [candidates, setCandidates] = useState<SwapCandidate[]>([]);
   const [loading, setLoading] = useState(false);
   const [fromCache, setFromCache] = useState(false);
+  const [stale, setStale] = useState(false);
   const loadRequestRef = useRef(0);
   const lastScheduleChangeSignalRef = useRef('');
   const scheduleChangeSignalInitializedRef = useRef(false);
 
+  const validateAuthoritatively = useCallback(async (rows: SwapCandidate[]) => {
+    if (!rows.length) return [];
+    const requestShape = linkedPrimaryLeg ? 'linked' : 'single';
+    const validationRows = rows.map((candidate) => {
+      const key = normalizeEmployeeId(candidate.employeeIdNormalized || candidate.employeeId);
+      if (linkedPrimaryLeg) {
+        return {
+          key,
+          linkedLegs: [
+            linkedPrimaryLeg,
+            { toUserId: candidate.employeeId, yourShiftDate: requesterDate, colleagueShiftDate: date },
+          ],
+        };
+      }
+      return {
+        key,
+        toUserId: candidate.employeeId,
+        yourShiftDate: requesterDate,
+        colleagueShiftDate: date,
+      };
+    });
+    const eligibleKeys = await validateSmartSwapCandidates({ requestShape, candidates: validationRows });
+    const allowed = new Set(eligibleKeys.map((key) => normalizeEmployeeId(key)));
+    return rows.filter((candidate) => allowed.has(normalizeEmployeeId(candidate.employeeIdNormalized || candidate.employeeId)));
+  }, [date, linkedLegKey, linkedPrimaryLeg, requesterDate]);
+
   const loadSuggestions = useCallback(async () => {
     const requestId = ++loadRequestRef.current;
-    setCandidates([]);
     setFromCache(false);
 
-    if (!date) {
+    if (!date || (!demo && !requesterDate)) {
+      setCandidates([]);
       setLoading(false);
+      setStale(false);
       return;
     }
+
     if (demo) {
       setCandidates(getDemoEmployees()
         .filter((employee) => employee.employeeId !== employeeId)
@@ -277,32 +288,26 @@ export function useSwapSuggestions(date: string, shiftType: string, employeeId: 
           shiftCode: shiftOptions[0] === 'night' ? 'N14' : 'D14',
           date,
         })));
-      setFromCache(false);
       setLoading(false);
+      setStale(false);
       return;
     }
 
-    const key = cacheKey(date, shiftKey, receiverDate, currentEmployeeId);
+    const key = cacheKey(date, shiftKey, requesterDate, currentEmployeeId, linkedPrimaryLeg);
     let cachedRows: SwapCandidate[] = [];
 
     try {
       setLoading(true);
+      setCandidates([]);
       const cached = await AsyncStorage.getItem(key);
-      if (cached) {
-        cachedRows = JSON.parse(cached).map(normalizeCandidate);
-        if (loadRequestRef.current === requestId) {
-          setCandidates(cachedRows);
-          setFromCache(true);
-        }
-      }
+      if (cached) cachedRows = staticFallbackCandidates(JSON.parse(cached).map(normalizeCandidate), currentEmployeeId);
 
-      const ids = ROSTER_TYPES.flatMap((type) => shiftOptions.map((option) => `${date}_${type}_${option}`));
-      const dates = validationDates([date, receiverDate]);
-      const contextIds = receiverDate
-        ? dates.flatMap((day) => ROSTER_TYPES.map((type) => `${day}_${type}_context`))
-        : [];
-      const [snaps, contextSnaps] = await Promise.all([
-        Promise.all(ids.map((id) => getDoc(doc(db, 'swapAvailabilityIndex', id)))),
+      const candidateIds = ROSTER_TYPES.flatMap((type) => shiftOptions.map((option) => `${date}_${type}_${option}`));
+      const contextIds = Array.from(new Set([requesterDate, date]
+        .filter(Boolean)
+        .flatMap((day) => ROSTER_TYPES.map((type) => `${day}_${type}_context`))));
+      const [candidateSnaps, contextSnaps] = await Promise.all([
+        Promise.all(candidateIds.map((id) => getDoc(doc(db, 'swapAvailabilityIndex', id)))),
         Promise.all(contextIds.map((id) => getDoc(doc(db, 'swapAvailabilityIndex', id)))),
       ]);
 
@@ -313,12 +318,10 @@ export function useSwapSuggestions(date: string, shiftType: string, employeeId: 
           const data: any = snap.data() || {};
           const contextDate = String(data.date || '');
           const employees = Array.isArray(data.employees) ? data.employees : [];
-          employees.map(normalizeContextEmployee).forEach((employee: any) => {
-            setEmployeeContext(contextByEmployee, contextDate, employee);
-          });
+          employees.forEach((employee: any) => setEmployeeContext(contextByEmployee, contextDate, employee));
         });
 
-      const fresh = snaps
+      const fresh = candidateSnaps
         .filter((snap) => snap.exists())
         .flatMap((snap) => {
           const data: any = snap.data() || {};
@@ -326,22 +329,39 @@ export function useSwapSuggestions(date: string, shiftType: string, employeeId: 
         })
         .sort((a, b) => String(a.employeeName || '').localeCompare(String(b.employeeName || ''), 'en'));
 
-      const filtered = filterCandidates(fresh, currentEmployeeId, receiverDate, date, dates, contextByEmployee);
-      await AsyncStorage.setItem(key, JSON.stringify(filtered));
+      const prefiltered = locallyRelevantCandidates(fresh, currentEmployeeId, requesterDate, date, contextByEmployee);
+      const verified = await validateAuthoritatively(prefiltered);
+      await AsyncStorage.setItem(key, JSON.stringify(verified));
       if (loadRequestRef.current === requestId) {
-        setCandidates(filtered);
+        setCandidates(verified);
         setFromCache(false);
+        setStale(false);
       }
     } catch (error) {
       console.log('Swap suggestions error:', error);
-      if (loadRequestRef.current === requestId && !cachedRows.length) setCandidates([]);
+      if (loadRequestRef.current !== requestId) return;
+      if (cachedRows.length) {
+        try {
+          const verifiedCached = await validateAuthoritatively(cachedRows);
+          if (loadRequestRef.current === requestId) {
+            setCandidates(verifiedCached);
+            setFromCache(verifiedCached.length > 0);
+            setStale(false);
+          }
+        } catch (cacheError) {
+          console.log('Swap suggestions cached validation error:', cacheError);
+          if (loadRequestRef.current === requestId) setCandidates([]);
+        }
+      } else {
+        setCandidates([]);
+      }
     } finally {
       if (loadRequestRef.current === requestId) setLoading(false);
     }
-  }, [currentEmployeeId, date, demo, employeeId, receiverDate, shiftKey, shiftOptions]);
+  }, [currentEmployeeId, date, demo, employeeId, linkedLegKey, linkedPrimaryLeg, requesterDate, shiftKey, shiftOptions, validateAuthoritatively]);
 
   useEffect(() => {
-    loadSuggestions();
+    void loadSuggestions();
   }, [loadSuggestions]);
 
   useEffect(() => {
@@ -364,29 +384,15 @@ export function useSwapSuggestions(date: string, shiftType: string, employeeId: 
         }
         if (lastScheduleChangeSignalRef.current === signalKey) return;
         lastScheduleChangeSignalRef.current = signalKey;
-        void loadSuggestions();
+        // Fail closed after any schedule mutation: previously verified names are
+        // removed until this exact exchange is checked again by the server.
+        setCandidates([]);
+        setFromCache(false);
+        setStale(true);
       },
       error => console.log('Swap suggestions schedule change listener error:', error),
     );
-  }, [demo, loadSuggestions]);
+  }, [demo]);
 
-  return { candidates, loading, fromCache, refresh: loadSuggestions };
-}
-
-function filterCandidates(
-  rows: SwapCandidate[],
-  currentEmployeeId: string,
-  requesterDate: string,
-  candidateDate: string,
-  dates: string[],
-  context: EmployeeContextMap
-) {
-  const seen = new Set<string>();
-  return rows.filter((candidate) => {
-    const normalized = normalizeEmployeeId(candidate.employeeIdNormalized || candidate.employeeId);
-    if (!normalized || normalized === currentEmployeeId || seen.has(normalized)) return false;
-    if (!isValidSwapCandidate(candidate, currentEmployeeId, requesterDate, candidateDate, dates, context)) return false;
-    seen.add(normalized);
-    return true;
-  }).slice(0, 50);
+  return { candidates, loading, fromCache, stale, refresh: loadSuggestions };
 }

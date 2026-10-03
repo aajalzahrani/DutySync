@@ -57,6 +57,15 @@ export type NotificationItem = {
   loadStatsGroup: string;
   loadStatsReminderStage: string;
   loadStatsReminderRun: string;
+  personnelNotificationKind: string;
+  personnelLane: string;
+  personnelRequirementKey: string;
+  personnelSubmissionId: string;
+  personnelSubmissionKind: string;
+  personnelFilter: string;
+  expiryDate: string;
+  queueCount: string;
+  popupOnFirstAppEntry: boolean;
   entityId: string;
   entityType: string;
   targetId: string;
@@ -118,6 +127,15 @@ function normalizeNotification(id: string, raw: any): NotificationItem {
     loadStatsGroup: String(raw?.loadStatsGroup || '').toLowerCase(),
     loadStatsReminderStage: String(raw?.loadStatsReminderStage || '').toLowerCase(),
     loadStatsReminderRun: String(raw?.loadStatsReminderRun || ''),
+    personnelNotificationKind: String(raw?.personnelNotificationKind || '').toLowerCase(),
+    personnelLane: String(raw?.personnelLane || '').toLowerCase(),
+    personnelRequirementKey: String(raw?.personnelRequirementKey || '').trim().toLowerCase(),
+    personnelSubmissionId: String(raw?.personnelSubmissionId || '').trim(),
+    personnelSubmissionKind: String(raw?.personnelSubmissionKind || '').trim().toLowerCase(),
+    personnelFilter: String(raw?.personnelFilter || '').trim().toLowerCase(),
+    expiryDate: String(raw?.expiryDate || ''),
+    queueCount: String(raw?.queueCount || ''),
+    popupOnFirstAppEntry: raw?.popupOnFirstAppEntry === true || String(raw?.popupOnFirstAppEntry || '').toLowerCase() === 'true',
     entityId,
     entityType: String(raw?.entityType || raw?.targetType || raw?.type || ''),
     targetId: String(raw?.targetId || entityId),
@@ -159,6 +177,8 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
   const canonicalReadyRef = useRef(false);
   const legacyRowsRef = useRef<NotificationItem[]>([]);
   const promptInFlightRef = useRef(false);
+  const popupInFlightRef = useRef(false);
+  const [appActiveEpoch, setAppActiveEpoch] = useState(0);
 
   const notificationUser = viewerUser || currentUser;
   const notificationEmployeeId = viewerEmployeeId || employeeId;
@@ -403,13 +423,62 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     }
     void prepareDevice();
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void refreshCurrentDevice(false);
+      if (state === 'active') {
+        setAppActiveEpoch((current) => current + 1);
+        void refreshCurrentDevice(false);
+      }
     });
     const tokenSubscription = Notifications.addPushTokenListener((token) => {
       void refreshCurrentDevice(false, notificationTokenChangeKey(token?.data));
     });
     return () => { active = false; subscription.remove(); tokenSubscription.remove(); };
   }, [currentUser, isDemo, isViewAsActive, refreshCurrentDevice, verificationStatus]);
+
+  useEffect(() => {
+    if (
+      Platform.OS === 'web'
+      || isViewAsActive
+      || isDemo
+      || verificationStatus !== 'verified'
+      || AppState.currentState !== 'active'
+      || popupInFlightRef.current
+    ) return;
+
+    const candidates = notifications
+      .filter((item) => item.popupOnFirstAppEntry === true)
+      .sort(compareNotificationsNewestFirst);
+
+    if (!candidates.length) return;
+
+    let cancelled = false;
+    async function presentNextPopup() {
+      for (const item of candidates) {
+        const accountKey = authUid || employeeId || 'account';
+        const seenKey = `dutysync:notifications:popup:v1:${accountKey}:${item.id}`;
+        const seen = await AsyncStorage.getItem(seenKey).catch(() => null);
+        if (cancelled || seen) continue;
+
+        popupInFlightRef.current = true;
+        Alert.alert(
+          item.title || 'DutySync',
+          item.message || 'You have a new certificate update.',
+          [{
+            text: 'OK',
+            onPress: () => {
+              void AsyncStorage.setItem(seenKey, String(Date.now())).finally(() => {
+                popupInFlightRef.current = false;
+                setAppActiveEpoch((current) => current + 1);
+              });
+            },
+          }],
+          { cancelable: false },
+        );
+        return;
+      }
+    }
+    void presentNextPopup();
+    return () => { cancelled = true; };
+  }, [appActiveEpoch, authUid, employeeId, isDemo, isViewAsActive, notifications, verificationStatus]);
 
   const unreadCount = useMemo(() => notifications.filter((item) => !item.isRead).length, [notifications]);
   useEffect(() => {

@@ -2,6 +2,8 @@ import { httpsCallable } from '../viewAs/guardedFunctions';
 import { cloudFunctions } from '../firebaseConfig';
 import type {
   AttendanceControlTraineeSearchResult,
+  AttendanceVerificationMode,
+  AttendanceVerificationSettings,
   TraineeAttendanceAction,
   TraineeAttendancePreview,
   TraineeAttendanceQrBundle,
@@ -13,10 +15,11 @@ import type {
 } from './traineeAttendanceTypes';
 
 const API_NAME = 'traineeAttendanceApi';
+const VERIFICATION_CONTRACT_VERSION = 2;
 
 async function callAttendance<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
   const callable = httpsCallable(cloudFunctions, API_NAME);
-  const result: any = await callable({ action, ...payload });
+  const result: any = await callable({ action, verificationContractVersion: VERIFICATION_CONTRACT_VERSION, ...payload });
   return result?.data as T;
 }
 
@@ -26,6 +29,25 @@ export function loadTrainerAttendanceHome(dateKey = '') {
 
 export function loadTraineeAttendanceHome(dateKey = '') {
   return callAttendance<TraineeAttendanceTraineeHome>('trainee_home', dateKey ? { dateKey } : {});
+}
+
+export function submitSelfTraineeAttendance(input: {
+  dateKey: string;
+  sessionId: string;
+  attendanceAction: 'check_in' | 'check_out';
+  clientRequestId: string;
+  lateJustification?: string;
+}) {
+  return callAttendance<{ ok: true; idempotent: boolean; status: string; session: TraineeAttendanceSession }>('self_attendance', input);
+}
+
+export function submitTraineeBreak(input: {
+  dateKey: string;
+  sessionId: string;
+  breakAction: 'start' | 'end';
+  clientRequestId: string;
+}) {
+  return callAttendance<{ ok: true; idempotent: boolean; serverNowMs: number; session: TraineeAttendanceSession }>('break_attendance', input);
 }
 
 export function requestEarlyLeave(input: {
@@ -111,6 +133,10 @@ export function loadTraineeAttendanceHistoryReport(input: { employeeId: string; 
 
 export function loadTraineeAttendanceDayReport(dateKey: string) {
   return callAttendance<TraineeAttendanceDayReport>('attendance_report_day', { dateKey });
+}
+
+export function setTraineeAttendanceVerificationMode(operation: 'check_in' | 'check_out', mode: AttendanceVerificationMode, clientRequestId: string) {
+  return callAttendance<{ ok: true; idempotent: boolean; settings: AttendanceVerificationSettings }>('attendance_verification_mode_set', { operation, mode, clientRequestId });
 }
 
 export function correctTraineeAttendance(input: {

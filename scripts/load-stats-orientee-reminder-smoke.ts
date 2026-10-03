@@ -200,9 +200,11 @@ test('Load Stats route context is authoritative and reminder uses Riyadh calenda
   const reminderStart = functionsSource.indexOf('exports.dailyOrienteeEducationMatchingReminder');
   const reminderEnd = functionsSource.indexOf('exports.sendPushOnNotificationCreated', reminderStart);
   const reminderSource = functionsSource.slice(reminderStart, reminderEnd);
-  assert.match(reminderSource, /schedule\("0 6 \* \* \*"\)/);
+  assert.match(reminderSource, /schedule\("0 6,18 \* \* \*"\)/);
   assert.match(reminderSource, /timeZone\("Asia\/Riyadh"\)/);
-  assert.match(reminderSource, /const today = toRiyadhIsoDate\(\);/);
+  assert.match(reminderSource, /runDailyClinicalProgressReminderSweep\(scheduledAt\)/);
+  assert.match(reminderSource, /if \(riyadhHour\(scheduledAt\) !== 6\) return null/);
+  assert.match(reminderSource, /const today = toRiyadhIsoDate\(scheduledAt\);/);
   assert.doesNotMatch(reminderSource, /operational|serviceDate|addDaysIsoDate/);
 });
 

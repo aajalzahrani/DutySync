@@ -69,7 +69,7 @@ check(managementDetails.includes('const result = await action();'), 'Management 
 check(managementDetails.includes('options.apply?.(result);'), 'Management applies confirmed local state only after server success.');
 check(managementDetails.includes('void Promise.allSettled(tasks);'), 'Management reconciliation runs in the background after success.');
 check(managementDetails.includes('busyRef.current'), 'Management prevents duplicate action submissions.');
-check(managementDetails.includes('The secure server operation is in progress'), 'Management shows premium progress feedback for long operations.');
+check(managementDetails.includes('This update is still being completed'), 'Management shows human-readable progress feedback for long operations.');
 check(managementDetails.includes('Checking attendance before closing the Session'), 'End Session opens immediately and checks attendance inside the modal.');
 check(managementDetails.includes('void Promise.allSettled([load(true), loadOperational(true)])'), 'Participant assignment reconciles in the background after server confirmation.');
 check(editor.includes("busyAction === 'publishing' ? 'Publishing Activity...'"), 'Publish provides immediate action-specific feedback.');

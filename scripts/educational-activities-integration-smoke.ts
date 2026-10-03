@@ -19,6 +19,7 @@ const app = read('App.tsx');
 const home = read('app/HomeScreen.tsx');
 const requests = read('app/RequestsScreen.tsx');
 const profile = read('app/ProfileScreen.tsx');
+const educatorHub = read('app/EducatorHubScreen.tsx');
 const service = read('app/educationalActivities/educationalActivityService.ts');
 const authCoordinator = read('app/educationalActivities/educationalActivityAuth.ts');
 const domain = read('app/educationalActivities/educationalActivityDomain.ts');
@@ -48,9 +49,10 @@ check(
 );
 check(!home.includes('title="Shift Swap"'), 'Shift Swap is removed from Home only.');
 check(requests.includes("navigation.navigate('SwapInbox'"), 'Shift Swap remains reachable inside Requests.');
-check(profile.includes("key: 'education'"), 'Profile contains the governed Educational Activities entry.');
-check(profile.includes("navigation.navigate('EducationalActivityManagement'"), 'Profile entry opens the production management route.');
-check(profile.includes('visible: canViewEducationManagement'), 'Educational management entry remains role-governed.');
+check(!profile.includes("key: 'education'"), 'Profile no longer contains the Education Activities management row.');
+check(!profile.includes("navigation.navigate('EducationalActivityManagement'"), 'Profile no longer opens Education Activities management.');
+check(educatorHub.includes("['owner', 'education_9d', 'employee_8994'].includes(accessReason)"), 'Educator Hub exposes management only to Owner, Education 9D, and employee 8994.');
+check(educatorHub.includes("navigation.navigate('EducationalActivityManagement', { user, entrySource: 'educator_hub' })"), 'Educator Hub is the primary Education Activities management destination.');
 
 check(backend.includes("where('audienceKeys', 'array-contains-any', audienceKeys)"), 'Home and Available use a server-authoritative targeted audience query.');
 check(!backend.includes("sessionQuery.where('hasRegularSeat', '==', true)"), 'Home keeps fully booked Request Attendance Activities visible.');
@@ -328,7 +330,7 @@ check(
 check(editor.includes('publishedEducationalActivityChanges(draft)'), 'Published save sends the dedicated safe edit payload.');
 check(
   editor.includes("draft.audiencePolicy === 'live_until_registration_close'")
-    && editor.includes("Target Audience is locked by this Activity's audience policy or because registration has closed.")
+    && editor.includes("Target Audience can no longer be changed because registration is closed or the selected access settings are fixed.")
     && editor.includes('accessibilityLabel="Attendees per Session"')
     && editor.includes("setDatePicker('deadline_date')"),
   'Published editing gates Target Audience by policy and registration state while preserving capacity and Booking Deadline changes.',

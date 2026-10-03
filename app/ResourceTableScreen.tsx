@@ -176,8 +176,9 @@ export default function ResourceTableScreen({ navigation, route }: any) {
       Alert.alert('Saved', `${resource.title} was updated.`);
     } catch (error) {
       console.log('Resource save error:', error);
-      const message = String((error as any)?.code || (error as any)?.message || 'Could not save this resource.');
-      Alert.alert('Error', message.includes('permission') ? 'Permission denied. Please check Owner/Operation access in Firebase rules.' : message);
+      console.log('Resource save error:', error);
+      const message = String((error as any)?.code || '');
+      Alert.alert('Error', message.includes('permission') ? 'You do not have access to update this content.' : 'Could not save this resource. Please try again.');
     } finally {
       setSaving(false);
     }

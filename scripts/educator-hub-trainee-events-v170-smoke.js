@@ -155,7 +155,7 @@ check('Trainee Events stays inside EducatorHub routing without App.tsx route mut
   assert.match(hubScreen, /routeMode === 'traineeEvents'/); assert.match(hubScreen, /<TraineeEventsWorkspace/); assert.doesNotMatch(appRoot, /TraineeEventsWorkspace|TraineeEventsScreen/);
 });
 check('Trainee event state is projected across profile, trainee/trainer Home and trainer workspace', () => {
-  assert.match(profile, /Trainee Events/); assert.match(profile, /loadTraineeEvents/);
+  assert.match(profile, /Orientee Events/); assert.match(profile, /loadTraineeEvents/);
   assert.match(home, /loadTraineeEventHome\(employeeId, true\)/); assert.match(home, /eventByOrienteeId\.get\(String\(entry\.employeeId/); assert.match(homeLink, /employeeId: memberIdentity\(entry\)/);
   assert.match(trainerWorkspace, /loadTraineeEventDayStatus/); assert.match(trainerWorkspace, /traineeEventPill/);
 });
@@ -176,7 +176,7 @@ check('Code Change defaults smart code and effective shift while still allowing 
 check('Reporting is all-trainee by default, multi-period and exports the simplified overview', () => {
   assert.match(backend, /TRAINEE_EVENT_MAX_REPORT_PERIODS = 8/); assert.match(workspace, /MAX_PERIODS = 8/); assert.match(workspace, /loadTraineeEventOverviewReport/);
   assert.match(workspace, /mode === 'manage' && <PremiumCard/); assert.match(workspace, /overview\.rows\.map/); assert.match(workspace, /trainingMonthsLabel/);
-  assert.match(reportExport, /exportTraineeEventOverviewWorkbook/); assert.match(reportExport, /Trainees/); assert.match(reportExport, /Summary/); assert.match(reportExport, /Periods/);
+  assert.match(reportExport, /exportTraineeEventOverviewWorkbook/); assert.match(reportExport, /Orientees/); assert.match(reportExport, /Summary/); assert.match(reportExport, /Periods/);
   for (const label of ['Sick Leave','Emergency Leave','Death Leave','Absence','Code Change','Early Leave','Late Coming']) assert.match(reportExport, new RegExp(label));
 });
 check('No polling/listeners were added by Trainee Events client surfaces', () => {
@@ -184,7 +184,7 @@ check('No polling/listeners were added by Trainee Events client surfaces', () =>
 });
 check('Server owns audit, conflict locks and View As mutation denial', () => {
   assert.match(backend, /traineeEventAudits/); assert.match(backend, /traineeEventLocks/); assert.match(backend, /transaction\.create\(traineeEventAudits/);
-  assert.match(backend, /View As is read-only\. Exit preview mode to manage Trainee Events/);
+  assert.match(backend, /View As is read-only\. Exit preview mode to manage Orientee Events/);
 });
 check('Code Change is canonical, single-day and schedule-aware', () => {
   assert.equal(hub.traineeEventImpactKind('code_change'),'code_change');

@@ -9,6 +9,7 @@ const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8').re
 const backend = read('functions/educationalActivities.js');
 const home = read('app/HomeScreen.tsx');
 const hub = read('app/EducationalActivitiesScreen.tsx');
+const educatorHub = read('app/EducatorHubScreen.tsx');
 const cards = read('app/educationalActivities/EducationalActivitiesUI.tsx');
 const details = read('app/EducationalActivityDetailsScreen.tsx');
 const management = read('app/EducationalActivityManagementScreen.tsx');
@@ -29,7 +30,7 @@ function check(value, message) {
 
 check(home.includes('<EducationalHomeCard'), 'Home renders the premium Educational Activities card.');
 check(home.includes("initialTab: educationalSummary?.recommendedTab || 'available'"), 'Home opens the recommended hub tab.');
-check(home.includes("onManage={() => navigation.navigate('EducationalActivityManagement'"), 'Home exposes direct management navigation for authorized roles.');
+check(!home.includes("navigation.navigate('EducationalActivityManagement'"), 'Home no longer exposes parallel Education management navigation.');
 check(home.includes('ACTION REQUIRED') && home.includes('UP NEXT') && home.includes('MANAGED ENROLLMENT'), 'Home card has distinct action, booking, and managed states.');
 check(!home.includes('onSnapshot(') && !home.includes('setInterval('), 'Home card adds no listener or polling loop.');
 check((home.match(/loadAvailableEducationalSessions\(/g) || []).length === 1, 'Home summary reuses one existing available-activities request.');
@@ -39,7 +40,8 @@ const mainLoadEnd = hub.indexOf('const requestLoad = useCallback', mainLoadStart
 const mainLoad = hub.slice(mainLoadStart, mainLoadEnd);
 check(!mainLoad.includes('loadSpeakerEducationalActivities'), 'Initial hub load does not read Speaker Activities.');
 check(hub.includes("if (activeTab !== 'speaker' || speakerLoaded) return;"), 'Speaker Activities are lazy-loaded only when their tab opens.');
-check(hub.includes('EducationalStudioEntryCard'), 'Managers receive a visible Activity Studio entry.');
+check(!hub.includes('EducationalStudioEntryCard'), 'Employee Education Activities no longer exposes a parallel Studio entry.');
+check(educatorHub.includes("navigation.navigate('EducationalActivityManagement', { user, entrySource: 'educator_hub' })"), 'Educator Hub is the visible management entry.');
 check(hub.includes('educationalInitialTab(route?.params?.initialTab)'), 'Hub supports smart tab routing.');
 check(hub.includes('return rightTime - leftTime;'), 'Completed courses choose the latest representative session.');
 
@@ -77,7 +79,7 @@ check(notificationContract.allowedTargetRoute('educational_course_enrollment', '
 check(routing.includes("educational_course_enrollment: 'educational_activity'"), 'Client notification routing matches the backend contract.');
 
 check(details.includes("name: 'EducationalActivities'"), 'Activity Details has a safe hub back fallback.');
-check(management.includes("name: 'EducationalActivities'"), 'Management list has a safe hub back fallback.');
+check(management.includes("name: 'EducatorHub'"), 'Management list has a safe Educator Hub back fallback.');
 check(managementDetails.includes("name: 'EducationalActivityManagement'"), 'Management details return safely to management list.');
 check(editor.includes("name: 'EducationalActivityManagement'"), 'Activity editor has a safe management fallback.');
 check(qrDisplay.includes("name: 'EducationalActivityManagementDetails'"), 'QR display returns safely to session management.');

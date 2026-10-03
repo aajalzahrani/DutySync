@@ -311,7 +311,7 @@ check(
 );
 check(
   editor.includes("draft.audiencePolicy === 'live_until_registration_close'")
-    && editor.includes("Target Audience is locked by this Activity's audience policy or because registration has closed."),
+    && editor.includes("Target Audience can no longer be changed because registration is closed or the selected access settings are fixed."),
   'Published editor exposes Target Audience changes only through the explicit Live Audience policy.',
 );
 check(editor.includes('publishedAudienceEditable ? ('), 'Published editor gates the audience picker behind the policy and registration state.');

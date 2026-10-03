@@ -8,8 +8,8 @@ ok(guard.includes("'my_spot_list', 'my_spot_details'")&&guard.includes("'trainer
 ok(!/VIEW_AS_READ_ONLY_CALLABLES[\s\S]{0,300}educatorHubApi/.test(guard),'Educator Hub is not generically allowlisted');
 ok(home.includes('!session.isViewAsActive || isViewAsEmployeePreview()'),'Home permits only employee View As preview');
 for(const f of ['app/EducatorHubScreen.tsx','app/EducatorTraineeProfileScreen.tsx','app/EducatorSpotCheckScreen.tsx','app/EducatorSpotCheckDetailsScreen.tsx']){const s=read(f);ok(s.includes('session.isViewAsActive && isViewAsEmployeePreview()'),f+' preview gate');ok(s.includes('isShowcaseActive === true'),f+' showcase remains blocked')}
-ok(spot.includes('View As is read-only. Exit preview mode to submit this Spot Check.'),'client submit is explicitly blocked');
-ok(spot.includes("viewAsPreview ? 'Preview only' : 'Submit Spot Check'"),'preview submit CTA is non-writing');
+ok(spot.includes("if (viewAsPreview) { setError('Available after exiting View As.'); return; }"),'client submit is explicitly blocked with end-user copy');
+ok(spot.includes("disabled={submitting || (step === 2 && viewAsPreview)}") && spot.includes("step === 2 ? 'Submit Spot Check' : 'Continue'") && !spot.includes("viewAsPreview ? 'Preview only'"),'preview submit CTA stays disabled without duplicate preview copy');
 ok(service.includes('60 * 1000')&&service.includes('educatorHomeInFlight')&&service.includes('viewAsCacheSuffix'),'Home cache is 60s, single-flight and View-As-scoped');
 ok(/submitEducatorSpotCheck[\s\S]*invalidateEducatorHubHomeCache/.test(service),'successful submit invalidates Home cache');
 ok(backend.includes("require('./orienteeMatching')")&&backend.includes("require('./shared/viewAsConfig.json')"),'backend reuses canonical matching and owner config');

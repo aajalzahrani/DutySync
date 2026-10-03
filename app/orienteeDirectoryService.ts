@@ -14,6 +14,9 @@ export type OrienteeDirectoryRecord = {
   startDate?: string;
   finishDate?: string;
   orienteeActive?: boolean;
+  assignedEducatorEmployeeId?: string;
+  assignedEducatorName?: string;
+  assignedEducatorAssignedAtMs?: number;
   syncedAt?: any;
   orienteeProfile?: Record<string, any>;
   updatedAt?: any;
@@ -44,6 +47,9 @@ function fromDoc(snap: any): OrienteeDirectoryRecord | null {
     startDate: data.startDate || profile.startDate || '',
     finishDate: data.finishDate || profile.finishDate || '',
     orienteeActive: data.orienteeActive !== false,
+    assignedEducatorEmployeeId: String(data.assignedEducatorEmployeeId || ''),
+    assignedEducatorName: String(data.assignedEducatorName || ''),
+    assignedEducatorAssignedAtMs: Number(data.assignedEducatorAssignedAtMs || 0),
     syncedAt: data.syncedAt || data.updatedAt,
     orienteeProfile: profile,
     updatedAt: data.updatedAt,

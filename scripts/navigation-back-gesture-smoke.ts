@@ -98,7 +98,7 @@ const expectedRoutes = [
   'EducatorAttendanceControl', 'EducatorTraineeEvents', 'EducatorSpotCheckCenter', 'EducatorTraineeProfile',
   'EducatorSpotCheck', 'EducatorSpotCheckDetails', 'EducatorEvaluationCenter', 'EducatorSummative',
   'EducatorEvaluationDetails', 'EducatorTrainingDashboard', 'MyEvaluations', 'MyEvaluationDetails',
-  'ScheduleBuilder', 'SchedulingMasterData',
+  'DailyClinicalProgress', 'ScheduleBuilder', 'SchedulingMasterData',
   'SchedulingEmployeeProfilesReadiness', 'SchedulingEmployeeProfileEditor', 'SchedulingOwnerWorkflow',
   'SwapRequest', 'SwapInbox', 'SwapApprovals', 'PortalNotFound',
   'HomeTab', 'RequestsTab', 'BookingsTab', 'EventsTab', 'DashboardTab', 'Profile',
@@ -128,6 +128,7 @@ const runtimeBackFiles = [
   'app/EducatorTrainingDashboardScreen.tsx',
   'app/MyEvaluationsScreen.tsx',
   'app/MyEvaluationDetailsScreen.tsx',
+  'app/dailyClinicalProgress/DailyClinicalProgressScreen.tsx',
   'app/events/components/IosEventDetailsScreen.tsx',
   'app/NewRequestScreen.tsx',
   'app/OperationsPortalScreen.tsx',
@@ -750,7 +751,7 @@ test('account deletion confirmation remains protected', () => {
 
 test('request and swap unsaved state use the production guard', () => {
   assert.match(read('app/NewRequestScreen.tsx'), /useUnsavedChangesGuard\(navigation, requestIsDirty\)/);
-  assert.match(read('app/SwapRequestScreen.tsx'), /useUnsavedChangesGuard\(navigation, swapIsDirty\)/);
+  assert.match(read('app/SwapRequestScreen.tsx'), /useUnsavedChangesGuard\(navigation,\s*swapIsDirty\s*&&\s*!receipt\)/);
 });
 
 test('horizontal Calendar and list gestures remain available', () => {

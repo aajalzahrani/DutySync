@@ -31,7 +31,7 @@ export default function ViewAsBanner() {
     } catch (error) {
       console.log('View As exit reload failed:', error);
       setExiting(false);
-      Alert.alert('View As is still active', 'DutySync could not safely reload. Preview remains read-only. Close and reopen the app to return to your real account.');
+      Alert.alert('View As is still active', 'Close and reopen DutySync to return to your account.');
     }
   }
 

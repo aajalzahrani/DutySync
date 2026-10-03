@@ -22,7 +22,6 @@ import { canUseMobileSchedulingOperations } from './mobileSchedulingOperations';
 import { isDemoUser } from './demoData';
 import { useAppSession } from './session/AppSessionContext';
 import { useDemoMode } from './demo/DemoModeContext';
-import { canSeeEducationalManagementEntry } from './educationalActivities/educationalActivityGovernance';
 import ViewAsSheet from './viewAs/ViewAsSheet';
 import OperationsPulseContent from './operationsPulse/OperationsPulseContent';
 import AdaptiveGrid from './components/AdaptiveGrid';
@@ -94,9 +93,6 @@ export default function ProfileScreen({ navigation, route }: any) {
   const ownerOrOperation = verifiedForManagement && ['owner', 'operation'].includes(normalizedRole);
   const ownerOnly = verifiedForManagement && normalizedRole === 'owner';
   const showSchedulingEngine = canUseMobileSchedulingOperations(ownerOrOperation);
-  const canViewEducationManagement = verifiedForManagement
-    && (!showcase || showcaseFeatures?.education === true)
-    && canSeeEducationalManagementEntry(user?.role);
   const canViewManagement = verifiedForManagement && (
     ownerOrOperation
     || canViewStaffPersonnelFiles(user?.role)
@@ -144,14 +140,6 @@ export default function ProfileScreen({ navigation, route }: any) {
         visible: !showcase,
       },
       {
-        key: 'education',
-        title: 'Educational Activities',
-        subtitle: 'Plan, manage and run learning activities.',
-        icon: 'school-outline',
-        visible: canViewEducationManagement,
-        featured: true,
-      },
-      {
         key: 'myTools',
         title: 'My Tools',
         subtitle: 'Helpful Tools and App Tour.',
@@ -168,7 +156,7 @@ export default function ProfileScreen({ navigation, route }: any) {
       {
         key: 'viewAs',
         title: 'View As',
-        subtitle: 'Preview DutySync by role or employee in read-only mode.',
+        subtitle: 'Preview DutySync by role or employee.',
         icon: 'eye-outline',
         visible: session.canUseViewAs && !session.isViewAsActive,
       },
@@ -222,7 +210,7 @@ export default function ProfileScreen({ navigation, route }: any) {
         visible: true,
       },
     ],
-    [canViewEducationManagement, canViewManagement, demo, ownerOnly, ownerOrOperation, runningUpdateShort, session.canUseViewAs, session.isViewAsActive, showcase, showSchedulingEngine],
+    [canViewManagement, demo, ownerOnly, ownerOrOperation, runningUpdateShort, session.canUseViewAs, session.isViewAsActive, showcase, showSchedulingEngine],
   );
 
   const groupByKey = useMemo(
@@ -239,7 +227,7 @@ export default function ProfileScreen({ navigation, route }: any) {
     .filter((group): group is GroupRow => Boolean(group?.visible));
 
   const mySpaceGroups = visibleGroups(['myProfile', 'security', 'notifications']);
-  const workspaceGroups = visibleGroups(['communicationDirectory', 'myTools', 'education']);
+  const workspaceGroups = visibleGroups(['communicationDirectory', 'myTools']);
   const managementGroup = groupByKey.management?.visible ? groupByKey.management : null;
   const operationGroup = groupByKey.operation?.visible ? groupByKey.operation : null;
   const adminGroups = visibleGroups(['viewAs', 'schedulingEngine', 'owner']);
@@ -340,11 +328,6 @@ export default function ProfileScreen({ navigation, route }: any) {
       navigation.navigate('ScheduleBuilder', { user });
       return;
     }
-    if (group.key === 'education') {
-      navigation.navigate('EducationalActivityManagement', { user, entrySource: 'profile' });
-      return;
-    }
-
     navigation.navigate('ProfileGroupDetail', { groupKey: group.key, user });
   }
 
@@ -359,7 +342,7 @@ export default function ProfileScreen({ navigation, route }: any) {
       return;
     }
     if (session.isViewAsActive) {
-      Alert.alert('View As is read-only', 'Exit View As before signing out of your real account.');
+      Alert.alert('View As', 'Exit View As before signing out.');
       return;
     }
     await signOutSafely();
@@ -495,7 +478,7 @@ export default function ProfileScreen({ navigation, route }: any) {
             <View style={s.heroKickerIcon}>
               <Ionicons name={session.isViewAsActive ? 'eye-outline' : 'id-card-outline'} size={15} color="#D9E9FF" />
             </View>
-            <Text style={s.heroKicker}>{session.isViewAsActive ? 'READ-ONLY WORK IDENTITY' : 'YOUR WORK IDENTITY'}</Text>
+            <Text style={s.heroKicker}>YOUR WORK IDENTITY</Text>
           </View>
           {session.isViewAsActive && (
             <View style={s.previewPill}>

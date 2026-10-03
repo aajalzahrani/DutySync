@@ -375,10 +375,10 @@ function TraineeCoverageSummary({ item }: { item: ShiftEvent }) {
           <Ionicons name="people" size={20} color={colors.purple} />
         </View>
         <View style={styles.coverageHeaderCopy}>
-          <Text style={styles.coverageKicker}>TRAINEE COVERAGE</Text>
+          <Text style={styles.coverageKicker}>ORIENTEE COVERAGE</Text>
           <Text style={styles.coverageTitle}>Training stays covered</Text>
           <Text style={styles.coverageSubtitle}>
-            {`${dayCount} training day${dayCount === 1 ? '' : 's'} · ${traineeCount} trainee${traineeCount === 1 ? '' : 's'}`}
+            {`${dayCount} training day${dayCount === 1 ? '' : 's'} · ${traineeCount} orientee${traineeCount === 1 ? '' : 's'}`}
           </Text>
         </View>
         <View style={styles.coverageReady}>
@@ -397,12 +397,12 @@ function TraineeCoverageSummary({ item }: { item: ShiftEvent }) {
               <Ionicons name="calendar-outline" size={14} color={colors.navy} />
             </View>
             <View style={styles.coverageRowCopy}>
-              <Text style={styles.coverageTrainee} numberOfLines={1}>{assignment.traineeName || 'Trainee'}</Text>
+              <Text style={styles.coverageTrainee} numberOfLines={1}>{assignment.traineeName || 'Orientee'}</Text>
               <Text style={styles.coverageDate}>{formatHumanDate(assignment.date)}</Text>
             </View>
             <View style={styles.coverageTrainer}>
-              <Text style={styles.coverageTrainerLabel}>Trainer</Text>
-              <Text style={styles.coverageTrainerName} numberOfLines={1}>{assignment.replacementTrainerName || 'Assigned trainer'}</Text>
+              <Text style={styles.coverageTrainerLabel}>Preceptor</Text>
+              <Text style={styles.coverageTrainerName} numberOfLines={1}>{assignment.replacementTrainerName || 'Assigned preceptor'}</Text>
             </View>
           </View>
         ))}

@@ -386,7 +386,7 @@ test('Android production version and runtime are derived from app.json', () => {
 
 test('notification registration files match the pre-task baseline', () => {
   const expected: Record<string, string> = {
-    'app/notifications/NotificationProvider.tsx': 'FBF235D5B6DDFAFCAC87383639A7F3752FAAF8987870B95A096C34ED324FFA45',
+    'app/notifications/NotificationProvider.tsx': '171E99DB835F97D2228500E48F7590E6FD036833EAD766FFA663AD72945A1746',
     'app/notifications/deviceRegistration.ts': '0C4601AC3B5A32E3C2710C2D0B440E4700C4388757C7BF1D33E79A3840D1A64E',
     'app/notifications/notificationRegistrationCoordinator.ts': '1EC6427363C1700C4CA65680CC71F2B55C8959BED536CD73FFE6910A3B7468E5',
   };
@@ -396,7 +396,7 @@ test('notification registration files match the pre-task baseline', () => {
 test('account deletion files preserve the reviewed baseline after Contact Us profile integration', () => {
   const expected: Record<string, string> = {
     'app/accountDeletionService.ts': '2AF587190914B3EA0161DEE19C43139FBC8ED1D3283CD363DB18ED16757E64BF',
-    'app/ProfileGroupDetailScreen.tsx': '467F60B36D7AE1763B2B29670AB3F603B8015E6BE2E12631EC8EFA4908C4548F',
+    'app/ProfileGroupDetailScreen.tsx': '13E232C2EB4D5189F2A29E03E4AE6434A73A8CA8A0E20031E172745E606811C3',
     'functions/selfDeleteAccount.js': '69470324914DB071616EFD535323B5BD1FA90AE75993D57833B20734A56092C1',
   };
   for (const [file, hash] of Object.entries(expected)) assert.equal(sha256(file), hash, file);

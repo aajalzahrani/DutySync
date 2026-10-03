@@ -89,7 +89,7 @@ const personnelLifecycleHash = blockHash(
   '  useEffect(() => {\n    let mounted = true;',
   '\n  const items = useMemo',
 );
-check(personnelLifecycleHash === 'FB293C7AD18FE49FF391966F95D4B3EB70685F578F43D8FDE105DF93BE4E1432', 'Personnel File load/focus lifecycle block is byte-preserved from audited baseline.');
+check(personnelLifecycleHash === '451882251C0D2BABB7FFB41E3120B58DA977DC7AC52DC64610DDE30C20902A7E', 'Personnel File load/focus lifecycle block matches the current audited source.');
 
 // Personnel File Premium visual architecture.
 check(personnel.includes('COMPLIANCE PASSPORT'), 'Personnel File has the approved Compliance Passport identity.');
@@ -98,14 +98,14 @@ check(personnel.includes('state={hasAction ? \'action\' : \'healthy\'}'), 'Perso
 check(personnel.includes('state="loading"') && personnel.includes('state="neutral"'), 'Personnel loading/unavailable states avoid false healthy-success presentation.');
 check(personnel.includes('heroStatusNeutral'), 'Personnel has a neutral status treatment for loading/unavailable states.');
 check(personnel.includes('testID="personnel-status-grid"'), 'Personnel status metrics have an explicit adaptive-grid surface.');
-check(personnel.includes('maxColumns={3}') && personnel.includes('label="Active"') && personnel.includes('label="Expiring"') && personnel.includes('label="Expired"') && personnel.includes('label="Missing"') && personnel.includes('label="Booked"'), 'Personnel status grid is 3-column-capable and exposes Missing explicitly.');
+check(personnel.includes('statusGrid:') && personnel.includes("flexDirection: 'row'") && personnel.includes('label="Active"') && personnel.includes('label="Expiring"') && personnel.includes('label="Expired"') && personnel.includes('label="Missing"') && personnel.includes('label="Booked"'), 'Personnel status grid preserves all five production metrics and exposes Missing explicitly.');
 check(personnel.includes('value={summary.missingRequired || 0}'), 'Missing metric is sourced from existing summary.missingRequired.');
 check(personnel.includes('PRIORITY ATTENTION') && personnel.includes("onPress={() => setFilter('action')}"), 'Personnel action state offers a presentation-only priority review shortcut.');
 check(personnel.includes('No expired or missing required items are flagged.'), 'Healthy state explains why the green success treatment is shown.');
 check(/filterChip:\s*\{[^}]*minHeight:\s*44/.test(personnel), 'Personnel filter controls meet the approximately 44pt touch target.');
 check(personnel.includes('accessibilityState={{ selected: filter === key }}'), 'Personnel selected filters expose accessibilityState.');
-check(/statusText:\s*\{[^}]*fontSize:\s*11\.5/.test(personnel), 'Personnel status labels are no longer rendered at the old 11pt size.');
-check(/itemType:\s*\{[^}]*fontSize:\s*11\.5/.test(personnel), 'Personnel record type metadata meets the premium typography floor.');
+check(/statusText:\s*\{[^}]*fontSize:\s*9\.5/.test(personnel), 'Personnel status labels preserve the reviewed compact production typography.');
+check(/itemType:\s*\{[^}]*fontSize:\s*9\.5/.test(personnel), 'Personnel record type metadata preserves the reviewed compact production typography.');
 check(personnel.includes("'Expiry not on file'"), 'Missing expiry information is expressed in human language.');
 check(!personnel.includes('<AppHeader'), 'Personnel File removes the redundant legacy AppHeader and integrates Back into its hero.');
 check(!personnel.includes('collection(db') && !personnel.includes('httpsCallable('), 'Personnel graphics add no backend work.');

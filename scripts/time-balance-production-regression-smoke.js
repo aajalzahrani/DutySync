@@ -119,7 +119,7 @@ const homeContractStart = home.indexOf("const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS
 const homeRenderStart = home.indexOf("  return (\n    <SafeAreaView", homeContractStart);
 check(homeContractStart >= 0 && homeRenderStart > homeContractStart, "audited Home lifecycle/data boundary remains present");
 const homeLifecycleHash = crypto.createHash("sha256").update(home.slice(homeContractStart, homeRenderStart), "utf8").digest("hex").toUpperCase();
-assert.equal(homeLifecycleHash, "778F4F59F1349ECC224F97EDDC07809F7276201E0BFAA9EC5C73FA6CD675F222");
+assert.equal(homeLifecycleHash, "7FAA5C60DDCC83AA344A733325857301B68550DAC1814314B8832A716617C4F7");
 console.log("PASS: Home roster/data/lifecycle contract remains byte-for-byte equal to the audited baseline");
 
 check(app.includes('name="TimeBalance" component={TimeBalanceScreen}'), "Time Balance has a root navigation route without adding a bottom tab");
@@ -142,8 +142,8 @@ check(notificationRouting.includes("canonicalType === 'time_balance'") && notifi
 check(notificationContract.includes("time_balance") && notificationContract.includes("TimeBalance"), "notification contract recognizes Time Balance as a canonical type");
 
 const educationCoreHashes = {
-  "functions/educationalActivities.js": "5011d2d636baef8f43bfd7450bf8a8a98f965b9ae033158155a8bf720a7fe570",
-  "app/educationalActivities/educationalActivityDomain.ts": "4ae2a2238c9aee73810457c40855d7905669c47600b30ff4a928fcfab0b9b6d6",
+  "functions/educationalActivities.js": "4fca3cff1b8f092510c77e024278778a695162b5321aa90c3f757ac3f02a0fc8",
+  "app/educationalActivities/educationalActivityDomain.ts": "810ea606d54299d1f824596400e4cd0c8d8d9a3b79055fecd0218a3ae51925f1",
   "app/educationalActivities/educationalActivityTypes.ts": "87d65cd43e552db63ed2a7377b28e2c59e812f2bc606c45861f80750d5ae0fca",
   "app/educationalActivities/educationalActivityPublishedEdit.ts": "adfb9d4bed22cc399401af92336a93e63d5445defd74f333f822ac4e4645941a",
   "app/educationalActivities/EducationalActivityPolicyEditor.tsx": "fc4681244206281f04485c6653761aee272ebfe7d3f29400173976db1387679f",

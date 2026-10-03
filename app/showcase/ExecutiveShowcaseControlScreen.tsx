@@ -16,7 +16,7 @@ export default function ExecutiveShowcaseControlScreen({ navigation }: any) {
         <View style={s.deniedCard}>
           <Ionicons name="lock-closed-outline" size={32} color={colors.coral} />
           <Text style={s.deniedTitle}>Owner access required</Text>
-          <Text style={s.deniedText}>Executive Showcase assignments are managed from a verified real Owner session.</Text>
+          <Text style={s.deniedText}>Executive Showcase assignments are available from the Owner account.</Text>
         </View>
       </SafeAreaView>
     );
@@ -27,7 +27,7 @@ export default function ExecutiveShowcaseControlScreen({ navigation }: any) {
       <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
         <ProfileJourneyHero
           title="Executive Showcase"
-          subtitle="Assign the experience to a separate employee login while the Owner account stays Standard and protected."
+          subtitle="Assign the experience to a separate employee account."
           eyebrow="OWNER SHOWCASE CONTROL"
           kind="owner"
           tone="amber"
@@ -35,11 +35,11 @@ export default function ExecutiveShowcaseControlScreen({ navigation }: any) {
         />
 
         <View style={s.hero}>
-          <View style={s.heroBadge}><Ionicons name="shield-checkmark-outline" size={20} color="#fff" /><Text style={s.heroBadgeText}>USER-ASSIGNED SANDBOX</Text></View>
+          <View style={s.heroBadge}><Ionicons name="shield-checkmark-outline" size={20} color="#fff" /><Text style={s.heroBadgeText}>USER-ASSIGNED PREVIEW</Text></View>
           <Text style={s.heroNumber}>30</Text>
-          <Text style={s.heroUnit}>minutes per sandbox cycle</Text>
+          <Text style={s.heroUnit}>minutes per preview</Text>
           <View style={s.heroRule} />
-          <Text style={s.heroCopy}>The assigned user signs in with their real Firebase account, then operational screens run against local showcase data. Production Firestore mutations and Cloud Functions remain blocked.</Text>
+          <Text style={s.heroCopy}>The assigned user signs in with their account and explores a temporary preview. Changes made in the preview do not affect live data.</Text>
         </View>
 
         <View style={s.card}>
@@ -47,7 +47,7 @@ export default function ExecutiveShowcaseControlScreen({ navigation }: any) {
           <View style={s.rule} />
           <View style={s.step}><Text style={s.stepNumber}>2</Text><View style={s.stepText}><Text style={s.stepTitle}>Enable Executive Showcase</Text><Text style={s.stepBody}>Choose exactly which supported features the account can explore.</Text></View></View>
           <View style={s.rule} />
-          <View style={s.step}><Text style={s.stepNumber}>3</Text><View style={s.stepText}><Text style={s.stepTitle}>Sign in on the presentation device</Text><Text style={s.stepBody}>Every 30 minutes the local showcase data is wiped and refreshed automatically.</Text></View></View>
+          <View style={s.step}><Text style={s.stepNumber}>3</Text><View style={s.stepText}><Text style={s.stepTitle}>Sign in on the presentation device</Text><Text style={s.stepBody}>The preview refreshes automatically every 30 minutes.</Text></View></View>
         </View>
 
         <View style={s.ownerSafety}>

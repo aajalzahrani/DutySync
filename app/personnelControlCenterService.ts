@@ -1,12 +1,14 @@
-import * as FileSystem from 'expo-file-system/legacy';
-import * as Sharing from 'expo-sharing';
-
 import { cloudFunctions } from './firebaseConfig';
 import { httpsCallable } from './viewAs/guardedFunctions';
 import type { PersonnelEvidenceInspection, PersonnelPickedEvidence } from './personnelSubmissionService';
+import type { PersonnelDocumentPreview } from './PersonnelDocumentViewer';
 
 export type PersonnelControlCapabilities = {
   canReview: boolean;
+  canViewApproved: boolean;
+  canAcknowledge: boolean;
+  canShareDocuments: boolean;
+  canFile: boolean;
   canViewCompliance: boolean;
   canManageCredentials: boolean;
   canAssignRequirements: boolean;
@@ -35,6 +37,9 @@ export type PersonnelControlSubmission = {
   expiryDate?: string | null;
   detectedExpiryDate?: string | null;
   expiryOverride?: boolean;
+  expiryRequired?: boolean;
+  expirySource?: string;
+  reviewerConfirmedExpiryDate?: string | null;
   bookingDate?: string | null;
   fileName: string;
   contentType: string;
@@ -44,7 +49,9 @@ export type PersonnelControlSubmission = {
     provider?: string;
     providerName?: string;
     mode?: string;
-    status?: 'officially_verified' | 'official_invalid' | 'official_mismatch' | 'preliminary_match' | 'preliminary_mismatch' | 'assisted' | 'source_unavailable' | 'needs_review' | 'auto_pending' | string;
+    status?: 'officially_verified' | 'official_invalid' | 'official_not_found' | 'official_revoked' | 'official_identity_mismatch' | 'official_credential_mismatch' | 'official_date_conflict' | 'official_captcha_required' | 'official_timeout' | 'official_rate_limited' | 'official_inconclusive' | 'official_unsupported' | 'suspicious_verification_link' | 'preliminary_match' | 'preliminary_mismatch' | 'assisted' | 'source_unavailable' | 'needs_review' | 'auto_pending' | string;
+    officialStatus?: string;
+    securityState?: 'suspicious' | 'trusted' | 'untrusted' | 'not_present' | string;
     officialUrl?: string;
     directUrl?: string;
     lookupLabel?: string;
@@ -68,9 +75,55 @@ export type PersonnelControlSubmission = {
   } | null;
   ocrText?: string;
   reviewReason?: string;
+  reviewReasonCodes?: string[];
+  reviewReasonDetails?: Array<{ code: string; message: string }>;
+  previewAvailable?: boolean;
+  previewPageCount?: number;
+  documentDetails?: {
+    certificateType?: string;
+    certificateTypeKey?: string;
+    certificateTypeMatched?: boolean;
+    certificateTypeAmbiguous?: boolean;
+    holderName?: string;
+    nameMatched?: boolean | null;
+    nameMatchMode?: 'exact' | 'normalized' | 'bilingual_transliteration' | 'approximate' | 'unresolved' | string;
+    nameMatchBasis?: string;
+    employeeReference?: string;
+    employeeReferenceNormalized?: string;
+    employeeIdMatched?: boolean | null;
+    issuer?: string;
+    insurer?: string;
+    issueDate?: string;
+    completionDate?: string;
+    effectiveDate?: string;
+    coverageStartDate?: string;
+    printedExpiryDate?: string;
+    expiryDate?: string;
+    expirySource?: string;
+    appliedExpiryDate?: string | null;
+    appliedExpirySource?: string;
+    certificateNumber?: string;
+    credentialId?: string;
+    registrationNumber?: string;
+    policyNumber?: string;
+    courseName?: string;
+    pageCount?: number;
+  } | null;
+  documentProcessing?: {
+    extractionMethod?: string;
+    nativeTextAvailable?: boolean;
+    ocrUsed?: boolean;
+    pageCount?: number;
+  } | null;
   storageAvailable?: boolean;
   storageDeletionPending?: boolean;
   storageDeletionReason?: string;
+  filingStatus?: 'pending' | 'filed' | 'not_required' | 'superseded' | string;
+  filedAt?: any;
+  filedBy?: string;
+  reconciliationSource?: string;
+  reconciliationVersion?: number;
+  reconciliationRelease?: string;
   precheck?: {
     outcome?: string;
     autoApproval?: boolean;
@@ -87,18 +140,43 @@ export type PersonnelControlSubmission = {
   submittedByEmployeeId?: string;
   submittedOnBehalf?: boolean;
   reviewedAt?: any;
+  reviewedBy?: string;
+  approvalMode?: string;
+  acknowledgedByMe?: boolean;
+  acknowledgedAt?: any;
+  acknowledgementCount?: number;
+};
+
+export type PersonnelBookingRegister = {
+  submissions: PersonnelControlSubmission[];
+  hasMore: boolean;
+  nextCursor: string;
+  limit: number;
+  pendingTruncated?: boolean;
 };
 
 export type PersonnelControlHome = {
   access: PersonnelControlAccess;
   reviewQueue: PersonnelControlSubmission[];
+  bookingRegister: PersonnelBookingRegister;
+  filingQueue: PersonnelControlSubmission[];
   reviewSummary: {
     total: number;
     credentials: number;
     bookings: number;
+    activeBookings: number;
+    confirmedBookings: number;
+    unacknowledged: number;
     precheckSupported: number;
   };
   lifecycleIssues: PersonnelControlSubmission[];
+};
+
+export type PersonnelAuditPage = {
+  events: PersonnelAuditEvent[];
+  hasMore: boolean;
+  nextCursor: string;
+  limit: number;
 };
 
 export type PersonnelComplianceRow = {
@@ -172,16 +250,33 @@ export type PersonnelVerificationSource = {
 export type PersonnelAuditEvent = {
   id: string;
   action: string;
-  actor?: { employeeId?: string; role?: string; accessReason?: string };
+  actor?: { employeeId?: string; employeeDocumentId?: string; displayName?: string; role?: string; accessReason?: string };
   targetEmployeeId?: string;
+  targetEmployeeName?: string;
   requirementKey?: string;
+  requirementName?: string;
+  submissionId?: string;
+  submissionKind?: 'credential' | 'booking' | string;
+  documentAvailable?: boolean;
   source?: string;
   details?: Record<string, any>;
   createdAt?: any;
 };
 
-export type PersonnelEmployeeControlState = {
+export type PersonnelEmployeeSearchResult = {
+  employeeDocumentId: string;
   employeeId: string;
+  employeeIdExact?: string;
+  employeeName: string;
+  department?: string;
+  role?: string;
+  isActive: boolean;
+};
+
+export type PersonnelEmployeeControlState = {
+  employeeDocumentId?: string;
+  employeeId: string;
+  employeeName: string;
   file: any | null;
   requirements: Record<string, any>;
   requirementsUpdatedAt?: any;
@@ -200,14 +295,73 @@ async function personnelCallable(payload: Record<string, any>) {
   return response?.data || {};
 }
 
+export async function loadPersonnelControlAccess(): Promise<PersonnelControlAccess> {
+  const data = await personnelCallable({ action: 'access' });
+  const capabilities = data.capabilities && typeof data.capabilities === 'object' ? data.capabilities : {};
+  return {
+    allowed: data.allowed === true,
+    reason: String(data.reason || ''),
+    role: String(data.role || ''),
+    todayDateKey: String(data.todayDateKey || ''),
+    employeeId: String(data.employeeId || ''),
+    capabilities: {
+      canReview: capabilities.canReview === true,
+      canViewApproved: capabilities.canViewApproved === true,
+      canAcknowledge: capabilities.canAcknowledge === true,
+      canShareDocuments: capabilities.canShareDocuments === true,
+      canFile: capabilities.canFile === true,
+      canViewCompliance: capabilities.canViewCompliance === true,
+      canManageCredentials: capabilities.canManageCredentials === true,
+      canAssignRequirements: capabilities.canAssignRequirements === true,
+      canConfigureRequirements: capabilities.canConfigureRequirements === true,
+      canConfigureVerificationSources: capabilities.canConfigureVerificationSources === true,
+      canConfigureEnforcement: capabilities.canConfigureEnforcement === true,
+    },
+  };
+}
+
 export async function loadPersonnelControlHome(): Promise<PersonnelControlHome> {
   const data = await personnelCallable({ action: 'control_center_home' });
+  const bookingRegister = data.bookingRegister && typeof data.bookingRegister === 'object' ? data.bookingRegister : {};
   return {
     access: data.access,
     reviewQueue: Array.isArray(data.reviewQueue) ? data.reviewQueue : [],
-    reviewSummary: data.reviewSummary || { total: 0, credentials: 0, bookings: 0, precheckSupported: 0 },
+    bookingRegister: {
+      submissions: Array.isArray(bookingRegister.submissions) ? bookingRegister.submissions : [],
+      hasMore: bookingRegister.hasMore === true,
+      nextCursor: String(bookingRegister.nextCursor || ''),
+      limit: Number(bookingRegister.limit || 120),
+      pendingTruncated: bookingRegister.pendingTruncated === true,
+    },
+    filingQueue: Array.isArray(data.filingQueue) ? data.filingQueue : [],
+    reviewSummary: data.reviewSummary || { total: 0, credentials: 0, bookings: 0, activeBookings: 0, confirmedBookings: 0, unacknowledged: 0, precheckSupported: 0 },
     lifecycleIssues: Array.isArray(data.lifecycleIssues) ? data.lifecycleIssues : [],
   };
+}
+
+export async function loadPersonnelBookingRegister(afterId = ''): Promise<PersonnelBookingRegister> {
+  const data = await personnelCallable({ action: 'list_booking_register', afterId: String(afterId || '') });
+  return {
+    submissions: Array.isArray(data.submissions) ? data.submissions : [],
+    hasMore: data.hasMore === true,
+    nextCursor: String(data.nextCursor || ''),
+    limit: Number(data.limit || 120),
+    pendingTruncated: data.pendingTruncated === true,
+  };
+}
+
+export async function searchPersonnelEmployees(query: string): Promise<PersonnelEmployeeSearchResult[]> {
+  const data = await personnelCallable({ action: 'search_employees', query: String(query || '').trim() });
+  return Array.isArray(data.employees) ? data.employees : [];
+}
+
+export async function acknowledgePersonnelSubmission(input: { submissionId: string; submissionKind: string }): Promise<PersonnelControlSubmission> {
+  const data = await personnelCallable({ action: 'acknowledge_submission', ...input });
+  return data.submission as PersonnelControlSubmission;
+}
+
+export async function recordPersonnelDocumentShare(input: { submissionId: string; submissionKind: string; channel: 'email' | 'share' }) {
+  return personnelCallable({ action: 'record_submission_share', ...input });
 }
 
 export async function loadPersonnelComplianceReport(): Promise<PersonnelComplianceReport> {
@@ -220,10 +374,14 @@ export async function loadPersonnelComplianceReport(): Promise<PersonnelComplian
   } as PersonnelComplianceReport;
 }
 
-export async function loadPersonnelEmployeeControlState(employeeId: string): Promise<PersonnelEmployeeControlState> {
-  const data = await personnelCallable({ action: 'load_employee_control_state', employeeId });
+export async function loadPersonnelEmployeeControlState(input: string | { employeeId?: string; employeeDocumentId?: string }): Promise<PersonnelEmployeeControlState> {
+  const employeeId = typeof input === 'string' ? input : String(input?.employeeId || '');
+  const employeeDocumentId = typeof input === 'string' ? '' : String(input?.employeeDocumentId || '');
+  const data = await personnelCallable({ action: 'load_employee_control_state', employeeId, employeeDocumentId });
   return {
+    employeeDocumentId: String(data.employeeDocumentId || employeeDocumentId || ''),
     employeeId: String(data.employeeId || employeeId),
+    employeeName: String(data.employeeName || data.file?.staffName || employeeId),
     file: data.file || null,
     requirements: data.requirements && typeof data.requirements === 'object' ? data.requirements : {},
     requirementsUpdatedAt: data.requirementsUpdatedAt || null,
@@ -310,9 +468,18 @@ export async function savePersonnelVerificationSource(input: {
   return data.source as PersonnelVerificationSource;
 }
 
-export async function loadPersonnelRecentAudit(): Promise<PersonnelAuditEvent[]> {
-  const data = await personnelCallable({ action: 'list_recent_audit' });
-  return Array.isArray(data.events) ? data.events : [];
+export async function loadPersonnelRecentAudit(afterId = ''): Promise<PersonnelAuditPage> {
+  const data = await personnelCallable({ action: 'list_recent_audit', afterId: String(afterId || '') });
+  return {
+    events: Array.isArray(data.events) ? data.events : [],
+    hasMore: data.hasMore === true,
+    nextCursor: String(data.nextCursor || ''),
+    limit: Number(data.limit || 80),
+  };
+}
+
+export async function markPersonnelSubmissionFiled(input: { submissionId: string }) {
+  return personnelCallable({ action: 'mark_submission_filed', submissionId: input.submissionId, submissionKind: 'credential' });
 }
 
 export async function reviewPersonnelSubmission(input: {
@@ -320,6 +487,7 @@ export async function reviewPersonnelSubmission(input: {
   submissionKind: string;
   decision: 'approve' | 'reject' | 'request_new_document';
   reviewReason?: string;
+  reviewerExpiryDate?: string;
 }) {
   return personnelCallable({ action: 'review_submission', ...input });
 }
@@ -334,6 +502,10 @@ export async function recheckPersonnelSubmissionVerification(input: {
 
 export async function loadPersonnelSubmissionEvidence(submissionId: string, submissionKind: string): Promise<PersonnelSubmissionEvidence> {
   return personnelCallable({ action: 'get_submission_file', submissionId, submissionKind });
+}
+
+export async function loadPersonnelSubmissionPreview(submissionId: string, submissionKind: string): Promise<PersonnelDocumentPreview> {
+  return personnelCallable({ action: 'get_submission_preview', submissionId, submissionKind });
 }
 
 export async function retryPersonnelStorageCleanup(submissionId: string, submissionKind: string) {
@@ -356,22 +528,4 @@ export function personnelCallableDateLabel(value: any) {
 
 export function personnelEvidenceDataUri(evidence: PersonnelSubmissionEvidence) {
   return `data:${evidence.contentType || 'application/octet-stream'};base64,${evidence.fileContentBase64}`;
-}
-
-export async function openPersonnelPdfEvidence(evidence: PersonnelSubmissionEvidence, submissionId: string) {
-  if (evidence.contentType !== 'application/pdf') throw new Error('The selected evidence is not a PDF.');
-  const base64 = String(evidence.fileContentBase64 || '').replace(/\s+/g, '');
-  if (!base64) throw new Error('The submitted PDF is empty. Reload the document and try again.');
-  if (!FileSystem.cacheDirectory) throw new Error('PDF preview storage is not available on this device.');
-  if (!(await Sharing.isAvailableAsync())) throw new Error('PDF opening is not available on this device.');
-
-  const safeId = String(submissionId || 'evidence').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80) || 'evidence';
-  const uri = `${FileSystem.cacheDirectory}dutysync-personnel-${safeId}.pdf`;
-  await FileSystem.writeAsStringAsync(uri, base64, { encoding: FileSystem.EncodingType.Base64 });
-  await Sharing.shareAsync(uri, {
-    mimeType: 'application/pdf',
-    UTI: 'com.adobe.pdf',
-    dialogTitle: 'Open submitted PDF',
-  });
-  return uri;
 }

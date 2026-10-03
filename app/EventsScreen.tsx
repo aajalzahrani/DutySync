@@ -120,6 +120,10 @@ import {
   selectActionableEvents,
 } from './events/eventWorkflow';
 import {
+  isEventCreationAccessMutationCode,
+  resolveEventPrefillAccess,
+} from './events/eventCreationAccess';
+import {
   appendEventDiagnosticTrace,
   type EventDiagnosticAction,
   type EventDiagnosticRecorder,
@@ -293,6 +297,12 @@ export default function EventsScreen({ navigation, route }: any) {
   const [newEventSessionKey, setNewEventSessionKey] = useState(0);
   const [eventToAmend, setEventToAmend] = useState<ShiftEvent | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<ShiftEvent | null>(null);
+  const eventCreationAllowedEmployeeIds = actingSupervisorRequested && Array.isArray(route?.params?.actingAllowedEmployeeIds)
+    ? route.params.actingAllowedEmployeeIds
+    : undefined;
+  const eventCreationAllowedEmployeeIdsKey = Array.isArray(eventCreationAllowedEmployeeIds)
+    ? eventCreationAllowedEmployeeIds.map(normalizeCanonicalEmployeeId).filter(Boolean).sort().join('|')
+    : '';
   const [eventDiagnosticsEnabled, setEventDiagnosticsEnabled] = useState(false);
   const [eventDiagnosticTrace, setEventDiagnosticTrace] = useState<EventDiagnosticTraceEntry[]>([]);
 
@@ -419,10 +429,21 @@ export default function EventsScreen({ navigation, route }: any) {
     if (!canCreateEvent || !eventPrefill) return;
     const key = makeEventPrefillKey(eventPrefill);
     if (openedPrefillKey.current === key) return;
+    const access = resolveEventPrefillAccess({
+      employeeId: eventPrefill?.employeeId,
+      allowedEmployeeIds: eventCreationAllowedEmployeeIds,
+      scopeReady: true,
+    });
+    if (access.pending) return;
     openedPrefillKey.current = key;
+    if (!access.allowed) {
+      navigation?.setParams?.({ eventPrefill: undefined });
+      Alert.alert('Employee unavailable', access.message);
+      return;
+    }
     setNewEventSessionKey((value) => value + 1);
     setNewVisible(true);
-  }, [canCreateEvent, eventPrefill]);
+  }, [canCreateEvent, eventPrefill, eventCreationAllowedEmployeeIdsKey]);
 
   useEffect(() => {
     if (!eventPrefill) openedPrefillKey.current = '';
@@ -1260,13 +1281,7 @@ export default function EventsScreen({ navigation, route }: any) {
         demo={demo}
         prefill={eventPrefill}
         sessionKey={newEventSessionKey}
-        allowedEmployeeIds={
-          currentRole === 'line_manager'
-            ? managedEmployeeIds
-            : actingSupervisorRequested && Array.isArray(route?.params?.actingAllowedEmployeeIds)
-              ? route.params.actingAllowedEmployeeIds
-              : undefined
-        }
+        allowedEmployeeIds={eventCreationAllowedEmployeeIds}
         actingSupervisorAccess={actingSupervisorAccess}
         coalesceRequest={(key: string, loader: () => Promise<unknown>) => sessionCacheRef.current.coalesce(key, loader)}
         onClose={closeNewEventModal}
@@ -1394,6 +1409,7 @@ function NewEventModal({
   const [traineeCoverage, setTraineeCoverage] = useState<TraineeCoveragePreviewResponse | null>(null);
   const [traineeCoverageLoading, setTraineeCoverageLoading] = useState(false);
   const [traineeCoverageError, setTraineeCoverageError] = useState('');
+  const [eventAccessError, setEventAccessError] = useState('');
   const [traineeCoverageSelections, setTraineeCoverageSelections] = useState<Record<string, string>>({});
   const [trainerPickerItemKey, setTrainerPickerItemKey] = useState('');
   const [traineeCoverageRetryKey, setTraineeCoverageRetryKey] = useState(0);
@@ -1413,6 +1429,9 @@ function NewEventModal({
   const createCacheIdentityRef = useRef('');
 
   const isAmendMode = !!amendEvent?.id;
+  const allowedEmployeeScopeKey = Array.isArray(allowedEmployeeIds)
+    ? allowedEmployeeIds.map(normalizeCanonicalEmployeeId).filter(Boolean).sort().join('|')
+    : '';
   const amendmentRevision = Math.max(1, Number(amendEvent?.operationalRevision) || 1);
   const selectedType = PRODUCTION_EVENT_TYPES.find((item) => item.key === eventType) || PRODUCTION_EVENT_TYPES[0];
   const startIso = toIsoDate(startDate);
@@ -1452,7 +1471,7 @@ function NewEventModal({
       : scheduleContext?.assignments?.[startIso] || null;
   const availableShiftTargets = useMemo(() => {
     if (demo) {
-      const targets = buildAssignableShiftCodeTargets(shift, { includeSupervisor: eventType === 'code_change' });
+      const targets = buildAssignableShiftCodeTargets(shift, { includeSupervisor: eventType === 'code_change', includeAmbulatoryCodeChange: eventType === 'code_change' });
       return eventType === 'code_change' ? targets.filter((target) => !isNoOpCodeChange(operationalAssignments, target)) : targets;
     }
     if (!scheduleContext || !requiresShiftAvailability) return [];
@@ -1461,6 +1480,7 @@ function NewEventModal({
       shift,
       excludedEmployeeId: eventType === 'code_change' ? selectedEmployee?.employeeId : '',
       includeSupervisor: eventType === 'code_change',
+      includeAmbulatoryCodeChange: eventType === 'code_change',
     });
     return eventType === 'code_change' ? targets.filter((target) => !isNoOpCodeChange(operationalAssignments, target)) : targets;
   }, [demo, scheduleContext, requiresShiftAvailability, shift, eventType, selectedEmployee?.employeeId, operationalAssignments, isAmendMode]);
@@ -1522,6 +1542,20 @@ function NewEventModal({
     const prefillCode = String(prefill.code || '').trim();
     const prefillEventType = String(prefill.eventType || '').trim().toLowerCase();
     const prefillHours = String(prefill.hours || '').trim();
+    const prefillAccess = resolveEventPrefillAccess({
+      employeeId: prefillEmployeeId,
+      allowedEmployeeIds,
+      scopeReady: true,
+    });
+
+    if (!prefillAccess.allowed) {
+      setStep(2);
+      setSelectedEmployee(null);
+      setEmployeeLookup(prefillEmployeeName === 'Employee' ? '' : prefillEmployeeName);
+      setShowEmployeeSearch(true);
+      setLookupWarning(prefillAccess.message);
+      return;
+    }
 
     setStep(0);
     if (PRODUCTION_EVENT_TYPES.some((item) => item.key === prefillEventType)) setEventType(prefillEventType);
@@ -1536,7 +1570,7 @@ function NewEventModal({
       area: prefillArea,
       sourceDate: toIsoDate(prefillDate),
       sourceShift: prefillShift,
-      sourceLabel: 'Dashboard',
+      sourceLabel: String(prefill.source || '').trim().toLowerCase() === 'education_hub' ? 'Education Hub' : 'Dashboard',
       scheduleAssignment: String(prefill.scheduleAssignment || prefillCode || '').trim(),
     });
     setEmployeeLookup('');
@@ -1546,7 +1580,7 @@ function NewEventModal({
     setReason(String(prefill.reason || '').trim());
     setNotes(String(prefill.notes || '').trim());
     setLookupWarning('');
-  }, [visible, prefill, sessionKey, isAmendMode]);
+  }, [visible, prefill, sessionKey, isAmendMode, allowedEmployeeScopeKey]);
 
   useEffect(() => {
     if (!visible || !isAmendMode || !amendEvent) return;
@@ -1671,6 +1705,7 @@ function NewEventModal({
       setTraineeCoverage(null);
       setTraineeCoverageLoading(false);
       setTraineeCoverageError('');
+      setEventAccessError('');
       setTraineeCoverageSelections({});
       setTrainerPickerItemKey('');
       return;
@@ -1680,6 +1715,7 @@ function NewEventModal({
       setTraineeCoverage(null);
       setTraineeCoverageLoading(false);
       setTraineeCoverageError('');
+      setEventAccessError('');
       setTraineeCoverageSelections({});
       setTrainerPickerItemKey('');
       return;
@@ -1689,6 +1725,7 @@ function NewEventModal({
     const sequence = ++traineeCoverageSequenceRef.current;
     setTraineeCoverageLoading(true);
     setTraineeCoverageError('');
+    setEventAccessError('');
     const timer = setTimeout(() => {
       const previewArea = area === 'all'
         ? normalizeEventAreaKey(selectedEmployee?.area || 'other')
@@ -1707,6 +1744,7 @@ function NewEventModal({
           newShiftCode,
           code,
           hours: Number(hours) || 0,
+          source: String(prefill?.source || '').trim() || (actingSupervisorAccess ? 'acting_supervisor_dashboard' : 'app'),
         },
         excludeEventId: isAmendMode ? String(amendEvent?.id || '').trim() : '',
         actingSupervisor: !!actingSupervisorAccess,
@@ -1714,6 +1752,7 @@ function NewEventModal({
         .then((result) => {
           if (sequence !== traineeCoverageSequenceRef.current) return;
           setTraineeCoverage(result);
+          setEventAccessError('');
           setTraineeCoverageSelections((current) => {
             const existingByItem = new Map((Array.isArray(amendEvent?.traineeCoverageAssignments) ? amendEvent.traineeCoverageAssignments : [])
               .map((item: any) => [String(item?.itemKey || '').trim(), String(item?.replacementTrainerEmployeeId || '').trim()]));
@@ -1729,12 +1768,18 @@ function NewEventModal({
           if (!result.required) setTrainerPickerItemKey('');
         })
         .catch((error) => {
-          console.log('Trainee coverage preview error:', error);
+          console.log('Orientee coverage preview error:', error);
           if (sequence !== traineeCoverageSequenceRef.current) return;
           setTraineeCoverage(null);
           setTraineeCoverageSelections({});
           setTrainerPickerItemKey('');
-          setTraineeCoverageError('Could not check trainee coverage. Try again.');
+          if (error instanceof ShiftEventOperationalMutationError && isEventCreationAccessMutationCode(error.mutationCode)) {
+            setTraineeCoverageError('');
+            setEventAccessError(error.message || 'This employee is outside your current Event access scope.');
+          } else {
+            setEventAccessError('');
+            setTraineeCoverageError('Could not check orientee coverage. Try again.');
+          }
         })
         .finally(() => {
           if (sequence === traineeCoverageSequenceRef.current) setTraineeCoverageLoading(false);
@@ -1903,15 +1948,19 @@ function NewEventModal({
       return;
     }
     if (traineeCoverageLoading) {
-      Alert.alert('Checking trainee coverage', 'Available trainers are still being checked.');
+      Alert.alert('Checking orientee coverage', 'Available preceptors are still being checked.');
+      return;
+    }
+    if (eventAccessError) {
+      Alert.alert('Event unavailable', eventAccessError);
       return;
     }
     if (traineeCoverageError) {
-      Alert.alert('Coverage check needed', 'Try the trainee coverage check again before saving.');
+      Alert.alert('Coverage check needed', 'Try the orientee coverage check again before saving.');
       return;
     }
     if (traineeCoverage?.required && !traineeCoverageComplete) {
-      Alert.alert('Choose trainee coverage', 'Select a trainer for every affected training day.');
+      Alert.alert('Choose orientee coverage', 'Select a preceptor for every affected training day.');
       setStep(3);
       return;
     }
@@ -1998,6 +2047,7 @@ function NewEventModal({
           shift: validation.normalized.shift as ShiftKey,
           excludedEmployeeId: eventType === 'code_change' ? validation.normalized.employeeId : '',
           includeSupervisor: eventType === 'code_change',
+          includeAmbulatoryCodeChange: eventType === 'code_change',
         });
         const freshOperationalAssignments = freshDates.map((date) => freshContext.effectiveAssignments?.[date]).filter(Boolean) as EffectiveEmployeeAssignment[];
         const selectedCode = eventType === 'code_change' ? validation.normalized.newShiftCode : validation.normalized.code;
@@ -2081,7 +2131,7 @@ function NewEventModal({
       if (err instanceof ShiftEventOperationalMutationError) {
         if (err.mutationCode === 'trainee_coverage_required' || err.mutationCode === 'replacement_trainer_unavailable' || err.mutationCode === 'trainee_coverage_scope_too_large') {
           setMutationConflict(null);
-          setTraineeCoverageError(err.mutationCode === 'trainee_coverage_scope_too_large' ? 'Could not check trainee coverage. Try again.' : 'Coverage changed. Review the available trainers again.');
+          setTraineeCoverageError(err.mutationCode === 'trainee_coverage_scope_too_large' ? 'Could not check orientee coverage. Try again.' : 'Coverage changed. Review the available preceptors again.');
           setStep(3);
         } else {
           setMutationConflict(err);
@@ -2129,6 +2179,7 @@ function NewEventModal({
     setTraineeCoverage(null);
     setTraineeCoverageLoading(false);
     setTraineeCoverageError('');
+    setEventAccessError('');
     setTraineeCoverageSelections({});
     setTrainerPickerItemKey('');
     setTraineeCoverageRetryKey(0);
@@ -2192,7 +2243,7 @@ function NewEventModal({
       || !!hours.trim()
       || !!reason.trim()
       || !!notes.trim();
-  const traineeCoverageBlocked = traineeCoverageLoading || !!traineeCoverageError || (traineeCoverage?.required === true && !traineeCoverageComplete);
+  const traineeCoverageBlocked = traineeCoverageLoading || !!traineeCoverageError || !!eventAccessError || (traineeCoverage?.required === true && !traineeCoverageComplete);
   const nextBlocked = step === 3 && traineeCoverageBlocked;
   const submitBlocked = saving || !draftValidation.valid || traineeCoverageBlocked;
 
@@ -2227,15 +2278,19 @@ function NewEventModal({
     setTouchedFields((current) => new Set([...current, ...(fieldsByStep[step] || [])]));
     if (step === 3) {
       if (traineeCoverageLoading) {
-        Alert.alert('Checking trainee coverage', 'Available trainers are still being checked.');
+        Alert.alert('Checking orientee coverage', 'Available preceptors are still being checked.');
+        return;
+      }
+      if (eventAccessError) {
+        Alert.alert('Event unavailable', eventAccessError);
         return;
       }
       if (traineeCoverageError) {
-        Alert.alert('Coverage check needed', 'Try the trainee coverage check again before continuing.');
+        Alert.alert('Coverage check needed', 'Try the orientee coverage check again before continuing.');
         return;
       }
       if (traineeCoverage?.required && !traineeCoverageComplete) {
-        Alert.alert('Choose trainee coverage', 'Select a trainer for every affected training day.');
+        Alert.alert('Choose orientee coverage', 'Select a preceptor for every affected training day.');
         return;
       }
     }
@@ -2487,6 +2542,12 @@ function NewEventModal({
                     <InlineFieldError message={fieldError('hours')} />
                   </>
                 )}
+                {!!eventAccessError && (
+                  <View style={s.codeGuard}>
+                    <Ionicons name="lock-closed-outline" size={18} color={colors.coral} />
+                    <Text style={s.codeGuardText}>{eventAccessError}</Text>
+                  </View>
+                )}
                 <TraineeCoverageCard
                   loading={traineeCoverageLoading}
                   error={traineeCoverageError}
@@ -2539,7 +2600,7 @@ function NewEventModal({
                     <View style={s.reviewCoverageHead}>
                       <View style={s.reviewCoverageIcon}><Ionicons name="people" size={18} color={colors.sage} /></View>
                       <View style={{ flex: 1, minWidth: 0 }}>
-                        <Text style={s.reviewCoverageKicker}>TRAINEE COVERAGE</Text>
+                        <Text style={s.reviewCoverageKicker}>ORIENTEE COVERAGE</Text>
                         <Text style={s.reviewCoverageTitle}>{traineeCoverageComplete ? 'Fully covered' : `${traineeCoverageSelectedCount} of ${traineeCoverageItems.length} covered`}</Text>
                       </View>
                       {traineeCoverageComplete && <Ionicons name="checkmark-circle" size={22} color={colors.sage} />}
@@ -2552,7 +2613,7 @@ function NewEventModal({
                           <Text style={s.reviewCoverageDate}>{formatHumanDate(item.date, { month: 'short', day: 'numeric' })}</Text>
                           <View style={{ flex: 1, minWidth: 0 }}>
                             <Text style={s.reviewCoverageTrainee} numberOfLines={1}>{item.traineeName}</Text>
-                            <Text style={s.reviewCoverageTrainer} numberOfLines={1}>{trainer?.employeeName || 'Trainer not selected'}</Text>
+                            <Text style={s.reviewCoverageTrainer} numberOfLines={1}>{trainer?.employeeName || 'Preceptor not selected'}</Text>
                           </View>
                         </View>
                       );
@@ -2673,13 +2734,13 @@ function TraineeCoverageCard({
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={s.traineeCoverageKicker}>TRAINING COVERAGE</Text>
-          <Text style={s.traineeCoverageTitle}>{loading ? 'Checking trainee coverage' : error ? 'Coverage check needed' : 'Keep training covered'}</Text>
+          <Text style={s.traineeCoverageTitle}>{loading ? 'Checking orientee coverage' : error ? 'Coverage check needed' : 'Keep training covered'}</Text>
           <Text style={s.traineeCoverageSub}>
             {loading
-              ? 'Finding available trainers for the selected days.'
+              ? 'Finding available preceptors for the selected days.'
               : error
-                ? 'Try again to see the available trainers.'
-                : `${preview?.traineeCount || 0} ${Number(preview?.traineeCount || 0) === 1 ? 'trainee' : 'trainees'} · ${preview?.affectedDays || 0} ${Number(preview?.affectedDays || 0) === 1 ? 'day' : 'days'} need coverage`}
+                ? 'Try again to see the available preceptors.'
+                : `${preview?.traineeCount || 0} ${Number(preview?.traineeCount || 0) === 1 ? 'orientee' : 'orientees'} · ${preview?.affectedDays || 0} ${Number(preview?.affectedDays || 0) === 1 ? 'day' : 'days'} need coverage`}
           </Text>
         </View>
         {!loading && !error && (
@@ -2721,7 +2782,7 @@ function TraineeCoverageCard({
             activeOpacity={0.88}
             hitSlop={HIT_SLOP_8}
             accessibilityRole="button"
-            accessibilityLabel={`Choose trainer for ${item.traineeName} on ${formatHumanDate(item.date)}`}
+            accessibilityLabel={`Choose preceptor for ${item.traineeName} on ${formatHumanDate(item.date)}`}
           >
             <View style={[s.traineeCoverageAvatar, !!selected && s.traineeCoverageAvatarSelected]}>
               <Text style={[s.traineeCoverageAvatarText, !!selected && s.traineeCoverageAvatarTextSelected]}>{coverageInitials(item.traineeName)}</Text>
@@ -2732,7 +2793,7 @@ function TraineeCoverageCard({
                 <Text style={s.traineeCoverageDate}>{formatHumanDate(item.date, { weekday: 'short', month: 'short', day: 'numeric' })}</Text>
               </View>
               <Text style={[s.traineeCoverageTrainer, !selected && s.traineeCoverageTrainerPending]} numberOfLines={1}>
-                {selected ? selected.employeeName : noCandidates ? 'No trainer available' : 'Choose trainer'}
+                {selected ? selected.employeeName : noCandidates ? 'No preceptor available' : 'Choose preceptor'}
               </Text>
               {!!selected && <Text style={s.traineeCoverageMeta}>{[selected.shiftCode, selected.area ? formatArea(selected.area) : ''].filter(Boolean).join(' · ')}</Text>}
             </View>
@@ -2773,7 +2834,7 @@ function TrainerCoveragePickerOverlay({ visible, item, selectedId, onClose, onSe
         <View style={s.trainerPickerHeader}>
           <View style={s.trainerPickerHeroAvatar}><Text style={s.trainerPickerHeroAvatarText}>{coverageInitials(item.traineeName)}</Text></View>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={s.codePickerKicker}>CHOOSE TRAINER</Text>
+            <Text style={s.codePickerKicker}>CHOOSE PRECEPTOR</Text>
             <Text style={s.trainerPickerTitle} numberOfLines={1}>{item.traineeName}</Text>
             <Text style={s.codePickerSub}>{formatHumanDate(item.date, { weekday: 'short', month: 'short', day: 'numeric' })} · {capitalize(item.shift)}</Text>
           </View>
@@ -2781,7 +2842,7 @@ function TrainerCoveragePickerOverlay({ visible, item, selectedId, onClose, onSe
         </View>
         <View style={s.codePickerSearch}>
           <Ionicons name="search-outline" size={18} color={colors.mutedText} />
-          <TextInput value={search} onChangeText={setSearch} placeholder="Search available trainers" placeholderTextColor={colors.mutedText} style={s.codePickerSearchInput} />
+          <TextInput value={search} onChangeText={setSearch} placeholder="Search available preceptors" placeholderTextColor={colors.mutedText} style={s.codePickerSearchInput} />
         </View>
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }} keyboardShouldPersistTaps="handled">
           {filtered.length ? filtered.map((candidate) => {
@@ -2799,7 +2860,7 @@ function TrainerCoveragePickerOverlay({ visible, item, selectedId, onClose, onSe
                 <Ionicons name={active ? 'checkmark-circle' : 'chevron-forward'} size={21} color={active ? colors.sage : colors.mutedText} />
               </TouchableOpacity>
             );
-          }) : <EmptyBox title="No trainers available" subtitle="Try another date or adjust the Event before continuing." />}
+          }) : <EmptyBox title="No preceptors available" subtitle="Try another date or adjust the Event before continuing." />}
         </ScrollView>
       </SafeAreaView>
     </View>
@@ -2810,7 +2871,7 @@ function ShiftCodePickerOverlay({ visible, mode, targets, selectedCode, selected
   const [search, setSearch] = useState('');
   useEffect(() => { if (!visible) setSearch(''); }, [visible]);
   const filtered = useMemo(() => { const needle = search.trim().toLowerCase(); return needle ? targets.filter((target) => `${target.code} ${target.areaLabel}`.toLowerCase().includes(needle)) : targets; }, [targets, search]);
-  const groups = useMemo(() => ['cc', 'gc', 'er', 'cctt_bronch'].map((area) => ({ area, label: shiftCodeAreaLabel(area), items: filtered.filter((target) => target.area === area) })).filter((group) => group.items.length), [filtered]);
+  const groups = useMemo(() => ['cc', 'gc', 'er', 'cctt_bronch', 'ambulatory'].map((area) => ({ area, label: shiftCodeAreaLabel(area), items: filtered.filter((target) => target.area === area) })).filter((group) => group.items.length), [filtered]);
   if (!visible) return null;
   return <View style={[StyleSheet.absoluteFillObject, s.codePickerOverlay, s.inlineModalOverlay]} accessibilityViewIsModal><SafeAreaView style={s.codePickerSheet} edges={['bottom']}><View style={s.codePickerHandle} /><View style={s.codePickerHeader}><View style={{ flex: 1 }}><Text style={s.codePickerKicker}>{mode === 'code_change' ? 'NEW ASSIGNMENT' : 'SUPPORT ASSIGNMENT'}</Text><Text style={s.codePickerTitle}>Available {shift === 'night' ? 'Night' : 'Day'} Codes</Text><Text style={s.codePickerSub}>{dateCount === 1 ? 'Available on the selected date' : `Available across all ${dateCount} selected days`}</Text></View><TouchableOpacity style={s.codePickerClose} onPress={onClose} hitSlop={HIT_SLOP_10}><Ionicons name="close" size={22} color={colors.text} /></TouchableOpacity></View><View style={s.codePickerSearch}><Ionicons name="search-outline" size={18} color={colors.mutedText} /><TextInput value={search} onChangeText={setSearch} placeholder="Search code or area" placeholderTextColor={colors.mutedText} style={s.codePickerSearchInput} autoCapitalize="characters" /></View><ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>{groups.length ? groups.map((group) => <View key={group.area} style={s.codeGroup}><View style={s.codeGroupHead}><Text style={s.codeGroupTitle}>{group.label}</Text><Text style={s.codeGroupCount}>{group.items.length} available</Text></View><View style={s.codeGrid}>{group.items.map((target) => { const active = target.code === String(selectedCode || '').trim().toUpperCase() && target.area === selectedArea; return <TouchableOpacity key={target.key} style={[s.codeTile, target.kind === 'supervisor' && s.codeTileSupervisor, active && s.codeTileActive]} onPress={() => onSelect(target)} activeOpacity={0.86} hitSlop={HIT_SLOP_8}>{target.kind === 'supervisor' && <View style={s.supervisorCodeBadge}><Ionicons name="star" size={9} color={colors.purple} /><Text style={s.supervisorCodeBadgeText}>SUP</Text></View>}<Text style={[s.codeTileText, target.kind === 'supervisor' && s.codeTileSupervisorText, active && s.codeTileTextActive]}>{target.code}</Text>{active && <Ionicons name="checkmark-circle" size={16} color={colors.sage} />}</TouchableOpacity>; })}</View></View>) : <EmptyBox title="No available codes" subtitle={mode === 'code_change' ? 'No shift code is free for the selected shift.' : 'No shift code is free across every selected day.'} />}</ScrollView></SafeAreaView></View>;
 }
@@ -3359,7 +3420,7 @@ function makeDemoEvents(date: string): ShiftEvent[] {
     }),
     normalizeEvent('demo-event-4', {
       employeeId: 'DEMO-0201',
-      employeeName: 'Demo Trainer',
+      employeeName: 'Demo Preceptor',
       eventType: 'overtime',
       eventTypeLabel: 'Overtime',
       status: 'operation_closed',

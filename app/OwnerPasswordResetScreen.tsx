@@ -74,7 +74,7 @@ export default function OwnerPasswordResetScreen({ navigation, route }: any) {
               Alert.alert('Password reset', 'Temporary password was set. The employee must change it after login.');
             } catch (error: any) {
               console.log('Reset employee password error:', error);
-              Alert.alert('Reset failed', friendlyError(error?.message || 'Could not reset employee password.'));
+              Alert.alert('Reset failed', friendlyError(String(error?.code || '')));
             } finally {
               setSaving(false);
             }
@@ -90,7 +90,7 @@ export default function OwnerPasswordResetScreen({ navigation, route }: any) {
         <ScrollView contentContainerStyle={[ui.scroll, s.journeyScroll, { paddingBottom: 150 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <ProfileJourneyHero
             title="Reset Employee Password"
-            subtitle="Set a protected temporary password using a single targeted employee lookup."
+            subtitle="Set a temporary password for an employee."
             eyebrow="OWNER SECURITY"
             kind="security"
             tone="amber"
@@ -107,7 +107,7 @@ export default function OwnerPasswordResetScreen({ navigation, route }: any) {
 
           <PremiumCard>
             <Text style={s.cardTitle}>Temporary Password</Text>
-            <Text style={s.helper}>This action performs one targeted lookup only. No employee list is displayed.</Text>
+            <Text style={s.helper}>Enter an employee ID or email, then set a temporary password.</Text>
             <TextInput
               value={employeeIdOrEmail}
               onChangeText={setEmployeeIdOrEmail}
@@ -132,8 +132,8 @@ export default function OwnerPasswordResetScreen({ navigation, route }: any) {
 function friendlyError(message: string) {
   if (message.includes('not-found')) return 'Employee not found. Please check the Employee ID or email.';
   if (message.includes('permission')) return 'Only Owner can reset employee passwords.';
-  if (message.includes('auth')) return 'Firebase Auth could not update this employee.';
-  return message.replace('Firebase Functions: ', '');
+  if (message.includes('auth')) return 'Could not update this employee account.';
+  return 'Could not reset employee password. Please try again.';
 }
 
 const s = StyleSheet.create({
