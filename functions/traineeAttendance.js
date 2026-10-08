@@ -1887,7 +1887,7 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
     const verificationSecret = attendanceVerificationUsesRandom(verificationSettings) ? await signingKey() : null;
     const preflightVerificationMethod = resolveAttendanceVerificationMethod(relationship, action, verificationSettings, verificationSecret);
     if (preflightVerificationMethod !== "DIRECT") {
-      throw new HttpsError("failed-precondition", `QR verification is required for this ${action === "check_in" ? "check-in" : "check-out"}.`);
+      throw new HttpsError("failed-precondition", `QR verification is required for this ${action === "check_in" ? "check-in" : "check-out"}.`, { code: "attendance_qr_required" });
     }
 
     const serverNowMs = now();
@@ -1898,7 +1898,7 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
       ? checkInLateness(provisionalTimes.startMs, capturedCheckInAtMs)
       : { isLate: false, actualLateMinutes: 0 };
     if (action === "check_in" && capturedLateness.isLate && !lateJustification) {
-      throw new HttpsError("invalid-argument", "Justification is required for a late check-in.");
+      throw new HttpsError("invalid-argument", "Justification is required for a late check-in.", { code: "attendance_late_justification_required" });
     }
 
     const checkInAttempt = action === "check_in" ? {
@@ -1936,11 +1936,11 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
         const existing = recordSnapshot.exists ? recordSnapshot.data() || {} : null;
         const transactionVerificationSettings = attendanceVerificationResponse(verificationSnapshot.exists ? verificationSnapshot.data() || {} : {}, currentActor);
         if (attendanceVerificationUsesRandom(transactionVerificationSettings) && !verificationSecret) {
-          throw new HttpsError("aborted", "Attendance verification changed. Refresh and try again.");
+          throw new HttpsError("aborted", "Attendance verification changed. Refresh and try again.", { code: "attendance_verification_changed" });
         }
         const transactionVerificationMethod = resolveAttendanceVerificationMethod(relationship, action, transactionVerificationSettings, verificationSecret);
         if (transactionVerificationMethod !== "DIRECT") {
-          throw new HttpsError("failed-precondition", `QR verification is required for this ${action === "check_in" ? "check-in" : "check-out"}.`);
+          throw new HttpsError("failed-precondition", `QR verification is required for this ${action === "check_in" ? "check-in" : "check-out"}.`, { code: "attendance_qr_required" });
         }
         const times = scheduleTimes(relationship, existing);
         if (auditSnapshot.exists || clean(existing?.lastClientRequestId, 200) === clientRequestId) {
@@ -2741,7 +2741,7 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
       }
     }
     if (action === "check_in" && capturedLateness.isLate && !lateJustification) {
-      throw new HttpsError("invalid-argument", "Justification is required for a late check-in.");
+      throw new HttpsError("invalid-argument", "Justification is required for a late check-in.", { code: "attendance_late_justification_required" });
     }
     const checkInAttempt = action === "check_in" ? {
       action: "check_in_attempt_received",

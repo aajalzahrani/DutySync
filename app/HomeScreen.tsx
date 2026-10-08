@@ -900,10 +900,10 @@ function PersonnelFileHomeCard({ loading, file, onPress }: { loading: boolean; f
       ? 'Action needed'
       : file
         ? 'Up to date'
-        : 'Pending sync';
+        : 'Not available yet';
   const subtitle = file
     ? `${Number(summary.active || 0)} active · ${Number(summary.expired || 0)} expired`
-    : 'Awaiting personnel sync';
+    : 'Personnel file not available yet';
   return (
     <HomeInstrumentTile
       icon="folder-open-outline"
@@ -945,8 +945,8 @@ function EducationalHomeCard({
   if (loading && !summary) {
     kicker = 'LEARNING HUB';
     headline = 'Checking your learning plan';
-    detail = 'Syncing upcoming activities and registrations.';
-    badge = 'SYNCING';
+    detail = 'Loading upcoming activities and registrations.';
+    badge = 'LOADING';
   } else if (!summary) {
     headline = 'Activities temporarily unavailable';
     detail = 'Open the hub to retry without losing your place.';

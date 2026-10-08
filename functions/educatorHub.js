@@ -876,15 +876,7 @@ function buildDutyContextForTrainee(snapshot, identities, dateKey) {
       if (score) return score;
       return clean(left?.displayName || left?.employeeId, 250).localeCompare(clean(right?.displayName || right?.employeeId, 250), 'en');
     });
-  const dedupedCandidates = [];
-  const seen = new Set();
-  for (const row of preceptorCandidates) {
-    const key = clean(row?.employeeId, 120).toLowerCase();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    dedupedCandidates.push(publicDutyStaff(row));
-    if (dedupedCandidates.length >= 40) break;
-  }
+  // Resolve against the full effective roster before limiting the visible picker.
   const explicitPreceptorId = clean(preferred?.preceptorEmployeeId, 120);
   const canonicalContext = preferred?.sourceMember
     ? resolveTargetContext(preferred.sourceMember, dateKey, clean(preferred.shift, 80).toLowerCase() || 'day', preferred.coverageArea || '')
@@ -898,11 +890,25 @@ function buildDutyContextForTrainee(snapshot, identities, dateKey) {
       )
     : null;
   const canonicalPreceptorId = dutyPrimaryIdentity(canonicalPreceptor).toLowerCase();
-  const selectedPreceptor = explicitPreceptorId
-    ? dedupedCandidates.find((row) => clean(row.employeeId, 120).toLowerCase() === explicitPreceptorId.toLowerCase())
-    : canonicalPreceptorId
-      ? dedupedCandidates.find((row) => clean(row.employeeId, 120).toLowerCase() === canonicalPreceptorId)
+  const selectedSourceRow = explicitPreceptorId
+    ? preceptorCandidates.find((row) => clean(row?.employeeId, 120).toLowerCase() === explicitPreceptorId.toLowerCase())
+    : canonicalPreceptor
+      ? preceptorCandidates.find((row) => row?.sourceMember === canonicalPreceptor)
+        || preceptorCandidates.find((row) => clean(row?.employeeId, 120).toLowerCase() === canonicalPreceptorId)
       : null;
+  const selectedPreceptor = selectedSourceRow ? publicDutyStaff(selectedSourceRow) : null;
+  const dedupedCandidates = [];
+  const seen = new Set();
+  for (const row of preceptorCandidates) {
+    const key = clean(row?.employeeId, 120).toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    dedupedCandidates.push(publicDutyStaff(row));
+    if (dedupedCandidates.length >= 40) break;
+  }
+  const exposedCandidates = selectedPreceptor && !seen.has(selectedPreceptor.employeeId.toLowerCase())
+    ? [selectedPreceptor, ...dedupedCandidates.slice(0, 39)]
+    : dedupedCandidates;
   return {
     dateKey: clean(dateKey, 20),
     matched: matches.length > 0,
@@ -915,7 +921,7 @@ function buildDutyContextForTrainee(snapshot, identities, dateKey) {
     sectionOptions,
     categoryOptions,
     unitOptions,
-    preceptorCandidates: dedupedCandidates.map((row) => ({
+    preceptorCandidates: exposedCandidates.map((row) => ({
       employeeId: row.employeeId, displayName: row.displayName, email: row.email, shift: row.shift,
       section: row.section, category: row.category, unit: row.unit, shiftCode: row.shiftCode,
     })),

@@ -30,7 +30,7 @@ export default function EducatorEvaluationDetailsScreen({ navigation, route }: a
 
   const load = useCallback(async () => {
     if (blocked || !evaluationId) return; setLoading(true);
-    try { const [details, eventStatus] = await Promise.all([loadSummativeEducatorDetails(evaluationId), loadTraineeEventDayStatus(riyadhDateKey())]); setData({ ...details, item: { ...details.item, activeEvent: matchTraineeEvent(eventStatus?.items, details.item) } }); setError(''); } catch (loadError: any) { setError(loadError?.message || 'Could not load evaluation.'); } finally { setLoading(false); }
+    try { const [details, eventStatus] = await Promise.all([loadSummativeEducatorDetails(evaluationId), loadTraineeEventDayStatus(riyadhDateKey())]); setData({ ...details, item: { ...details.item, activeEvent: matchTraineeEvent(eventStatus?.items, details.item) } }); setError(''); } catch (loadError: any) { setError('Could not load this evaluation. Please try again.'); } finally { setLoading(false); }
   }, [blocked, evaluationId]);
   useEffect(() => { if (focused) void load(); }, [focused, load]);
 
@@ -50,7 +50,7 @@ export default function EducatorEvaluationDetailsScreen({ navigation, route }: a
       if (modalMode === 'delete') await deleteSummativeEvaluation(evaluationId, text);
       const wasDelete = modalMode === 'delete'; setModalMode(''); setModalText('');
       if (wasDelete) back(); else await load();
-    } catch (actionError: any) { setModalError(actionError?.message || 'Action failed.'); } finally { setBusy(false); }
+    } catch (actionError: any) { setModalError('Could not complete this action. Please try again.'); } finally { setBusy(false); }
   }
 
 
@@ -87,7 +87,7 @@ export default function EducatorEvaluationDetailsScreen({ navigation, route }: a
 
           {SUMMATIVE_TEMPLATE_V1.map((section) => <PremiumCard key={section.id}><View style={s.sectionHead}><Text style={s.sectionTitle}>{section.label}</Text><Text style={s.sectionScore}>{formatSummativePercentage(summativePercentageFromLegacy(item.score?.sections?.[section.id] || {}))}</Text></View>{section.criteria.map((criterion) => { const infoOpen = infoCriterionId === criterion.id; return <View key={criterion.id} style={s.criterionWrap}><View style={s.criterion}><Text style={s.criterionText}>{criterion.label}</Text><TouchableOpacity style={[s.infoButton, infoOpen && s.infoButtonOn]} onPress={() => setInfoCriterionId(infoOpen ? '' : criterion.id)} accessibilityRole="button" accessibilityLabel={`About ${criterion.label}`}><Ionicons name={infoOpen ? 'close' : 'information-circle-outline'} size={17} color={infoOpen ? '#FFFFFF' : '#6651C7'} /></TouchableOpacity><RatingReadout rating={item.responses?.[criterion.id]} /></View>{infoOpen ? <View style={s.infoPanel}><Ionicons name="bulb-outline" size={16} color="#6651C7" /><Text style={s.infoText}>{criterion.description}</Text></View> : null}{item.criterionComments?.[criterion.id] ? <Text style={s.criterionComment}>{item.criterionComments[criterion.id]}</Text> : null}</View>; })}</PremiumCard>)}
 
-          <PremiumCard><AdaptiveGrid minItemWidth={180} maxColumns={3} gap={10}><NoteBlock label="Assignment & Notes" text={item.educatorNoteAssignment || 'No assignment or note entered.'} /><NoteBlock label="Preceptor Recommendations" text={item.preceptorRecommendations || 'No recommendation entered.'} /><NoteBlock label="Preceptee Recommendations" text={item.precepteeRecommendations || 'No recommendation entered.'} /></AdaptiveGrid></PremiumCard>
+          <PremiumCard><AdaptiveGrid minItemWidth={180} maxColumns={3} gap={10}><NoteBlock label="Assignment & Notes" text={item.educatorNoteAssignment || 'No assignment or note entered.'} /><NoteBlock label="Preceptor Recommendations" text={item.preceptorRecommendations || 'No recommendation entered.'} /><NoteBlock label="Orientee Recommendations" text={item.precepteeRecommendations || 'No recommendation entered.'} /></AdaptiveGrid></PremiumCard>
 
           {(data.canRevise || data.canMaintain || data.canFinalize || data.canReject || data.canDelete) ? <View style={s.actionSection}><Text style={s.actionKicker}>ACTIONS</Text><AdaptiveGrid minItemWidth={135} maxColumns={3} gap={8}>
             {data.canRevise ? <ActionButton icon="create-outline" label="Revise" tone="purple" onPress={() => navigation.navigate('EducatorSummative', { user, evaluationId })} /> : null}

@@ -89,7 +89,7 @@ export default function EducatorSummativeScreen({ navigation, route }: any) {
       setSelectedPreceptor(item.preceptorEmployeeId ? { employeeDocumentId: item.preceptorEmployeeDocumentId || '', employeeId: item.preceptorEmployeeId, displayName: item.preceptorName || item.preceptorEmployeeId, email: item.preceptorEmail || '', role: '' } : null);
       setWorkloadHandled(String(item.workloadHandled ?? '')); setWorkloadTotal(String(item.workloadTotal ?? '')); setTotalMonths(String(item.totalMonths ?? '')); setLevel((item.level as SummativeLevel) || '');
       setResponses(item.responses || {}); setCriterionComments(item.criterionComments || {}); setEducatorNoteAssignment(item.educatorNoteAssignment || ''); setPreceptorRecommendations(item.preceptorRecommendations || ''); setPrecepteeRecommendations(item.precepteeRecommendations || ''); setError(''); setDirty(false);
-    }).catch((loadError: any) => { if (active) setError(loadError?.message || 'Could not load evaluation.'); }).finally(() => { if (active) setLoadingExisting(false); });
+    }).catch((loadError: any) => { if (active) setError('Could not load this evaluation. Please try again.'); }).finally(() => { if (active) setLoadingExisting(false); });
     return () => { active = false; };
   }, [blocked, evaluationId, revising]);
 
@@ -104,7 +104,7 @@ export default function EducatorSummativeScreen({ navigation, route }: any) {
     }).catch((loadError: any) => {
       if (!active) return;
       setDutyContext(null); setShift(''); setSection(''); setCategory(''); setUnit(''); setSelectedPreceptor(null);
-      setError(loadError?.message || 'Could not load duty context.');
+      setError("Could not load today's clinical details. Please try again.");
     }).finally(() => { if (active) setLoadingContext(false); });
     return () => { active = false; };
   }, [blocked, revising, trainee?.directoryId, dateKey]);
@@ -114,7 +114,7 @@ export default function EducatorSummativeScreen({ navigation, route }: any) {
   function change<T>(setter: React.Dispatch<React.SetStateAction<T>>, value: T) { setter(value); setDirty(true); }
   async function runSearch() {
     const query = searchText.trim(); if (query.length < 2 || searching) return; Keyboard.dismiss(); setSearching(true);
-    try { const response = await searchEducatorHubOrientees(query); setResults(response.items || []); setError(''); } catch (searchError: any) { setResults([]); setError(searchError?.message || 'Could not search orientees.'); } finally { setSearching(false); }
+    try { const response = await searchEducatorHubOrientees(query); setResults(response.items || []); setError(''); } catch (searchError: any) { setResults([]); setError('Could not search orientees. Please try again.'); } finally { setSearching(false); }
   }
   async function selectOnDutyTrainee(option: EducatorOnDutyTraineeOption) {
     const identity = String(option.rosterIdentity || '').trim();
@@ -128,7 +128,7 @@ export default function EducatorSummativeScreen({ navigation, route }: any) {
       if (!exact) { setError('Could not resolve this roster orientee. Use search below.'); return; }
       selectTrainee({ ...exact, dutyContext: option.dutyContext });
     } catch (resolveError: any) {
-      setError(resolveError?.message || 'Could not open this on-duty orientee.');
+      setError('Could not open this on-duty orientee. Please try again.');
     } finally { setResolvingTrainee(''); }
   }
   function selectTrainee(item: OrienteeHubRecord) { setTrainee(item); setResults([]); setSearchText(''); setDutyContext(null); setShift(''); setSection(''); setCategory(''); setUnit(''); setSelectedPreceptor(null); setTotalMonths(monthsBetween(item.startDate, dateKey)); setDirty(true); }
@@ -191,7 +191,7 @@ export default function EducatorSummativeScreen({ navigation, route }: any) {
         }); id = result.evaluationId;
       }
       allowNextExit(); setDirty(false); navigation.replace('EducatorEvaluationDetails', { user, evaluationId: id });
-    } catch (submitError: any) { setError(submitError?.message || 'Could not save evaluation.'); } finally { setSubmitting(false); }
+    } catch (submitError: any) { setError('Could not save this evaluation. Please try again.'); } finally { setSubmitting(false); }
   }
 
   if (blocked) return <SafeAreaView style={ui.screen} edges={['top', 'bottom']}><View style={s.center}><EmptyBox title="Unavailable in preview" /></View></SafeAreaView>;
@@ -274,8 +274,8 @@ function EvaluationStep({ fieldErrors, responses, criterionComments, onRate, onC
     </PremiumCard>
   </View>;
 }
-function NotesStep({ educatorNoteAssignment, preceptorRecommendations, precepteeRecommendations, onEducator, onPreceptor, onPreceptee }: any) { return <View><PremiumCard><Text style={s.cardTitle}>Assignment & Notes</Text><TextInput value={educatorNoteAssignment} onChangeText={onEducator} maxLength={4000} placeholder="Educator note or assignment" placeholderTextColor={colors.mutedText} multiline style={s.textArea} /><Text style={s.charCount}>{educatorNoteAssignment.length}/4000</Text></PremiumCard><PremiumCard><Text style={s.cardTitle}>Preceptor Recommendations</Text><TextInput value={preceptorRecommendations} onChangeText={onPreceptor} maxLength={4000} placeholder="Recommendations from the preceptor perspective" placeholderTextColor={colors.mutedText} multiline style={s.textArea} /><Text style={s.charCount}>{preceptorRecommendations.length}/4000</Text></PremiumCard><PremiumCard><Text style={s.cardTitle}>Preceptee Recommendations</Text><TextInput value={precepteeRecommendations} onChangeText={onPreceptee} maxLength={4000} placeholder="Recommendations for the orientee" placeholderTextColor={colors.mutedText} multiline style={s.textArea} /><Text style={s.charCount}>{precepteeRecommendations.length}/4000</Text></PremiumCard></View>; }
-function ReviewStep({ trainee, dateKey, level, clinicalPlacement, score, responses, criterionComments, educatorNoteAssignment, preceptorRecommendations, precepteeRecommendations }: any) { return <View><PremiumCard><View style={s.reviewTop}><View style={{ flex: 1, minWidth: 0 }}><Text style={s.cardKicker}>READY TO SUBMIT</Text><Text style={s.reviewName}>{trainee?.displayName || 'Orientee'}</Text><Text style={s.reviewMeta}>{dateKey} · {String(level || '').replace(/^./, (c) => c.toUpperCase())}</Text><Text style={s.reviewPlacement}>{clinicalPlacement}</Text></View><ScoreOrb value={score.percentageScore} /></View></PremiumCard>{SUMMATIVE_TEMPLATE_V1.map((section) => <PremiumCard key={section.id}><Text style={s.cardTitle}>{section.label}</Text>{section.criteria.map((criterion) => <View key={criterion.id} style={s.reviewCriterionWrap}><View style={s.reviewCriterion}><Text style={s.reviewCriterionLabel}>{criterion.label}</Text><Text style={s.reviewCriterionRating}>{SUMMATIVE_RATING_LABELS[responses[criterion.id] as SummativeRating] || 'Not rated'}</Text></View>{criterionComments[criterion.id] ? <Text style={s.reviewComment}>{criterionComments[criterion.id]}</Text> : null}</View>)}</PremiumCard>)}{educatorNoteAssignment ? <PremiumCard><Text style={s.cardTitle}>Assignment & Notes</Text><Text style={s.noteRead}>{educatorNoteAssignment}</Text></PremiumCard> : null}<PremiumCard><Text style={s.cardTitle}>Preceptor Recommendations</Text><Text style={s.noteRead}>{preceptorRecommendations || 'No recommendation entered.'}</Text></PremiumCard><PremiumCard><Text style={s.cardTitle}>Preceptee Recommendations</Text><Text style={s.noteRead}>{precepteeRecommendations || 'No recommendation entered.'}</Text></PremiumCard></View>; }
+function NotesStep({ educatorNoteAssignment, preceptorRecommendations, precepteeRecommendations, onEducator, onPreceptor, onPreceptee }: any) { return <View><PremiumCard><Text style={s.cardTitle}>Assignment & Notes</Text><TextInput value={educatorNoteAssignment} onChangeText={onEducator} maxLength={4000} placeholder="Educator note or assignment" placeholderTextColor={colors.mutedText} multiline style={s.textArea} /><Text style={s.charCount}>{educatorNoteAssignment.length}/4000</Text></PremiumCard><PremiumCard><Text style={s.cardTitle}>Preceptor Recommendations</Text><TextInput value={preceptorRecommendations} onChangeText={onPreceptor} maxLength={4000} placeholder="Recommendations from the preceptor perspective" placeholderTextColor={colors.mutedText} multiline style={s.textArea} /><Text style={s.charCount}>{preceptorRecommendations.length}/4000</Text></PremiumCard><PremiumCard><Text style={s.cardTitle}>Orientee Recommendations</Text><TextInput value={precepteeRecommendations} onChangeText={onPreceptee} maxLength={4000} placeholder="Recommendations for the orientee" placeholderTextColor={colors.mutedText} multiline style={s.textArea} /><Text style={s.charCount}>{precepteeRecommendations.length}/4000</Text></PremiumCard></View>; }
+function ReviewStep({ trainee, dateKey, level, clinicalPlacement, score, responses, criterionComments, educatorNoteAssignment, preceptorRecommendations, precepteeRecommendations }: any) { return <View><PremiumCard><View style={s.reviewTop}><View style={{ flex: 1, minWidth: 0 }}><Text style={s.cardKicker}>READY TO SUBMIT</Text><Text style={s.reviewName}>{trainee?.displayName || 'Orientee'}</Text><Text style={s.reviewMeta}>{dateKey} · {String(level || '').replace(/^./, (c) => c.toUpperCase())}</Text><Text style={s.reviewPlacement}>{clinicalPlacement}</Text></View><ScoreOrb value={score.percentageScore} /></View></PremiumCard>{SUMMATIVE_TEMPLATE_V1.map((section) => <PremiumCard key={section.id}><Text style={s.cardTitle}>{section.label}</Text>{section.criteria.map((criterion) => <View key={criterion.id} style={s.reviewCriterionWrap}><View style={s.reviewCriterion}><Text style={s.reviewCriterionLabel}>{criterion.label}</Text><Text style={s.reviewCriterionRating}>{SUMMATIVE_RATING_LABELS[responses[criterion.id] as SummativeRating] || 'Not rated'}</Text></View>{criterionComments[criterion.id] ? <Text style={s.reviewComment}>{criterionComments[criterion.id]}</Text> : null}</View>)}</PremiumCard>)}{educatorNoteAssignment ? <PremiumCard><Text style={s.cardTitle}>Assignment & Notes</Text><Text style={s.noteRead}>{educatorNoteAssignment}</Text></PremiumCard> : null}<PremiumCard><Text style={s.cardTitle}>Preceptor Recommendations</Text><Text style={s.noteRead}>{preceptorRecommendations || 'No recommendation entered.'}</Text></PremiumCard><PremiumCard><Text style={s.cardTitle}>Orientee Recommendations</Text><Text style={s.noteRead}>{precepteeRecommendations || 'No recommendation entered.'}</Text></PremiumCard></View>; }
 
 const s = StyleSheet.create({
   scroll: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 48 }, shell: { width: '100%', maxWidth: 980, alignSelf: 'center' }, center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 18 },

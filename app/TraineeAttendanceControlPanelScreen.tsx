@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   RefreshControl,
@@ -108,7 +109,7 @@ function latenessStatusLabel(status: string) {
 
 function checkInAttemptPresentation(status: string) {
   if (status === 'COMPLETED') return { title: 'Check-in completed', icon: 'checkmark-circle-outline' as const, color: '#2B7655', background: '#EAF7EF' };
-  if (status === 'TECHNICAL_FAILURE') return { title: 'Technical check-in issue', icon: 'warning-outline' as const, color: '#B54539', background: '#FFF0ED' };
+  if (status === 'TECHNICAL_FAILURE') return { title: 'Check-in issue', icon: 'warning-outline' as const, color: '#B54539', background: '#FFF0ED' };
   if (status === 'RETRY_REQUIRED' || status === 'NOT_COMPLETED') return { title: 'Check-in not completed', icon: 'refresh-circle-outline' as const, color: '#8F5A00', background: '#FFF7E5' };
   if (status === 'NONE') return { title: 'No check-in attempt recorded', icon: 'remove-circle-outline' as const, color: '#65758A', background: '#F2F5F8' };
   return { title: 'Check-in attempt received', icon: 'radio-button-on-outline' as const, color: '#345EA8', background: '#EDF4FF' };
@@ -438,7 +439,7 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
               <Metric label="Event adjusted" value={summary?.eventAdjusted || 0} tone="blue" />
               <Metric label="Early Leave" value={summary?.earlyLeave || 0} tone="coral" />
               <Metric label="Attempted" value={summary?.attempted || 0} tone="blue" />
-              <Metric label="Tech issues" value={summary?.technicalFailures || 0} tone="amber" />
+              <Metric label="Check-in issues" value={summary?.technicalFailures || 0} tone="amber" />
             </AdaptiveGrid>
 
             {report?.attemptMonitorAvailable === false ? (
@@ -532,8 +533,10 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
       </Modal>
 
       <Modal visible={!!editing} transparent animationType="fade" onRequestClose={closeEdit}>
+        <KeyboardAvoidingView style={styles.modalKeyboard} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+          <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalScrollContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            <View style={styles.modalCard}>
             <View style={styles.modalHead}>
               <View style={styles.modalIcon}><Ionicons name="create-outline" size={21} color={colors.coral} /></View>
               <View style={{ flex: 1, minWidth: 0 }}>
@@ -541,7 +544,7 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
                 <Text style={styles.modalTitle} numberOfLines={1}>{editing?.traineeName}</Text>
                 <Text style={styles.modalMeta}>{editing ? `${editing.area.toUpperCase()} \u00B7 ${editing.startTime}\u2013${editing.endTime}` : ''}</Text>
               </View>
-              <TouchableOpacity style={styles.modalClose} onPress={closeEdit} disabled={saving} accessibilityRole="button" accessibilityLabel="Close attendance correction">
+              <TouchableOpacity style={styles.modalClose} hitSlop={4} onPress={closeEdit} disabled={saving} accessibilityRole="button" accessibilityLabel="Close attendance correction">
                 <Ionicons name="close" size={20} color={colors.text} />
               </TouchableOpacity>
             </View>
@@ -600,8 +603,10 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
               {saving ? <ActivityIndicator color="#FFFFFF" /> : <><Ionicons name="checkmark-circle-outline" size={18} color="#FFFFFF" /><Text style={styles.saveText}>Save Correction</Text></>}
             </TouchableOpacity>
             <TouchableOpacity style={styles.cancelButton} onPress={closeEdit} disabled={saving}><Text style={styles.cancelText}>Cancel</Text></TouchableOpacity>
-          </View>
+            </View>
+          </ScrollView>
         </View>
+        </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>
   );
@@ -689,7 +694,7 @@ function VerificationModeCard({
           })}
         </View>
       ) : (
-        <Text style={styles.verificationReadOnly}>{mode === 'DIRECT' ? 'Completed from the orientee account.' : mode === 'QR' ? 'Preceptor QR is required.' : 'Verification varies automatically.'}</Text>
+        <Text style={styles.verificationReadOnly}>{mode === 'DIRECT' ? 'No QR needed.' : mode === 'QR' ? 'QR required.' : 'Method varies.'}</Text>
       )}
     </View>
   );
@@ -701,9 +706,9 @@ function VerificationModeCard({
           <Ionicons name="shield-checkmark-outline" size={20} color="#5A45B8" />
         </View>
         <View style={styles.verificationCopy}>
-          <Text style={styles.verificationKicker}>ATTENDANCE VERIFICATION</Text>
-          <Text style={styles.verificationTitle}>Verification controls</Text>
-          <Text style={styles.verificationText}>Choose how each attendance step is verified.</Text>
+          <Text style={styles.verificationKicker}>ATTENDANCE METHOD</Text>
+          <Text style={styles.verificationTitle}>Attendance method</Text>
+          <Text style={styles.verificationText}>Choose how orientees check in and out.</Text>
         </View>
         {busy ? <ActivityIndicator size="small" color={colors.coral} /> : null}
       </View>
@@ -711,7 +716,7 @@ function VerificationModeCard({
       {!contractReady && settings.canManage ? (
         <View style={styles.verificationUpgradeNotice}>
           <Ionicons name="sync-outline" size={15} color="#8F5A00" />
-          <Text style={styles.verificationUpgradeText}>Verification controls are updating. Current mode remains active.</Text>
+          <Text style={styles.verificationUpgradeText}>Method selection is temporarily unavailable.</Text>
         </View>
       ) : null}
 
@@ -995,7 +1000,7 @@ function AttendanceRow({ row, onEdit, onLatenessDecision, latenessBusy }: { row:
           <Text style={styles.rowName}>{row.traineeName}</Text>
           <Text style={styles.rowMeta}>{row.area.toUpperCase()} {'\u00B7'} {row.shift === 'night' ? 'Night Shift' : 'Day Shift'} {'\u00B7'} {row.startTime}{'\u2013'}{row.endTime}</Text>
         </View>
-        <TouchableOpacity style={styles.editButton} onPress={onEdit} activeOpacity={0.84} accessibilityRole="button" accessibilityLabel={`Correct attendance for ${row.traineeName}`}>
+        <TouchableOpacity style={styles.editButton} hitSlop={{ top: 3, bottom: 3, left: 3, right: 3 }} onPress={onEdit} activeOpacity={0.84} accessibilityRole="button" accessibilityLabel={`Correct attendance for ${row.traineeName}`}>
           <Ionicons name="create-outline" size={16} color={colors.navy} />
           <Text style={styles.editText}>Correct</Text>
         </TouchableOpacity>
@@ -1311,8 +1316,11 @@ const styles = StyleSheet.create({
 
   calendarBackdrop: { flex: 1, backgroundColor: 'rgba(7,22,40,0.58)', alignItems: 'center', justifyContent: 'center', padding: 14 },
   calendarSheet: { width: '100%', maxWidth: 520 },
+  modalKeyboard: { flex: 1 },
+  modalScroll: { alignSelf: 'stretch', maxHeight: '94%', flexGrow: 0 },
+  modalScrollContent: { flexGrow: 1, justifyContent: 'center', alignItems: 'center' },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(7,22,40,0.60)', alignItems: 'center', justifyContent: 'center', padding: 16 },
-  modalCard: { width: '100%', maxWidth: 500, maxHeight: '94%', borderRadius: 28, backgroundColor: colors.cream, padding: 17, ...shadow.soft },
+  modalCard: { width: '100%', maxWidth: 500, borderRadius: 28, backgroundColor: colors.cream, padding: 17, ...shadow.soft },
   modalHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   modalIcon: { width: 46, height: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coralSoft },
   modalKicker: { color: colors.coral, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.85 },

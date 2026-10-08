@@ -81,7 +81,8 @@ check("new client identifies verification contract v2 while old backend remains 
   has(service, 'VERIFICATION_CONTRACT_VERSION = 2');
   has(service, 'verificationContractVersion: VERIFICATION_CONTRACT_VERSION');
   has(control, 'Number(settings.contractVersion || 0) >= 2');
-  has(control, 'Verification controls are updating. Current mode remains active.');
+  has(control, 'Method selection is temporarily unavailable.');
+  assert(!control.includes('Attendance methods are updating. Your current selection remains active.'));
 });
 
 check("policy mutation is idempotent and audited with before and after operation modes", () => {
@@ -197,17 +198,18 @@ check("trainer station exposes QR only when a trainee currently requires it", ()
 });
 
 check("stale Direct UI refreshes after a server policy change", () => {
-  has(screen, '/QR verification is required|Attendance verification changed/i.test(message)');
+  has(screen, "reasonCode === 'attendance_verification_changed'");
+  has(screen, 'legacy && /QR verification is required|Attendance verification changed/i.test(rawMessage)');
   has(screen, 'await load(true);');
-  has(screen, 'Attendance verification changed. Use the verification option now shown.');
+  has(screen, 'Attendance method changed. Use the option now shown.');
 });
 
 check("Attendance Control exposes separate Direct QR Random selectors", () => {
-  has(control, 'Verification controls');
+  has(control, 'Attendance method');
   has(control, "renderOperation('check_in', 'Check In', checkInMode)");
   has(control, "renderOperation('check_out', 'Check Out', checkOutMode)");
   has(control, "(['DIRECT', 'QR', 'RANDOM'] as AttendanceVerificationMode[])");
-  has(control, 'Verification varies automatically.');
+  has(control, 'Method varies.');
 });
 
 check("Attendance Control does not expose a configurable Random percentage", () => {

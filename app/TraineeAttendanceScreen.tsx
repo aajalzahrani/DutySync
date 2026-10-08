@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -183,19 +185,30 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
         setSelfLateModalOpen(false);
       }
     } catch (selfError: any) {
-      console.log('Attendance action error:', selfError); const message = `Could not ${attendanceAction === 'check_in' ? 'check in' : 'check out'} right now.`;
+      console.log('Attendance action error:', selfError);
+      const rawMessage = String(selfError?.message || '');
+      const message = `Could not ${attendanceAction === 'check_in' ? 'check in' : 'check out'} right now.`;
       const details = selfError?.details && typeof selfError.details === 'object' ? selfError.details : {};
-      if (attendanceAction === 'check_out' && (details?.code === 'daily_clinical_progress_required' || /(?:Daily Clinical Progress|Daily Statistics and Evaluation).*before checking out/i.test(message))) {
+      const reasonCode = String(details?.code || '').trim().toLowerCase();
+      // The message fallback is only for old deployed backends that do not yet send structured codes.
+      const legacy = !reasonCode;
+      const progressRequired = reasonCode === 'daily_clinical_progress_required'
+        || (legacy && /(?:Daily Clinical Progress|Daily Statistics and Evaluation).*before checking out/i.test(rawMessage));
+      const qrRequired = reasonCode === 'attendance_qr_required' || reasonCode === 'attendance_verification_changed'
+        || (legacy && /QR verification is required|Attendance verification changed/i.test(rawMessage));
+      const lateReasonRequired = reasonCode === 'attendance_late_justification_required'
+        || (legacy && /justification.*required|reason.*required/i.test(rawMessage));
+      if (attendanceAction === 'check_out' && progressRequired) {
         setMutationError('');
         setDailyProgressBlock({ dateKey: String(details?.dateKey || session.date || dateKey || '').trim(), status: String(details?.status || 'not_started') });
-      } else if (/QR verification is required|Attendance verification changed/i.test(message)) {
+      } else if (qrRequired) {
         await load(true);
-        setMutationError('Attendance verification changed. Use the verification option now shown.');
+        setMutationError('Attendance method changed. Use the option now shown.');
+      } else if (attendanceAction === 'check_in' && !lateJustification.trim() && lateReasonRequired) {
+        setSelfLateModalOpen(true);
+        setMutationError('Add a reason to check in.');
       } else {
         setMutationError(message);
-      }
-      if (attendanceAction === 'check_in' && !lateJustification.trim() && /justification.*required|reason.*required/i.test(message)) {
-        setSelfLateModalOpen(true);
       }
     } finally {
       setMutationBusy('');
@@ -341,7 +354,7 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
         {loading ? (
           <View style={styles.center}>
             <ActivityIndicator color={colors.coral} />
-            <Text style={styles.loadingCopy}>Syncing today&apos;s attendance</Text>
+            <Text style={styles.loadingCopy}>Loading today&apos;s attendance</Text>
           </View>
         ) : error ? (
           <View style={styles.notice}>
@@ -382,8 +395,8 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
               <View style={styles.directModeNotice}>
                 <View style={styles.directModeIcon}><Ionicons name="phone-portrait-outline" size={18} color="#345EA8" /></View>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={styles.directModeKicker}>DIRECT ATTENDANCE</Text>
-                  <Text style={styles.directModeText}>Current attendance actions are completed from each orientee&apos;s own account.</Text>
+                  <Text style={styles.directModeKicker}>ATTENDANCE METHOD</Text>
+                  <Text style={styles.directModeText}>No QR needed for today&apos;s attendance.</Text>
                 </View>
                 <View style={styles.directModeBadge}><Text style={styles.directModeBadgeText}>ACTIVE</Text></View>
               </View>
@@ -484,8 +497,10 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
         animationType="fade"
         onRequestClose={closeSelfLateModal}
       >
+        <KeyboardAvoidingView style={styles.modalKeyboard} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+          <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalScrollContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            <View style={styles.modalCard}>
             <View style={styles.modalHead}>
               <View style={[styles.modalIcon, styles.selfModalIcon]}><Ionicons name="time-outline" size={24} color="#3868B3" /></View>
               <View style={{ flex: 1 }}>
@@ -518,8 +533,10 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
               disabled={!selfLateReason.trim() || !!mutationBusy || !canUseDirectAttendance(sessions[0], 'check_in')}
             />
             <ActionButton label="Cancel" onPress={closeSelfLateModal} secondary disabled={!!mutationBusy} />
-          </View>
+            </View>
+          </ScrollView>
         </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       <Modal
@@ -528,8 +545,10 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
         animationType="fade"
         onRequestClose={() => { if (!mutationBusy) setRequestModalOpen(false); }}
       >
+        <KeyboardAvoidingView style={styles.modalKeyboard} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+          <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalScrollContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            <View style={styles.modalCard}>
             <View style={styles.modalHead}>
               <View style={styles.modalIcon}><Ionicons name="time-outline" size={24} color={colors.coral} /></View>
               <View style={{ flex: 1 }}>
@@ -562,8 +581,10 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
               disabled={!reason.trim() || !!mutationBusy}
             />
             <ActionButton label="Cancel" onPress={() => setRequestModalOpen(false)} secondary disabled={!!mutationBusy} />
-          </View>
+            </View>
+          </ScrollView>
         </View>
+        </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>
   );
@@ -799,8 +820,8 @@ function TraineePanel({
           </View>
           <View style={styles.independentCopy}>
             <Text style={styles.independentKicker}>{independentRotation ? 'INDEPENDENT ROTATION' : 'ATTENDANCE MODE'}</Text>
-            <Text style={styles.independentTitle}>{independentRotation ? 'Self attendance' : 'Direct verification'}</Text>
-            <Text style={styles.independentText}>{independentRotation ? 'Check in and out here — no QR scan needed.' : 'This attendance step is completed from your DutySync account.'}</Text>
+            <Text style={styles.independentTitle}>{independentRotation ? 'Self attendance' : 'Direct'}</Text>
+            <Text style={styles.independentText}>{independentRotation ? 'Check in and out here — no QR scan needed.' : 'No QR needed for this step.'}</Text>
           </View>
           <View style={styles.independentBadge}><Text style={styles.independentBadgeText}>DIRECT</Text></View>
         </View>
@@ -1176,6 +1197,9 @@ const styles = StyleSheet.create({
   noticeTitle: { fontSize: 18, fontWeight: '900', color: colors.text },
   noticeCopy: { color: colors.mutedText, textAlign: 'center', lineHeight: 19, fontWeight: '700' },
 
+  modalKeyboard: { flex: 1 },
+  modalScroll: { alignSelf: 'stretch', maxHeight: '94%', flexGrow: 0 },
+  modalScrollContent: { flexGrow: 1, justifyContent: 'center', alignItems: 'center' },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(7,22,40,0.58)', alignItems: 'center', justifyContent: 'center', padding: 18 },
   modalCard: { width: '100%', maxWidth: 460, borderRadius: 28, backgroundColor: colors.cream, padding: 18, ...shadow.soft },
   modalHead: { flexDirection: 'row', alignItems: 'center', gap: 11 },

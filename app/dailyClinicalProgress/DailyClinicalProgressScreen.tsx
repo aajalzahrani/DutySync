@@ -266,7 +266,7 @@ export default function DailyClinicalProgressScreen({ navigation, route }: any) 
           <View style={styles.shell}>
             <LinearGradient colors={['#0B2946', '#185A70', '#153B5D']} style={styles.launchHero}>
               <View style={styles.heroOrbA} /><View style={styles.heroOrbB} />
-              <TouchableOpacity style={styles.back} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}><Ionicons name="chevron-back" size={20} color="#FFFFFF" /></TouchableOpacity>
+              <TouchableOpacity style={styles.back} hitSlop={2} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}><Ionicons name="chevron-back" size={20} color="#FFFFFF" /></TouchableOpacity>
               <View style={styles.launchIcon}><Ionicons name="pulse-outline" size={28} color="#DFF8F4" /></View>
               <Text style={styles.kicker}>TODAY'S JOURNEY</Text>
               <Text style={styles.launchTitle}>Daily Statistics and Evaluation</Text>
@@ -309,7 +309,7 @@ export default function DailyClinicalProgressScreen({ navigation, route }: any) 
           <LinearGradient colors={['#082642', '#17556C', '#17314F']} style={styles.hero}>
             <View style={styles.heroOrbA} /><View style={styles.heroOrbB} />
             <View style={styles.heroTop}>
-              <TouchableOpacity style={styles.back} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}><Ionicons name="chevron-back" size={20} color="#FFFFFF" /></TouchableOpacity>
+              <TouchableOpacity style={styles.back} hitSlop={2} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}><Ionicons name="chevron-back" size={20} color="#FFFFFF" /></TouchableOpacity>
               <View style={styles.statusPill}><View style={styles.statusDot} /><Text style={styles.statusText}>{status.toUpperCase()}</Text></View>
             </View>
             <Text style={styles.kicker}>DAILY STATISTICS AND EVALUATION</Text>
@@ -483,7 +483,7 @@ function ReviewStep({ record, template, statistics, education, reflection, shift
         <View style={styles.reviewMetrics}><ReviewMetric value={activeStatistics.length} label="ACTIVE FIELDS" /><ReviewMetric value={activeStatistics.reduce((sum: number, field: any) => sum + Number(statistics[field.id] || 0), 0)} label="TOTAL EXPOSURE" /><ReviewMetric value={shiftSatisfaction} label="SATISFACTION" /></View>
       </PremiumCard>
       <PremiumCard>
-        <Text style={styles.cardKicker}>CLINICAL SNAPSHOT</Text>
+        <Text style={styles.cardKicker}>CLINICAL SUMMARY</Text>
         <View style={styles.snapshotGrid}>
           {activeStatistics.map((field: any) => <SnapshotTile key={field.id} label={field.label} value={statistics[field.id]} />)}
           {educationItems.map((field: any) => <SnapshotTile key={field.id} label={field.label} value={education[field.id]} />)}
@@ -504,7 +504,7 @@ function NumericStepper({ label, unit, value, onChange, minimum = 0, maximum = 9
     <View style={[styles.numericCard, compact && styles.numericCardCompact]}>
       <View style={styles.numericHead}><Text style={styles.numericLabel}>{label}</Text>{unit && unit !== 'count' ? <Text style={styles.unitPill}>{unit}</Text> : null}</View>
       <View style={[styles.stepperRow, compact && styles.stepperRowCompact]}>
-        <TouchableOpacity style={[styles.stepperButton, compact && styles.stepperButtonCompact, disabled && { opacity: 0.5 }]} disabled={disabled} onPress={() => commit(normalized - 1)} accessibilityRole="button" accessibilityLabel={`Decrease ${label}`}><Ionicons name="remove" size={18} color="#315268" /></TouchableOpacity>
+        <TouchableOpacity hitSlop={{ top: 5, bottom: 5, left: 7, right: 7 }} style={[styles.stepperButton, compact && styles.stepperButtonCompact, disabled && { opacity: 0.5 }]} disabled={disabled} onPress={() => commit(normalized - 1)} accessibilityRole="button" accessibilityLabel={`Decrease ${label}`}><Ionicons name="remove" size={18} color="#315268" /></TouchableOpacity>
         <TextInput
           value={String(normalized)}
           onChangeText={(text) => {
@@ -519,7 +519,7 @@ function NumericStepper({ label, unit, value, onChange, minimum = 0, maximum = 9
           style={[styles.numericInput, compact && styles.numericInputCompact]}
           accessibilityLabel={`${label} numeric value`}
         />
-        <TouchableOpacity style={[styles.stepperButton, compact && styles.stepperButtonCompact, styles.stepperButtonPlus, disabled && { opacity: 0.5 }]} disabled={disabled} onPress={() => commit(normalized + 1)} accessibilityRole="button" accessibilityLabel={`Increase ${label}`}><Ionicons name="add" size={18} color="#FFFFFF" /></TouchableOpacity>
+        <TouchableOpacity hitSlop={{ top: 5, bottom: 5, left: 7, right: 7 }} style={[styles.stepperButton, compact && styles.stepperButtonCompact, styles.stepperButtonPlus, disabled && { opacity: 0.5 }]} disabled={disabled} onPress={() => commit(normalized + 1)} accessibilityRole="button" accessibilityLabel={`Increase ${label}`}><Ionicons name="add" size={18} color="#FFFFFF" /></TouchableOpacity>
       </View>
     </View>
   );
@@ -549,7 +549,7 @@ function ReadOnlyRecord({ record, template }: { record: DailyClinicalProgressRec
   const statusTitle = record.status === 'finalized' ? 'Completed' : record.status === 'pending_educator' ? 'Awaiting Educator review' : record.status === 'returned_to_trainer' ? 'With Preceptor for re-review' : 'Awaiting Preceptor review';
   return <View style={styles.reviewStack}>
     <PremiumCard><View style={styles.readOnlyIcon}><Ionicons name={record.status === 'finalized' ? 'checkmark-circle-outline' : 'time-outline'} size={26} color={record.status === 'finalized' ? '#2F7659' : '#6651C7'} /></View><Text style={styles.cardKicker}>CURRENT STATUS</Text><Text style={styles.cardTitle}>{statusTitle}</Text></PremiumCard>
-    <PremiumCard><Text style={styles.cardKicker}>CLINICAL SNAPSHOT</Text><View style={styles.snapshotGrid}>{allStats.map((field: any) => <SnapshotTile key={field.id} label={field.label} value={Number(effectiveStats?.[field.id] || 0)} />)}{educationItems.map((field: any) => <SnapshotTile key={field.id} label={field.label} value={Number(record.education?.[field.id] || 0)} />)}</View>{!allStats.length && !educationItems.length ? <Text style={styles.emptyText}>No clinical counters were recorded.</Text> : null}<View style={styles.readOnlySatisfaction}><Text style={styles.readOnlySatisfactionLabel}>SHIFT SATISFACTION</Text><Text style={styles.readOnlySatisfactionValue}>{record.shiftSatisfaction || '—'} / 5</Text></View></PremiumCard>
+    <PremiumCard><Text style={styles.cardKicker}>CLINICAL SUMMARY</Text><View style={styles.snapshotGrid}>{allStats.map((field: any) => <SnapshotTile key={field.id} label={field.label} value={Number(effectiveStats?.[field.id] || 0)} />)}{educationItems.map((field: any) => <SnapshotTile key={field.id} label={field.label} value={Number(record.education?.[field.id] || 0)} />)}</View>{!allStats.length && !educationItems.length ? <Text style={styles.emptyText}>No clinical counters were recorded.</Text> : null}<View style={styles.readOnlySatisfaction}><Text style={styles.readOnlySatisfactionLabel}>SHIFT SATISFACTION</Text><Text style={styles.readOnlySatisfactionValue}>{record.shiftSatisfaction || '—'} / 5</Text></View></PremiumCard>
     <PremiumCard><Text style={styles.cardKicker}>ORIENTEE COMMENT</Text><Text style={record.traineeReflection ? styles.reflectionPreview : styles.emptyText}>{record.traineeReflection || 'No comment recorded.'}</Text></PremiumCard>
     <PremiumCard><Text style={styles.cardKicker}>{record.requiresTrainer ? 'PRECEPTOR REVIEW' : 'EDUCATOR CLINICAL EVALUATION'}</Text>{DOMAIN.EVALUATION_DOMAINS.map((domain: any) => { const rating = record.requiresTrainer ? record.trainerRatings?.[domain.id] : record.educatorRatings?.[domain.id]; const criterionComment = record.requiresTrainer ? record.trainerCriterionComments?.[domain.id] : record.educatorCriterionComments?.[domain.id]; return <View key={domain.id} style={styles.readOnlyRating}><View style={{flex:1}}><Text style={styles.readOnlyRatingLabel}>{domain.label}</Text>{criterionComment ? <Text style={styles.readOnlyCriterionComment}>{criterionComment}</Text> : null}</View><Text style={styles.readOnlyRatingValue}>{rating ? DOMAIN.RATING_LABELS[rating] : 'Not recorded'}</Text></View>; })}{record.requiresTrainer ? <><Text style={styles.noteLabel}>PRECEPTOR COMMENT</Text><Text style={record.preceptorComment ? styles.reflectionPreview : styles.emptyText}>{record.preceptorComment || 'No comment recorded.'}</Text>{record.assignment ? <><Text style={[styles.noteLabel,{marginTop:12}]}>ASSIGNMENT</Text><Text style={styles.reflectionPreview}>{record.assignment}</Text></> : null}</> : null}</PremiumCard>
     {(record.educatorComment || record.status === 'finalized') ? <PremiumCard><Text style={styles.cardKicker}>EDUCATOR REVIEW</Text><Text style={record.educatorComment ? styles.reflectionPreview : styles.emptyText}>{record.educatorComment || 'No Educator comment recorded.'}</Text>{record.finalizedByName ? <Text style={styles.educatorActionedBy}>Reviewed by {record.finalizedByName}</Text> : null}</PremiumCard> : null}

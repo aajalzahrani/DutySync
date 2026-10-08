@@ -16,7 +16,7 @@ export const SPOT_CHECK_TEMPLATE_V1: readonly SpotCheckDomainDefinition[] = [
     id: 'general',
     label: 'General',
     items: [
-      { id: 'general.activeSelfDirection', label: 'Active self-direction to achieve objectives was demonstrated by the preceptee' },
+      { id: 'general.activeSelfDirection', label: 'Active self-direction to achieve objectives was demonstrated by the orientee' },
       { id: 'general.orrAndUnitRules', label: 'Orientee Rules and Regulations (ORR) and unit rules were strictly followed' },
       { id: 'general.hospitalWorkflowTimeStandards', label: 'Compliance with hospital structure, clinical workflow, and time standards was maintained' },
       { id: 'general.professionalCommunication', label: 'Professional communication channels and structured, timely email etiquette were utilized' },
@@ -32,7 +32,7 @@ export const SPOT_CHECK_TEMPLATE_V1: readonly SpotCheckDomainDefinition[] = [
     id: 'bedsideCheck',
     label: 'Bedside check',
     items: [
-      { id: 'bedsideCheck.chartReview', label: 'Chart review to obtain full patient history (HPI, PMH, Procedures) was performed by the preceptee' },
+      { id: 'bedsideCheck.chartReview', label: 'Chart review to obtain full patient history (HPI, PMH, Procedures) was performed by the orientee' },
       { id: 'bedsideCheck.headToToeAssessment', label: 'Daily patient assessment head to toe was completed' },
     ],
   },
@@ -53,7 +53,7 @@ export const SPOT_CHECK_TEMPLATE_V1: readonly SpotCheckDomainDefinition[] = [
     label: 'Labs & CXR',
     items: [
       { id: 'labsAndCxr.labsSputum', label: 'Full laboratory panels and sputum cultures' },
-      { id: 'labsAndCxr.systematicCxr', label: 'Systematic chest X-ray interpretation was demonstrated by the preceptee' },
+      { id: 'labsAndCxr.systematicCxr', label: 'Systematic chest X-ray interpretation was demonstrated by the orientee' },
       { id: 'labsAndCxr.advancedCxr', label: 'Advanced chest X-ray analysis and clinical correlations' },
     ],
   },

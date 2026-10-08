@@ -229,7 +229,7 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
               <SectionHeading title="Comments" subtitle="Clinical feedback" icon="chatbox-ellipses-outline" />
               <NoteCard label="Assignment & Notes" value={educatorComments} onChangeText={(value: string) => { setEducatorComments(value); if (value.trim().length >= 10) setFieldErrors((current) => ({ ...current, feedback: '' })); }} error={fieldErrors.feedback} />
               <NoteCard label="Preceptor Recommendations" value={preceptorRecommendations} onChangeText={(value: string) => { setPreceptorRecommendations(value); if (value.trim().length >= 10) setFieldErrors((current) => ({ ...current, feedback: '' })); }} />
-              <NoteCard label="Preceptee Recommendations" value={precepteeRecommendations} onChangeText={(value: string) => { setPrecepteeRecommendations(value); if (value.trim().length >= 10) setFieldErrors((current) => ({ ...current, feedback: '' })); }} />
+              <NoteCard label="Orientee Recommendations" value={precepteeRecommendations} onChangeText={(value: string) => { setPrecepteeRecommendations(value); if (value.trim().length >= 10) setFieldErrors((current) => ({ ...current, feedback: '' })); }} />
             </>}
 
             {step === 2 && <>
@@ -241,7 +241,7 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
                 <View style={s.reviewInfoRow}><Text style={s.reviewInfoLabel}>Clinical Activity</Text><Text style={s.reviewInfoValue}>{handled} handled · {total} total{workloadPercent !== null ? ` · ${workloadPercent}%` : ''}</Text></View>
                 <View style={s.reviewInfoRow}><Text style={s.reviewInfoLabel}>Assignment & Notes</Text><Text style={s.reviewInfoValue} numberOfLines={4}>{educatorComments.trim() || 'No entry'}</Text></View>
                 <View style={s.reviewInfoRow}><Text style={s.reviewInfoLabel}>Preceptor Recommendations</Text><Text style={s.reviewInfoValue} numberOfLines={4}>{preceptorRecommendations.trim() || 'No entry'}</Text></View>
-                <View style={s.reviewInfoRow}><Text style={s.reviewInfoLabel}>Preceptee Recommendations</Text><Text style={s.reviewInfoValue} numberOfLines={4}>{precepteeRecommendations.trim() || 'No entry'}</Text></View>
+                <View style={s.reviewInfoRow}><Text style={s.reviewInfoLabel}>Orientee Recommendations</Text><Text style={s.reviewInfoValue} numberOfLines={4}>{precepteeRecommendations.trim() || 'No entry'}</Text></View>
               </PremiumCard>
             </>}
           </View>

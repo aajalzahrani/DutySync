@@ -40,8 +40,9 @@ export default function TraineeAttendanceQrDisplayScreen({ navigation, route }: 
       setOffset(next.serverNowMs - localMidpoint);
       setBundle(next);
     } catch (loadError: any) {
+      console.log('Attendance QR display load error:', loadError);
       setBundle(null);
-      setError(String(loadError?.message || 'Could not open this attendance code.'));
+      setError('Could not open this attendance code. Try again.');
     } finally {
       refreshingRef.current = false;
       setLoading(false);

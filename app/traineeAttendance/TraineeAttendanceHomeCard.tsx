@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AppState, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { AppState, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from '../icons/DutySyncIonicons';
 import { roleKey } from '../DutySyncUI';
@@ -26,6 +26,9 @@ function AttendanceSignalGraphic({ trainer }: { trainer: boolean }) {
 }
 
 export default function TraineeAttendanceHomeCard({ user, navigation }: { user: any; navigation: any }) {
+  const { width, fontScale } = useWindowDimensions();
+  const compact = width < 380 || fontScale > 1.12;
+  const largeText = fontScale > 1.45;
   const [mode, setMode] = useState<'trainer' | 'trainee' | ''>('');
   const [count, setCount] = useState(0);
   const [statusLine, setStatusLine] = useState('');
@@ -100,7 +103,7 @@ export default function TraineeAttendanceHomeCard({ user, navigation }: { user: 
           : ['#FFFDFC', '#F7F3FF', '#EEF6FF']}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={styles.card}
+        style={[styles.card, compact && styles.cardCompact]}
       >
         <View pointerEvents="none" style={styles.orb} />
         <View style={[styles.icon, trainer && styles.iconTrainer]}>
@@ -109,9 +112,9 @@ export default function TraineeAttendanceHomeCard({ user, navigation }: { user: 
         <View style={styles.copy}>
           <Text style={[styles.kicker, trainer && styles.kickerTrainer]}>TODAY</Text>
           <Text style={styles.title}>{title}</Text>
-          <Text style={styles.subtitle} numberOfLines={1}>{subtitle}</Text>
+          <Text style={styles.subtitle} numberOfLines={compact ? undefined : 1}>{subtitle}</Text>
         </View>
-        <AttendanceSignalGraphic trainer={trainer} />
+        {!largeText && <View style={compact && styles.graphicCompact}><AttendanceSignalGraphic trainer={trainer} /></View>}
         <View style={styles.trailing}>
           <Ionicons name="arrow-forward" size={17} color={colors.navy} />
         </View>
@@ -141,6 +144,8 @@ const styles = StyleSheet.create({
     gap: 11,
     overflow: 'hidden',
   },
+  cardCompact: { gap: 8, paddingHorizontal: 12 },
+  graphicCompact: { width: 48, alignItems: 'center', transform: [{ scale: 0.78 }] },
   orb: {
     position: 'absolute',
     width: 122,

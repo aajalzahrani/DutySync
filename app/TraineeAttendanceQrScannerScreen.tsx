@@ -40,7 +40,8 @@ export default function TraineeAttendanceQrScannerScreen({ navigation, route }: 
       if (!result.preview.requiresLateJustification) setLateJustification('');
       setState('preview');
     } catch (error: any) {
-      setMessage(String(error?.message || 'This attendance code could not be verified.'));
+      console.log('Attendance QR preview error:', error);
+      setMessage('This attendance code could not be verified.');
       setState('error');
     }
   }
@@ -54,14 +55,15 @@ export default function TraineeAttendanceQrScannerScreen({ navigation, route }: 
       setPreview((current) => current ? { ...current, ...result.session } : current);
       setState('success');
     } catch (error: any) {
-      const nextMessage = String(error?.message || 'Attendance could not be confirmed.');
+      console.log('Attendance QR confirmation error:', error);
+      const rawMessage = String(error?.message || '');
       const details = error?.details && typeof error.details === 'object' ? error.details : {};
-      if (expectedPurpose === 'check_out' && (details?.code === 'daily_clinical_progress_required' || /(?:Daily Clinical Progress|Daily Statistics and Evaluation).*before checking out/i.test(nextMessage))) {
+      if (expectedPurpose === 'check_out' && (details?.code === 'daily_clinical_progress_required' || /(?:Daily Clinical Progress|Daily Statistics and Evaluation).*before checking out/i.test(rawMessage))) {
         setProgressRequiredDateKey(String(details?.dateKey || preview?.date || route?.params?.dateKey || '').trim());
         setMessage('Complete and submit your Daily Statistics and Evaluation before checking out.');
       } else {
         setProgressRequiredDateKey('');
-        setMessage(nextMessage);
+        setMessage('Attendance could not be confirmed. Try again.');
       }
       setState('error');
     }

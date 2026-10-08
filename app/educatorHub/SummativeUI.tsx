@@ -165,7 +165,7 @@ export function RevisionHistorySnapshots({ history }: { history?: SummativeRevie
         <View style={s.historyIcon}><Ionicons name="layers-outline" size={18} color="#B4483E" /></View>
         <View style={s.historyHeadingCopy}>
           <Text style={s.timelineTitle}>Previous Versions</Text>
-          <Text style={s.historyCaption}>Preserved separately from the current evaluation</Text>
+          <Text style={s.historyCaption}>Review earlier versions of this evaluation</Text>
         </View>
       </View>
       {revisions.map((entry) => (
@@ -183,7 +183,7 @@ export function RevisionHistorySnapshots({ history }: { history?: SummativeRevie
           })}
           {entry.previousEducatorNoteAssignment ? <Text style={s.historyText}><Text style={s.historyTextLabel}>Educator note: </Text>{entry.previousEducatorNoteAssignment}</Text> : null}
           {entry.previousPreceptorRecommendations ? <Text style={s.historyText}><Text style={s.historyTextLabel}>Preceptor recommendations: </Text>{entry.previousPreceptorRecommendations}</Text> : null}
-          {entry.previousPrecepteeRecommendations ? <Text style={s.historyText}><Text style={s.historyTextLabel}>Preceptee recommendations: </Text>{entry.previousPrecepteeRecommendations}</Text> : null}
+          {entry.previousPrecepteeRecommendations ? <Text style={s.historyText}><Text style={s.historyTextLabel}>Orientee recommendations: </Text>{entry.previousPrecepteeRecommendations}</Text> : null}
         </View>
       ))}
     </View>

@@ -165,8 +165,23 @@ check('Clinical Snapshot stays two-column in the Orientee and Educator review su
 check('raw service error messages are not surfaced by the patched permission screens', () => {
   const patchedErrorSurfaces = permissionUi.filter(([name]) => name !== 'Education trainer workspace');
   for (const [name, source] of patchedErrorSurfaces) {
-    assert(!/\?\.message\s*\|\|/.test(source), name);
-    assert(!/String\([^\n]*\.message/.test(source), name);
+    let exposedSource = source;
+    if (name === 'Attendance') {
+      // A raw error is needed only for internal QR / justification / progress routing.
+      // No raw backend error is allowed to reach any user-facing state or alert.
+      const internalClassification = "const rawMessage = String(selfError?.message || '');";
+      assert(source.includes(internalClassification), 'Attendance: internal error classification must be preserved');
+      assert(source.includes("const message = `Could not ${attendanceAction === 'check_in' ? 'check in' : 'check out'} right now.`;"), 'Attendance: friendly error copy missing');
+      const classificationLines = source.split(/\r?\n/).filter((line) => /\brawMessage\b/.test(line));
+      assert.equal(classificationLines.length, 4, 'Attendance: raw error use must be limited to the known routing branches');
+      assert(classificationLines[0].includes(internalClassification), 'Attendance: raw error use must begin with its private declaration');
+      for (const line of classificationLines.slice(1)) {
+        assert(/\.test\(rawMessage\)/.test(line), 'Attendance: raw error may only be read by branch classifiers');
+      }
+      exposedSource = source.replace(internalClassification, '');
+    }
+    assert(!/\?\.message\s*\|\|/.test(exposedSource), name);
+    assert(!/String\([^\n]*\.message/.test(exposedSource), name);
   }
 });
 
