@@ -91,7 +91,9 @@ export type ScheduleCodeOptions = {
   sheetName?: string;
 };
 
+export const EDUCATION_WEEKEND_MIN_9D_DAYS: 3;
 export function normalizeScheduleCode(code: unknown): string;
+export function educationWeekendWorkweekDateKeys(dateKey: string): string[];
 export function classifyScheduleCode(code: unknown, options?: ScheduleCodeOptions): ScheduleCodeClassification;
 export function isEducation9DCode(code: unknown): boolean;
 export function isNineDutyCode(code: unknown): boolean;

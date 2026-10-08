@@ -48,8 +48,11 @@ function workflowSnapshot(record) {
     shiftSatisfaction: roundNumber(record?.shiftSatisfaction),
     traineeReflection: clean(record?.traineeReflection, 500),
     trainerVerifiedStatistics: sortedNumericMap(record?.trainerVerifiedStatistics),
+    educatorVerifiedStatistics: sortedNumericMap(record?.educatorVerifiedStatistics),
     trainerRatings: sortedTextMap(record?.trainerRatings),
     trainerCriterionComments: sortedTextMap(record?.trainerCriterionComments),
+    educatorRatings: sortedTextMap(record?.educatorRatings),
+    educatorCriterionComments: sortedTextMap(record?.educatorCriterionComments),
     preceptorComment: clean(record?.preceptorComment, 500),
     assignment: clean(record?.assignment, 500),
     educatorComment: clean(record?.educatorComment, 500),
@@ -110,6 +113,12 @@ function diffWorkflowSnapshots(beforeSnapshot, afterSnapshot, record) {
     pushChange(changes, `trainerVerifiedStatistics.${id}`, item?.label || id, 'Preceptor verification', before.trainerVerifiedStatistics?.[id], after.trainerVerifiedStatistics?.[id]);
   });
 
+  const educatorVerifiedKeys = new Set([...Object.keys(before.educatorVerifiedStatistics || {}), ...Object.keys(after.educatorVerifiedStatistics || {})]);
+  [...educatorVerifiedKeys].sort().forEach((id) => {
+    const item = stats.get(id);
+    pushChange(changes, `educatorVerifiedStatistics.${id}`, item?.label || id, 'Educator verification', before.educatorVerifiedStatistics?.[id], after.educatorVerifiedStatistics?.[id]);
+  });
+
   const ratingKeys = new Set([...Object.keys(before.trainerRatings || {}), ...Object.keys(after.trainerRatings || {})]);
   [...ratingKeys].sort().forEach((id) => {
     const domain = domains.get(id);
@@ -122,6 +131,20 @@ function diffWorkflowSnapshots(beforeSnapshot, afterSnapshot, record) {
   [...commentKeys].sort().forEach((id) => {
     const domain = domains.get(id);
     pushChange(changes, `trainerCriterionComments.${id}`, `${domain?.label || id} comment`, 'Preceptor rating', before.trainerCriterionComments?.[id], after.trainerCriterionComments?.[id], 'text');
+  });
+
+  const educatorRatingKeys = new Set([...Object.keys(before.educatorRatings || {}), ...Object.keys(after.educatorRatings || {})]);
+  [...educatorRatingKeys].sort().forEach((id) => {
+    const domain = domains.get(id);
+    const beforeValue = before.educatorRatings?.[id] ? ratingLabel(before.educatorRatings[id]) : '';
+    const afterValue = after.educatorRatings?.[id] ? ratingLabel(after.educatorRatings[id]) : '';
+    pushChange(changes, `educatorRatings.${id}`, domain?.label || id, 'Educator rating', beforeValue, afterValue, 'rating');
+  });
+
+  const educatorCommentKeys = new Set([...Object.keys(before.educatorCriterionComments || {}), ...Object.keys(after.educatorCriterionComments || {})]);
+  [...educatorCommentKeys].sort().forEach((id) => {
+    const domain = domains.get(id);
+    pushChange(changes, `educatorCriterionComments.${id}`, `${domain?.label || id} comment`, 'Educator rating', before.educatorCriterionComments?.[id], after.educatorCriterionComments?.[id], 'text');
   });
 
   pushChange(changes, 'preceptorComment', 'Preceptor comment', 'Preceptor', before.preceptorComment, after.preceptorComment, 'text');

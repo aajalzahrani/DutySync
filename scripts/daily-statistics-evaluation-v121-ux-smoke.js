@@ -206,13 +206,17 @@ check('trainer return reason requires 50 to 500 characters', () => {
   assert(backend.includes("dailyProgressRequiredNote(payload?.reason, 'Return reason')"));
 });
 
-check('educator comment is mandatory for both final approval and return and capped at 500', () => {
-  assert(educator.includes('comment.trim().length < MIN_NOTE_CHARACTERS || comment.trim().length > MAX_NOTE_CHARACTERS'));
+check('educator note is optional on direct routes and required on Preceptor routes, capped at 500', () => {
+  assert(educator.includes('const commentLength = comment.trim().length'));
+  assert(educator.includes('? commentLength > MAX_NOTE_CHARACTERS'));
+  assert(educator.includes(': commentLength < MIN_NOTE_CHARACTERS || commentLength > MAX_NOTE_CHARACTERS'));
   assert(educator.includes('maxLength={MAX_NOTE_CHARACTERS}'));
-  assert(educator.includes('decideDailyClinicalEducatorReview({ directoryId: record.directoryId, recordId: record.id, decision, educatorComment: comment, reason, expectedRevision: record.revision })'));
-  const requiredCommentIndex = backend.indexOf("const educatorComment = dailyProgressRequiredNote(payload?.educatorComment, 'Educator comment')");
-  assert(requiredCommentIndex >= 0);
-  assert(backend.indexOf("if (decision === 'return')", requiredCommentIndex) > requiredCommentIndex);
+  assert(educator.includes('decideDailyClinicalEducatorReview({ directoryId: record.directoryId, recordId: record.id, decision, educatorComment: comment, reason, expectedRevision: record.revision,'));
+  assert(educator.includes('verifiedStatistics: directStatistics'));
+  assert(educator.includes('EDUCATOR COMMENT · OPTIONAL'));
+  assert(backend.includes("const educatorComment = current.requiresTrainer === false"));
+  assert(backend.includes("? dailyProgressOptionalNote(payload?.educatorComment, 'Educator comment')"));
+  assert(backend.includes(": dailyProgressRequiredNote(payload?.educatorComment, 'Educator comment')"));
 });
 
 check('educator return reason requires 50 to 500 characters', () => {

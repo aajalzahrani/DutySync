@@ -116,10 +116,10 @@ check("all non-runtime topology fields are unchanged", () => {
   assert.equal(sha256(JSON.stringify(invariant)), "B77F870C00666B25E9F7B2AC2C3130BDAC10EC6C76053DF85A3CFE786B5DC8F8");
 });
 
-check("Function implementation matches Daily Progress Premium v1.0.0 plus current production platform", () => {
+check("Function implementation matches reviewed Orientee Cutover v1.1.2 staged server source", () => {
   const source = functionJavaScriptDigest();
   assert.equal(source.files.length, 55);
-  assert.equal(source.sha256, "64E6595CAB028180E360C5D7E63C08CE58C9A839A38721FFE332EB45C04860F4");
+  assert.equal(source.sha256, "2FBBDC4E5F8F64B5B5D76B388CA23AD0D92C1DB8D687F6D7CB532D69DAA42DE6");
 });
 
 check("Functions dependency declarations match the reviewed server document runtime", () => {
@@ -174,9 +174,9 @@ check("app and EAS native configuration are byte-for-byte unchanged", () => {
   assert.equal(easConfig.build?.production?.node, "20.19.4");
 });
 
-check("query surface matches the reviewed Daily Progress Premium + current platform contract", () => {
+check("query surface matches the reviewed Orientee App Authority v1.0.0 contract", () => {
   assert.equal(contract.querySurface?.fileCount, 68);
-  assert.equal(contract.querySurface?.overallSha256, "9DB52839AE5DDCB5004B732D6753454559684C1ED0B131DBC494D833189FEAB6");
+  assert.equal(contract.querySurface?.overallSha256, "EFA857D3DCB868F3EE78CA387EDC07950661DD1AC22443C3B61CD8C877C4CB02");
   assert.equal((readJson("firestore.indexes.json").indexes || []).length, 45);
 });
 

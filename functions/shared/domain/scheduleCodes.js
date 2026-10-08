@@ -8,6 +8,7 @@ const LEAVE_CODES = new Set([
   "MTL", "MTEL", "ACL", "MX", "GSO", "BLS", "NRP", "ACLS", "PALS",
 ]);
 const NINE_DUTY_EXACT_CODES = new Set(["ED", "P1", "P7", "P11", "P15", "RH1", "BR1", "C1", "OR"]);
+const EDUCATION_WEEKEND_MIN_9D_DAYS = 3;
 const SUPERVISOR_DAY_CODES = new Set(["DS", "AD", "PD", "GDS"]);
 const SUPERVISOR_NIGHT_CODES = new Set(["NS", "AN", "PN", "GNS"]);
 const GC_SUPERVISOR_CODES = new Set(["GDS", "GNS"]);
@@ -76,10 +77,23 @@ function addDateKeyDays(dateKey, days) {
 }
 
 /**
- * Weekend Education continuity is intentionally narrow: Friday/Saturday only,
- * bridged by the surrounding Thursday and Sunday calendar dates. Callers must
- * still prove that the same employee is 9D on both surrounding effective duty
- * snapshots before granting 9D authority.
+ * Education weekend access is tied to the same roster week as the Friday/Saturday
+ * being opened. The qualifying workweek is always the preceding Sunday-Thursday.
+ * Each calendar day can contribute at most once to the 3-day 9D threshold.
+ */
+function educationWeekendWorkweekDateKeys(dateKey) {
+  const parsed = parseDateKeyUtc(dateKey);
+  if (!parsed) return [];
+  const weekday = parsed.getUTCDay();
+  if (weekday !== 5 && weekday !== 6) return [];
+  const sundayOffset = weekday === 5 ? -5 : -6;
+  return Array.from({ length: 5 }, (_, index) => addDateKeyDays(dateKey, sundayOffset + index));
+}
+
+/**
+ * Legacy Thursday/Sunday bridge helper retained for compatibility with older
+ * non-authority callers. Educator Hub and Attendance Control access MUST use
+ * educationWeekendWorkweekDateKeys() plus EDUCATION_WEEKEND_MIN_9D_DAYS.
  */
 function weekendEducationBridgeDateKeys(dateKey) {
   const parsed = parseDateKeyUtc(dateKey);
@@ -692,7 +706,9 @@ function isDateOnOrAfterCutoff(date, cutoff) {
 }
 
 module.exports = {
+  EDUCATION_WEEKEND_MIN_9D_DAYS,
   classifyScheduleCode,
+  educationWeekendWorkweekDateKeys,
   findFirstOutOfServiceDate,
   getAreaForCode,
   getDisplayLabelForCode,

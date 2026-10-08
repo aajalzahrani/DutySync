@@ -36,6 +36,7 @@ import type {
   DailyClinicalDashboardData,
   DailyClinicalProgressEvidence,
   DailyClinicalProgressProfile,
+  DailyClinicalQueueItem,
   DailyClinicalProgressRecord,
 } from './dailyClinicalProgressTypes';
 import DailyClinicalProgressTimeline from './DailyClinicalProgressTimeline';
@@ -67,6 +68,8 @@ export default function ClinicalProgressWorkspace({ navigation, route }: any) {
   const [review, setReview] = useState<DailyClinicalProgressRecord | null>(null);
   const [reviewCanDelete, setReviewCanDelete] = useState(false);
   const [reviewLoading, setReviewLoading] = useState(false);
+  const [withPreceptorOpen, setWithPreceptorOpen] = useState(false);
+  const [withPreceptorFilter, setWithPreceptorFilter] = useState<'all' | 'awaiting' | 'returned' | 'overdue'>('all');
 
   useAndroidNoHistoryBackFallback(navigation, { name: 'EducatorHub', params: { user } }, !review);
 
@@ -160,7 +163,7 @@ export default function ClinicalProgressWorkspace({ navigation, route }: any) {
     return (
       <EducatorReview
         record={review}
-        readOnly={viewAsPreview}
+        readOnly={viewAsPreview || review.status !== 'pending_educator'}
         canDelete={reviewCanDelete && !viewAsPreview}
         onBack={() => { setReview(null); setReviewCanDelete(false); }}
         onDone={async () => {
@@ -189,13 +192,22 @@ export default function ClinicalProgressWorkspace({ navigation, route }: any) {
             <Text style={s.title}>Daily Statistics and Evaluation</Text>
             <Text style={s.subtitle}>Search orientees and review evaluations that need your attention.</Text>
             <View style={s.metrics}>
-              <Metric value={dashboard?.summary.pendingTrainer || 0} label="WITH PRECEPTOR" />
+              <Metric value={dashboard?.summary.pendingTrainer || 0} label="WITH PRECEPTOR" onPress={() => setWithPreceptorOpen((value) => !value)} active={withPreceptorOpen} />
               <View style={s.metricDivider} />
               <Metric value={dashboard?.summary.pendingEducator || 0} label="TO REVIEW" accent />
               <View style={s.metricDivider} />
               <Metric value={dashboard?.summary.finalized || 0} label="COMPLETED" />
             </View>
           </LinearGradient>
+
+          {withPreceptorOpen ? (
+            <WithPreceptorPanel
+              items={dashboard?.withPreceptor || []}
+              filter={withPreceptorFilter}
+              onFilter={setWithPreceptorFilter}
+              onOpen={(item) => void openReview(item.directoryId, item.id)}
+            />
+          ) : null}
 
           {!!error && <View style={s.error}><Ionicons name="alert-circle-outline" size={17} color="#A8473D" /><Text style={s.errorText}>{error}</Text></View>}
 
@@ -376,20 +388,29 @@ function EducatorReview({ record, readOnly, canDelete, onBack, onDone }: { recor
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const template = useMemo(() => DOMAIN.getDailyClinicalTemplate(record.area, record.trackId), [record.area, record.trackId]);
-  const values = Object.keys(record.trainerVerifiedStatistics || {}).length ? record.trainerVerifiedStatistics : record.statistics;
-  const displayArea = record.trackLabel || (record.area === 'ambulatory' ? 'Ambulatory' : record.area === 'gc' ? 'General Care' : 'Critical Care');
   const direct = !record.requiresTrainer;
+  const [directStatistics, setDirectStatistics] = useState<Record<string, number>>(() => ({ ...(record.statistics || {}), ...(record.educatorVerifiedStatistics || {}) }));
+  const [directRatings, setDirectRatings] = useState<Record<string, string>>(() => ({ ...(record.educatorRatings || {}) }));
+  const [directCriterionComments, setDirectCriterionComments] = useState<Record<string, string>>(() => ({ ...(record.educatorCriterionComments || {}) }));
+  const values = { ...(record.statistics || {}), ...(record.trainerVerifiedStatistics || {}) };
+  const displayArea = record.trackLabel || (record.area === 'ambulatory' ? 'Ambulatory' : record.area === 'gc' ? 'General Care' : 'Critical Care');
   const clinicalItems = (template?.sections || []).flatMap((section: any) => section.items || []).filter((field: any) => Object.prototype.hasOwnProperty.call(values || {}, field.id));
   const educationItems = DOMAIN.COMMON_EDUCATION_ITEMS.filter((field: any) => Object.prototype.hasOwnProperty.call(record.education || {}, field.id));
-  const commentInvalid = comment.trim().length < MIN_NOTE_CHARACTERS || comment.trim().length > MAX_NOTE_CHARACTERS;
+  const changedClinicalItems = clinicalItems.filter((field: any) => Object.prototype.hasOwnProperty.call(record.trainerVerifiedStatistics || {}, field.id) && Number(record.trainerVerifiedStatistics?.[field.id] || 0) !== Number(record.statistics?.[field.id] || 0));
+  const commentLength = comment.trim().length;
+  const commentInvalid = direct
+    ? commentLength > MAX_NOTE_CHARACTERS
+    : commentLength < MIN_NOTE_CHARACTERS || commentLength > MAX_NOTE_CHARACTERS;
+  const directLowCommentsComplete = !direct || DOMAIN.EVALUATION_DOMAINS.every((domain: any) => !['below_average','unacceptable'].includes(directRatings[domain.id]) || String(directCriterionComments[domain.id] || '').trim().length >= MIN_NOTE_CHARACTERS);
 
   async function decide(decision: 'approve' | 'return') {
     if (readOnly || submitting) return;
-    if (commentInvalid) { Alert.alert('Educator comment', `Enter ${MIN_NOTE_CHARACTERS}–${MAX_NOTE_CHARACTERS} characters.`); return; }
+    if (commentInvalid) { Alert.alert('Educator comment', direct ? `Keep the optional Educator comment within ${MAX_NOTE_CHARACTERS} characters.` : `Enter ${MIN_NOTE_CHARACTERS}–${MAX_NOTE_CHARACTERS} characters.`); return; }
+    if (direct && !directLowCommentsComplete) { Alert.alert('Coaching comment', `Below Average and Unacceptable ratings require at least ${MIN_NOTE_CHARACTERS} characters.`); return; }
     if (decision === 'return' && (reason.trim().length < MIN_NOTE_CHARACTERS || reason.trim().length > MAX_NOTE_CHARACTERS)) { Alert.alert('Return reason', `Enter ${MIN_NOTE_CHARACTERS}–${MAX_NOTE_CHARACTERS} characters.`); return; }
     setSubmitting(true);
     try {
-      await decideDailyClinicalEducatorReview({ directoryId: record.directoryId, recordId: record.id, decision, educatorComment: comment, reason, expectedRevision: record.revision });
+      await decideDailyClinicalEducatorReview({ directoryId: record.directoryId, recordId: record.id, decision, educatorComment: comment, reason, expectedRevision: record.revision, ...(direct ? { verifiedStatistics: directStatistics, ratings: directRatings, criterionComments: directCriterionComments } : {}) } as any);
       const returnedCopy = direct ? 'Returned to Orientee.' : 'Returned to Preceptor.';
       Alert.alert(decision === 'approve' ? 'Finalized' : 'Returned', decision === 'approve' ? 'Daily Statistics and Evaluation is finalized.' : returnedCopy, [{ text: 'OK', onPress: onDone }]);
     } catch (nextError: any) { console.log('Educator Daily Progress action error:', nextError); Alert.alert('Could not complete review', 'Please try again.'); }
@@ -416,14 +437,14 @@ function EducatorReview({ record, readOnly, canDelete, onBack, onDone }: { recor
 
     <PremiumCard><Text style={s.cardKicker}>REVIEW TEAM</Text><Text style={s.cardTitle}>People on this entry</Text><DailyClinicalIdentityStrip orienteeName={record.traineeName||'Orientee'} preceptorName={record.trainerName||''} assignedEducatorName={record.assignedEducatorName||''} requiresTrainer={record.requiresTrainer}/></PremiumCard>
 
-    <PremiumCard><Text style={s.cardKicker}>ORIENTEE SUBMISSION</Text><Text style={s.cardTitle}>Clinical Snapshot</Text><View style={s.snapshotGrid}>{clinicalItems.map((field:any)=><View key={field.id} style={s.snapshot}><Text style={s.snapshotValue}>{Number(values?.[field.id]||0)}</Text><Text numberOfLines={3} style={s.snapshotLabel}>{field.label}</Text></View>)}{educationItems.map((field:any)=><View key={field.id} style={s.snapshot}><Text style={s.snapshotValue}>{Number(record.education?.[field.id]||0)}</Text><Text numberOfLines={3} style={s.snapshotLabel}>{field.label}</Text></View>)}</View>{!clinicalItems.length&&!educationItems.length?<Text style={s.emptyInline}>No clinical counters were recorded.</Text>:null}<View style={s.satisfactionReadOnly}><Text style={s.satisfactionReadOnlyLabel}>SHIFT SATISFACTION</Text><Text style={s.satisfactionReadOnlyValue}>{record.shiftSatisfaction || '—'} / 5</Text></View></PremiumCard>
+    <PremiumCard><Text style={s.cardKicker}>ORIENTEE SUBMISSION</Text><Text style={s.cardTitle}>{direct ? 'Verify clinical activity' : 'Clinical Snapshot'}</Text>{direct?<Text style={s.identityNote}>For this placement, the Educator completes the Preceptor verification and evaluation before final approval.</Text>:null}<View style={s.snapshotGrid}>{clinicalItems.map((field:any)=>direct?<View key={field.id} style={s.directVerifyCard}><Text numberOfLines={2} style={s.snapshotLabel}>{field.label}</Text><View style={s.directVerifyRow}><TouchableOpacity style={s.stepMini} onPress={()=>setDirectStatistics((v)=>({...v,[field.id]:Math.max(0,Number(v[field.id]||0)-1)}))} disabled={readOnly}><Ionicons name="remove" size={15} color="#6651C7"/></TouchableOpacity><TextInput value={String(Number(directStatistics[field.id] ?? record.statistics?.[field.id] ?? 0))} onChangeText={(text)=>setDirectStatistics((v)=>{const cleaned=field.unit==='count'||!field.unit?text.replace(/[^0-9]/g,''):text.replace(/[^0-9.]/g,''); const parsed=Number(cleaned||0); const normalized=field.unit==='count'||!field.unit?Math.round(parsed):Math.round(parsed*10)/10; return {...v,[field.id]:Math.max(0,normalized)};})} editable={!readOnly} keyboardType={field.unit==='count'||!field.unit?'number-pad':'decimal-pad'} style={s.directVerifyInput}/><TouchableOpacity style={s.stepMini} onPress={()=>setDirectStatistics((v)=>({...v,[field.id]:Number(v[field.id] ?? record.statistics?.[field.id] ?? 0)+1}))} disabled={readOnly}><Ionicons name="add" size={15} color="#6651C7"/></TouchableOpacity></View><Text style={s.reportedHint}>Orientee reported {Number(record.statistics?.[field.id]||0)}</Text></View>:<View key={field.id} style={s.snapshot}><Text style={s.snapshotValue}>{Number(values?.[field.id]||0)}</Text><Text numberOfLines={3} style={s.snapshotLabel}>{field.label}</Text></View>)}{educationItems.map((field:any)=><View key={field.id} style={s.snapshot}><Text style={s.snapshotValue}>{Number(record.education?.[field.id]||0)}</Text><Text numberOfLines={3} style={s.snapshotLabel}>{field.label}</Text></View>)}</View>{!clinicalItems.length&&!educationItems.length?<Text style={s.emptyInline}>No clinical counters were recorded.</Text>:null}{!direct&&changedClinicalItems.length?<View style={s.adjustmentsBox}><View style={s.adjustmentsHead}><Ionicons name="git-compare-outline" size={16} color="#6651C7"/><Text style={s.adjustmentsTitle}>{changedClinicalItems.length} PRECEPTOR {changedClinicalItems.length===1?'ADJUSTMENT':'ADJUSTMENTS'}</Text></View>{changedClinicalItems.map((field:any)=><View key={field.id} style={s.adjustmentRow}><Text numberOfLines={2} style={s.adjustmentLabel}>{field.label}</Text><Text style={s.adjustmentValues}>{Number(record.statistics?.[field.id]||0)} → {Number(record.trainerVerifiedStatistics?.[field.id]||0)}</Text></View>)}</View>:null}<View style={s.satisfactionReadOnly}><Text style={s.satisfactionReadOnlyLabel}>SHIFT SATISFACTION</Text><Text style={s.satisfactionReadOnlyValue}>{record.shiftSatisfaction || '—'} / 5</Text></View></PremiumCard>
     <PremiumCard><Text style={s.cardKicker}>ORIENTEE COMMENT</Text><Text style={record.traineeReflection?s.readOnlyNote:s.emptyInline}>{record.traineeReflection||'No Orientee Comment recorded.'}</Text></PremiumCard>
 
-    <PremiumCard><Text style={s.cardKicker}>PRECEPTOR REVIEW</Text><Text style={s.cardTitle}>{direct ? 'Not required for this route' : (record.trainerName || 'Preceptor')}</Text>{direct?<View style={s.directCallout}><Ionicons name="git-branch-outline" size={17} color="#17677A"/><Text style={s.directCalloutText}>Preceptor review is not required for this placement.</Text></View>:<>{DOMAIN.EVALUATION_DOMAINS.map((domain:any)=>{const rating=record.trainerRatings?.[domain.id]; const criterionComment=record.trainerCriterionComments?.[domain.id]; return <View key={domain.id} style={s.educatorReadRating}><View style={{flex:1,minWidth:0}}><Text style={s.numberLabel}>{domain.label}</Text><Text style={s.sectionMeta}>{domain.description}</Text>{criterionComment?<View style={s.criterionReadComment}><Text style={s.criterionReadLabel}>ITEM COMMENT</Text><Text style={s.criterionReadText}>{criterionComment}</Text></View>:null}</View><View style={s.trainerRatingPill}><Text style={s.trainerRatingText}>{rating ? DOMAIN.RATING_LABELS[rating] : 'NOT RATED'}</Text></View></View>;})}{record.preceptorComment?<Callout label="Preceptor Comment" value={record.preceptorComment}/>:null}{record.assignment?<Callout label="Assignment" value={record.assignment}/>:null}</>}</PremiumCard>
+    <PremiumCard><Text style={s.cardKicker}>{direct ? 'EDUCATOR CLINICAL EVALUATION · OPTIONAL' : 'PRECEPTOR REVIEW'}</Text><Text style={s.cardTitle}>{direct ? 'Add clinical insight when it helps' : (record.trainerName || 'Preceptor')}</Text>{direct?<><View style={s.optionalEvaluationCallout}><View style={s.optionalEvaluationIcon}><Ionicons name="sparkles-outline" size={17} color="#17677A"/></View><View style={{flex:1,minWidth:0}}><Text style={s.optionalEvaluationTitle}>Optional clinical evaluation</Text><Text style={s.optionalEvaluationText}>Rate only the criteria you observed. Unrated criteria stay N/A and are excluded from trends. A coaching comment is required only when a selected rating is Below Average or Unacceptable.</Text></View></View>{DOMAIN.EVALUATION_DOMAINS.map((domain:any)=>{const rating=directRatings[domain.id]||''; const low=['below_average','unacceptable'].includes(rating); const clearRating=()=>{setDirectRatings((current)=>{const next={...current}; delete next[domain.id]; return next;}); setDirectCriterionComments((current)=>{const next={...current}; delete next[domain.id]; return next;});}; return <View key={domain.id} style={s.ratingBlock}><View style={s.optionalRatingHeader}><View style={{flex:1,minWidth:0}}><Text style={s.numberLabel}>{domain.label}</Text><Text style={s.sectionMeta}>{domain.description}</Text></View><TouchableOpacity disabled={readOnly||!rating} style={[s.naPill,!rating&&s.naPillActive]} onPress={clearRating} activeOpacity={0.82}><Text style={[s.naPillText,!rating&&s.naPillTextActive]}>N/A</Text></TouchableOpacity></View><View style={s.ratingChoices}>{DOMAIN.PERFORMANCE_RATINGS.map((option:string)=><TouchableOpacity key={option} disabled={readOnly} style={[s.ratingChoice,rating===option&&s.ratingChoiceOn]} onPress={()=>{if(rating===option){clearRating();return;} setDirectRatings((v)=>({...v,[domain.id]:option}));}}><Text style={[s.ratingChoiceText,rating===option&&s.ratingChoiceTextOn]}>{DOMAIN.RATING_LABELS[option]}</Text></TouchableOpacity>)}</View>{low?<CountedTextArea value={directCriterionComments[domain.id]||''} onChangeText={(value)=>setDirectCriterionComments((v)=>({...v,[domain.id]:value}))} editable={!readOnly} placeholder={`Required coaching comment for ${domain.label}...`} compact requiredMin={MIN_NOTE_CHARACTERS}/>:null}</View>;})}</>:<>{DOMAIN.EVALUATION_DOMAINS.map((domain:any)=>{const rating=record.trainerRatings?.[domain.id]; const criterionComment=record.trainerCriterionComments?.[domain.id]; return <View key={domain.id} style={s.educatorReadRating}><View style={{flex:1,minWidth:0}}><Text style={s.numberLabel}>{domain.label}</Text><Text style={s.sectionMeta}>{domain.description}</Text>{criterionComment?<View style={s.criterionReadComment}><Text style={s.criterionReadLabel}>ITEM COMMENT</Text><Text style={s.criterionReadText}>{criterionComment}</Text></View>:null}</View><View style={s.trainerRatingPill}><Text style={s.trainerRatingText}>{rating ? DOMAIN.RATING_LABELS[rating] : 'NOT RATED'}</Text></View></View>;})}{record.preceptorComment?<Callout label="Preceptor Comment" value={record.preceptorComment}/>:null}{record.assignment?<Callout label="Assignment" value={record.assignment}/>:null}</>}</PremiumCard>
 
-    <PremiumCard><Text style={s.cardKicker}>EDUCATOR COMMENT · REQUIRED</Text><Text style={s.cardTitle}>Final coaching note</Text><CountedTextArea value={comment} onChangeText={setComment} editable={!readOnly} placeholder="Add your final coaching note..." requiredMin={MIN_NOTE_CHARACTERS}/></PremiumCard>
+    <PremiumCard><Text style={s.cardKicker}>{direct ? 'EDUCATOR COMMENT · OPTIONAL' : 'EDUCATOR COMMENT · REQUIRED'}</Text><Text style={s.cardTitle}>{direct ? 'Optional coaching note' : 'Final coaching note'}</Text><CountedTextArea value={comment} onChangeText={setComment} editable={!readOnly} placeholder={direct?'Add a coaching note if it adds value...':'Add your final coaching note...'} requiredMin={direct?0:MIN_NOTE_CHARACTERS}/></PremiumCard>
     <View style={s.returnPanel}><Text style={s.cardKicker}>{direct?'RETURN TO ORIENTEE':'RETURN TO PRECEPTOR'}</Text><Text style={s.cardTitle}>Needs correction?</Text><CountedTextArea value={reason} onChangeText={setReason} editable={!readOnly} placeholder={direct?'Reason for returning to Orientee...':'Reason for returning to Preceptor...'} compact requiredMin={MIN_NOTE_CHARACTERS}/></View>
-    <View style={[s.decisionRow,compact&&s.decisionRowCompact,readOnly&&{opacity:.55}]}><TouchableOpacity style={[s.returnButton,(commentInvalid||reason.trim().length<MIN_NOTE_CHARACTERS||reason.trim().length>MAX_NOTE_CHARACTERS)&&{opacity:.55}]} disabled={submitting||readOnly||commentInvalid||reason.trim().length<MIN_NOTE_CHARACTERS||reason.trim().length>MAX_NOTE_CHARACTERS} onPress={()=>void decide('return')}><Ionicons name="return-down-back-outline" size={17} color="#B65B47"/><Text style={s.returnButtonText}>{direct?'Return to Orientee':'Return to Preceptor'}</Text></TouchableOpacity><TouchableOpacity style={[s.finalButton,commentInvalid&&{opacity:.55}]} disabled={submitting||readOnly||commentInvalid} onPress={()=>void decide('approve')}>{submitting?<ActivityIndicator color="#FFFFFF" size="small"/>:<Ionicons name="checkmark-circle-outline" size={18} color="#FFFFFF"/>}<Text style={s.finalButtonText}>{submitting?'Saving...':'Approve'}</Text></TouchableOpacity></View>
+    <View style={[s.decisionRow,compact&&s.decisionRowCompact,readOnly&&{opacity:.55}]}><TouchableOpacity style={[s.returnButton,(commentInvalid||!directLowCommentsComplete||reason.trim().length<MIN_NOTE_CHARACTERS||reason.trim().length>MAX_NOTE_CHARACTERS)&&{opacity:.55}]} disabled={submitting||readOnly||commentInvalid||!directLowCommentsComplete||reason.trim().length<MIN_NOTE_CHARACTERS||reason.trim().length>MAX_NOTE_CHARACTERS} onPress={()=>void decide('return')}><Ionicons name="return-down-back-outline" size={17} color="#B65B47"/><Text style={s.returnButtonText}>{direct?'Return to Orientee':'Return to Preceptor'}</Text></TouchableOpacity><TouchableOpacity style={[s.finalButton,(commentInvalid||!directLowCommentsComplete)&&{opacity:.55}]} disabled={submitting||readOnly||commentInvalid||!directLowCommentsComplete} onPress={()=>void decide('approve')}>{submitting?<ActivityIndicator color="#FFFFFF" size="small"/>:<Ionicons name="checkmark-circle-outline" size={18} color="#FFFFFF"/>}<Text style={s.finalButtonText}>{submitting?'Saving...':'Approve'}</Text></TouchableOpacity></View>
 
     <DailyClinicalProgressTimeline timeline={record.timeline} title="Daily Progress history" />
 
@@ -455,8 +476,24 @@ function Callout({ label, value }: { label: string; value: string }) {
   return <View style={s.callout}><Text style={s.calloutLabel}>{label}</Text><Text style={s.calloutValue}>{value}</Text></View>;
 }
 
-function Metric({ value, label, accent }: { value: number; label: string; accent?: boolean }) {
-  return <View style={s.metric}><Text style={[s.metricValue, accent && s.metricAccent]}>{value}</Text><Text style={s.metricLabel}>{label}</Text></View>;
+function WithPreceptorPanel({ items, filter, onFilter, onOpen }: { items: DailyClinicalQueueItem[]; filter: 'all'|'awaiting'|'returned'|'overdue'; onFilter: (value: 'all'|'awaiting'|'returned'|'overdue') => void; onOpen: (item: DailyClinicalQueueItem) => void }) {
+  const now = Date.now();
+  const filtered = items.filter((item) => filter === 'all' || (filter === 'awaiting' && item.status === 'pending_trainer') || (filter === 'returned' && item.status === 'returned_to_trainer') || (filter === 'overdue' && item.actionDueAtMs > 0 && item.actionDueAtMs <= now));
+  return <View style={s.preceptorPanel}><View style={s.preceptorPanelHead}><View><Text style={s.preceptorPanelKicker}>LIVE WORKFLOW</Text><Text style={s.preceptorPanelTitle}>With Preceptor · {items.length}</Text></View><View style={s.livePill}><View style={s.liveDot}/><Text style={s.liveText}>LIVE</Text></View></View><View style={s.filterRow}>{(['all','awaiting','returned','overdue'] as const).map((value)=><TouchableOpacity key={value} onPress={()=>onFilter(value)} style={[s.filterChip,filter===value&&s.filterChipOn]}><Text style={[s.filterChipText,filter===value&&s.filterChipTextOn]}>{value.toUpperCase()}</Text></TouchableOpacity>)}</View>{filtered.length?<View style={s.preceptorList}>{filtered.map((item,index)=>{const overdue=item.actionDueAtMs>0&&item.actionDueAtMs<=now; return <TouchableOpacity key={`${item.directoryId}:${item.id}`} style={s.preceptorItem} onPress={()=>onOpen(item)}><View style={s.preceptorIndex}><Text style={s.preceptorIndexText}>{String(index+1).padStart(2,'0')}</Text></View><View style={{flex:1,minWidth:0}}><View style={s.preceptorNameRow}><Text numberOfLines={1} style={s.preceptorName}>{item.traineeName}</Text>{overdue?<View style={s.overduePill}><Text style={s.overdueText}>OVERDUE</Text></View>:null}</View><Text style={s.preceptorMeta}>{item.trackLabel||item.areaLabel} · {item.dateKey}</Text><Text style={s.preceptorOwner}>Preceptor: {item.trainerName||'Assignment issue'}</Text><Text style={[s.preceptorAge,overdue&&s.preceptorAgeOverdue]}>{item.status==='returned_to_trainer'?'Returned to Preceptor':'Awaiting Preceptor Review'} · {elapsedWorkflow(item.updatedAtMs)}</Text></View><Ionicons name="chevron-forward" size={18} color="#9AA1AD"/></TouchableOpacity>;})}</View>:<EmptyBox title="No matching records" subtitle="There are no Daily Statistics records in this workflow filter."/>}</View>;
+}
+
+function elapsedWorkflow(atMs: number) {
+  const delta = Math.max(0, Date.now() - Number(atMs || 0));
+  const hours = Math.floor(delta / 3600000);
+  if (hours < 1) return 'just now';
+  if (hours < 24) return `${hours}h since last update`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ${hours % 24}h since last update`;
+}
+
+function Metric({ value, label, accent, onPress, active }: { value: number; label: string; accent?: boolean; onPress?: () => void; active?: boolean }) {
+  const content = <><Text style={[s.metricValue, accent && s.metricAccent]}>{value}</Text><Text style={s.metricLabel}>{label}</Text>{onPress?<Ionicons name={active?'chevron-up':'chevron-down'} size={12} color="rgba(255,255,255,.72)"/>:null}</>;
+  return onPress ? <TouchableOpacity accessibilityRole="button" accessibilityLabel={`${label}, ${value}`} style={[s.metric,active&&s.metricActive]} onPress={onPress}>{content}</TouchableOpacity> : <View style={s.metric}>{content}</View>;
 }
 
 function SmallMetric({ value, label }: { value: number; label: string }) {
@@ -577,6 +614,15 @@ const s = StyleSheet.create({
   queueMeta: { color: colors.mutedText, fontSize: 9.5, fontWeight: '700', marginTop: 3 },
   reviewPill: { minHeight: 27, borderRadius: 999, backgroundColor: '#FFF0EA', paddingHorizontal: 8, justifyContent: 'center' },
   reviewText: { color: '#B65B47', fontSize: 9, fontWeight: '900', letterSpacing: .45 },
+  optionalEvaluationCallout: { borderRadius: 18, backgroundColor: '#EFF8F7', borderWidth: 1, borderColor: '#D4ECE8', padding: 11, flexDirection: 'row', gap: 9, alignItems: 'flex-start', marginTop: 10, marginBottom: 4 },
+  optionalEvaluationIcon: { width: 34, height: 34, borderRadius: 12, backgroundColor: '#DDF1EE', alignItems: 'center', justifyContent: 'center' },
+  optionalEvaluationTitle: { color: '#17677A', fontSize: 11.5, fontWeight: '900' },
+  optionalEvaluationText: { color: '#4F6970', fontSize: 9.8, lineHeight: 14.5, fontWeight: '700', marginTop: 2 },
+  optionalRatingHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  naPill: { minWidth: 44, height: 27, borderRadius: 999, borderWidth: 1, borderColor: '#D9DEE5', backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 9 },
+  naPillActive: { backgroundColor: '#E9F5F5', borderColor: '#BFDCD9' },
+  naPillText: { color: '#7A8694', fontSize: 8.5, fontWeight: '900', letterSpacing: .45 },
+  naPillTextActive: { color: '#17677A' },
   reviewHero: { borderRadius: 29, padding: 17, marginBottom: 11, overflow: 'hidden' },
   reviewHeroTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   routePill: { minHeight: 31, borderRadius: 999, backgroundColor: 'rgba(255,255,255,.11)', paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 5 },
@@ -613,5 +659,10 @@ const s = StyleSheet.create({
   profileEducator:{color:'#6651C7',fontSize:9.2,fontWeight:'900',marginTop:4}, historyEducator:{color:'#6C6684',fontSize:8.8,fontWeight:'700',marginTop:3},
   identityNote:{color:colors.mutedText,fontSize:9.5,lineHeight:14,fontWeight:'700',marginTop:10}, satisfactionReadOnly:{marginTop:12,borderRadius:15,backgroundColor:'#F4F1FF',padding:10,flexDirection:'row',alignItems:'center',justifyContent:'space-between'}, satisfactionReadOnlyLabel:{color:'#6651C7',fontSize:8.8,fontWeight:'900',letterSpacing:.55}, satisfactionReadOnlyValue:{color:'#6651C7',fontSize:13,fontWeight:'900'}, readOnlyNote:{color:colors.text,fontSize:11.2,lineHeight:18,fontWeight:'600',marginTop:7}, directCallout:{borderRadius:16,backgroundColor:'#EDF7F8',padding:11,marginTop:10,flexDirection:'row',gap:8,alignItems:'flex-start'}, directCalloutText:{flex:1,color:'#3D6870',fontSize:10,lineHeight:15,fontWeight:'700'}, educatorReadRating:{borderTopWidth:1,borderTopColor:'#EDF0F2',paddingVertical:11,flexDirection:'row',alignItems:'flex-start',gap:9}, criterionReadComment:{borderRadius:12,backgroundColor:'#FFF5F0',padding:8,marginTop:7}, criterionReadLabel:{color:'#A85543',fontSize:7.8,fontWeight:'900',letterSpacing:.55}, criterionReadText:{color:'#765A54',fontSize:9.5,lineHeight:14,fontWeight:'700',marginTop:3},
   deleteCard:{borderWidth:1,borderColor:'#F0D4CE',backgroundColor:'#FFFDFC'}, deleteToggle:{flexDirection:'row',alignItems:'center',gap:10}, deleteIcon:{width:40,height:40,borderRadius:14,backgroundColor:'#FFF0ED',alignItems:'center',justifyContent:'center'}, deleteKicker:{color:'#A8473D',fontSize:8.5,fontWeight:'900',letterSpacing:.7}, deleteTitle:{color:colors.text,fontSize:13,fontWeight:'900',marginTop:2}, deleteCopy:{color:colors.mutedText,fontSize:9.3,lineHeight:13,fontWeight:'700',marginTop:2}, deleteBody:{borderTopWidth:1,borderTopColor:'#F2DFDA',marginTop:12,paddingTop:2}, deleteButton:{minHeight:48,borderRadius:16,backgroundColor:'#A8473D',marginTop:10,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:7}, deleteButtonText:{color:'#FFFFFF',fontSize:10.3,fontWeight:'900'},
+  metricActive:{backgroundColor:'rgba(255,255,255,.10)',borderRadius:14},
+  preceptorPanel:{marginTop:-1,marginBottom:12,borderRadius:25,backgroundColor:'#FFFFFF',borderWidth:1,borderColor:'#E4E8EF',padding:14,shadowColor:'#101B3D',shadowOpacity:.08,shadowRadius:18,shadowOffset:{width:0,height:8},elevation:4},
+  preceptorPanelHead:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:10}, preceptorPanelKicker:{color:'#6651C7',fontSize:8.5,fontWeight:'900',letterSpacing:.85}, preceptorPanelTitle:{color:colors.text,fontSize:18,fontWeight:'900',marginTop:3}, livePill:{height:27,borderRadius:999,backgroundColor:'#EFF8F3',paddingHorizontal:9,flexDirection:'row',alignItems:'center',gap:5}, liveDot:{width:6,height:6,borderRadius:3,backgroundColor:'#4F9A72'}, liveText:{color:'#4F7E64',fontSize:8,fontWeight:'900',letterSpacing:.6},
+  filterRow:{flexDirection:'row',flexWrap:'wrap',gap:6,marginTop:12,marginBottom:5}, filterChip:{minHeight:30,borderRadius:999,backgroundColor:'#F4F5F8',paddingHorizontal:10,alignItems:'center',justifyContent:'center'}, filterChipOn:{backgroundColor:'#6651C7'}, filterChipText:{color:'#7C8592',fontSize:8,fontWeight:'900',letterSpacing:.45}, filterChipTextOn:{color:'#FFFFFF'}, preceptorList:{marginTop:4}, preceptorItem:{minHeight:94,borderTopWidth:1,borderTopColor:'#EEF0F4',paddingVertical:11,flexDirection:'row',alignItems:'center',gap:10}, preceptorIndex:{width:38,height:38,borderRadius:14,backgroundColor:'#F0EDFF',alignItems:'center',justifyContent:'center'}, preceptorIndexText:{color:'#6651C7',fontSize:10,fontWeight:'900'}, preceptorNameRow:{flexDirection:'row',alignItems:'center',gap:6}, preceptorName:{flex:1,color:colors.text,fontSize:12.5,fontWeight:'900'}, preceptorMeta:{color:colors.mutedText,fontSize:9.5,fontWeight:'700',marginTop:3}, preceptorOwner:{color:'#5B6470',fontSize:9.5,fontWeight:'800',marginTop:4}, preceptorAge:{color:'#63758A',fontSize:9,fontWeight:'800',marginTop:4}, preceptorAgeOverdue:{color:'#B65B47'}, overduePill:{borderRadius:999,backgroundColor:'#FFF0EA',paddingHorizontal:7,paddingVertical:4}, overdueText:{color:'#B65B47',fontSize:7.5,fontWeight:'900',letterSpacing:.4},
+  adjustmentsBox:{marginTop:12,borderRadius:17,backgroundColor:'#F4F1FF',borderWidth:1,borderColor:'#E4DFFD',padding:10}, adjustmentsHead:{flexDirection:'row',alignItems:'center',gap:6,marginBottom:4}, adjustmentsTitle:{color:'#6651C7',fontSize:8.5,fontWeight:'900',letterSpacing:.55}, adjustmentRow:{minHeight:38,borderTopWidth:1,borderTopColor:'#E5E0F7',flexDirection:'row',alignItems:'center',gap:8}, adjustmentLabel:{flex:1,color:colors.text,fontSize:9.5,fontWeight:'700'}, adjustmentValues:{color:'#6651C7',fontSize:10,fontWeight:'900'}, directVerifyCard:{width:'48%',flexGrow:0,flexShrink:0,borderRadius:16,backgroundColor:'#F7F9FA',borderWidth:1,borderColor:'#E8EDF0',padding:10,minHeight:112}, directVerifyRow:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:5,marginTop:8}, stepMini:{width:30,height:30,borderRadius:10,backgroundColor:'#F0EDFF',alignItems:'center',justifyContent:'center'}, directVerifyInput:{flex:1,minWidth:36,height:34,borderRadius:10,backgroundColor:'#FFFFFF',borderWidth:1,borderColor:'#E2E6EC',color:colors.text,textAlign:'center',fontSize:13,fontWeight:'900',paddingHorizontal:4}, reportedHint:{color:'#818B97',fontSize:8,fontWeight:'700',marginTop:7},
 
 });

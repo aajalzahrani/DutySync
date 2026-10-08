@@ -14,11 +14,12 @@ const {
   trainerMatchesShift,
 } = require("./orienteeMatching");
 const {
+  EDUCATION_WEEKEND_MIN_9D_DAYS,
   classifyScheduleCode,
+  educationWeekendWorkweekDateKeys,
   isEducation9DCode,
   isOrienteeCode,
   normalizeScheduleCode,
-  weekendEducationBridgeDateKeys,
 } = require("./shared/domain/scheduleCodes");
 const {
   getDailyClinicalTemplate,
@@ -1518,6 +1519,14 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
     return new Map(snapshots.filter((item) => item.exists).map((item) => [item.id, item.data() || {}]));
   }
 
+  async function educationWeekendEligibility(employeeId, weekendDateKey) {
+    const weekDateKeys = educationWeekendWorkweekDateKeys(weekendDateKey);
+    if (!weekDateKeys.length) return { eligible: false, education9DDays: 0, weekDateKeys: [] };
+    const dailySets = await Promise.all(weekDateKeys.map((dateKey) => loadEducation9DIds(dateKey)));
+    const education9DDays = dailySets.reduce((count, ids) => count + (ids.has(employeeId) ? 1 : 0), 0);
+    return { eligible: education9DDays >= EDUCATION_WEEKEND_MIN_9D_DAYS, education9DDays, weekDateKeys };
+  }
+
   async function assertAttendanceControlAccess(currentActor) {
     if (currentActor.role === "owner") return { reason: "owner" };
     if (currentActor.employeeId === ATTENDANCE_CONTROL_EMPLOYEE_ID) return { reason: "employee_8994" };
@@ -1526,15 +1535,9 @@ function createTraineeAttendanceHandler({ admin, db, HttpsError, resolveAuthenti
     const today9DIds = await loadEducation9DIds(todayDateKey);
     if (today9DIds.has(currentActor.employeeId)) return { reason: "education_9d" };
 
-    const bridge = weekendEducationBridgeDateKeys(todayDateKey);
-    if (bridge) {
-      const [thursday9DIds, sunday9DIds] = await Promise.all([
-        loadEducation9DIds(bridge.thursdayDateKey),
-        loadEducation9DIds(bridge.sundayDateKey),
-      ]);
-      if (thursday9DIds.has(currentActor.employeeId) && sunday9DIds.has(currentActor.employeeId)) {
-        return { reason: "education_9d", weekendContinuity: true };
-      }
+    const weekend = await educationWeekendEligibility(currentActor.employeeId, todayDateKey);
+    if (weekend.eligible) {
+      return { reason: "education_9d", weekendWeeklyEligibility: true, education9DDays: weekend.education9DDays, weekDateKeys: weekend.weekDateKeys };
     }
 
     throw new HttpsError("permission-denied", "Attendance Control is available to the Owner, eligible 9D Education staff, and employee 8994 only.");

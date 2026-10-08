@@ -336,6 +336,9 @@ export async function decideDailyClinicalEducatorReview(input: {
   educatorComment?: string;
   reason?: string;
   expectedRevision: number;
+  verifiedStatistics?: Record<string, number>;
+  ratings?: Record<string, string>;
+  criterionComments?: Record<string, string>;
 }) {
   const result = await callEducatorHub<{ ok: true; record: DailyClinicalProgressRecord }>('daily_progress_educator_decide', input as any);
   educatorHubReadInFlight.clear();

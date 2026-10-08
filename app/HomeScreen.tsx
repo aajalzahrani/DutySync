@@ -701,7 +701,8 @@ export default function HomeScreen({ navigation, route }: any) {
 
             {!showcase && (!session.isViewAsActive || isViewAsEmployeePreview()) && !isDemoUser(user) && educatorHubHomeAccess.allowed && (
               <EducatorHubHomeCard
-                weekendContinuity={educatorHubHomeAccess.weekendContinuity === true}
+                weekendCoverage={educatorHubHomeAccess.weekendCoverage === true}
+                education9DDays={educatorHubHomeAccess.education9DDays || 0}
                 onPress={() => {
                   const rootNavigation = navigation.getParent?.();
                   if (rootNavigation?.navigate) {

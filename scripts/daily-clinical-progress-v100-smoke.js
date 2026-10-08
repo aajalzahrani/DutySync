@@ -123,16 +123,20 @@ check('View As keeps trainee Daily Clinical Progress read-only without duplicate
   assert(traineeScreen.includes('disabled={viewAsPreview}'));
   assert(traineeScreen.includes("viewAsPreview ? 'Continue' : 'Save & continue'"));
 });
-check('Educator can edit only comment and decision while View As stays read-only', () => {
+check('Direct Educator clinical evaluation is optional while View As stays read-only', () => {
   const service = read('app/educatorHub/educatorHubService.ts');
   const decisionStart = service.indexOf('export async function decideDailyClinicalEducatorReview');
   assert(decisionStart >= 0);
-  const decisionContract = service.slice(decisionStart, decisionStart + 700);
-  assert(!decisionContract.includes('ratings?:'));
+  const decisionContract = service.slice(decisionStart, decisionStart + 1000);
+  assert(decisionContract.includes('verifiedStatistics?:'));
+  assert(decisionContract.includes('ratings?:'));
+  assert(decisionContract.includes('criterionComments?:'));
   assert(!decisionContract.includes('assignment?:'));
   assert(!educatorWorkspace.includes('VIEW AS · READ ONLY'));
-  assert(educatorWorkspace.includes('disabled={submitting||readOnly||commentInvalid||reason.trim().length<MIN_NOTE_CHARACTERS||reason.trim().length>MAX_NOTE_CHARACTERS}'));
-  assert(educatorWorkspace.includes('disabled={submitting||readOnly||commentInvalid}'));
+  assert(educatorWorkspace.includes('EDUCATOR CLINICAL EVALUATION · OPTIONAL'));
+  assert(educatorWorkspace.includes('Unrated criteria stay N/A and are excluded from trends'));
+  assert(!educatorWorkspace.includes('directRatingsComplete'));
+  assert(educatorWorkspace.includes('disabled={submitting||readOnly||commentInvalid||!directLowCommentsComplete'));
 });
 
 check('Client Daily Clinical Progress uses callable service only', () => {

@@ -65,7 +65,7 @@ type UploadStatusKind = RosterType | DirectoryUploadKind;
 type ManualUploadKind = UploadStatusKind;
 
 const SCHEDULE_UPLOAD_TYPES: RosterType[] = ['cc', 'gc', 'ambulatory', 'admin'];
-const DIRECTORY_UPLOAD_TYPES: DirectoryUploadKind[] = ['personnel_file', 'staff_data', 'orientee_data'];
+const DIRECTORY_UPLOAD_TYPES: DirectoryUploadKind[] = ['personnel_file', 'staff_data'];
 const UPLOAD_STATUS_TYPES: UploadStatusKind[] = [...SCHEDULE_UPLOAD_TYPES, ...DIRECTORY_UPLOAD_TYPES];
 
 
@@ -528,7 +528,7 @@ export default function RosterImport({ visible, onClose, user }: Props) {
     const rosterType = uploadKind || detectManualUploadKind(file.name);
 
     if (!rosterType) {
-      throw new Error(`${file.name}: file name must contain Personnel File, Staff Data, Orientee Data, Admin, CC, GC, or Ambulatory.`);
+      throw new Error(`${file.name}: file name must contain Personnel File, Staff Data, Admin, CC, GC, or Ambulatory.`);
     }
 
     const base64 = await FileSystem.readAsStringAsync(file.uri, {
@@ -640,7 +640,7 @@ export default function RosterImport({ visible, onClose, user }: Props) {
       const invalid = detected.filter((x: any) => !x.rosterType).map((x: any) => x.file.name);
 
       if (invalid.length > 0) {
-        Alert.alert('Invalid file name', `These files could not be detected:\n${invalid.join('\n')}\n\nFile names must contain Personnel File, Staff Data, Orientee Data, Admin, CC, GC, or Ambulatory.`);
+        Alert.alert('Invalid file name', `These files could not be detected:\n${invalid.join('\n')}\n\nFile names must contain Personnel File, Staff Data, Admin, CC, GC, or Ambulatory.`);
         return;
       }
 
@@ -1501,9 +1501,6 @@ function detectManualUploadKind(fileName: string): ManualUploadKind | null {
   const name = String(fileName || '').toLowerCase();
   if (name.includes('staff data') || name.includes('staff directory') || name.includes('staff-data')) {
     return 'staff_data';
-  }
-  if (name.includes('orientee data') || name.includes('orientee directory') || name.includes('orientee-data')) {
-    return 'orientee_data';
   }
   if (name.includes('personnel file') || name.includes('personal file') || name.includes('personnel files') || name.includes('personal files') || /(^|[^a-z])pf([^a-z]|$)/.test(name) || /(^|[^a-z])files([^a-z]|$)/.test(name)) {
     return 'personnel_file';

@@ -117,6 +117,7 @@ export type DailyClinicalProgressRecord = {
   assignedEducatorAssignedAtMs: number;
   statistics: Record<string, number>;
   trainerVerifiedStatistics: Record<string, number>;
+  educatorVerifiedStatistics: Record<string, number>;
   education: Record<string, number>;
   observationOnly: boolean;
   shiftSatisfaction: number;
@@ -124,12 +125,16 @@ export type DailyClinicalProgressRecord = {
   trainerRatings: Partial<Record<DailyClinicalEvaluationDomain, DailyClinicalRating>>;
   trainerCriterionComments: Partial<Record<DailyClinicalEvaluationDomain, string>>;
   educatorRatings: Partial<Record<DailyClinicalEvaluationDomain, DailyClinicalRating>>;
+  educatorCriterionComments: Partial<Record<DailyClinicalEvaluationDomain, string>>;
   preceptorComment: string;
   assignment: string;
   trainerReturnReason: string;
   educatorComment: string;
   educatorReturnReason: string;
   actionDueAtMs: number;
+  lastActionAtMs: number;
+  lastActionByName: string;
+  lastActionType: string;
   revision: number;
   createdAtMs: number;
   updatedAtMs: number;
@@ -170,6 +175,7 @@ export type DailyClinicalQueueItem = {
   assignedEducatorName: string;
   status: DailyClinicalProgressStatus;
   updatedAtMs: number;
+  actionDueAtMs: number;
 };
 
 export type DailyClinicalProgressTrendPoint = {
@@ -236,4 +242,5 @@ export type DailyClinicalDashboardData = {
     finalized: number;
   };
   pendingEducator: DailyClinicalQueueItem[];
+  withPreceptor: DailyClinicalQueueItem[];
 };

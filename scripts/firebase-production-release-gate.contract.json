@@ -1206,17 +1206,17 @@
     "functions/educatorSummative.js": "1FDF040D42B90EFA6FC3296CEDD62463D339F8B9A9A2830207AAEE9E41F156F4",
     "functions/educatorSummativeTemplateV1.js": "2112022DC3FC19CA95CED1252FD8293B17E5123A5EF50835D98CD47408256B1C",
     "scripts/firebase-production-release-gate.js": "1B03A2B7CA7412A4A6E50505DB7204D1C52B7B05136D9A9376F3FC12E662B0E5",
-    "scripts/firebase-production-release-gate-smoke.js": "E9F8935A3E93612D4BD3C3B399F36964854C43453547D162C3A80F5DC4AD1FBC",
-    "scripts/node-runtime-22-smoke.js": "171E513247DCB4AC1DEDC8B209A6B778BB563BB5DBE4AB60FAE88D7E0BD977F8",
-    "functions/educatorHub.js": "570DABC4B6A13D4576886D8E870CCBAFD4F4BB4182DDE4A943144434505D7B89",
-    "functions/dailyClinicalProgressWorkflow.js": "E57969B2719F270C10D8B849EA10B8E56ED905426A17C04A29C4EE55DBC40C50",
-    "functions/traineeAttendance.js": "A686AE7A1A49894358A634FC26CBD9AA0441A4601716E431E5D86DC8B42B7F1D",
+    "scripts/firebase-production-release-gate-smoke.js": "4669876B4C35FA14B2B7C202CDE9284C1D4C5C9DFC6F695FCE4BBB376C8CA6F2",
+    "scripts/node-runtime-22-smoke.js": "A6DC683B253CF990FD8CD8E8976E0C6397A9C28495B836528745F499D3997BE7",
+    "functions/educatorHub.js": "12514827CBD81EC7CD4D06860544FD58D06CB466BD159648144D794432B4D0FD",
+    "functions/dailyClinicalProgressWorkflow.js": "95DDA6333584D20385D9D2548A569B7BEE1754AE3CA0E8EF3D78FEA131CC23F6",
+    "functions/traineeAttendance.js": "3843DDBE1FA166C7A8F88366FADEBAC090A3A43B1CB4267716EE4019F2199F2E",
     "scripts/trainee-attendance-wave-smoke.js": "486886987BE2B6EA7B24E89D727C62CE130020854430E611D260B2265A185024",
     "functions/traineeReviewProjection.js": "851E34ACFF734064E3A5E75911FE57606F2A0A9F2279F5F4778187719D6DCBDD",
     "functions/notificationContract.js": "8F47F3ACD874C245EA26E38320F787DFE2BD9339E3116BDF82479D3F2FB35654",
     "scripts/educator-hub-spot-delete-v166-smoke.js": "06FBABA0388DBAC59AD24264CF2CAD0F7FEDE09A6A0D9C4976CECFB5D40235A8",
     "scripts/educator-hub-trainee-events-v170-smoke.js": "673E69DE6A128AC4F5A6E4BB705056DD2889ACD1A280822A2042F2626441270B",
-    "scripts/trainee-attendance-control-weekend-smoke.js": "8E92CFD3E33EBACC9B9961E5D6F6705B8618F85948BD676CE7236F4A3FBC84FF",
+    "scripts/trainee-attendance-control-weekend-smoke.js": "7A82A8BDBD325D91C837B236BD5515F414899B2B37C43D4EE99910F7C0282DA7",
     "scripts/trainee-attendance-attempt-monitor-smoke.js": "94A5EDEE4032D1D4F07560A3B964C02050F1FF0537AC3445E982E8681ACD5754",
     "functions/deviceAccountBinding.js": "30E7FD21B01275DF69C76EB2590BF649F8202F66EA3DE6C036E3D5833856DE27",
     "functions/employeeAuthorityMutation.js": "3155B816E0A854A24A88C3F65BE37B761DC4851AB414156166A6417AD87762B5",
@@ -1236,20 +1236,20 @@
     "scripts/requests-final-production-ux-audit-smoke.js": "405C752E18E10787C24C6ACDC21EE920C665119D881BF0D256E9364E2F5A5CA3",
     "scripts/requests-swap-approval-card-micro-polish-smoke.js": "ABC91C0A8996C1DF7492A206C0721E8E9614FB00F74FC5431D750D9BCAA73BA8",
     "scripts/requests-swap-typography-regression-smoke.js": "462CFB6474341ED981E908A50C5D77E518B350661D94843EE539AD9A52CFCB26",
-    "app/HomeScreen.tsx": "7A17A5DEDDADB6CFA338194B2AC014F16ADA2A66F01DF18F86015A2BB952AA54",
+    "app/HomeScreen.tsx": "92B6B60AC4FBAEE4C3726A574CC4E257870B0714EEB42683A86B413874CD2523",
     "app/TraineeAttendanceControlPanelScreen.tsx": "252CA633D30FFCA6D0E668D5FFF17239CF4DF9F05D995786844B8D595167A8DB",
-    "app/educatorHub/EducatorHubHomeCard.tsx": "0B2DAAAD16769AB0823FDB6AB8C35DF88894713E1A75091C39826CEF17CB5EF8",
+    "app/educatorHub/EducatorHubHomeCard.tsx": "E476FCF9244617B3D8E8C34CE70264666B34766C0ED84FC9EB7FA6C780F5C7A5",
     "app/scheduleCodeContract.ts": "CA80FDA32D281BB01F9FB745279B311910E5FE900939EEE4CDCB0FCD2B903888",
     "app/traineeAttendance/traineeAttendanceTypes.ts": "DFDC87E41938D695DEFF18A8EC6D7E9398E36F27C1ABB8A0882BAE01D65B7D81",
-    "functions/shared/domain/scheduleCodes.js": "B3D0B6C5D2BF76D8E5B4E032E2AAE219AA0A186190AF0472CF87BCCAA3140463",
-    "functions/shared/domain/scheduleCodes.d.ts": "0CBE1879A8845E7503928B9EFBF6D8001317CCA8F6B50735F162668F3067DA50",
+    "functions/shared/domain/scheduleCodes.js": "E91458196B5233B170CE5D0B4EB594F298C30B797B478305D027714C4E645699",
+    "functions/shared/domain/scheduleCodes.d.ts": "7B47647368550C469B2CD0F528680D949007D2800BBA16ABB96FAE5C5AE2A4AD",
     "functions/swapAutoApproval.js": "7C55BE591DE9EAC8B4B44B45D2141D3BF801E59C7508D7135EB62ED92DFA64A3",
     "functions/swapDerivedScheduleSync.js": "5E12A9AF718402416A104C47D5D54C4FD71DFFCF009F0BCBE0BEC8B215A3A393",
     "app/SwapRequestScreen.tsx": "1F9107275D8BE7BBBE9E788B1074C7880C9DF84290491EB2A74BE3CBF20E5AA3",
     "app/SwapInboxScreen.tsx": "6713F9FAC45A7075FB85138F862EC606A5A9BDE1EC81AAC2F534B54E48CB5245",
     "app/useSwapSuggestions.ts": "47D8971AEC26BD5263A323107402A701A2F5FC7A2F827D108D1E0EED5BF206EE",
     "app/swapDecisionService.ts": "7C8E4EB816C9EFED285B5DB63425F5EC1DFCD506A620D1D744DA4C00746B997A",
-    "app/swapReviewReason.ts": "610AE91B92D8CAF5C82F3082426DB77F15873E24F2FBAEEC232C6F7B89F5BE43",
+    "app/swapReviewReason.ts": "C59FE17F8BB6E611CB9847290D2750D3166F3C5A3B8B06F1E8ACC298C8916373",
     "scripts/swap-smart-shift-group-regression-smoke.js": "D1C7C78274D7C20B4B6065B4372AB2C813CB585DD3E5CE4C0C91D0D10DF8ED1F",
     "scripts/swap-auto-approval-platform-smoke.js": "C1F32D2802BF00E5CA7271B79A9031DEF943E9E7738C7E09AFDCC90DABECA87F",
     "scripts/swap-smart-consumption-contract-smoke.js": "BAFF2476190AB98225F7F6F533E6CA86133591C539B35B22603C282A040776BB",
@@ -1286,7 +1286,7 @@
     "app/EventsScreen.tsx": "46F3C93F5DA5311E2E2BC2A5A274CB7EA7006CAB0CAB9B8DAFB9CA9F29A9A1DA",
     "app/educatorHub/EducationTrainerWorkspace.tsx": "D67348259EEB95E6E03EFE5A6202D97AEF74323F2551032E9114B885BC9F930C",
     "app/events/eventCreationAccess.ts": "C8D10D55FBE1D783EFB6CFF935D45A676C7667C7A78CC31D0F4F219FB23CCC35",
-    "scripts/events-education-hub-event-coverage-scope-smoke.js": "7213C33DF87315B60CB5E37FDDB74422A5B9121BB324BF86C6DBC9101DFD7780",
+    "scripts/events-education-hub-event-coverage-scope-smoke.js": "083E4D899FF411852323385F304CD96274FDF03DF5A9C183DFA7BBFA1AC05CBD",
     "scripts/events-role-scope-ux-smoke.ts": "70FDF4EEE5592CA442783C07EC3D44994D59C29DC5FA5E8BF7A03B20405675FC",
     "scripts/events-operational-mutation-transaction-smoke.js": "FA4C7B8D208659E54A7C97444EB76AE2949A31BC1DE0D5005AC34E3C3D2255EE",
     "functions/personnelNotifications.js": "7CC596BD5BE7E29149A7D1E85FF593C92797380FEBEA78DECE6583CFCD9BB56F",
@@ -1306,31 +1306,38 @@
     "scripts/trainee-attendance-verification-mode-smoke.js": "FC04AF1DF31A14FF59B7E20298899DDC4E230658A5D507147CC32898ED6FBCE3",
     "functions/shared/domain/dailyClinicalProgress.js": "23DB0E94D3ABD82B863B4A2A79923A79166FB5AF9A556DBAF3A36070D2911E47",
     "functions/shared/domain/dailyClinicalProgress.d.ts": "6713123DAD3F75A7F4066D465B8F486A711021F2C3C635C74DE7063990BE8E7D",
-    "scripts/daily-clinical-progress-v100-smoke.js": "22C6180DDBAAC28C168BCB6F91A1DA3411AC53C4FB8B5F0E5A41828408D71ED1",
+    "scripts/daily-clinical-progress-v100-smoke.js": "E19C273D1463B210AD8A9E604DB9D76F1247ED2537E1CD98FCF07B88837D4C9D",
     "app/TraineeAttendanceQrScannerScreen.tsx": "225A5D05E20E5E3BD9192B55ED366F1392672FD9D1B67DFF5BEC3E85D51E4ACD",
-    "app/dailyClinicalProgress/DailyClinicalProgressScreen.tsx": "E2BD3CAD1EF6AA7662BF761DEE73E85D7CE79B67AB11CE820904F361975FBFDA",
+    "app/dailyClinicalProgress/DailyClinicalProgressScreen.tsx": "E33C26602D6AFEC956B62ECB4FF8769C49650DFEEB9C1D3E8A594CA55D938851",
     "app/dailyClinicalProgress/DailyClinicalIdentityStrip.tsx": "9A7ED6169B3D58DB3F92DF1526A90021FB6838EB5A5A69BDC435C16B3798122D",
     "app/dailyClinicalProgress/DailyClinicalProgressTimeline.tsx": "2E405490AC5DD69D9E3322BFDCCCAE66D38FFD74C3CD59ED4F75B29C9F446C8F",
-    "app/dailyClinicalProgress/dailyClinicalProgressTypes.ts": "08F56C21BD14AD626945824F2BDB37F40F2F5310A1308BC8A40C8B8A38F03CCC",
-    "app/educatorHub/educatorHubService.ts": "C4D289A64A26F4C5FF4F84732CD560F42CCA92CE3167C417F8ACCAC770BFD574",
+    "app/dailyClinicalProgress/dailyClinicalProgressTypes.ts": "2C77D4376504D2BF7859EF3527081D90FCE7379EB3BD1AE0E225194DEEF62681",
+    "app/educatorHub/educatorHubService.ts": "14DF3350C9AF8EEB347DDAB2680056211B7E33B0ABD6B176CD529BF4C8DE69BC",
     "app/educatorHub/educatorHubTypes.ts": "EA72A8E13355B4EC3C3361696978066DE1968BC66A2B7BBA1B13005DCC832101",
     "scripts/load-stats-orientee-reminder-smoke.ts": "5EB9A46CB054D31265A37E7023252CE64879CDE6DFF0D6ABA23DC65C006D75DD",
     "scripts/daily-clinical-progress-v110-notifications-checkout-smoke.js": "DBA2AD4C2F9E8E9DAC39418FEC62A534F4D953D82F334730AFA576524D31B5A6",
     "app/dailyClinicalProgress/DailyClinicalProgressHomeCard.tsx": "2C3B65B8FDC6139C4EE9C22ECEFF83CCD358DD257679290D7C953F11ACC69959",
-    "app/dailyClinicalProgress/ClinicalProgressWorkspace.tsx": "5D835FC70F3EDC58EEC47B1780BF4BF37D31339BE8C38840A4DB5C1A3434DAFE",
+    "app/dailyClinicalProgress/ClinicalProgressWorkspace.tsx": "0DA6A31D0E736515044AE623A692C13B865BBC3EFFA6837F0E50DDB3AE977783",
     "app/educatorHub/EducatorHubToolCards.tsx": "05E1181D390519E67FD677AAA7349539503DFE4CB1786B95BEB488E45A795F79",
     "app/educatorHub/TraineeReviewDetailsView.tsx": "A8F529D6F253E30BEFE20DBA46AF6FFC04A9BE74A6F9351A4321A64054BB0F85",
-    "app/OrienteeDirectoryScreen.tsx": "2287948F19D7DC2DD10FAC8E9B6804886C6FDB4D9D48FA8FD00AA87006687880",
-    "app/orienteeDirectoryService.ts": "5F79E6804350B17B128B663D1EF32D1C8E81B311C3A3B652D3B50E6C3E12CE2C",
+    "app/OrienteeDirectoryScreen.tsx": "1B8EC9259A98F8FE62FA1114FCE02511B03F138524EE8DA0253E95500545F5A6",
+    "app/orienteeDirectoryService.ts": "57618D52F4388A6F177F2EFC3BFA24FAF4CB77D07EED1F2CB4FF9ECA4B8EFD65",
     "app/ProfileGroupDetailScreen.tsx": "13E232C2EB4D5189F2A29E03E4AE6434A73A8CA8A0E20031E172745E606811C3",
     "app/educatorHub/TraineeReviewsHomeCard.tsx": "6D0938A25F2BD5F235D1EFFAE83AFE3BF15945110182F62A9E36FC155FE3EA39",
     "app/educatorHub/TraineeReviewsWorkspace.tsx": "7F1AABDB41493820D8E5ECC92DD718AF577C215187120F14DB8F26A146D9D167",
     "scripts/notification-routing-smoke.ts": "81E0E2E5E8F36A1E10BC7CE07E1DA42DD7C65E1D2A80396A808985F98159A481",
     "app/MyEvaluationDetailsScreen.tsx": "2F9B06B56F025E2C10712AD413A6823024C2397E416C813685E226A606476DB2",
-    "scripts/daily-statistics-evaluation-v121-ux-smoke.js": "B1FC0D4FE94768AD7C6698DA0C1EA23AF25F8B1610422B69444AA1A5C074D2A9",
-    "scripts/end-user-permission-copy-v117-smoke.js": "2B1B9EDBFC15C8ACE24338523FC71534E06DDCEF87939B7B1AB321B58C59F818",
+    "scripts/daily-statistics-evaluation-v121-ux-smoke.js": "9A184C2B5EC166114ADEF34CC5A07065A018A0BE4E85C09C2923240C429BB6A1",
+    "scripts/end-user-permission-copy-v117-smoke.js": "11B69D8CF444C3F466AB9F4B55C92BE8B8B6236999EEFBB4789A82BF20004B33",
     "scripts/navigation-back-gesture-smoke.ts": "874E22FEFB14DE90BB547379260D1E0ACC5B2E0793ADBF2BD9FB6B70B538B686",
-    "docs/navigation-route-back-matrix.csv": "24BD29CF1BA53C3D3872C09A2CE04D4FA862C2A98F13801D3203E119ABA4D280"
+    "docs/navigation-route-back-matrix.csv": "24BD29CF1BA53C3D3872C09A2CE04D4FA862C2A98F13801D3203E119ABA4D280",
+    "scripts/daily-statistics-workflow-integrity-v201-smoke.js": "1410B0DCFAED209F4F75EFEE39CD0E3570D0844817803CFCDD23CEEA7E08CAB9",
+    "scripts/daily-statistics-workflow-integrity-v202-smoke.js": "48D3D01BCCD697C99C6488C44BA01784CAC12B253328DA38635C10AA98BB1955",
+    "functions/staffDirectorySync.js": "4881E6970A5043F44F79C8049EC2CE3DCC5412DA66D273DDB1394A253D8AD402",
+    "scripts/orientee-app-authority-premium-v100-smoke.js": "455FFF19ADC9E97EC067B28F3AF0F7F2D516D1CBEFF189144D14906B84AFCFE9",
+    "app/components/RosterImport.tsx": "AA7995E30A4570C881C260B589D440ABD01F6EECA45589A23D01E93A9F35C138",
+    "scripts/orientee-directory-premium-ux-v110-smoke.js": "2757726BD9EB219EC8B9DC8F62077610C1BFE2E6C843E85FE7D1C061B18D3388",
+    "scripts/orientee-source-of-truth-cutover-v110.js": "6AD10FD3BB74160C1A5539C99EC215E0AC0F9A96CC65BA12C111318523CC5716"
   },
   "criticalQueryIndexes": [
     {
@@ -1422,7 +1429,7 @@
     }
   ],
   "querySurface": {
-    "overallSha256": "9DB52839AE5DDCB5004B732D6753454559684C1ED0B131DBC494D833189FEAB6",
+    "overallSha256": "EFA857D3DCB868F3EE78CA387EDC07950661DD1AC22443C3B61CD8C877C4CB02",
     "fileCount": 68,
     "files": {
       "app/AccessRequestsScreen.tsx": "E81E41B90962E6FF5D8E6F8098600595019181B2CD48FFB207B9C0EEE826232A",
@@ -1469,7 +1476,7 @@
       "functions/broadcastAudience.js": "8DBD08757B3023E60E68E0BD20073C32681D5D9A486BA579DE4F26D09F176476",
       "functions/deviceAccountBinding.js": "FB3563F88C9D6960792824F12D7310FBDC2C9A08DB822714D414ADEBEFB2BBF9",
       "functions/educationalActivities.js": "EDC80A27222675A0C60584DA8D500850907AE8C6E36F63A8D04C7C3B7BEF3438",
-      "functions/educatorHub.js": "95A038D0BEEFE2E163FF1D53A92CE10B09C9060D5C40A86C41009C72D29F507C",
+      "functions/educatorHub.js": "A8C365BCF779A85EF596980A1C352B0CA23BE0B04454C481632BECC6BDA12B65",
       "functions/educatorSummative.js": "B5659B5F0C83AAD05E8B83BD12AC1103D62EF2C2D1E6B1206E9B39C53904CE11",
       "functions/employeeAuthUidBinding.js": "79E97236FC00E76820AE92C378E655216236FDD8565E841B99F80B6464E1041C",
       "functions/employeeAuthorityMutation.js": "B4C123D7CC9F2B3ACF070C1A93475C3B27173180C29CD97C8388DBEC57ECB609",
@@ -1527,6 +1534,20 @@
       "args": [
         "node_modules/typescript/bin/tsc",
         "--noEmit"
+      ]
+    },
+    {
+      "label": "Orientee App Authority + Premium Directory v1.0.0",
+      "command": "node",
+      "args": [
+        "scripts/orientee-app-authority-premium-v100-smoke.js"
+      ]
+    },
+    {
+      "label": "Orientee Source-of-Truth Cutover + Premium UX v1.1.2",
+      "command": "node",
+      "args": [
+        "scripts/orientee-directory-premium-ux-v110-smoke.js"
       ]
     },
     {
@@ -1870,6 +1891,20 @@
       ]
     },
     {
+      "label": "Daily Statistics Workflow Integrity v2.0.1",
+      "command": "node",
+      "args": [
+        "scripts/daily-statistics-workflow-integrity-v201-smoke.js"
+      ]
+    },
+    {
+      "label": "Daily Stats PFT Entry Eligibility v2.0.2",
+      "command": "node",
+      "args": [
+        "scripts/daily-statistics-workflow-integrity-v202-smoke.js"
+      ]
+    },
+    {
       "label": "End-user Permission Copy + Daily Statistics Grid v1.1.7",
       "command": "node",
       "args": [
@@ -1877,7 +1912,7 @@
       ]
     }
   ],
-  "lastReviewedChange": "End-user Permission UX v1.1.7: keeps the global View As banner as the single preview indicator; removes technical, duplicate, and raw service copy from reviewed Education, Daily Progress, Attendance, View As, access-request, Owner, Employee Management, Orientee Directory, and Executive Showcase surfaces; permits read-only Orientee Review History during employee View As; and enforces genuine two-column Daily Statistics grids for Orientee and Preceptor review without changing review workflow, security authorization, backend routing, Firestore Rules, indexes, or Functions.",
+  "lastReviewedChange": "Daily Stats PFT Entry Eligibility v2.0.2 remains reviewed and protected. Orientee App Authority + Premium Directory v1.0.0 adds server-authoritative Add/Edit Orientee management through educatorHubApi with A+digits immutable identity, KFMC email and Saudi mobile validation, revision-guarded orienteeDirectory + employees mirror transactions, app-owned source authority, audit history and collision claims; protects app-owned profiles from legacy Orientee Data Excel overwrites during Phase 1; adds premium four-step Add/Edit UX; makes direct-route Educator ratings and coaching note optional while retaining required comments for selected low ratings and preserving Preceptor-required GC/CC/PFT behavior. No Firestore Rules, composite-index, native-runtime, Function-topology, roster-write, or automatic Excel-retirement change. Orientee Source-of-Truth Cutover + Premium UX v1.1.2 is additionally reviewed on top of that baseline. It removes technical implementation copy from Orientee end-user surfaces, compacts cards and form controls, preserves iOS/Android Safe Area and keyboard behavior, removes Orientee Data from manual upload UI, and adds a server-side Orientee Excel retirement gate that remains dormant until appAuthorityCutoverComplete=true. The reviewed production Dry Run found exactly 60 Orientees: 60 pending, 0 invalid, 0 already managed, with zero roster, schedule, Auth, or numeric-counterpart writes. functions/staffDirectorySync.js is the only changed Functions source for Phase 2; Function topology remains 149 on Node 22 and Firestore query surface remains 68 files with SHA256 EFA857D3DCB868F3EE78CA387EDC07950661DD1AC22443C3B61CD8C877C4CB02. Regression contract updates v1.1.3-v1.1.5 align protected smoke assertions with the approved end-user UX and reviewed Functions digest without weakening runtime or release assertions. No Firestore Rules, composite-index, firebase.json, native-runtime, or Function-topology change.",
   "smartSwapPermanentPolicy": {
     "schemaVersion": 1,
     "contractFile": "scripts/smart-swap-permanent-policy.contract.json",

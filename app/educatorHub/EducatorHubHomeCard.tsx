@@ -7,16 +7,23 @@ import { colors } from '../theme';
 import { roleKey } from '../DutySyncUI';
 import { buildDashboardTimeContext } from '../dashboard/dashboardContext';
 import { canonicalEmployeeId } from '../employeeAccess';
-import { isEducation9DCode, normalizeScheduleCode, weekendEducationBridgeDateKeys } from '../scheduleCodeContract';
+import { isEducation9DCode } from '../scheduleCodeContract';
 import type { RosterItem } from '../useRoster';
 import type { EducatorHubAccessReason } from './educatorHubTypes';
 
-const WEEKEND_EDUCATOR_HUB_CODES = new Set(['DS', 'NS', 'AD', 'GDS', 'GNS', 'PD', 'PN', 'AN']);
+const EDUCATION_WEEKEND_MIN_9D_DAYS = 3;
 
-function isWeekendDateKey(dateKey: string) {
-  const parsed = new Date(`${dateKey}T12:00:00+03:00`);
-  const day = parsed.getUTCDay();
-  return day === 5 || day === 6;
+function educationWeekendWorkweekDateKeys(dateKey: string): string[] {
+  const match = String(dateKey || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return [];
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12, 0, 0));
+  const weekday = date.getUTCDay();
+  if (weekday !== 5 && weekday !== 6) return [];
+  const sundayOffset = weekday === 5 ? -5 : -6;
+  return Array.from({ length: 5 }, (_, index) => {
+    const next = new Date(date.getTime() + (sundayOffset + index) * 86400000);
+    return `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}-${String(next.getUTCDate()).padStart(2, '0')}`;
+  });
 }
 
 export function canUseEducatorHubFromHomeContext(input: {
@@ -25,7 +32,7 @@ export function canUseEducatorHubFromHomeContext(input: {
   role: string;
   rosterItems: RosterItem[];
   now?: Date;
-}): { allowed: boolean; reason: EducatorHubAccessReason | null; weekendContinuity?: boolean } {
+}): { allowed: boolean; reason: EducatorHubAccessReason | null; weekendCoverage?: boolean; education9DDays?: number } {
   if (roleKey(input.role || input.user?.role) === 'owner') return { allowed: true, reason: 'owner' };
   let employeeId = '';
   try {
@@ -39,18 +46,21 @@ export function canUseEducatorHubFromHomeContext(input: {
   const hasEducationDuty = todayRows.some((item) => isEducation9DCode(item.shiftCode));
   if (hasEducationDuty) return { allowed: true, reason: 'education_9d' };
 
-  const weekendBridge = weekendEducationBridgeDateKeys(todayDateKey);
-  if (weekendBridge) {
-    const thursday9D = (input.rosterItems || []).some((item) => item.date === weekendBridge.thursdayDateKey && isEducation9DCode(item.shiftCode));
-    const sunday9D = (input.rosterItems || []).some((item) => item.date === weekendBridge.sundayDateKey && isEducation9DCode(item.shiftCode));
-    if (thursday9D && sunday9D) return { allowed: true, reason: 'education_9d', weekendContinuity: true };
+  const weekDateKeys = educationWeekendWorkweekDateKeys(todayDateKey);
+  if (weekDateKeys.length) {
+    const workweek = new Set(weekDateKeys);
+    const unique9DDates = new Set(
+      (input.rosterItems || [])
+        .filter((item) => workweek.has(item.date) && isEducation9DCode(item.shiftCode))
+        .map((item) => item.date),
+    );
+    const education9DDays = unique9DDates.size;
+    if (education9DDays >= EDUCATION_WEEKEND_MIN_9D_DAYS) {
+      return { allowed: true, reason: 'education_9d', weekendCoverage: true, education9DDays };
+    }
   }
 
-  const hasWeekendDuty = isWeekendDateKey(todayDateKey)
-    && todayRows.some((item) => WEEKEND_EDUCATOR_HUB_CODES.has(normalizeScheduleCode(item.shiftCode)));
-  return hasWeekendDuty
-    ? { allowed: true, reason: 'weekend_duty' }
-    : { allowed: false, reason: null };
+  return { allowed: false, reason: null };
 }
 
 function ClinicalPathGraphic() {
@@ -65,7 +75,7 @@ function ClinicalPathGraphic() {
   );
 }
 
-export function EducatorHubHomeCard({ onPress, weekendContinuity = false }: { onPress: () => void; weekendContinuity?: boolean }) {
+export function EducatorHubHomeCard({ onPress, weekendCoverage = false, education9DDays = 0 }: { onPress: () => void; weekendCoverage?: boolean; education9DDays?: number }) {
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 380 || fontScale > 1.12;
   return (
@@ -74,10 +84,10 @@ export function EducatorHubHomeCard({ onPress, weekendContinuity = false }: { on
         <View style={[s.copy, compact && s.copyCompact]}>
           <View style={s.kickerRow}>
             <Text style={s.kicker}>CLINICAL DEVELOPMENT</Text>
-            {weekendContinuity && (
+            {weekendCoverage && (
               <View style={s.weekendPill}>
                 <Ionicons name="calendar-outline" size={10} color="#DDF7E9" />
-                <Text style={s.weekendPillText}>WEEKEND</Text>
+                <Text style={s.weekendPillText}>WEEKEND {education9DDays}D</Text>
               </View>
             )}
           </View>

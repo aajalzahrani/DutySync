@@ -500,6 +500,15 @@ async function importStaffDataFromBase64({ admin, db }, { fileName, fileContentB
 }
 
 async function importOrienteeDataFromBase64({ admin, db }, { fileName, fileContentBase64, source = "manual_upload" }) {
+  const retirementSnap = await db.collection("settings").doc("orienteeDataDirectory").get();
+  const retirement = retirementSnap.exists ? retirementSnap.data() || {} : {};
+  if (retirement.appAuthorityCutoverComplete === true) {
+    const error = new Error("Orientee Data import has been retired. Manage Orientees from Orientee Directory.");
+    error.code = "ORIENTEE_DATA_RETIRED";
+    error.publicMessage = "Orientee Data import is no longer available. Add or edit Orientees from Orientee Directory.";
+    throw error;
+  }
+
   const parsed = parseOrienteeRows(fileName, fileContentBase64);
   const ids = Array.from(new Set(parsed.records.map((r) => r.orienteeId)));
   const lookupIds = Array.from(new Set(parsed.records.flatMap((record) => [record.orienteeId, record.orienteeIdRaw]).filter(Boolean)));
@@ -509,11 +518,21 @@ async function importOrienteeDataFromBase64({ admin, db }, { fileName, fileConte
   let skippedDirectory = 0;
   let skippedEmployee = 0;
   let protectedRoleSkips = 0;
+  let appOwnedSkips = 0;
   const todayIso = todayIsoRiyadh();
 
   parsed.records.forEach((record) => {
     const locatedDirectory = selectExistingIdentityDocument(existingDirectory, record.orienteeId, record.orienteeIdRaw, "orienteeDirectory");
     const previousDirectory = locatedDirectory.data;
+    if (String(previousDirectory?.profileAuthority || '').trim().toLowerCase() === 'dutysync_app') {
+      // App-managed profiles are authoritative during the Excel retirement transition.
+      // Keep the legacy importer available for untouched records, but never let it
+      // overwrite a profile that has been created or adopted by DutySync.
+      appOwnedSkips += 1;
+      skippedDirectory += 1;
+      skippedEmployee += 1;
+      return;
+    }
     const directoryCurrent = previousDirectory
       && Number(previousDirectory.identitySyncVersion || 0) >= IDENTITY_SYNC_VERSION
       && previousDirectory.orienteeId === record.orienteeId
@@ -584,6 +603,7 @@ async function importOrienteeDataFromBase64({ admin, db }, { fileName, fileConte
     lastSelectedSheet: parsed.selectedSheet,
     lastSource: source,
     protectedRoleSkips,
+    appOwnedSkips,
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   }, { merge: true });
 
@@ -598,9 +618,10 @@ async function importOrienteeDataFromBase64({ admin, db }, { fileName, fileConte
     written,
     skipped: skippedDirectory + skippedEmployee,
     protectedRoleSkips,
+    appOwnedSkips,
     errorsCount: 0,
     warningsCount: protectedRoleSkips,
-    message: `Orientee Data imported: ${written} updates, ${ids.length} orientees indexed${protectedRoleSkips ? `, ${protectedRoleSkips} protected app roles preserved` : ""}.`,
+    message: `Orientee Data imported: ${written} updates, ${ids.length} orientees indexed${appOwnedSkips ? `, ${appOwnedSkips} DutySync-managed profiles preserved` : ""}${protectedRoleSkips ? `, ${protectedRoleSkips} protected app roles preserved` : ""}.`,
   };
 }
 

@@ -26,28 +26,59 @@ const rules = read('firestore.rules');
 let count = 0;
 function check(label, fn) { fn(); count += 1; console.log(`PASS ${String(count).padStart(2,'0')} ${label}`); }
 function has(source, value) { assert(source.includes(value), `Missing: ${value}`); }
-const weekend = "['DS', 'NS', 'AD', 'GDS', 'GNS', 'PD', 'PN', 'AN']";
-check('weekend Hub exact code contract includes PD PN AN and excludes ND', () => { has(hub, weekend); has(hubHome, weekend); assert(!/WEEKEND_EDUCATOR_HUB_CODES[^\n]*ND/.test(hub)); });
-check('weekend is Friday or Saturday in Riyadh date semantics', () => { has(hub, 'day === 5 || day === 6'); has(hubHome, 'day === 5 || day === 6'); });
-check('shared weekend bridge maps Friday and Saturday to the surrounding Thursday and Sunday', () => {
-  assert.deepStrictEqual(scheduleCodes.weekendEducationBridgeDateKeys('2026-09-18'), { thursdayDateKey: '2026-09-17', sundayDateKey: '2026-09-20' });
-  assert.deepStrictEqual(scheduleCodes.weekendEducationBridgeDateKeys('2026-09-19'), { thursdayDateKey: '2026-09-17', sundayDateKey: '2026-09-20' });
-  assert.strictEqual(scheduleCodes.weekendEducationBridgeDateKeys('2026-09-20'), null);
-  assert.strictEqual(scheduleCodes.weekendEducationBridgeDateKeys('bad-date'), null);
-  has(scheduleCodesSource, 'weekendEducationBridgeDateKeys');
+check('weekend Hub no longer accepts legacy supervisor weekend duty codes', () => {
+  assert(!hub.includes('WEEKEND_EDUCATOR_HUB_CODES'));
+  assert(!hubHome.includes('WEEKEND_EDUCATOR_HUB_CODES'));
+  assert(!hub.includes("reason: 'weekend_duty'"));
+  assert(!hubHome.includes("reason: 'weekend_duty'"));
 });
-check('weekend server access derives from effective operational snapshot', () => { has(hub, 'applyOperationalLocksToDutySnapshot'); has(hub, 'collectWeekendDutyIdsFromDutySnapshot(effectiveDutySnapshot'); });
-check('weekend 9D continuity requires the same employee on both Thursday and Sunday effective snapshots', () => {
-  has(hub, 'thursday9DIds.has(actor.employeeId) && sunday9DIds.has(actor.employeeId)');
-  has(hub, 'loadEffectiveEducation9DIds(bridge.thursdayDateKey)');
-  has(hub, 'loadEffectiveEducation9DIds(bridge.sundayDateKey)');
-  has(hubHome, 'thursday9D && sunday9D');
-  assert(!hub.includes('thursday9DIds.has(actor.employeeId) || sunday9DIds.has(actor.employeeId)'));
-  assert(!hubHome.includes('thursday9D || sunday9D'));
+check('Education weekend workweek maps Friday and Saturday to the preceding Sunday through Thursday', () => {
+  assert.deepStrictEqual(scheduleCodes.educationWeekendWorkweekDateKeys('2026-09-18'), ['2026-09-13', '2026-09-14', '2026-09-15', '2026-09-16', '2026-09-17']);
+  assert.deepStrictEqual(scheduleCodes.educationWeekendWorkweekDateKeys('2026-09-19'), ['2026-09-13', '2026-09-14', '2026-09-15', '2026-09-16', '2026-09-17']);
+  assert.deepStrictEqual(scheduleCodes.educationWeekendWorkweekDateKeys('2026-09-20'), []);
+  assert.deepStrictEqual(scheduleCodes.educationWeekendWorkweekDateKeys('bad-date'), []);
+  assert.strictEqual(scheduleCodes.EDUCATION_WEEKEND_MIN_9D_DAYS, 3);
+  has(scheduleCodesSource, 'educationWeekendWorkweekDateKeys');
 });
-check('weekend 9D Home card keeps premium continuity cue without a new access reason', () => { has(hubHome, 'weekendContinuity: true'); has(hubHome, 'WEEKEND</Text>'); has(home, 'weekendContinuity={educatorHubHomeAccess.weekendContinuity === true}'); });
-check('weekend duty receives Hub reason only on weekend', () => has(hub, "weekend === true && weekendDutyIds?.has(actorEmployeeId)"));
-check('existing owner 8994 and 9D Hub reasons remain', () => { has(hub, "reason: 'owner'"); has(hub, "reason: 'employee_8994'"); has(hub, "reason: 'education_9d'"); });
+check('Week A and Week B weekend eligibility are independent roster weeks', () => {
+  const weekA = scheduleCodes.educationWeekendWorkweekDateKeys('2026-09-18');
+  const weekB = scheduleCodes.educationWeekendWorkweekDateKeys('2026-09-25');
+  assert.strictEqual(weekA.length, 5);
+  assert.strictEqual(weekB.length, 5);
+  assert.strictEqual(weekA.some((dateKey) => weekB.includes(dateKey)), false);
+});
+check('weekend server access derives 9D eligibility from five effective operational day snapshots', () => {
+  has(hub, 'applyOperationalLocksToDutySnapshot');
+  has(hub, 'loadEffectiveEducation9DIds(dateKey)');
+  has(hub, 'Promise.all(weekDateKeys.map((dateKey) => loadEffectiveEducation9DIds(dateKey)))');
+  has(hub, 'education9DDays >= EDUCATION_WEEKEND_MIN_9D_DAYS');
+  assert(!hub.includes('collectWeekendDutyIdsFromDutySnapshot'));
+});
+check('legacy Thursday and Sunday bridge is not used by Hub or Attendance authority', () => {
+  assert(!hub.includes('weekendEducationBridgeDateKeys'));
+  assert(!attendance.includes('weekendEducationBridgeDateKeys'));
+  assert(!hubHome.includes('weekendEducationBridgeDateKeys'));
+  assert(!hub.includes('thursday9DIds.has(actor.employeeId)'));
+  assert(!attendance.includes('thursday9DIds.has(currentActor.employeeId)'));
+});
+check('Home card counts distinct 9D dates from the same weekend workweek', () => {
+  has(hubHome, 'EDUCATION_WEEKEND_MIN_9D_DAYS = 3');
+  has(hubHome, 'const workweek = new Set(weekDateKeys)');
+  has(hubHome, 'const unique9DDates = new Set(');
+  has(hubHome, 'workweek.has(item.date) && isEducation9DCode(item.shiftCode)');
+  has(hubHome, 'education9DDays >= EDUCATION_WEEKEND_MIN_9D_DAYS');
+});
+check('weekly 9D Home card keeps the premium weekend cue', () => {
+  has(hubHome, 'weekendCoverage: true');
+  has(hubHome, 'WEEKEND {education9DDays}D');
+  has(home, 'weekendCoverage={educatorHubHomeAccess.weekendCoverage === true}');
+  has(home, 'education9DDays={educatorHubHomeAccess.education9DDays || 0}');
+});
+check('existing owner 8994 and 9D Hub reasons remain', () => {
+  has(hub, "reason: 'owner'");
+  has(hub, "reason: 'employee_8994'");
+  has(hub, "reason: 'education_9d'");
+});
 check('check-in server window starts 30 minutes before shift and closes at end', () => { has(attendance, 'CHECK_IN_QR_EARLY_MINUTES = 30'); has(attendance, 'nowMs < checkInOpensAtMs'); has(attendance, 'nowMs >= times.endMs'); });
 check('normal checkout opens at shift end not before', () => { has(attendance, 'if (nowMs < times.endMs)'); has(attendance, 'Normal check-out opens when the shift ends'); });
 check('normal checkout has bounded 60 minute post-shift grace before Auto Checkout', () => { has(attendance, 'NORMAL_CHECKOUT_WINDOW_MINUTES = 60'); has(attendance, 'times.endMs + NORMAL_CHECKOUT_WINDOW_MINUTES * 60 * 1000'); has(attendance, 'window has closed'); });
@@ -55,14 +86,20 @@ check('Early Leave remains before shift end and after shift start', () => { has(
 check('Early Leave request reason is mandatory in trainee UI and server', () => { has(traineeScreen, 'Request Early Leave'); has(traineeScreen, 'disabled={!reason.trim() || !!mutationBusy}'); has(attendance, 'if (!reason) throw new HttpsError(\"invalid-argument\", \"Reason is required.\")'); });
 check('Early Leave request reason stays outside compact QR and is stored server-side', () => { has(attendance, 'earlyLeaveRequestReason: reason'); has(attendance, 'traineeAttendanceQrApprovals'); has(attendance, 'reason: earlyLeaveRequest.reason'); assert(!/signCompactQr[\s\S]{0,600}(reason|earlyLeaveRequestReason)/.test(attendance)); });
 check('Attendance Control API is on existing callable surface', () => { has(attendance, 'attendance_report_day'); has(attendance, 'attendance_manual_correction'); has(service, 'loadTraineeAttendanceDayReport'); has(service, 'correctTraineeAttendance'); });
-check('Attendance Control access includes Owner, same-day or weekend-continuity 9D, and employee 8994', () => {
+check('Attendance Control access uses the same 3-day weekly Education eligibility', () => {
   has(attendance, 'ATTENDANCE_CONTROL_EMPLOYEE_ID = "8994"');
   has(attendance, 'currentActor.role === "owner"');
   has(attendance, 'today9DIds.has(currentActor.employeeId)');
-  has(attendance, 'thursday9DIds.has(currentActor.employeeId) && sunday9DIds.has(currentActor.employeeId)');
+  has(attendance, 'educationWeekendWorkweekDateKeys(weekendDateKey)');
+  has(attendance, 'education9DDays >= EDUCATION_WEEKEND_MIN_9D_DAYS');
   has(attendance, 'eligible 9D Education staff');
 });
-check('weekend-only Hub access does not expose Attendance Control tool', () => { has(hubScreen, "['owner', 'education_9d', 'employee_8994'].includes(accessReason)"); assert(!hubScreen.includes("weekend_duty'].includes(accessReason)")); });
+check('weekly Education weekend access reuses education_9d authority so Attendance Control stays aligned', () => {
+  has(hub, "if (weekendEducationEligibility.eligible) education9DIds.add(actor.employeeId)");
+  has(attendance, 'return { reason: "education_9d", weekendWeeklyEligibility: true');
+  has(hubScreen, "['owner', 'education_9d', 'employee_8994'].includes(accessReason)");
+  assert(!hubScreen.includes("weekend_duty'].includes(accessReason)"));
+});
 check('Attendance remains a standalone fourth Clinical Assessments card', () => { has(toolCards, '<ToolCard kind="spot"'); has(toolCards, '<ToolCard kind="summative"'); has(toolCards, '<ToolCard kind="events"'); has(toolCards, '<ToolCard kind="attendance"'); });
 check('Educator Hub separator source is encoding-safe', () => { assert(!hubScreen.includes('Â·')); has(hubScreen, '\\u00B7'); });
 check('Attendance Home card is visible during employee View As preview', () => { has(home, "(!session.isViewAsActive || isViewAsEmployeePreview()) && !isDemoUser(user)"); has(home, '<TraineeAttendanceHomeCard user={user} navigation={navigation} />'); });

@@ -270,9 +270,11 @@ check('Education permission surfaces avoid workflow and audit jargon', () => {
   assert(!files.trainerWorkspace.includes('operational management role'));
 });
 
-check('Orientee Directory does not surface raw assignment errors', () => {
-  assert(files.orienteeDirectory.includes('training profile and assigned educator'));
+check('Orientee Directory uses concise copy and does not surface raw assignment errors', () => {
+  assert(files.orienteeDirectory.includes('Find, add and manage Orientees.'));
+  assert(files.orienteeDirectory.includes("setError('Could not update Assigned Educator. Please try again.');"));
   assert(!files.orienteeDirectory.includes('setError(saveError?.message'));
+  assert(!files.orienteeDirectory.includes('One trusted profile for training identity, contact details and education ownership.'));
 });
 
 console.log(`DUTYSYNC END-USER PERMISSION COPY + DAILY STATISTICS GRID v1.1.7: ${pass} PASS, 0 FAIL`);

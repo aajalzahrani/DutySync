@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -71,6 +71,12 @@ export default function DailyClinicalProgressScreen({ navigation, route }: any) 
   const [observationOnly, setObservationOnly] = useState(false);
   const [shiftSatisfaction, setShiftSatisfaction] = useState(0);
   const [reflection, setReflection] = useState('');
+  const savedFingerprintRef = useRef('');
+  const latestFingerprintRef = useRef('');
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [autoSaveState, setAutoSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
+
+  const draftFingerprint = useCallback((value: { statistics: Record<string, number>; education: Record<string, number>; observationOnly: boolean; shiftSatisfaction: number; reflection: string }) => JSON.stringify(value), []);
 
   const hydrate = useCallback((value: DailyClinicalProgressRecord | null) => {
     setRecord(value);
@@ -80,7 +86,11 @@ export default function DailyClinicalProgressScreen({ navigation, route }: any) 
     setObservationOnly(value.observationOnly === true);
     setShiftSatisfaction(Math.max(0, Math.min(5, Number(value.shiftSatisfaction || 0))));
     setReflection(value.traineeReflection || '');
-  }, []);
+    const fingerprint = draftFingerprint({ statistics: value.statistics || {}, education: value.education || {}, observationOnly: value.observationOnly === true, shiftSatisfaction: Math.max(0, Math.min(5, Number(value.shiftSatisfaction || 0))), reflection: value.traineeReflection || '' });
+    savedFingerprintRef.current = fingerprint;
+    latestFingerprintRef.current = fingerprint;
+    setAutoSaveState('saved');
+  }, [draftFingerprint]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -116,6 +126,8 @@ export default function DailyClinicalProgressScreen({ navigation, route }: any) 
   }, [template]);
   const currentStep = steps[Math.min(stepIndex, Math.max(0, steps.length - 1))];
   const recordEditable = !!record && EDITABLE.has(record.status);
+  const currentFingerprint = useMemo(() => draftFingerprint({ statistics, education, observationOnly, shiftSatisfaction, reflection }), [draftFingerprint, education, observationOnly, reflection, shiftSatisfaction, statistics]);
+  latestFingerprintRef.current = currentFingerprint;
 
   const ensureRecord = useCallback(async () => {
     if (record) return record;
@@ -137,9 +149,11 @@ export default function DailyClinicalProgressScreen({ navigation, route }: any) 
     }
   }, [hydrate, record, viewAsPreview, requestedDateKey]);
 
-  const persist = useCallback(async (target: DailyClinicalProgressRecord | null) => {
+  const persist = useCallback(async (target: DailyClinicalProgressRecord | null, options: { silent?: boolean } = {}) => {
     if (!target || !EDITABLE.has(target.status) || viewAsPreview) return target;
-    setSaving(true);
+    const fingerprintAtStart = latestFingerprintRef.current;
+    if (!options.silent) setSaving(true);
+    else setAutoSaveState('saving');
     try {
       const result = await saveDailyClinicalProgressDraft({
         recordId: target.id,
@@ -150,16 +164,31 @@ export default function DailyClinicalProgressScreen({ navigation, route }: any) 
         traineeReflection: reflection,
         expectedRevision: target.revision,
       });
-      hydrate(result.record);
+      savedFingerprintRef.current = fingerprintAtStart;
+      if (latestFingerprintRef.current === fingerprintAtStart) hydrate(result.record);
+      else setRecord(result.record);
+      setAutoSaveState('saved');
       setError('');
       return result.record;
     } catch (nextError: any) {
-      console.log('Daily Statistics save error:', nextError); setError('Could not save your progress.');
+      console.log('Daily Statistics save error:', nextError);
+      setAutoSaveState('error');
+      if (!options.silent) setError('Could not save your progress.');
       return null;
     } finally {
-      setSaving(false);
+      if (!options.silent) setSaving(false);
     }
   }, [education, hydrate, observationOnly, reflection, shiftSatisfaction, statistics, viewAsPreview]);
+
+  useEffect(() => {
+    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    if (!record || !recordEditable || viewAsPreview || currentFingerprint === savedFingerprintRef.current) return undefined;
+    autoSaveTimerRef.current = setTimeout(() => {
+      void persist(record, { silent: true });
+    }, 1100);
+    return () => { if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current); };
+  }, [currentFingerprint, persist, record, recordEditable, viewAsPreview]);
+
 
   async function goNext() {
     if (viewAsPreview) {
@@ -170,6 +199,7 @@ export default function DailyClinicalProgressScreen({ navigation, route }: any) 
     if (!current) current = await ensureRecord();
     if (!current) return;
     if (EDITABLE.has(current.status)) {
+      if (autoSaveTimerRef.current) { clearTimeout(autoSaveTimerRef.current); autoSaveTimerRef.current = null; }
       const saved = await persist(current);
       if (!saved) return;
     }
@@ -178,6 +208,7 @@ export default function DailyClinicalProgressScreen({ navigation, route }: any) 
 
   async function submit() {
     if (!record || saving || viewAsPreview) return;
+    if (autoSaveTimerRef.current) { clearTimeout(autoSaveTimerRef.current); autoSaveTimerRef.current = null; }
     if (!Number.isFinite(shiftSatisfaction) || shiftSatisfaction < 1 || shiftSatisfaction > 5) {
       setError('Select Shift Satisfaction from 1 to 5 before submitting.');
       setStepIndex(Math.max(0, steps.findIndex((entry) => entry.key === 'education')));
@@ -200,7 +231,7 @@ export default function DailyClinicalProgressScreen({ navigation, route }: any) 
       Alert.alert(
         'Submitted',
         result.record.requiresTrainer
-          ? 'Your Daily Statistics and Evaluation is now with your preceptor.'
+          ? `Your Daily Statistics and Evaluation is now with ${result.record.trainerName || 'your preceptor'}.`
           : 'Your Daily Statistics and Evaluation is now with the Educator for final review.',
       );
     } catch (nextError: any) {
@@ -352,7 +383,7 @@ export default function DailyClinicalProgressScreen({ navigation, route }: any) 
                   </TouchableOpacity>
                 )}
               </View>
-              {!viewAsPreview ? <Text style={styles.autoSaveNote}>Saved as you continue.</Text> : null}
+              {!viewAsPreview ? <View style={styles.autoSaveStatus}><Ionicons name={autoSaveState === 'error' ? 'cloud-offline-outline' : autoSaveState === 'saving' ? 'cloud-upload-outline' : 'cloud-done-outline'} size={13} color={autoSaveState === 'error' ? '#A8473D' : '#66758A'} /><Text style={[styles.autoSaveNote, autoSaveState === 'error' && { color: '#A8473D' }]}>{autoSaveState === 'saving' ? 'Saving securely...' : autoSaveState === 'error' ? 'Save pending · will retry after the next change' : 'Saved'}</Text></View> : null}
               <View style={{ height: 10 }} />
               <DailyClinicalProgressTimeline timeline={record.timeline} />
             </>
@@ -459,6 +490,7 @@ function ReviewStep({ record, template, statistics, education, reflection, shift
         </View>
         {!activeStatistics.length && !educationItems.length ? <Text style={styles.emptyText}>No clinical counters were recorded today.</Text> : null}
         {observationOnly ? <View style={styles.observationPill}><Ionicons name="eye-outline" size={14} color="#5B5B96" /><Text style={styles.observationText}>Observation only</Text></View> : null}
+        {observationOnly && activeStatistics.length ? <View style={styles.observationWarning}><Ionicons name="information-circle-outline" size={15} color="#8A6B2F" /><Text style={styles.observationWarningText}>Observation only is on while clinical activity counts are recorded. Confirm this accurately reflects the day before submitting.</Text></View> : null}
       </PremiumCard>
       <PremiumCard><Text style={styles.cardKicker}>ORIENTEE COMMENT · REQUIRED</Text><Text style={styles.reflectionPreview}>{reflection || 'Orientee Comment is required before submission.'}</Text></PremiumCard>
     </View>
@@ -467,7 +499,7 @@ function ReviewStep({ record, template, statistics, education, reflection, shift
 
 function NumericStepper({ label, unit, value, onChange, minimum = 0, maximum = 99999, compact = false, disabled = false }: { label: string; unit?: string; value: number; onChange: (value: number) => void; minimum?: number; maximum?: number; compact?: boolean; disabled?: boolean }) {
   const normalized = Number.isFinite(value) ? Math.min(maximum, Math.max(minimum, value)) : minimum;
-  const commit = (next: number) => onChange(Math.min(maximum, Math.max(minimum, Math.round(next * 100) / 100)));
+  const commit = (next: number) => { const rounded = unit === 'count' || !unit ? Math.round(next) : Math.round(next * 10) / 10; onChange(Math.min(maximum, Math.max(minimum, rounded))); };
   return (
     <View style={[styles.numericCard, compact && styles.numericCardCompact]}>
       <View style={styles.numericHead}><Text style={styles.numericLabel}>{label}</Text>{unit && unit !== 'count' ? <Text style={styles.unitPill}>{unit}</Text> : null}</View>
@@ -476,12 +508,12 @@ function NumericStepper({ label, unit, value, onChange, minimum = 0, maximum = 9
         <TextInput
           value={String(normalized)}
           onChangeText={(text) => {
-            const cleaned = text.replace(/[^0-9.]/g, '');
+            const cleaned = unit === 'count' || !unit ? text.replace(/[^0-9]/g, '') : text.replace(/[^0-9.]/g, '');
             if (!cleaned) { commit(0); return; }
             const parsed = Number(cleaned);
             if (Number.isFinite(parsed)) commit(parsed);
           }}
-          keyboardType="decimal-pad"
+          keyboardType={unit === 'count' || !unit ? 'number-pad' : 'decimal-pad'}
           editable={!disabled}
           selectTextOnFocus
           style={[styles.numericInput, compact && styles.numericInputCompact]}
@@ -511,7 +543,7 @@ function ActionDueCard({ dueAtMs, status }: { dueAtMs: number; status: string })
 }
 
 function ReadOnlyRecord({ record, template }: { record: DailyClinicalProgressRecord; template: any }) {
-  const effectiveStats = Object.keys(record.trainerVerifiedStatistics || {}).length ? record.trainerVerifiedStatistics : record.statistics;
+  const effectiveStats = { ...(record.statistics || {}), ...(record.requiresTrainer === false ? (record.educatorVerifiedStatistics || {}) : (record.trainerVerifiedStatistics || {})) };
   const allStats = (template?.sections || []).flatMap((section: any) => section.items || []).filter((field: any) => Object.prototype.hasOwnProperty.call(effectiveStats || {}, field.id));
   const educationItems = DOMAIN.COMMON_EDUCATION_ITEMS.filter((field: any) => Object.prototype.hasOwnProperty.call(record.education || {}, field.id));
   const statusTitle = record.status === 'finalized' ? 'Completed' : record.status === 'pending_educator' ? 'Awaiting Educator review' : record.status === 'returned_to_trainer' ? 'With Preceptor for re-review' : 'Awaiting Preceptor review';
@@ -519,7 +551,7 @@ function ReadOnlyRecord({ record, template }: { record: DailyClinicalProgressRec
     <PremiumCard><View style={styles.readOnlyIcon}><Ionicons name={record.status === 'finalized' ? 'checkmark-circle-outline' : 'time-outline'} size={26} color={record.status === 'finalized' ? '#2F7659' : '#6651C7'} /></View><Text style={styles.cardKicker}>CURRENT STATUS</Text><Text style={styles.cardTitle}>{statusTitle}</Text></PremiumCard>
     <PremiumCard><Text style={styles.cardKicker}>CLINICAL SNAPSHOT</Text><View style={styles.snapshotGrid}>{allStats.map((field: any) => <SnapshotTile key={field.id} label={field.label} value={Number(effectiveStats?.[field.id] || 0)} />)}{educationItems.map((field: any) => <SnapshotTile key={field.id} label={field.label} value={Number(record.education?.[field.id] || 0)} />)}</View>{!allStats.length && !educationItems.length ? <Text style={styles.emptyText}>No clinical counters were recorded.</Text> : null}<View style={styles.readOnlySatisfaction}><Text style={styles.readOnlySatisfactionLabel}>SHIFT SATISFACTION</Text><Text style={styles.readOnlySatisfactionValue}>{record.shiftSatisfaction || '—'} / 5</Text></View></PremiumCard>
     <PremiumCard><Text style={styles.cardKicker}>ORIENTEE COMMENT</Text><Text style={record.traineeReflection ? styles.reflectionPreview : styles.emptyText}>{record.traineeReflection || 'No comment recorded.'}</Text></PremiumCard>
-    {record.requiresTrainer ? <PremiumCard><Text style={styles.cardKicker}>PRECEPTOR REVIEW</Text>{DOMAIN.EVALUATION_DOMAINS.map((domain: any) => { const rating = record.trainerRatings?.[domain.id]; const criterionComment = record.trainerCriterionComments?.[domain.id]; return <View key={domain.id} style={styles.readOnlyRating}><View style={{flex:1}}><Text style={styles.readOnlyRatingLabel}>{domain.label}</Text>{criterionComment ? <Text style={styles.readOnlyCriterionComment}>{criterionComment}</Text> : null}</View><Text style={styles.readOnlyRatingValue}>{rating ? DOMAIN.RATING_LABELS[rating] : 'Not recorded'}</Text></View>; })}<Text style={styles.noteLabel}>PRECEPTOR COMMENT</Text><Text style={record.preceptorComment ? styles.reflectionPreview : styles.emptyText}>{record.preceptorComment || 'No comment recorded.'}</Text>{record.assignment ? <><Text style={[styles.noteLabel,{marginTop:12}]}>ASSIGNMENT</Text><Text style={styles.reflectionPreview}>{record.assignment}</Text></> : null}</PremiumCard> : null}
+    <PremiumCard><Text style={styles.cardKicker}>{record.requiresTrainer ? 'PRECEPTOR REVIEW' : 'EDUCATOR CLINICAL EVALUATION'}</Text>{DOMAIN.EVALUATION_DOMAINS.map((domain: any) => { const rating = record.requiresTrainer ? record.trainerRatings?.[domain.id] : record.educatorRatings?.[domain.id]; const criterionComment = record.requiresTrainer ? record.trainerCriterionComments?.[domain.id] : record.educatorCriterionComments?.[domain.id]; return <View key={domain.id} style={styles.readOnlyRating}><View style={{flex:1}}><Text style={styles.readOnlyRatingLabel}>{domain.label}</Text>{criterionComment ? <Text style={styles.readOnlyCriterionComment}>{criterionComment}</Text> : null}</View><Text style={styles.readOnlyRatingValue}>{rating ? DOMAIN.RATING_LABELS[rating] : 'Not recorded'}</Text></View>; })}{record.requiresTrainer ? <><Text style={styles.noteLabel}>PRECEPTOR COMMENT</Text><Text style={record.preceptorComment ? styles.reflectionPreview : styles.emptyText}>{record.preceptorComment || 'No comment recorded.'}</Text>{record.assignment ? <><Text style={[styles.noteLabel,{marginTop:12}]}>ASSIGNMENT</Text><Text style={styles.reflectionPreview}>{record.assignment}</Text></> : null}</> : null}</PremiumCard>
     {(record.educatorComment || record.status === 'finalized') ? <PremiumCard><Text style={styles.cardKicker}>EDUCATOR REVIEW</Text><Text style={record.educatorComment ? styles.reflectionPreview : styles.emptyText}>{record.educatorComment || 'No Educator comment recorded.'}</Text>{record.finalizedByName ? <Text style={styles.educatorActionedBy}>Reviewed by {record.finalizedByName}</Text> : null}</PremiumCard> : null}
     <DailyClinicalProgressTimeline timeline={record.timeline} />
   </View>;
@@ -659,4 +691,8 @@ const styles = StyleSheet.create({
   educatorActionedBy: { color: '#2F7659', fontSize: 9.8, fontWeight: '900', marginTop: 10 },
   homeButton: { minHeight: 45, borderRadius: 15, paddingHorizontal: 18, backgroundColor: '#EEF1F4', alignItems: 'center', justifyContent: 'center' },
   homeButtonText: { color: colors.text, fontSize: 10.5, fontWeight: '900' },
+  autoSaveStatus: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, marginTop: 7 },
+  observationWarning: { marginTop: 9, borderRadius: 14, backgroundColor: '#FFF8E9', borderWidth: 1, borderColor: '#F0DFC0', padding: 10, flexDirection: 'row', alignItems: 'flex-start', gap: 7 },
+  observationWarningText: { flex: 1, color: '#7B6538', fontSize: 9.5, lineHeight: 14, fontWeight: '700' },
+
 });
