@@ -24,6 +24,7 @@ import EducatorHubToolCards from './educatorHub/EducatorHubToolCards';
 import TraineeReviewsWorkspace from './educatorHub/TraineeReviewsWorkspace';
 import ClinicalProgressWorkspace from './dailyClinicalProgress/ClinicalProgressWorkspace';
 import TraineeEventsWorkspace from './educatorHub/TraineeEventsWorkspace';
+import EducationQualityReportsWorkspace from './educatorHub/EducationQualityReportsWorkspace';
 import TraineeAttendanceControlPanelScreen from './TraineeAttendanceControlPanelScreen';
 import {
   loadEducatorHubHistory,
@@ -55,12 +56,13 @@ export default function EducatorHubScreen(props: any) {
   const user = props?.route?.params?.user || {};
   useAndroidNoHistoryBackFallback(
     props?.navigation,
-    routeMode === 'spotCheck' || routeMode === 'traineeEvents' || routeMode === 'traineeReviews' || routeMode === 'clinicalProgress' || routeMode === 'attendanceControl'
+    routeMode === 'spotCheck' || routeMode === 'traineeEvents' || routeMode === 'traineeReviews' || routeMode === 'clinicalProgress' || routeMode === 'qualityReports' || routeMode === 'attendanceControl'
       ? { name: 'EducatorHub', params: { user } }
       : APP_HOME_FALLBACK,
   );
   if (routeMode === 'traineeReviews') return <TraineeReviewsWorkspace {...props} />;
   if (routeMode === 'clinicalProgress') return <ClinicalProgressWorkspace {...props} />;
+  if (routeMode === 'qualityReports') return <EducationQualityReportsWorkspace {...props} />;
   if (routeMode === 'traineeEvents') return <TraineeEventsWorkspace {...props} />;
   if (routeMode === 'attendanceControl') return <TraineeAttendanceControlPanelScreen {...props} />;
   return <EducatorHubWorkspace {...props} />;
@@ -143,7 +145,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
         console.log('Educator Hub access verification error:', accessFailure);
         setVerifiedAccessKey('');
         setAccessReason('');
-        setAccessError(accessFailure?.message || 'Could not verify Educator Hub access.');
+        setAccessError('Could not open Educator Hub. Please try again.');
       })
       .finally(() => {
         if (active) setAccessLoading(false);
@@ -187,7 +189,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
       .catch((loadError: any) => {
         if (!active) return;
         console.log('Educator Hub recent load error:', loadError);
-        setError(loadError?.message || 'Could not load Educator Hub.');
+        setError('Could not load Educator Hub. Please try again.');
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; requestRef.current += 1; };
@@ -207,7 +209,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
       })
       .catch((loadError: any) => {
         if (!active) return;
-        setProgressError(loadError?.message || 'Could not load Spot Check progress.');
+        setProgressError('Could not load Spot Check progress. Please try again.');
       })
       .finally(() => { if (active) setProgressLoading(false); });
     return () => { active = false; };
@@ -224,7 +226,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
       const response = await loadEducatorHubHistory(directoryId);
       setHistoryByDirectory((current) => ({ ...current, [directoryId]: Array.isArray(response?.items) ? response.items : [] }));
     } catch (loadError: any) {
-      setProgressError(loadError?.message || 'Could not load recent Spot Checks.');
+      setProgressError('Could not load recent Spot Checks. Please try again.');
     } finally {
       setHistoryLoadingDirectoryId((current) => current === directoryId ? '' : current);
     }
@@ -246,7 +248,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
       if (requestId !== requestRef.current) return;
       console.log('Educator Hub search error:', searchError);
       setResults([]);
-      setError(searchError?.message || 'Could not search the Orientee Directory.');
+      setError('Could not search the Orientee Directory. Please try again.');
     } finally {
       if (requestId === requestRef.current) setSearching(false);
     }
@@ -279,7 +281,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
       else openTrainee(trainee);
     } catch (resolveError: any) {
       console.log('Educator on-duty orientee resolve error:', resolveError);
-      setError(resolveError?.message || 'Could not open this on-duty orientee.');
+      setError('Could not open this on-duty orientee. Please try again.');
     } finally {
       setResolvingRosterIdentity('');
     }
@@ -329,7 +331,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
                 <ActivityIndicator color={colors.purple} />
                 <View style={s.accessStateCopy}>
                   <Text style={s.accessStateTitle}>Opening Educator Hub</Text>
-                  <Text style={s.accessStateText}>Checking your access...</Text>
+                  <Text style={s.accessStateText}>Getting things ready...</Text>
                 </View>
               </View>
             </PremiumCard>
@@ -343,7 +345,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
                     onPress={() => navigation.navigate('EducationalActivityManagement', { user, entrySource: 'educator_hub' })}
                     activeOpacity={0.88}
                     accessibilityRole="button"
-                    accessibilityLabel={viewAsPreview ? 'Education Activities. Read-only preview.' : 'Education Activities. Plan, publish and run learning activities.'}
+                    accessibilityLabel={viewAsPreview ? 'Education Activities. View learning activities.' : 'Education Activities. Plan, publish and run learning activities.'}
                     accessibilityHint="Opens Education Activities"
                   >
                     <View pointerEvents="none" style={s.activityToolOrbA} />
@@ -395,6 +397,15 @@ function EducatorHubWorkspace({ navigation, route }: any) {
                 />
               </View>
 
+              {!viewAsPreview ? <View style={s.toolSection}>
+                <SectionHeading title="Education Reports" subtitle="Spot Checks, Daily Statistics and Preceptor quality" icon="bar-chart-outline" />
+                <TouchableOpacity style={s.operationsToggle} onPress={() => navigation.navigate('EducatorHub', { user, mode: 'qualityReports' })} activeOpacity={0.86} accessibilityRole="button" accessibilityLabel="Open Education Reports">
+                  <View style={s.operationsIcon}><Ionicons name="analytics-outline" size={20} color="#6651C7" /></View>
+                  <View style={s.operationsCopy}><Text style={s.operationsTitle}>Education Reports</Text><Text style={s.operationsMeta}>Preceptor · Orientee · Educator</Text></View>
+                  <Ionicons name="chevron-forward" size={19} color={colors.mutedText} />
+                </TouchableOpacity>
+              </View> : null}
+
               <View style={s.toolSection}>
                 <SectionHeading title="Education Operations" subtitle="9D coverage and preceptor assignment" icon="briefcase-outline" />
                 <TouchableOpacity style={s.operationsToggle} onPress={() => setOperationsOpen((value) => !value)} activeOpacity={0.86} accessibilityRole="button" accessibilityState={{ expanded: operationsOpen }}>
@@ -426,7 +437,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
 
               <View style={s.spotCenterHead}>
                 <View style={s.spotCenterIcon}><Ionicons name="clipboard-outline" size={24} color="#FFFFFF" /></View>
-                <View style={{ flex: 1, minWidth: 0 }}><Text style={s.spotCenterKicker}>SPOT CHECK CENTER</Text><Text style={s.spotCenterTitle}>Clinical feedback</Text><Text style={s.spotCenterSub}>Create a Spot Check or follow each orientee's workflow.</Text></View>
+                <View style={{ flex: 1, minWidth: 0 }}><Text style={s.spotCenterKicker}>SPOT CHECK CENTER</Text><Text style={s.spotCenterTitle}>Clinical feedback</Text><Text style={s.spotCenterSub}>Create a Spot Check or follow each orientee's progress.</Text></View>
               </View>
               <View style={s.segment}>
                 <TouchableOpacity style={[s.segmentBtn, spotView === 'new' && s.segmentBtnOn]} onPress={() => setSpotView('new')} accessibilityRole="button" accessibilityState={{ selected: spotView === 'new' }}><Ionicons name="add-circle-outline" size={17} color={spotView === 'new' ? '#FFFFFF' : colors.navy} /><Text style={[s.segmentText, spotView === 'new' && s.segmentTextOn]}>New Spot Check</Text></TouchableOpacity>
@@ -434,9 +445,9 @@ function EducatorHubWorkspace({ navigation, route }: any) {
               </View>
 
               {spotView === 'progress' ? <View style={s.section}>
-                <SectionHeading title="Spot Check Progress" subtitle="Workflow by orientee" icon="analytics-outline" />
+                <SectionHeading title="Spot Check Progress" subtitle="Progress by orientee" icon="analytics-outline" />
                 {!!progressError && <View style={s.errorCard}><Ionicons name="alert-circle-outline" size={20} color="#B85247" /><Text style={s.errorText}>{progressError}</Text></View>}
-                {progressLoading && !progressTrainees.length ? <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading progress...</Text></View> : progressTrainees.length ? progressTrainees.map((summary) => <SpotProgressCard key={summary.stableKey || summary.directoryId} summary={summary} expanded={expandedDirectoryId === summary.directoryId} history={historyByDirectory[summary.directoryId] || []} loadingHistory={historyLoadingDirectoryId === summary.directoryId} onToggle={() => void toggleProgressTrainee(summary)} onOpenRecord={(item) => navigation.navigate('EducatorSpotCheckDetails', { user, trainee: traineeFromSummary(summary), directoryId: summary.directoryId, spotCheckId: item.id })} />) : <EmptyBox title="No Spot Checks yet" subtitle="New workflow activity will appear here." />}
+                {progressLoading && !progressTrainees.length ? <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading progress...</Text></View> : progressTrainees.length ? progressTrainees.map((summary) => <SpotProgressCard key={summary.stableKey || summary.directoryId} summary={summary} expanded={expandedDirectoryId === summary.directoryId} history={historyByDirectory[summary.directoryId] || []} loadingHistory={historyLoadingDirectoryId === summary.directoryId} onToggle={() => void toggleProgressTrainee(summary)} onOpenRecord={(item) => navigation.navigate('EducatorSpotCheckDetails', { user, trainee: traineeFromSummary(summary), directoryId: summary.directoryId, spotCheckId: item.id })} />) : <EmptyBox title="No Spot Checks yet" subtitle="New Spot Checks will appear here." />}
               </View> : <>
               <View style={s.section}>
                 <SectionHeading

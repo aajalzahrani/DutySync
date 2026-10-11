@@ -38,7 +38,7 @@ export default function EducatorTrainingDashboardScreen({ navigation, route }: a
       setData({ ...dashboard, trainees: (dashboard.trainees || []).map((item) => ({ ...item, activeEvent: matchTraineeEvent(events, item) })) });
       setError('');
     } catch (loadError: any) {
-      setError(loadError?.message || 'Could not load Summative Progress.');
+      setError('Could not load Summative Progress. Please try again.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -69,7 +69,7 @@ export default function EducatorTrainingDashboardScreen({ navigation, route }: a
           <LinearGradient colors={['#251D51', '#3A2A78', '#1E193F']} style={s.hero}>
             <View style={s.heroOrb} />
             <View style={s.heroHead}>
-              <View style={{ flex: 1, minWidth: 0 }}><Text style={s.heroKicker}>SUMMATIVE PROGRESS</Text><Text style={s.heroTitle}>Evaluation workflow</Text><Text style={s.heroSub}>See what needs attention across every orientee.</Text></View>
+              <View style={{ flex: 1, minWidth: 0 }}><Text style={s.heroKicker}>SUMMATIVE PROGRESS</Text><Text style={s.heroTitle}>Evaluation progress</Text><Text style={s.heroSub}>See what needs attention across every orientee.</Text></View>
               <View style={s.heroIcon}><Ionicons name="analytics-outline" size={23} color="#FFFFFF" /></View>
             </View>
             <AdaptiveGrid minItemWidth={105} maxColumns={3} gap={8} style={s.heroMetrics}>
@@ -99,7 +99,7 @@ export default function EducatorTrainingDashboardScreen({ navigation, route }: a
             {trainees.length ? trainees.map((item) => {
               const key = item.traineeKey || item.directoryId;
               return <ProgressRow key={key} item={item} expanded={expandedKey === key} onToggle={() => setExpandedKey((current) => current === key ? '' : key)} />;
-            }) : <EmptyBox title="No evaluations yet" subtitle="Active evaluation workflows will appear here." />}
+            }) : <EmptyBox title="No evaluations yet" subtitle="Active evaluations will appear here." />}
           </>}
         </View>
       </ScrollView>
@@ -141,7 +141,7 @@ function ProgressRow({ item, expanded, onToggle }: { item: SummativeTraineeSumma
     {expanded ? <View style={s.expanded}>
       <View style={s.expandedTitleRow}><View><Text style={s.cardKicker}>PERFORMANCE INSIGHTS</Text><Text style={s.cardTitle}>Finalized evaluations</Text></View><Text style={s.finalizedMeta}>{item.finalizedCount} finalized</Text></View>
       {performance && performance.finalizedCount > 0 ? <PerformanceInsights performance={performance} /> : <Text style={s.emptyInsight}>Performance insights appear after the first finalized evaluation.</Text>}
-      {pending > 0 ? <View style={s.attention}><Ionicons name="time-outline" size={17} color="#6651C7" /><Text style={s.attentionText}>{pending} workflow item{pending === 1 ? '' : 's'} still in progress.</Text></View> : null}
+      {pending > 0 ? <View style={s.attention}><Ionicons name="time-outline" size={17} color="#6651C7" /><Text style={s.attentionText}>{pending} evaluation{pending === 1 ? '' : 's'} still in progress.</Text></View> : null}
     </View> : null}
   </View>;
 }

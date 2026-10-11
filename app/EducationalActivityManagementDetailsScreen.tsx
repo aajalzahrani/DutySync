@@ -442,7 +442,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
   }
 
   function confirmAnnouncement() {
-    Alert.alert('Retry mandatory notifications?', 'Automatic delivery runs when a mandatory activity is published. Retry sends alerts only to employees who have not received one yet.', [
+    Alert.alert('Send missed notifications?', "Only employees who haven't received this notification will be contacted.", [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Send',
@@ -459,7 +459,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
   function confirmDeleteDraft() {
     Alert.alert(
       'Delete Activity Draft?',
-      'This permanently deletes the Draft and its generated Sessions. Published or operational Activities cannot be deleted.',
+      'This permanently deletes the Draft and its scheduled Sessions. Published Activities cannot be deleted here.',
       [
         { text: 'Keep Draft', style: 'cancel' },
         {
@@ -490,7 +490,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
   function confirmActivityStatus(status: 'completed' | 'cancelled') {
     const completed = status === 'completed';
     Alert.alert(completed ? 'Complete activity?' : 'Cancel activity?', completed
-      ? 'Attendance will become read-only.'
+      ? 'Attendance changes will no longer be available.'
       : 'Future bookings and attendance will close.', [
       { text: 'Back', style: 'cancel' },
       {
@@ -787,7 +787,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
                 {!activityOperational && activity.status === 'draft' && (
                   <EducationalOverviewPanel
                     title="Draft activity"
-                    subtitle="Operational tools unlock after publication"
+                    subtitle="Available after publication"
                     icon="create-outline"
                   >
                     <Text style={educationalStyles.muted}>
@@ -1357,8 +1357,8 @@ function EducationalOperationalStatusCard({
           <Ionicons name="pulse-outline" size={20} color={colors.purple} />
         </View>
         <View style={{ flex: 1 }}>
-          <Text style={operationalStyles.operationsKicker}>DELIVERY HEALTH</Text>
-          <Text style={operationalStyles.operationsTitle}>Operational status</Text>
+          <Text style={operationalStyles.operationsKicker}>ACTIVITY STATUS</Text>
+          <Text style={operationalStyles.operationsTitle}>Current status</Text>
         </View>
         {loading && <ActivityIndicator size="small" color={colors.purple} />}
       </View>
@@ -1506,7 +1506,7 @@ function NotRegisteredEmployeesModal({
             {loading && !page ? (
               <View style={operationalStyles.modalLoading}>
                 <ActivityIndicator color={colors.coral} />
-                <Text style={operationalStyles.modalLoadingText}>Calculating target audience coverage...</Text>
+                <Text style={operationalStyles.modalLoadingText}>Checking registration coverage...</Text>
               </View>
             ) : page?.employees.length ? page.employees.map((employee) => (
               <View key={`${employee.employeeDocumentId || ''}:${employee.employeeId}`} style={operationalStyles.employeeRow}>

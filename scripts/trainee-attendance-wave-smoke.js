@@ -230,7 +230,7 @@ check('Educational Activities QR contract remains unchanged', () => {
   };
 
   const unchangedQrFiles = {
-    'app/EducationalActivityQrDisplayScreen.tsx': 'A3BD06992DB67F97703DFCCAB34723409285EBC7F0569C40F75CCC105194BE51',
+    'app/EducationalActivityQrDisplayScreen.tsx': 'A9B4B8A75282325FBC0D4179350A2D0D97D95C61A241212E2037DBDACD403054',
     'app/EducationalActivityQrScannerScreen.tsx': 'A9598B5A9044163A56FA4F3FD50DC99598256E809BA470A141D9FC44CC9E7864',
     'app/educationalActivities/EducationalQrCode.tsx': '29C71D67DB27F062C28803904424B3B4CA9D051DE940BA8869D4CBA550E4AF62',
     'app/educationalActivities/educationalAttendanceQr.ts': 'DC7FC93054DE0D5D12CBEFFFDBCFB2F7C748952A9FD1AB479A9E87A663C69A3D',

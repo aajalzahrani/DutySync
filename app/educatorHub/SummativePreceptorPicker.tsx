@@ -63,7 +63,7 @@ export default function SummativePreceptorPicker({ visible, localCandidates, sel
       const items = await searchSummativePreceptors(text);
       setRemote((items || []).map((item) => ({ ...item, source: 'directory' as const })));
     } catch (searchError: any) {
-      setRemote([]); setError(searchError?.message || 'Search unavailable.');
+      setRemote([]); setError('Search is unavailable right now. Please try again.');
     } finally { setSearching(false); }
   }
 

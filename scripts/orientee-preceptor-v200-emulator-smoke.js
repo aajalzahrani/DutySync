@@ -2,6 +2,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const path = require('node:path');
 
 if (!process.env.FIRESTORE_EMULATOR_HOST) throw new Error('Firestore Emulator is required.');
@@ -22,6 +23,11 @@ const directoryRef = db.collection('orienteeDirectory').doc('A_FIXTURE_001');
 const trainee = {
   employeeId: 'A_FIXTURE_001', employeeIdNormalized: 'A_FIXTURE_001',
   employeeName: 'Synthetic Orientee', orienteeCode: '9OL', shiftCode: '9OL',
+  sourceRosterType: 'ambulatory', rosterType: 'ambulatory', sourceShift: 'day', shift: 'day',
+};
+const traineeV2 = {
+  employeeId: 'A_FIXTURE_002', employeeIdNormalized: 'A_FIXTURE_002',
+  employeeName: 'Synthetic Orientee V2', orienteeCode: '9OL', shiftCode: '9OL',
   sourceRosterType: 'ambulatory', rosterType: 'ambulatory', sourceShift: 'day', shift: 'day',
 };
 const preceptor = (id) => ({
@@ -93,7 +99,7 @@ async function self(sessionId, clientRequestId, lateJustification = '') {
 }
 
 async function main() {
-  await coverageRef.set({ date, rosterType: 'ambulatory', orienteeStaff: [trainee], coverageStaff: [preceptor('PFT_FIXTURE_001')] });
+  await coverageRef.set({ date, rosterType: 'ambulatory', orienteeStaff: [trainee, traineeV2], coverageStaff: [preceptor('PFT_FIXTURE_001')] });
   await policyRef.set({ contractVersion: 2, checkInMode: 'DIRECT', checkOutMode: 'DIRECT', revision: 1 });
   const initial = await home();
   const sessionId = initial.session.sessionId;
@@ -153,8 +159,18 @@ async function main() {
   await db.collection('employees').doc('OWNER_FIXTURE').set({
     authUid: 'owner-hub', employeeId: 'OWNER_FIXTURE', role: 'owner', fullName: 'Synthetic Owner',
   });
+  await db.collection('employees').doc(traineeV2.employeeId).set({
+    authUid: 'orientee-v2-hub', employeeId: traineeV2.employeeId, employeeIdNormalized: traineeV2.employeeId,
+    role: 'orientee', effectivePersonType: 'orientee', fullName: traineeV2.employeeName,
+    orienteeProfileRef: `orienteeDirectory/${traineeV2.employeeId}`,
+  });
   await directoryRef.set({
     orienteeId: trainee.employeeId, displayName: trainee.employeeName, orienteeActive: true,
+    level: 'Beginner', startDate: '2026-10-01', finishDate: '2026-12-01',
+    assignedEducatorEmployeeId: 'OWNER_FIXTURE', assignedEducatorName: 'Synthetic Owner',
+  });
+  await db.collection('orienteeDirectory').doc(traineeV2.employeeId).set({
+    orienteeId: traineeV2.employeeId, displayName: traineeV2.employeeName, orienteeActive: true,
     level: 'Beginner', startDate: '2026-10-01', finishDate: '2026-12-01',
     assignedEducatorEmployeeId: 'OWNER_FIXTURE', assignedEducatorName: 'Synthetic Owner',
   });
@@ -201,6 +217,48 @@ async function main() {
     assert.equal(approved.record.status, 'finalized');
     const reopened = await hub('orientee-hub', 'daily_progress_home', { dateKey: date });
     assert.equal(reopened.record.status, 'finalized');
+  });
+  let recordIdV2 = '';
+  await check('new client completes an independent Preceptor-reviewed submission', async () => {
+    const opened = await hub('orientee-v2-hub', 'daily_progress_open', { dateKey: date });
+    recordIdV2 = opened.record.id;
+    await hub('orientee-v2-hub', 'daily_progress_save_draft', {
+      recordId: recordIdV2, shiftSatisfaction: 5, traineeReflection: comment, statistics: {}, education: {},
+    });
+    await hub('orientee-v2-hub', 'daily_progress_submit', { recordId: recordIdV2 });
+    const reviewed = await hub('preceptor-hub', 'daily_progress_trainer_decide', {
+      recordId: recordIdV2, decision: 'approve', preceptorComment: comment, verifiedStatistics: {},
+      ratings: { communication: 'average', knowledge: 'average', practical_skills: 'average', professionalism: 'average' },
+      criterionComments: {},
+    });
+    assert.equal(reviewed.record.status, 'pending_educator');
+  });
+  await check('new client final approval fails closed without Preceptor quality', async () => {
+    await assert.rejects(hub('owner-hub', 'daily_progress_educator_decide_v2', {
+      directoryId: traineeV2.employeeId, recordId: recordIdV2, decision: 'approve', educatorComment: comment,
+    }), (error) => error.code === 'invalid-argument');
+    const unchanged = await hub('orientee-v2-hub', 'daily_progress_home', { dateKey: date });
+    assert.equal(unchanged.record.status, 'pending_educator');
+  });
+  await check('new client final approval stores one assessed quality review atomically', async () => {
+    const approved = await hub('owner-hub', 'daily_progress_educator_decide_v2', {
+      directoryId: traineeV2.employeeId, recordId: recordIdV2, decision: 'approve', educatorComment: comment,
+      preceptorQuality: {
+        assignmentQuality: 2,
+        statisticsAccuracy: 1,
+        preceptorComments: 'not_assessed',
+        feedback: 'Synthetic improvement feedback.',
+      },
+    });
+    assert.equal(approved.record.status, 'finalized');
+    const traineeKey = `t_${crypto.createHash('sha256').update(traineeV2.employeeId, 'utf8').digest('hex').slice(0, 40)}`;
+    const stored = (await db.collection('educatorHub').doc('dailyClinicalProgress')
+      .collection('trainees').doc(traineeKey).collection('items').doc(recordIdV2).get()).data();
+    assert.equal(stored.preceptorQualityReviewState, 'assessed');
+    assert.equal(stored.preceptorQualityContractVersion, 2);
+    const quality = await db.collection('educatorHub').doc('qualityReports').collection('records').get();
+    assert.equal(quality.size, 1);
+    assert.equal(quality.docs[0].data().ratings.statisticsAccuracy, 1);
   });
   console.log(`Orientee/Preceptor v2.0.0 Firestore Emulator: ${passed}/${passed} PASS`);
 }

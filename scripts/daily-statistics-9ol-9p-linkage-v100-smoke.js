@@ -68,8 +68,9 @@ check('Daily Statistics entry does not require current preceptor resolution befo
 });
 
 check('PFT submission still requires the canonical 9P preceptor code', () => {
-  assert.match(hub, /current\.area === 'ambulatory' && current\.trackId === 'pft'/);
-  assert.match(hub, /toUpperCase\(\) !== '9P'/);
+  assert.match(hub, /getDailyProgressAmbulatoryTrack\(current\.trackId\)\?\.trainerScheduleCode/);
+  assert.match(hub, /resolvedTrainerScheduleCode !== expectedTrainerCode/);
+  assert.match(hub, /submitContext\.trainerMatchStatus !== 'matched'/);
 });
 
 check('manual preceptor assignment remains a supported same-day override', () => {

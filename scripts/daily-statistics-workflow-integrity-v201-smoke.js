@@ -36,7 +36,7 @@ assert('Direct routes allow unrated Educator criteria but require comments for s
 assert('Normal Educator final approval rejects missing Preceptor ratings', hub.includes('Preceptor ${domain.label} rating is missing'));
 assert('Workflow snapshot audits Educator verification', workflow.includes('educatorVerifiedStatistics') && workflow.includes('educatorCriterionComments'));
 assert('Dashboard returns actual With Preceptor queue', hub.includes('withPreceptor,') && types.includes('withPreceptor: DailyClinicalQueueItem[]'));
-assert('With Preceptor hero metric opens premium live queue', workspace.includes('WithPreceptorPanel') && workspace.includes('LIVE WORKFLOW'));
+assert('With Preceptor hero metric opens premium live queue', workspace.includes('WithPreceptorPanel') && workspace.includes('LIVE REVIEWS'));
 assert('Educator sees changed-only Preceptor adjustments', workspace.includes('changedClinicalItems') && workspace.includes('changedClinicalItems.map') && workspace.includes('record.trainerVerifiedStatistics?.[field.id]'));
 assert('Direct Educator UI exposes optional N/A-aware clinical evaluation', workspace.includes('EDUCATOR CLINICAL EVALUATION · OPTIONAL') && workspace.includes('Unrated criteria stay N/A and are excluded from trends') && workspace.includes('verifiedStatistics: directStatistics') && !workspace.includes('directRatingsComplete'));
 assert('With Preceptor record opens as tracking/read-only view', workspace.includes("review.status !== 'pending_educator'"));

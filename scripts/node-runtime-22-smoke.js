@@ -119,7 +119,7 @@ check("all non-runtime topology fields are unchanged", () => {
 check("Function implementation matches reviewed Orientee Cutover v1.1.2 staged server source", () => {
   const source = functionJavaScriptDigest();
   assert.equal(source.files.length, 55);
-  assert.equal(source.sha256, "ACEEBDB2620F67DBA93AB8CFCAA9A599665081B4FEA57EB07BC91470C209FB60");
+  assert.equal(source.sha256, "E9C4134190737494955D4D6377AD6C41076C7E3E0651705C88BC6679F9C5887E");
 });
 
 check("Functions dependency declarations match the reviewed server document runtime", () => {
@@ -176,7 +176,7 @@ check("app and EAS native configuration are byte-for-byte unchanged", () => {
 
 check("query surface matches the reviewed Orientee App Authority v1.0.0 contract", () => {
   assert.equal(contract.querySurface?.fileCount, 68);
-  assert.equal(contract.querySurface?.overallSha256, "EFA857D3DCB868F3EE78CA387EDC07950661DD1AC22443C3B61CD8C877C4CB02");
+  assert.equal(contract.querySurface?.overallSha256, "28213915709A1BCA96BD6634B3B1A7B601DB348D85D44D8789EE093D525D0FC2");
   assert.equal((readJson("firestore.indexes.json").indexes || []).length, 45);
 });
 

@@ -38,7 +38,7 @@ assert('Direct routes allow unrated Educator criteria but require comments for s
 assert('Normal Educator final approval rejects missing Preceptor ratings', hub.includes('Preceptor ${domain.label} rating is missing'));
 assert('Workflow snapshot audits Educator verification', workflow.includes('educatorVerifiedStatistics') && workflow.includes('educatorCriterionComments'));
 assert('Dashboard returns actual With Preceptor queue', hub.includes('withPreceptor,') && types.includes('withPreceptor: DailyClinicalQueueItem[]'));
-assert('With Preceptor hero metric opens premium live queue', workspace.includes('WithPreceptorPanel') && workspace.includes('LIVE WORKFLOW'));
+assert('With Preceptor hero metric opens premium live queue', workspace.includes('WithPreceptorPanel') && workspace.includes('LIVE REVIEWS'));
 assert('Educator sees changed-only Preceptor adjustments', workspace.includes('changedClinicalItems') && workspace.includes('changedClinicalItems.map') && workspace.includes('record.trainerVerifiedStatistics?.[field.id]'));
 assert('Direct Educator UI exposes optional N/A-aware clinical evaluation', workspace.includes('EDUCATOR CLINICAL EVALUATION · OPTIONAL') && workspace.includes('Unrated criteria stay N/A and are excluded from trends') && workspace.includes('verifiedStatistics: directStatistics') && !workspace.includes('directRatingsComplete'));
 assert('With Preceptor record opens as tracking/read-only view', workspace.includes("review.status !== 'pending_educator'"));
@@ -51,7 +51,7 @@ const pftTrack = dailyProgress.resolveAmbulatoryTrack('9OL');
 assert('9OL resolves to the PFT entry with Patient Education and PFT sections', pftTrack?.id === 'pft' && pftTrack?.requiresTrainer === true && pftTrack?.trainerScheduleCode === '9P' && JSON.stringify(pftTrack?.sectionIds) === JSON.stringify(['patient_education', 'pft']));
 assert('Daily Statistics entry eligibility is independent of current Preceptor resolution', hub.includes("const eligible = matched && !!template && (area !== 'ambulatory' || !!track);") && !hub.includes('const eligible = matched && !!template && (area !== \'ambulatory\' || !!track) && (!requiresTrainer'));
 assert('Normal Preceptor-required routes retain Preceptor metadata without blocking entry', hub.includes('requiresTrainer, trainerScheduleCode') && hub.includes("trainerMatchStatus: requiresTrainer ? (trainerMatched ? 'matched'"));
-assert('Submit re-resolves and blocks when a required Preceptor is absent', hub.includes('const submissionResolution = await resolveOwnDailyProgressContext(actor, preflightRecord.dateKey') && hub.includes('if (current.requiresTrainer && !resolvedTrainerEmployeeId)'));
-assert('PFT Submit still requires the 9P Preceptor code', hub.includes("current.trackId === 'pft'") && hub.includes("toUpperCase() !== '9P'"));
+assert('Submit re-resolves and blocks when a required Preceptor is absent', hub.includes('const submissionResolution = await resolveOwnDailyProgressContext(actor, preflightRecord.dateKey') && hub.includes('if (requiresTrainer && !resolvedTrainerEmployeeId)') && hub.includes("submitContext.trainerMatchStatus !== 'matched'"));
+assert('PFT Submit still requires the 9P Preceptor code', pftTrack?.trainerScheduleCode === '9P' && hub.includes('getDailyProgressAmbulatoryTrack(current.trackId)?.trainerScheduleCode') && hub.includes('resolvedTrainerScheduleCode !== expectedTrainerCode'));
 assert('Current Home card renders directly from backend entry eligibility', homeCard.includes("if (!record) return data.context?.eligible ?") && home.includes('<DailyClinicalProgressHomeCard'));
 if (!process.exitCode) console.log(`\nDAILY STATS PFT ENTRY ELIGIBILITY v2.0.2: ${pass}/${pass} PASS`);

@@ -123,7 +123,7 @@ export default function EducationalActivityManagementScreen({ navigation, route 
     if (!owner || activity.status !== 'draft' || deletingDraftId) return;
     Alert.alert(
       'Delete Activity Draft?',
-      'This permanently deletes the Draft and its generated Sessions. Published or operational Activities cannot be deleted.',
+      'This permanently deletes the Draft and its scheduled Sessions. Published Activities cannot be deleted here.',
       [
         { text: 'Keep Draft', style: 'cancel' },
         {

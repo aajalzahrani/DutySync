@@ -186,10 +186,10 @@ test('Trainee Reviews and trainee Spot details preserve Safe Area and production
 });
 
 test('new review surfaces retain 44pt navigation and response targets', () => {
-  assert.match(traineeReviews, /back:\{width:44,height:44/);
-  assert.match(traineeReviewDetails, /back:\{width:44,height:44/);
-  assert.match(mySpotDetails, /back:\{width:44,height:44/);
-  assert.match(mySpotDetails, /submit:\{minHeight:54/);
+  assert.match(traineeReviews, /back:\s*\{\s*width:\s*44,\s*height:\s*44/);
+  assert.match(traineeReviewDetails, /back:\s*\{\s*width:\s*44,\s*height:\s*44/);
+  assert.match(mySpotDetails, /back:\s*\{\s*width:\s*44,\s*height:\s*44/);
+  assert.match(mySpotDetails, /submit:\s*\{\s*minHeight:\s*54/);
 });
 
 test('Trainee Reviews Home card is responsive and performs no network read', () => {

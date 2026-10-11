@@ -81,6 +81,7 @@ The legitimate roots are `Login`, `MainTabs`, `HomeTab`, `RequestsTab`, `Booking
 | EducatorTrainingDashboard | `EducatorTrainingDashboardScreen` | Root Stack | Child | Yes | Not exposed in Showcase/View As | Enabled | Stack pop | No | Approved |
 | MyEvaluations | `MyEvaluationsScreen` | Root Stack | Child | Yes | Not exposed in Showcase/View As | Enabled | Stack pop | No | Approved |
 | MyEvaluationDetails | `MyEvaluationDetailsScreen` | Root Stack | Guarded form | Yes | Not exposed in Showcase/View As | Enabled | beforeRemove | Yes | Approved |
+| DailyClinicalProgress | `DailyClinicalProgressScreen` | Root Stack | Wizard / review detail | Yes | Read-only in employee View As | Enabled | Stack pop / Home fallback | No | Approved |
 | PortalNotFound | `PortalNotFoundScreen` | Root Stack | Deep-link fallback | Browser portal fallback | Same component | Enabled | Stack pop or replace with Operations Portal | No | Approved portal fallback |
 | HomeTab | `HomeScreen` | Bottom Tabs | Root | Yes | Same component | N/A | Tab root | No | Approved root |
 | RequestsTab | `RequestsScreen` | Bottom Tabs | Root | Yes | Same component | N/A | Tab root | No | Approved root |

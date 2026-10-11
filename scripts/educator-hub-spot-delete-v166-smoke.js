@@ -169,7 +169,7 @@ check('client mutation is callable-only and cache invalidated', () => {
 });
 check('delete UI is confirmed destructive and safe-back', () => {
   assert.match(screen, /Alert\.alert\(/); assert.match(screen, /style: 'destructive'/); assert.match(screen, /Delete Spot Check/);
-  assert.match(screen, /goBackOrFallback\(navigation, \{ name: 'EducatorTraineeProfile'/); assert.match(screen, /The deletion is audited/);
+  assert.match(screen, /goBackOrFallback\(navigation, \{ name: 'EducatorTraineeProfile'/); assert.match(screen, /Enter a reason before deleting this Spot Check\./);
 });
 check('Spot delete adds no listeners polling or AppState loops', () => { assert.doesNotMatch(`${service}\n${screen}`, /onSnapshot|setInterval\(|AppState\.addEventListener/); });
 async function transactionalSuite() {

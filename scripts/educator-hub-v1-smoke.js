@@ -31,7 +31,8 @@ check('client access gate contains Owner, 8994, same-day Riyadh 9D', () => {
   assert.match(card, /roleKey[\s\S]*=== 'owner'/);
   assert.match(card, /employeeId === '8994'/);
   assert.match(card, /riyadhCalendarDateKey/);
-  assert.match(card, /item\.date === todayDateKey && isEducation9DCode\(item\.shiftCode\)/);
+  assert.match(card, /filter\(\(item\) => item\.date === todayDateKey\)/);
+  assert.match(card, /todayRows\.some\(\(item\) => isEducation9DCode\(item\.shiftCode\)\)/);
 });
 check('Home card responds to narrow width and larger font scale', () => {
   assert.match(card, /useWindowDimensions/);
@@ -54,7 +55,11 @@ check('backend stores Spot Checks under the independent Educator Hub namespace',
 });
 check('backend exposes a payload/context handler factory', () => {
   assert.match(backend, /function createEducatorHubHandler\(/);
-  assert.match(backend, /return async function educatorHubHandler\(payload = \{\}, context = \{\}\)/);
+  assert.match(
+    backend,
+    /const educatorHubHandler = async function educatorHubHandler\(payload = \{\}, context = \{\}\)/,
+  );
+  assert.match(backend, /return educatorHubHandler/);
   assert.doesNotMatch(backend, /request\?\.data|request\?\.auth/);
 });
 check('backend verifies active caller then Owner, 8994 or today 9D', () => {
@@ -90,7 +95,12 @@ const featureFiles = [
 check('Educator Hub introduces no realtime listener or polling', () => assert.doesNotMatch(featureFiles, /onSnapshot|setInterval\(/));
 check('Spot Check screen uses the production unsaved-changes guard', () => assert.match(read('app/EducatorSpotCheckScreen.tsx'), /useUnsavedChangesGuard\(navigation,/));
 check('Spot Check uses focused Context, Comments and Review steps with no assessment wall', () => { const source = read('app/EducatorSpotCheckScreen.tsx'); assert.match(source, /\['Context', 'Comments', 'Review'\]/); assert.doesNotMatch(source, /SPOT_CHECK_TEMPLATE_V1\.map/); });
-check('progress copy explicitly avoids competency interpretation', () => assert.match(read('app/educatorHub/EducatorHubUI.tsx'), /This is not a competency score/));
+check('progress UI stays user-facing without technical competency commentary', () => {
+  const source = read('app/educatorHub/EducatorHubUI.tsx');
+  assert.match(source, /workflowV2SpotCheckCount/);
+  assert.match(source, /SPOT CHECK PROGRESS/);
+  assert.doesNotMatch(source, /This is not a competency score/);
+});
 
 const navBack = read('scripts/navigation-back-gesture-smoke.ts');
 check('navigation back cardinalities are fully derived from approved route inventories', () => {

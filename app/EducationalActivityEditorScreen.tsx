@@ -271,7 +271,10 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
         setDraft(loadedDraft);
         setCapacityInput(String(loadedDraft.capacity));
       })
-      .catch((error) => setLoadError(error.message || 'Activity unavailable.'))
+      .catch((error) => {
+        console.log('Educational Activity editor load error:', error);
+        setLoadError('Could not load this activity. Please try again.');
+      })
       .finally(() => setLoading(false));
   }, [activityId]);
 
@@ -491,7 +494,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
           allowNextExit();
           setNotice({
             title: 'Draft saved, publishing failed',
-            message: publishError?.message || 'The Activity remains saved as a Draft.',
+            message: 'The Activity remains saved as a Draft. Please try again.',
             afterClose: () => navigation.replace(
               'EducationalActivityManagementDetails',
               { user, activityId: result.activityId, entrySource },
@@ -511,7 +514,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
     } catch (error: any) {
       setNotice({
         title: savedActivityId ? 'Publishing failed' : 'Could not save activity',
-        message: error?.message || 'The action could not be completed.',
+        message: 'The action could not be completed. Please try again.',
       });
     } finally {
       setBusy(false);
@@ -564,7 +567,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
         afterClose: () => navigation.replace('EducationalActivityManagementDetails', { user, activityId, entrySource }),
       });
     } catch (error: any) {
-      setNotice({ title: 'Could not save changes', message: error.message });
+      setNotice({ title: 'Could not save changes', message: 'Please try again.' });
     } finally {
       setBusy(false);
       setBusyAction('');
@@ -633,7 +636,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
                 onMaxCreditHoursChange={setTimeBalanceMaxCreditHours}
               />
               <Text style={educationalStyles.muted}>
-                Activity design policies are locked after publication. Operational fields remain editable below.
+                Core activity details can't be changed after publication. You can update the available settings below.
               </Text>
               <EducationalFormSectionHeader
                 icon="document-text-outline"

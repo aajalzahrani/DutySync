@@ -208,7 +208,7 @@ export function EducatorHubEducationWorkspace({ user, navigation, cacheIdentity,
     } catch (loadError: any) {
       if (requestId !== requestRef.current) return null;
       console.log('Educator Hub Education workspace load error:', loadError);
-      setLoadedIdentity(cacheIdentity); setError(loadError?.message || 'Could not load Education coverage.');
+      setLoadedIdentity(cacheIdentity); setError('Could not load Education coverage. Please try again.');
       return null;
     } finally {
       if (requestId === requestRef.current) { setLoading(false); setRefreshing(false); hasLoadedRef.current = true; }
@@ -273,7 +273,7 @@ export function EducatorHubEducationWorkspace({ user, navigation, cacheIdentity,
     } catch (loadError: any) {
       if (requestId !== requestRef.current) return null;
       console.log('Educator Hub selected Education day refresh error:', loadError);
-      setError(loadError?.message || 'Could not refresh selected Education day.');
+      setError('Could not refresh this Education day. Please try again.');
       return null;
     } finally {
       if (requestId === requestRef.current) { setRefreshing(false); hasLoadedRef.current = true; }
@@ -294,8 +294,8 @@ export function EducatorHubEducationWorkspace({ user, navigation, cacheIdentity,
         <View style={s.educatorHubEducationMetrics}>{[{label:'TODAY 9D',value:todayEducators},{label:'ORIENTEES',value:todayOrientees}].map((metric,index)=><View key={metric.label} style={[s.educatorHubEducationMetric,index>0&&s.educatorHubEducationMetricDivider]}><Text style={s.educatorHubEducationMetricValue}>{metric.value}</Text><Text style={s.educatorHubEducationMetricLabel} numberOfLines={1}>{metric.label}</Text></View>)}</View>
       </View>
       <PremiumCard style={s.educatorHubEducationDaysCard}><View style={s.educatorHubEducationDaysHead}><View style={s.educatorHubEducationDaysCopy}><Text style={s.educatorHubEducationDaysTitle}>9D Coverage</Text></View><TouchableOpacity style={[s.educatorHubEducationRefresh,(refreshing||loading)&&s.educatorHubEducationRefreshDisabled]} onPress={()=>void refreshWorkspace(true)} disabled={refreshing||loading} activeOpacity={0.84} accessibilityRole="button" accessibilityLabel="Refresh Education coverage" hitSlop={HIT_SLOP_8}>{refreshing||loading?<ActivityIndicator size="small" color={colors.navy}/>:<Ionicons name="refresh-outline" size={20} color={colors.navy}/>}</TouchableOpacity></View>
-        {loading&&!visibleData?<View style={s.educatorHubEducationLoading}><ActivityIndicator color={colors.purple}/><Text style={s.educatorHubEducationLoadingText}>Loading Education coverage...</Text></View>:visibleData?<AdaptiveGrid minItemWidth={86} maxColumns={3} gap={8} style={s.educatorHubEducationGrid} testID="educator-hub-education-grid">{visibleData.tiles.map((tile,index)=><EducationDayTile key={tile.title} label={index===0?'Today':index===1?'Tomorrow':'Upcoming'} icon={tile.icon} tile={tile} ideal={getEducationIdealCount(settings)} onPress={()=>void openEducationTile(tile)}/>)}</AdaptiveGrid>:<View style={s.educatorHubEducationEmpty}><Ionicons name="cloud-offline-outline" size={23} color={colors.coral}/><Text style={s.educatorHubEducationEmptyTitle}>Education coverage unavailable</Text><Text style={s.educatorHubEducationEmptyText}>No operational Education snapshot could be loaded.</Text><TouchableOpacity style={s.educatorHubEducationRetry} onPress={()=>void refreshWorkspace(true)} activeOpacity={0.84} accessibilityRole="button"><Text style={s.educatorHubEducationRetryText}>Try again</Text></TouchableOpacity></View>}
-        {!!error&&!!visibleData?<View style={s.educatorHubEducationInlineError}><Ionicons name="alert-circle-outline" size={17} color={colors.coral}/><Text style={s.educatorHubEducationInlineErrorText}>Refresh failed. Showing the last available Education snapshot.</Text></View>:null}
+        {loading&&!visibleData?<View style={s.educatorHubEducationLoading}><ActivityIndicator color={colors.purple}/><Text style={s.educatorHubEducationLoadingText}>Loading Education coverage...</Text></View>:visibleData?<AdaptiveGrid minItemWidth={86} maxColumns={3} gap={8} style={s.educatorHubEducationGrid} testID="educator-hub-education-grid">{visibleData.tiles.map((tile,index)=><EducationDayTile key={tile.title} label={index===0?'Today':index===1?'Tomorrow':'Upcoming'} icon={tile.icon} tile={tile} ideal={getEducationIdealCount(settings)} onPress={()=>void openEducationTile(tile)}/>)}</AdaptiveGrid>:<View style={s.educatorHubEducationEmpty}><Ionicons name="cloud-offline-outline" size={23} color={colors.coral}/><Text style={s.educatorHubEducationEmptyTitle}>Education coverage unavailable</Text><Text style={s.educatorHubEducationEmptyText}>Education coverage is unavailable right now.</Text><TouchableOpacity style={s.educatorHubEducationRetry} onPress={()=>void refreshWorkspace(true)} activeOpacity={0.84} accessibilityRole="button"><Text style={s.educatorHubEducationRetryText}>Try again</Text></TouchableOpacity></View>}
+        {!!error&&!!visibleData?<View style={s.educatorHubEducationInlineError}><Ionicons name="alert-circle-outline" size={17} color={colors.coral}/><Text style={s.educatorHubEducationInlineErrorText}>Couldn't refresh. Showing the latest available information.</Text></View>:null}
       </PremiumCard>
       <EducationTrainerWorkspace selected={loadedIdentity===cacheIdentity?selected:null} user={user} navigation={navigation} onChanged={()=>{ if (selected) void refreshEducationTile(selected, true); }} onClose={()=>setSelected(null)} />
     </View>

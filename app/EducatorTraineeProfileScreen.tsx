@@ -221,7 +221,7 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
             </>
           ) : tab === 'history' ? (
             <View style={s.section}>
-              <SectionHeading title="Spot Check history" subtitle="Submitted records are read-only" icon="time-outline" />
+              <SectionHeading title="Spot Check history" subtitle="Completed Spot Checks appear here" icon="time-outline" />
               {loadingHistory ? (
                 <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading Spot Check history...</Text></View>
               ) : bundle?.history?.length ? bundle.history.map((item) => <HistoryCard key={item.id} item={item} onPress={() => openHistory(item)} />) : <EmptyBox title="No Spot Checks yet" subtitle="Start a Spot Check to create the first historical record." />}

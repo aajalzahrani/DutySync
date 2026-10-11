@@ -43,7 +43,7 @@ export default function EducationalActivityQrDisplayScreen({ navigation, route }
         setActivity(result.activity);
         setSession(result.session);
       })
-      .catch((loadError) => setError(loadError.message))
+      .catch((loadError) => { console.log('Educational QR load error:', loadError); setError('Could not open this QR code. Please try again.'); })
       .finally(() => setLoading(false));
   }, [sessionId]);
 
@@ -64,7 +64,7 @@ export default function EducationalActivityQrDisplayScreen({ navigation, route }
             setSession(result.session);
             Alert.alert('QR code replaced');
           } catch (replaceError: any) {
-            Alert.alert('Could not replace QR code', replaceError.message);
+            Alert.alert('Could not replace QR code', 'Please try again.');
           } finally {
             setBusy(false);
           }
@@ -87,7 +87,7 @@ export default function EducationalActivityQrDisplayScreen({ navigation, route }
       });
       if (!shared) Alert.alert('Sharing unavailable', 'Full-screen QR display remains available.');
     } catch (shareError: any) {
-      Alert.alert('Could not share QR code', shareError.message);
+      Alert.alert('Could not share QR code', 'Please try again.');
     } finally {
       setBusy(false);
     }

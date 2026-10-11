@@ -109,7 +109,7 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
     } catch (loadError: any) {
       if (!isCurrent()) return;
       performance.failure(loadError);
-      setAvailableError(loadError?.message || 'Unable to load Educational Activities.');
+      setAvailableError('Unable to load Educational Activities. Please try again.');
       setAvailableState(availableRef.current.length ? 'success' : 'error');
     } finally {
       if (isCurrent()) setRefreshing(false);
@@ -152,7 +152,7 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
     } catch (loadError: any) {
       if (!mountedRef.current || requestSequence !== bookingsSequenceRef.current) return;
       performance.failure(loadError);
-      setBookingsError(loadError?.message || 'Bookings are unavailable.');
+      setBookingsError('Bookings are unavailable right now. Please try again.');
       setBookingsState(bookingsRef.current.length ? 'success' : 'error');
     }
   }, [
@@ -179,7 +179,7 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
     } catch (loadError: any) {
       if (!mountedRef.current || requestSequence !== speakerSequenceRef.current) return;
       performance.failure(loadError);
-      setSpeakerError(loadError?.message || 'Speaker Activities are unavailable.');
+      setSpeakerError('Speaker Activities are unavailable right now. Please try again.');
       setSpeakerState(speakerActivitiesRef.current.length ? 'success' : 'error');
     }
   }, [
@@ -207,7 +207,7 @@ export default function EducationalActivitiesScreen({ navigation, route }: any) 
       });
       setAvailableCursor(page.nextCursor);
     } catch (loadError: any) {
-      setAvailableError(loadError?.message || 'More activities are unavailable.');
+      setAvailableError('More activities are unavailable right now. Please try again.');
     } finally {
       setLoadingMoreAvailable(false);
     }

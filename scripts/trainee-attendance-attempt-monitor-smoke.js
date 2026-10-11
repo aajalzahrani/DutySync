@@ -165,7 +165,7 @@ check('the rendered card consumes the production report attempt contract', () =>
   assert(control.includes('No check-in attempt recorded'));
   assert(control.includes('const attemptPresentation = checkInAttemptPresentation(attempt.status);'));
   assert(!control.includes("attempt && attempt.status !== 'NONE' ? checkInAttemptPresentation"));
-  assert(control.includes('Technical check-in issue'));
+  assert(control.includes('Check-in issue'));
   assert(control.includes('Check-in completed'));
   assert(control.includes('summary?.attempted'));
   assert(control.includes('summary?.technicalFailures'));

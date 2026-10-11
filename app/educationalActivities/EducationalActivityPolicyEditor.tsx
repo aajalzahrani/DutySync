@@ -141,8 +141,8 @@ export default function EducationalActivityPolicyEditor({
 
       <PolicySection
         number="5"
-        title="Audience Governance"
-        subtitle="Choose whether the eligible audience is frozen at publication or remains live."
+        title="Audience Updates"
+        subtitle="Choose when the participant list should stop changing."
       >
         {EDUCATIONAL_AUDIENCE_POLICY_OPTIONS.map((option) => (
           <PolicyChoice
@@ -206,8 +206,8 @@ export function EducationalActivityPolicySummary({ draft }: { draft: Educational
     ? `Fixed QR Window (-${draft.attendanceOpenMinutesBefore} / +${draft.attendanceCloseMinutesAfter} min)`
     : 'Manual Open / Close';
   const audience = draft.audiencePolicy === 'live_until_registration_close'
-    ? 'Live Until Registration Closes'
-    : 'Snapshot at Publish';
+    ? 'Keep Audience Updated'
+    : 'Fixed at Publish';
   const completion = draft.structureMode === 'multi_session_course'
     ? draft.completionRule === 'minimum_attendance_percentage'
       ? `${draft.minimumAttendancePercentage}% minimum attendance`

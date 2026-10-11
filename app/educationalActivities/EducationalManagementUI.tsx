@@ -159,7 +159,7 @@ export function EducationalWorkflowGraphic({ stage }: { stage: number }) {
   ];
 
   return (
-    <View style={managementStyles.workflow} accessibilityLabel="Activity workflow">
+    <View style={managementStyles.workflow} accessibilityLabel="Activity progress">
       {nodes.map((node, index) => {
         const reached = stage < 0 || index <= stage;
         const current = stage >= 0 && index === stage;
@@ -527,7 +527,7 @@ export function EducationalEditorJourney({
             {mode === 'published' ? 'PUBLISHED ACTIVITY' : mode === 'review' ? 'FINAL REVIEW' : `STEP ${activeIndex + 1} OF ${steps.length}`}
           </Text>
           <Text style={managementStyles.editorJourneyTitle}>
-            {mode === 'published' ? 'Operational activity settings' : mode === 'review' ? 'Ready to review' : steps[activeIndex]}
+            {mode === 'published' ? 'Activity settings' : mode === 'review' ? 'Ready to review' : steps[activeIndex]}
           </Text>
           <Text style={managementStyles.editorJourneySubtitle}>
             {generatedSessionCount > 0

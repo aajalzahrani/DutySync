@@ -240,8 +240,8 @@ const AMBULATORY_TRACKS = Object.freeze({
     codePrefixes: Object.freeze(['9OR']),
     exactCodes: Object.freeze([]),
     sectionIds: Object.freeze(['rta']),
-    requiresTrainer: false,
-    trainerScheduleCode: '',
+    requiresTrainer: true,
+    trainerScheduleCode: '9DA',
   }),
   sleep_lab: Object.freeze({
     id: 'sleep_lab',

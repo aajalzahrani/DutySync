@@ -45,7 +45,7 @@ export function educationalReportWorkbook(report: EducationalActivityReport): XL
     { Field: 'Start Date', Value: report.activity.startDateKey },
     { Field: 'End Date', Value: report.activity.endDateKey },
     { Field: 'Sessions', Value: report.activity.sessionCount },
-    { Field: 'Audience Snapshot', Value: report.activity.audienceSnapshotCount },
+    { Field: 'Audience at Publish', Value: report.activity.audienceSnapshotCount },
     { Field: 'Report Status', Value: report.reportStatus === 'final' ? 'Final' : 'In Progress' },
     { Field: 'Generated At', Value: report.generatedAt },
     { Field: 'Completed At', Value: report.completedAt || '' },

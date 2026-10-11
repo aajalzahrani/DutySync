@@ -26,7 +26,7 @@ function formatWhen(value: number) {
 }
 
 function actorLabel(event: DailyClinicalTimelineEvent) {
-  if (event.actorRole === 'system') return 'DutySync';
+  if (event.actorRole === 'system') return 'Status update';
   return event.actorName || (event.actorRole === 'orientee' ? 'Orientee' : event.actorRole === 'preceptor' ? 'Preceptor' : 'Educator');
 }
 
@@ -45,8 +45,8 @@ function friendlyActionLabel(event: DailyClinicalTimelineEvent) {
 }
 
 function friendlySystemMessage(event: DailyClinicalTimelineEvent) {
-  if (event.action === 'system_resubmitted_preceptor') return 'No action was taken within 48 hours, so DutySync returned the entry to Preceptor review.';
-  if (event.action === 'system_forwarded_educator') return 'No action was taken within 48 hours, so DutySync moved the entry to Educator review.';
+  if (event.action === 'system_resubmitted_preceptor') return 'Returned to Preceptor review after 48 hours.';
+  if (event.action === 'system_forwarded_educator') return 'Moved to Educator review after 48 hours.';
   return event.systemReason || '';
 }
 

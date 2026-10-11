@@ -226,7 +226,7 @@ function HistoryCard({ item }: { item: TraineeReviewHistoryItem }) {
       <View style={s.summativeStrip}>
         <View style={s.summativeIcon}><Ionicons name="ribbon-outline" size={15} color="#6651C7" /></View>
         <View style={{ flex: 1 }}>
-          <Text style={s.summativeTitle}>Summative snapshot</Text>
+          <Text style={s.summativeTitle}>Summative summary</Text>
           <Text style={s.summativeCopy}>
             {summative?.finalizedCount
               ? `Latest ${formatScore(summative.latestScore)} / 5 · Previous ${formatScore(summative.previousScore)} / 5`

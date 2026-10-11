@@ -80,7 +80,7 @@ check('duty source remains four same-day roster documents plus one bounded atomi
 
 check('9D authorization reuses the same lock-backed duty snapshot downstream', () => {
   const source = read('functions/educatorHub.js');
-  assert.match(source, /return \{ \.\.\.actor, accessReason: decision\.reason, coverageDocs, operationalLocks \}/);
+  assert.match(source, /return \{ \.\.\.actor, accessReason: decision\.reason, coverageDocs, operationalLocks, weekendEducationEligibility \}/);
   assert.match(source, /if \(Array\.isArray\(actor\.coverageDocs\)\) return actor\.coverageDocs/);
   assert.match(source, /dateKey === actor\.todayDateKey && Array\.isArray\(actor\.operationalLocks\)/);
   assert.match(source, /applyOperationalLocksToDutySnapshot/);
@@ -229,5 +229,4 @@ check('no listener polling or autosave is introduced', () => {
 });
 
 console.log(`EDUCATOR HUB SMART DUTY CONTEXT SMOKE: ${passed} checks passed`);
-
 

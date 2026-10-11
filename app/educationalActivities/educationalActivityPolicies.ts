@@ -24,7 +24,7 @@ export const EDUCATIONAL_REGISTRATION_OPTIONS = [
   {
     key: 'auto_enroll',
     label: 'Auto Enroll',
-    description: 'Eligible employees are enrolled from the audience snapshot after publication.',
+    description: 'Eligible employees are enrolled when the activity is published.',
   },
   {
     key: 'manager_assignment',
@@ -67,13 +67,13 @@ export const EDUCATIONAL_CAPACITY_POLICY_OPTIONS = [
 export const EDUCATIONAL_AUDIENCE_POLICY_OPTIONS = [
   {
     key: 'snapshot_at_publish',
-    label: 'Snapshot at Publish',
-    description: 'The target audience is frozen when the activity is published.',
+    label: 'Fix Audience at Publish',
+    description: 'Use employees who are eligible when the activity is published.',
   },
   {
     key: 'live_until_registration_close',
-    label: 'Live Until Registration Closes',
-    description: 'Audience changes are allowed until registration closes and are versioned.',
+    label: 'Keep Audience Updated',
+    description: 'Include eligibility changes until registration closes.',
   },
 ] as const;
 

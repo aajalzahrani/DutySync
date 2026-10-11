@@ -146,7 +146,7 @@ const educationCoreHashes = {
   "app/educationalActivities/educationalActivityDomain.ts": "810ea606d54299d1f824596400e4cd0c8d8d9a3b79055fecd0218a3ae51925f1",
   "app/educationalActivities/educationalActivityTypes.ts": "87d65cd43e552db63ed2a7377b28e2c59e812f2bc606c45861f80750d5ae0fca",
   "app/educationalActivities/educationalActivityPublishedEdit.ts": "adfb9d4bed22cc399401af92336a93e63d5445defd74f333f822ac4e4645941a",
-  "app/educationalActivities/EducationalActivityPolicyEditor.tsx": "fc4681244206281f04485c6653761aee272ebfe7d3f29400173976db1387679f",
+  "app/educationalActivities/EducationalActivityPolicyEditor.tsx": "ba81712de6ccba84b0c860788035bf7058e09c6beaae597dd3f342fd251ade8b",
 };
 for (const [rel, expected] of Object.entries(educationCoreHashes)) {
   const actual = crypto.createHash("sha256").update(fs.readFileSync(path.join(ROOT, rel))).digest("hex");

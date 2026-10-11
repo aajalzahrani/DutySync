@@ -92,7 +92,7 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
       setBookings(bundle.myBookings || (bundle.myBooking ? [bundle.myBooking] : []));
       setAttendanceRequest(bundle.myAttendanceRequest);
     } catch (loadError: any) {
-      setError(loadError?.message || 'Activity unavailable.');
+      setError('This activity is unavailable right now. Please try again.');
     } finally {
       setLoading(false);
       setRefreshingDetails(false);
@@ -202,7 +202,7 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
       setNotice({ title: 'Booking confirmed', message: 'Your seat is reserved.' });
       void load(true);
     } catch (bookingError: any) {
-      setNotice({ title: 'Booking failed', message: bookingError.message });
+      setNotice({ title: 'Booking failed', message: 'This session could not be booked. Please try again.' });
     } finally {
       setBusy('');
     }
@@ -218,7 +218,7 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
       });
       void load(true);
     } catch (registrationError: any) {
-      setNotice({ title: 'Course registration unavailable', message: registrationError.message });
+      setNotice({ title: 'Course registration unavailable', message: 'Registration could not be completed. Please try again.' });
     } finally {
       setBusy('');
     }
@@ -243,7 +243,7 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
             setNotice({ title: 'Booking cancelled' });
             void load(true);
           } catch (cancelError: any) {
-            setNotice({ title: 'Could not cancel booking', message: cancelError.message });
+            setNotice({ title: 'Could not cancel booking', message: 'Please try again.' });
           } finally {
             setBusy('');
           }
@@ -278,7 +278,7 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
               setNotice({ title: 'Course registration cancelled' });
               void load(true);
             } catch (cancelError: any) {
-              setNotice({ title: 'Could not cancel course registration', message: cancelError.message });
+              setNotice({ title: 'Could not cancel course registration', message: 'Please try again.' });
             } finally {
               setBusy('');
             }
@@ -314,7 +314,7 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
       setRequestReason('');
       void load(true);
     } catch (requestError: any) {
-      setNotice({ title: 'Request unavailable', message: requestError.message });
+      setNotice({ title: 'Request unavailable', message: 'Please try again.' });
     } finally {
       setBusy('');
     }
@@ -329,7 +329,7 @@ export default function EducationalActivityDetailsScreen({ navigation, route }: 
       setNotice({ title: 'Request withdrawn' });
       void load(true);
     } catch (requestError: any) {
-      setNotice({ title: 'Could not withdraw request', message: requestError.message });
+      setNotice({ title: 'Could not withdraw request', message: 'Please try again.' });
     } finally {
       setBusy('');
     }

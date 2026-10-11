@@ -56,8 +56,14 @@ check('Ambulatory PFT trainee route captures the 9P trainer', () => {
   assert.strictEqual(track?.requiresTrainer, true);
   assert.strictEqual(track?.trainerScheduleCode, '9P');
 });
-check('Ambulatory Home Care, RTA, Sleep Lab and OR skip trainer review', () => {
-  const routes = [['9OH','home_care'],['9OR','rta'],['9OS','sleep_lab'],['OR','operating_room']];
+check('Ambulatory RTA 9OR requires canonical 9DA preceptor review', () => {
+  const track = domain.resolveAmbulatoryTrack('9OR');
+  assert.strictEqual(track?.id, 'rta');
+  assert.strictEqual(track?.requiresTrainer, true);
+  assert.strictEqual(track?.trainerScheduleCode, '9DA');
+});
+check('Ambulatory Home Care, Sleep Lab and OR preserve the direct Educator route', () => {
+  const routes = [['9OH','home_care'],['9OS','sleep_lab'],['OR','operating_room']];
   for (const [code, id] of routes) {
     const track = domain.resolveAmbulatoryTrack(code);
     assert.strictEqual(track?.id, id, code);

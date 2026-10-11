@@ -18,13 +18,13 @@ const event = read("app/events/eventScheduleContext.ts");
 check("Dashboard no longer owns Hub workspace and contains no extracted three-day presentation residue", () => {
   assert.doesNotMatch(dashboard, /EducatorHubEducationWorkspace|educator-hub-education-grid|function EducationDayTile|function buildEducationTile|todayEducationTile|tomorrowEducationTile|upcomingEducationTile|educationSurface|educationRow|educatorHubEducationWrap|educatorHubEducationHero|educatorHubEducationInlineErrorText|educationDayTile/);
   assert.match(dashboard, /function CoverageStaffModal/);
-  assert.match(dashboard, /Trainer Matches/);
+  assert.match(dashboard, /Preceptor Matches/);
   assert.match(dashboard, /buildEducationMatchedOrienteesByStaffKey/);
 });
-check("Dashboard Trainer to Trainee surfaces remain intact", () => {
-  assert.match(dashboard, /Trainer Matches/);
-  assert.match(dashboard, /Select Trainer/);
-  assert.match(dashboard, /Change Trainer/);
+check("Dashboard Preceptor to Orientee surfaces remain intact", () => {
+  assert.match(dashboard, /Preceptor Matches/);
+  assert.match(dashboard, /Select Preceptor/);
+  assert.match(dashboard, /Change Preceptor/);
   assert.match(dashboard, /buildEducationMatchedOrienteesByStaffKey/);
 });
 check("Hub Trainer workspace delegates all matching to the Phase 2B domain", () => {
@@ -57,8 +57,8 @@ check("Hub write permissions preserve the existing operational role gate", () =>
 check("View As and Executive Showcase remain non-writing", () => {
   assert.match(trainer, /isViewAsActive\(\)/);
   assert.match(trainer, /isExecutiveShowcaseRuntimeActive\(\)/);
-  assert.match(trainer, /View As is read-only/);
-  assert.match(trainer, /Executive Showcase/);
+  assert.match(trainer, /const canManage = canManageByRole && !viewAsReadOnly && !showcaseBlocked/);
+  assert.match(trainer, /const canWriteStaffEvents = canManageByRole && !viewAsReadOnly && !showcaseBlocked/);
 });
 check("three-day coverage keeps canonical Riyadh context and exact four-doc loader", () => {
   assert.match(workspace, /buildDashboardContext/);

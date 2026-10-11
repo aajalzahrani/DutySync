@@ -339,8 +339,11 @@ export async function decideDailyClinicalEducatorReview(input: {
   verifiedStatistics?: Record<string, number>;
   ratings?: Record<string, string>;
   criterionComments?: Record<string, string>;
+  preceptorQuality?: { assignmentQuality: 1 | 2 | 'not_assessed'; statisticsAccuracy: 1 | 2 | 'not_assessed'; preceptorComments: 1 | 2 | 'not_assessed'; feedback: string };
 }) {
-  const result = await callEducatorHub<{ ok: true; record: DailyClinicalProgressRecord }>('daily_progress_educator_decide', input as any);
+  // This app always uses the strict v2 approval contract. The legacy action stays
+  // server-side only so already-released app versions can finish pending reviews.
+  const result = await callEducatorHub<{ ok: true; record: DailyClinicalProgressRecord }>('daily_progress_educator_decide_v2', input as any);
   educatorHubReadInFlight.clear();
   return result;
 }
@@ -371,3 +374,7 @@ export async function setAssignedEducator(input: { directoryId: string; employee
   return result;
 }
 
+
+export async function loadEducationQualityReport(input: { startDate: string; endDate: string }) {
+  return callEducatorHub<import('./educationQualityTypes').EducationQualityReport>('education_quality_report', input);
+}
