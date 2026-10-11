@@ -14,6 +14,33 @@ export type EducationQualityEvidence = {
   dateKey: string; status: string; quality: Partial<Record<EducationQualityField, EducationQualityRating>> | null;
   feedback?: string;
 };
+
+const EDUCATION_QUALITY_EVIDENCE_STATUS_LABELS: Readonly<
+  Record<EducationQualityEvidence['type'], Readonly<Record<string, string>>>
+> = {
+  spot_check: {
+    pending_trainee_review: 'Awaiting Orientee',
+    pending_final_approval: 'Awaiting Final Approval',
+    finalized: 'Approved',
+  },
+  daily_statistics: {
+    draft: 'Draft',
+    returned_to_trainee: 'Returned to Orientee',
+    pending_trainer: 'Awaiting Preceptor',
+    returned_to_trainer: 'Returned to Preceptor',
+    pending_educator: 'Awaiting Educator',
+    finalized: 'Completed',
+  },
+};
+
+export function educationQualityEvidenceStatusLabel(
+  type: EducationQualityEvidence['type'],
+  status: string,
+) {
+  const normalizedStatus = String(status || '').trim().toLowerCase();
+  return EDUCATION_QUALITY_EVIDENCE_STATUS_LABELS[type][normalizedStatus] || 'Status unavailable';
+}
+
 export type EducationQualityReport = {
   period: { startDate: string; endDate: string }; activeOrienteeCount: number;
   summary: { spotChecks: number; dailyStatistics: number; qualityReviews: number };

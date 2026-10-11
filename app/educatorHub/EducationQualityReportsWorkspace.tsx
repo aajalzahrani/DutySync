@@ -12,6 +12,7 @@ import { useAppSession } from '../session/AppSessionContext';
 import { riyadhDateKey } from '../events/eventDateRange';
 import { EducatorHubHero } from './EducatorHubUI';
 import { loadEducationQualityReport } from './educatorHubService';
+import { educationQualityEvidenceStatusLabel } from './educationQualityTypes';
 import type { EducationQualityReport, EducationQualityRow, EducationQualityField, EducationQualityEvidence } from './educationQualityTypes';
 
 const CRITERIA: readonly { key: EducationQualityField; label: string }[] = [
@@ -129,9 +130,9 @@ export default function EducationQualityReportsWorkspace({ navigation, route }: 
                     const metric=item.quality[criterion.key];
                     return <View key={criterion.key} style={s.qualityRow}><Text style={s.metricLabel}>{criterion.label}</Text><Text style={s.qualityValue}>{metric.rate===null?'Not Rated':`${metric.rate}% met`}</Text><Text style={s.meta}>{metric.rated} rated · {metric.notAssessed} not assessed</Text></View>;
                   })}
-                  <Text style={[s.title,{marginTop:10}]}>Source records</Text>
+                  <Text style={[s.title,{marginTop:10}]}>Review History</Text>
                   <View style={s.options}>{([['all','All'],['spot_check','Spot Check'],['daily_statistics','Daily Statistics']] as const).map(([key,label]) => <TouchableOpacity key={key} style={[s.option,source===key&&s.selectedOption]} onPress={()=>setSource(key)}><Text style={[s.optionText,source===key&&s.selectedText]}>{label}</Text></TouchableOpacity>)}</View>
-                  {evidence.slice(0, 40).map((entry) => <TouchableOpacity key={`${entry.type}:${entry.directoryId}:${entry.recordId}`} style={s.sourceRow} onPress={()=>openSource(entry)} accessibilityRole="button"><View style={{flex:1,minWidth:0}}><Text style={s.personName}>{entry.type === 'spot_check' ? 'Spot Check' : 'Daily Statistics'} · {entry.dateKey}</Text><Text style={s.meta}>{entry.orienteeName} · {entry.status.replace(/_/g,' ')}</Text>{entry.quality ? <Text style={s.meta}>Quality review recorded</Text> : null}</View><Ionicons name="chevron-forward" color={colors.mutedText} size={17}/></TouchableOpacity>)}
+                  {evidence.slice(0, 40).map((entry) => <TouchableOpacity key={`${entry.type}:${entry.directoryId}:${entry.recordId}`} style={s.sourceRow} onPress={()=>openSource(entry)} accessibilityRole="button"><View style={{flex:1,minWidth:0}}><Text style={s.personName}>{entry.type === 'spot_check' ? 'Spot Check' : 'Daily Statistics'} · {entry.dateKey}</Text><Text style={s.meta}>{entry.orienteeName} · {educationQualityEvidenceStatusLabel(entry.type, entry.status)}</Text>{entry.quality ? <Text style={s.meta}>Quality review recorded</Text> : null}</View><Ionicons name="chevron-forward" color={colors.mutedText} size={17}/></TouchableOpacity>)}
                   {evidence.length > 40 ? <Text style={s.meta}>Showing 40 of {evidence.length} records. Narrow the date range for a shorter list.</Text> : null}
                 </View> : null}
               </View>)}
