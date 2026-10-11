@@ -953,6 +953,7 @@ function publicDutyStaff(row) {
     shift: clean(row?.shift, 80),
     section: clean(row?.section, 150),
     category: clean(row?.category, 150),
+    coverageArea: clean(row?.coverageArea, 80),
     unit: clean(row?.unit, 200),
     shiftCode: clean(row?.shiftCode, 80),
   };
@@ -1032,7 +1033,8 @@ function buildDutyContextForTrainee(snapshot, identities, dateKey) {
     unitOptions,
     preceptorCandidates: exposedCandidates.map((row) => ({
       employeeId: row.employeeId, displayName: row.displayName, email: row.email, shift: row.shift,
-      section: row.section, category: row.category, unit: row.unit, shiftCode: row.shiftCode,
+      section: row.section, category: row.category, coverageArea: row.coverageArea,
+      unit: row.unit, shiftCode: row.shiftCode,
     })),
     preceptorEmployeeId: selectedPreceptor?.employeeId || '',
     expectedTrainerCode: clean(canonicalContext?.derivedTargetTrainerCode, 80),
@@ -1905,11 +1907,21 @@ function createEducatorHubHandler({
     const expectedAmbulatoryTrainerCode = area === 'ambulatory' && requiresTrainer
       ? clean(track?.trainerScheduleCode, 80).toUpperCase() : '';
     const selectedTrainerCode = clean(trainer?.shiftCode, 80).toUpperCase();
-    const selectedTrainerArea = normalizeDailyClinicalArea(trainer?.category || trainer?.section);
+    // A specialty category (for example RTA/PFT) is not the roster's clinical area.
+    // Verify the trusted effective-roster coverage area first, falling back to the
+    // legacy category only when no coverage area is available. A conflicting known
+    // clinical category remains fail-closed, including for manual assignments.
+    const effectiveTrainerArea = normalizeDailyClinicalArea(trainer?.coverageArea);
+    const clinicalTrainerCategory = normalizeDailyClinicalArea(trainer?.category);
+    const legacyTrainerArea = normalizeDailyClinicalArea(trainer?.category || trainer?.section);
+    const selectedTrainerArea = effectiveTrainerArea || legacyTrainerArea;
+    const selectedTrainerAreaConsistent = !effectiveTrainerArea || !clinicalTrainerCategory
+      || effectiveTrainerArea === clinicalTrainerCategory;
     // Manual assignment is not proof of a matching 9P/9DA duty. Check the selected
     // effective-roster person, code, area and canonical day shift before Submit.
     const ambulatoryTrainerVerified = !expectedAmbulatoryTrainerCode || (
-      !!trainer && selectedTrainerCode === expectedAmbulatoryTrainerCode && selectedTrainerArea === 'ambulatory'
+      !!trainer && selectedTrainerCode === expectedAmbulatoryTrainerCode
+      && selectedTrainerArea === 'ambulatory' && selectedTrainerAreaConsistent
       && trainerMatchesShift(trainer, 'day')
     );
     const trainerMatched = clean(dutyContext?.trainerMatchStatus, 40) === 'matched'
@@ -1943,9 +1955,9 @@ function createEducatorHubHandler({
     // Only Submit commits the Preceptor route after checking today's effective 9DA duty.
     return {
       ...record, requiresTrainer: true, trainerScheduleCode: '9DA',
-      trainerEmployeeId: clean(context?.trainerEmployeeId, 120),
-      trainerName: clean(context?.trainerName, 250),
-      trainerEmail: cleanEmail(context?.trainerEmail),
+      trainerEmployeeId: clean(context ? context.trainerEmployeeId : record.trainerEmployeeId, 120),
+      trainerName: clean(context ? context.trainerName : record.trainerName, 250),
+      trainerEmail: cleanEmail(context ? context.trainerEmail : record.trainerEmail),
     };
   }
 
@@ -1990,7 +2002,9 @@ function createEducatorHubHandler({
           employeeId: manualTrainerId,
           displayName: clean(manual?.trainerName || manualTrainer?.displayName || manualTrainerId, 250),
           email: cleanEmail(manual?.trainerEmail || manualTrainer?.email),
-          shift: clean(manualTrainer?.shift, 80), section: clean(manualTrainer?.section, 150), category: clean(manualTrainer?.category, 150), unit: clean(manualTrainer?.unit, 200), shiftCode: clean(manualTrainer?.shiftCode, 80),
+          shift: clean(manualTrainer?.shift, 80), section: clean(manualTrainer?.section, 150),
+          category: clean(manualTrainer?.category, 150), coverageArea: clean(manualTrainer?.coverageArea, 80),
+          unit: clean(manualTrainer?.unit, 200), shiftCode: clean(manualTrainer?.shiftCode, 80),
         }, ...(dutyContext.preceptorCandidates || []).filter((row) => normalizeEmployeeId(row?.employeeId, canonicalEmployeeId) !== manualTrainerId)] : dutyContext.preceptorCandidates,
         trainerMatchStatus: manualTrainerId ? 'matched' : 'unassigned',
       };
@@ -2144,7 +2158,21 @@ function createEducatorHubHandler({
       next = { ...current, ...patch };
     });
     const timeline = await loadDailyProgressTimeline(trainee.directoryId, recordId);
-    return { ok: true, record: dailyProgressEditableRtaView(dailyProgressRecordDto(recordId, { ...(next || {}), timeline })) };
+    const savedRecord = dailyProgressRecordDto(recordId, { ...(next || {}), timeline });
+    let savedPresentationContext = null;
+    if (dailyProgressLegacyRtaDraft(savedRecord)) {
+      // Save has already committed. Resolving display context must never turn a
+      // successful autosave into an error, or mutate the legacy record's route.
+      try {
+        const resolution = await resolveOwnDailyProgressContext(actor, savedRecord.dateKey, { allowExistingReturned: true });
+        savedPresentationContext = resolution.context;
+      } catch (error) {
+        // The next Open/Submit independently refreshes and validates the duty.
+        // Never expose an internal error to the Orientee or invent a match.
+        console.warn('Daily Statistics legacy RTA save context unavailable', clean(error?.code, 60));
+      }
+    }
+    return { ok: true, record: dailyProgressEditableRtaView(savedRecord, savedPresentationContext) };
   }
 
   async function handleDailyProgressSubmit(payload, actor) {
