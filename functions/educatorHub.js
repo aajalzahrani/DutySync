@@ -116,14 +116,14 @@ const EDUCATION_REPORT_PER_SOURCE_LIMIT = 500;
 const EDUCATION_REPORT_TOTAL_LIMIT = 5000;
 const EDUCATION_REPORT_MAX_DAYS = 366;
 
-function validateEducationQualityReview(input, HttpsError) {
+function validateEducationQualityReview(input, HttpsError, allowNotAssessed = true) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new HttpsError('invalid-argument', 'Preceptor Quality Review is required for final approval.');
   }
   const ratings = {};
   for (const field of EDUCATION_QUALITY_FIELDS) {
     const value = input[field];
-    if (value !== 1 && value !== 2 && value !== EDUCATION_QUALITY_NOT_ASSESSED) {
+    if (value !== 1 && value !== 2 && !(allowNotAssessed && value === EDUCATION_QUALITY_NOT_ASSESSED)) {
       throw new HttpsError('invalid-argument', `Select a Preceptor Quality Review rating for ${field}.`);
     }
     ratings[field] = value;
@@ -133,7 +133,7 @@ function validateEducationQualityReview(input, HttpsError) {
   if (Object.values(ratings).includes(1) && !rawFeedback) {
     throw new HttpsError('invalid-argument', 'Improvement feedback is required when a rating is one star.');
   }
-  return { ratings, feedback: rawFeedback, schemaVersion: 1 };
+  return { ratings, feedback: rawFeedback, schemaVersion: allowNotAssessed ? 1 : 2 };
 }
 
 function aggregateEducationQualityEvidence(evidence, activeOrientees) {
@@ -144,7 +144,8 @@ function aggregateEducationQualityEvidence(evidence, activeOrientees) {
     const target = groups[kind];
     if (!target.has(id)) target.set(id, {
       id, name: name || id, spotChecks: 0, finalizedSpotChecks: 0,
-      dailyStatistics: 0, finalizedDailyStatistics: 0, qualityReviews: 0,
+      dailyStatistics: 0, finalizedDailyStatistics: 0, qualityReviews: 0, historicalQualityReviews: 0,
+      lateProcessing: { autoProcessed: 0, justified: 0, unjustified: 0, notRecorded: 0 },
       people: new Set(), educators: new Set(), preceptors: new Set(),
       quality: Object.fromEntries(EDUCATION_QUALITY_FIELDS.map((field) => [field, { met: 0, needsImprovement: 0, notAssessed: 0, rated: 0 }])),
     });
@@ -164,8 +165,16 @@ function aggregateEducationQualityEvidence(evidence, activeOrientees) {
       if (item.directoryId) row.people.add(item.directoryId);
       if (item.educatorEmployeeId) row.educators.add(item.educatorEmployeeId);
       if (item.preceptorEmployeeId) row.preceptors.add(item.preceptorEmployeeId);
+      if (item.type === 'daily_statistics' && item.preceptorAutoProcessed === true) {
+        row.lateProcessing.autoProcessed++;
+        const lateDecision = item.latePreceptorProcessing?.decision;
+        if (lateDecision === 'justified') row.lateProcessing.justified++;
+        else if (lateDecision === 'unjustified') row.lateProcessing.unjustified++;
+        else row.lateProcessing.notRecorded++;
+      }
       if (item.quality && item.type === 'daily_statistics' && item.status === 'finalized') {
         row.qualityReviews++;
+        if (item.qualitySchemaVersion === 1) { row.historicalQualityReviews++; continue; }
         for (const field of EDUCATION_QUALITY_FIELDS) {
           const rating = item.quality[field];
           if (rating === 2) { row.quality[field].met++; row.quality[field].rated++; }
@@ -179,7 +188,8 @@ function aggregateEducationQualityEvidence(evidence, activeOrientees) {
     output[kind] = Array.from(groups[kind].values()).map((row) => ({
       id: row.id, name: row.name, spotChecks: row.spotChecks, finalizedSpotChecks: row.finalizedSpotChecks,
       dailyStatistics: row.dailyStatistics, finalizedDailyStatistics: row.finalizedDailyStatistics,
-      qualityReviews: row.qualityReviews, orienteeCount: row.people.size, educatorCount: row.educators.size,
+      qualityReviews: row.qualityReviews, historicalQualityReviews: row.historicalQualityReviews,
+      lateProcessing: row.lateProcessing, orienteeCount: row.people.size, educatorCount: row.educators.size,
       preceptorCount: row.preceptors.size,
       quality: Object.fromEntries(EDUCATION_QUALITY_FIELDS.map((field) => [field, {
         ...row.quality[field], rate: row.quality[field].rated > 0 ? Math.round(100 * row.quality[field].met / row.quality[field].rated) : null,
@@ -189,27 +199,66 @@ function aggregateEducationQualityEvidence(evidence, activeOrientees) {
   return output;
 }
 
+
+// True only for the live status reached from a real server-created 48-hour
+// Preceptor timeout. Both backend approval and the end-user DTO use this rule.
+function wasPreceptorAutoForwarded(record) {
+  return record?.requiresTrainer === true &&
+    record?.status === DAILY_PROGRESS_STATUS.PENDING_EDUCATOR &&
+    record?.lastActionType === 'system_timeout_transition' &&
+    Number(record?.lastActionAtMs || 0) > 0;
+}
+
+function validateLatePreceptorProcessing(input, HttpsError) {
+  if (!input || typeof input !== 'object' || Array.isArray(input) ||
+      !['justified','unjustified'].includes(input.decision)) {
+    throw new HttpsError('invalid-argument', 'Select the late Preceptor processing decision.');
+  }
+  const comment = String(input.comment ?? '').trim();
+  if (!comment || comment.length > 500) {
+    throw new HttpsError('invalid-argument', 'A comment of 1 to 500 characters is required for late Preceptor processing.');
+  }
+  return { decision: input.decision, comment, schemaVersion: 1 };
+}
+
 // Versioned approval contracts allow already-released clients to finish their work
 // while the new UI enforces a complete, server-validated quality review.
 // Legacy approvals are distinctly recorded as unassessed, never assigned fabricated scores.
 const DAILY_PROGRESS_EDUCATOR_LEGACY_ACTION = 'daily_progress_educator_decide';
 const DAILY_PROGRESS_EDUCATOR_QUALITY_ACTION = 'daily_progress_educator_decide_v2';
-function resolveEducationQualityApprovalContract(action, payload, requiresPreceptor, decision, HttpsError) {
+const DAILY_PROGRESS_EDUCATOR_MONITOR_ACTION = 'daily_progress_educator_decide_v3';
+function resolveEducationQualityApprovalContract(action, payload, requiresPreceptor, decision, HttpsError, autoProcessed = false) {
   const isLegacy = action === DAILY_PROGRESS_EDUCATOR_LEGACY_ACTION;
   const isQualityV2 = action === DAILY_PROGRESS_EDUCATOR_QUALITY_ACTION;
-  if (!isLegacy && !isQualityV2) throw new HttpsError('invalid-argument', 'Unsupported Educator approval contract.');
+  const isMonitoringV3 = action === DAILY_PROGRESS_EDUCATOR_MONITOR_ACTION;
+  if (!isLegacy && !isQualityV2 && !isMonitoringV3) throw new HttpsError('invalid-argument', 'Unsupported Educator approval contract.');
   const provided = payload?.preceptorQuality != null;
+  const lateProvided = payload?.latePreceptorProcessing != null;
   if (!requiresPreceptor || decision !== 'approve') {
-    if (provided) throw new HttpsError('invalid-argument', 'Preceptor Quality Review is for final approval on Preceptor-reviewed records only.');
-    return { review: null, state: null, contractVersion: isQualityV2 ? 2 : 1 };
+    if (provided || lateProvided) throw new HttpsError('invalid-argument', 'Preceptor monitoring is for final approval on Preceptor-routed records only.');
+    return { review: null, lateReview: null, state: null, contractVersion: isMonitoringV3 ? 3 : (isQualityV2 ? 2 : 1) };
+  }
+  if (!isMonitoringV3 && lateProvided) {
+    throw new HttpsError('invalid-argument', 'The current Preceptor monitoring action is required.');
   }
   if (isLegacy) {
     if (provided) throw new HttpsError('invalid-argument', 'Use the current Preceptor Quality Review approval action.');
-    return { review: null, state: 'legacy_unrated', contractVersion: 1 };
+    return { review: null, lateReview: null, state: 'legacy_unrated', contractVersion: 1 };
+  }
+  if (isQualityV2) {
+    return { review: validateEducationQualityReview(payload?.preceptorQuality, HttpsError),
+      lateReview: null, state: 'assessed', contractVersion: 2 };
+  }
+  if (autoProcessed && !lateProvided) {
+    throw new HttpsError('invalid-argument', 'Late Preceptor Processing review is required for this record.');
+  }
+  if (!autoProcessed && lateProvided) {
+    throw new HttpsError('invalid-argument', 'Late Preceptor Processing is not applicable to this record.');
   }
   return {
-    review: validateEducationQualityReview(payload?.preceptorQuality, HttpsError),
-    state: 'assessed', contractVersion: 2,
+    review: validateEducationQualityReview(payload?.preceptorQuality, HttpsError, false),
+    lateReview: autoProcessed ? validateLatePreceptorProcessing(payload.latePreceptorProcessing, HttpsError) : null,
+    state: 'assessed', contractVersion: 3,
   };
 }
 
@@ -1858,6 +1907,7 @@ function createEducatorHubHandler({
       shiftSatisfaction: Math.max(0, Math.min(5, Number(raw?.shiftSatisfaction || 0))), traineeReflection: clean(raw?.traineeReflection, DAILY_PROGRESS_MAX_NOTE_CHARACTERS),
       trainerRatings: sanitizeDailyRatings(raw?.trainerRatings), trainerCriterionComments: sanitizeDailyCriterionComments(raw?.trainerCriterionComments, raw?.trainerRatings), educatorRatings: sanitizeDailyRatings(raw?.educatorRatings), educatorCriterionComments: sanitizeDailyCriterionComments(raw?.educatorCriterionComments, raw?.educatorRatings), preceptorComment: clean(raw?.preceptorComment, DAILY_PROGRESS_MAX_NOTE_CHARACTERS), assignment: clean(raw?.assignment, DAILY_PROGRESS_MAX_NOTE_CHARACTERS),
       trainerReturnReason: clean(raw?.trainerReturnReason, DAILY_PROGRESS_MAX_NOTE_CHARACTERS), educatorComment: clean(raw?.educatorComment, DAILY_PROGRESS_MAX_NOTE_CHARACTERS), educatorReturnReason: clean(raw?.educatorReturnReason, DAILY_PROGRESS_MAX_NOTE_CHARACTERS),
+      preceptorAutoProcessed: wasPreceptorAutoForwarded(raw),
       actionDueAtMs: Math.max(0, Number(raw?.actionDueAtMs || 0)), lastActionAtMs: Math.max(0, Number(raw?.lastActionAtMs || raw?.updatedAtMs || 0)), lastActionByName: clean(raw?.lastActionByName, 250), lastActionType: clean(raw?.lastActionType, 80), timeline: Array.isArray(raw?.timeline) ? raw.timeline.map(dailyProgressTimelineEventDto) : [],
       revision: Math.max(1, Number(raw?.revision || 1)), createdAtMs: Math.max(0, Number(raw?.createdAtMs || 0)), updatedAtMs: Math.max(0, Number(raw?.updatedAtMs || 0)),
       traineeSubmittedAtMs: Math.max(0, Number(raw?.traineeSubmittedAtMs || 0)), trainerApprovedAtMs: Math.max(0, Number(raw?.trainerApprovedAtMs || 0)), trainerReturnedAtMs: Math.max(0, Number(raw?.trainerReturnedAtMs || 0)),
@@ -2457,6 +2507,7 @@ function createEducatorHubHandler({
             educatorEmployeeId: clean(raw.finalizedByEmployeeId, 120),
             educatorName: clean(raw.finalizedByName, 250),
             dateKey: clean(raw.dateKey, 20), status: clean(raw.status, 40),
+            preceptorAutoProcessed: Number(raw.preceptorAutoProcessedAtMs || 0) > 0 || wasPreceptorAutoForwarded(raw),
             quality: null, reviewKey: educationQualityReviewRef(trainee.directoryId, document.id).id,
           });
         }
@@ -2487,7 +2538,13 @@ function createEducatorHubHandler({
       if (!review || clean(review.directoryId, 300) !== item.directoryId || clean(review.recordId, 120) !== item.recordId ||
           clean(review.preceptorEmployeeId, 120) !== item.preceptorEmployeeId ||
           clean(review.educatorEmployeeId, 120) !== item.educatorEmployeeId) return { ...item, reviewKey: undefined };
-      return { ...item, quality: review.ratings || null, feedback: clean(review.feedback, 500), reviewKey: undefined };
+      return { ...item, quality: review.ratings || null,
+        qualitySchemaVersion: Number(review.schemaVersion || 1),
+        latePreceptorProcessing: item.preceptorAutoProcessed &&
+          ['justified','unjustified'].includes(review.latePreceptorProcessing?.decision)
+          ? { decision: review.latePreceptorProcessing.decision,
+              comment: clean(review.latePreceptorProcessing.comment, 500) } : null,
+        feedback: clean(review.feedback, 500), reviewKey: undefined };
     }).map(({reviewKey, ...item}) => item)
       .sort((a,b) => b.dateKey.localeCompare(a.dateKey) || a.recordId.localeCompare(b.recordId));
     const rows = aggregateEducationQualityEvidence(publicEvidence, active);
@@ -2566,15 +2623,17 @@ function createEducatorHubHandler({
       const directCriterionComments = current.requiresTrainer === false
         ? sanitizeDailyCriterionComments(payload?.criterionComments, directRatings, { requireLowRatings: true })
         : current.educatorCriterionComments;
+      const autoProcessedPreceptor = wasPreceptorAutoForwarded(current);
       const qualityContract = resolveEducationQualityApprovalContract(
-        action, payload, current.requiresTrainer === true, decision, HttpsError,
+        action, payload, current.requiresTrainer === true, decision, HttpsError, autoProcessedPreceptor,
       );
       const preceptorQuality = qualityContract.review;
+      const latePreceptorReview = qualityContract.lateReview;
       qualityReviewState = qualityContract.state;
-      if (decision === 'approve' && current.requiresTrainer === true && (!current.trainerEmployeeId || !current.trainerApprovedAtMs)) {
+      if (decision === 'approve' && current.requiresTrainer === true && (!current.trainerEmployeeId || (!autoProcessedPreceptor && !current.trainerApprovedAtMs))) {
         throw new HttpsError('failed-precondition', 'A verified Preceptor review is required before final approval.');
       }
-      if (decision === 'approve' && current.requiresTrainer === true) {
+      if (decision === 'approve' && current.requiresTrainer === true && !autoProcessedPreceptor) {
         for (const domain of DAILY_PROGRESS_EVALUATION_DOMAINS) {
           if (!current.trainerRatings?.[domain.id]) throw new HttpsError('failed-precondition', `Preceptor ${domain.label} rating is missing. Return the entry to the Preceptor.`);
         }
@@ -2617,6 +2676,10 @@ function createEducatorHubHandler({
           educatorReturnReason: '', actionDueAtMs, educatorApprovedAtMs: nowMs, finalizedAtMs: nowMs,
           finalizedByEmployeeId: actor.employeeId, finalizedByName: actor.name, lastActionAtMs: nowMs, lastActionByName: actor.name, lastActionType: 'educator_approved', revision: nextRevision,
           updatedAtMs: nowMs, updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          ...(autoProcessedPreceptor ? {
+            preceptorAutoProcessedAtMs: current.lastActionAtMs,
+            latePreceptorReviewState: latePreceptorReview ? 'reviewed' : 'legacy_unreviewed',
+          } : {}),
           ...(qualityReviewState ? {
             preceptorQualityReviewState: qualityReviewState,
             preceptorQualityContractVersion: qualityContract.contractVersion,
@@ -2631,7 +2694,10 @@ function createEducatorHubHandler({
         transaction.set(ref, patch, { merge: true });
         if (preceptorQuality) {
           transaction.create(educationQualityReviewRef(directoryId, recordId), {
-            ...preceptorQuality, directoryId, recordId, dateKey: current.dateKey,
+            ...preceptorQuality,
+            preceptorAutoProcessedAtMs: autoProcessedPreceptor ? current.lastActionAtMs : 0,
+            latePreceptorProcessing: latePreceptorReview,
+            directoryId, recordId, dateKey: current.dateKey,
             orienteeId: current.orienteeId, orienteeName: current.traineeName,
             preceptorEmployeeId: current.trainerEmployeeId, preceptorName: current.trainerName,
             educatorEmployeeId: actor.employeeId, educatorName: actor.name,
@@ -4687,7 +4753,7 @@ function createEducatorHubHandler({
     if (action === 'daily_progress_search') return handleDailyProgressSearch(payload);
     if (action === 'daily_progress_profile') return handleDailyProgressProfile(payload);
     if (action === 'daily_progress_educator_record') return handleDailyProgressEducatorRecord(payload, actor);
-    if (action === DAILY_PROGRESS_EDUCATOR_LEGACY_ACTION || action === DAILY_PROGRESS_EDUCATOR_QUALITY_ACTION) {
+    if ([DAILY_PROGRESS_EDUCATOR_LEGACY_ACTION, DAILY_PROGRESS_EDUCATOR_QUALITY_ACTION, DAILY_PROGRESS_EDUCATOR_MONITOR_ACTION].includes(action)) {
       return handleDailyProgressEducatorDecision(payload, actor, action);
     }
     if (action === 'daily_progress_delete') return handleDailyProgressDelete(payload, actor);

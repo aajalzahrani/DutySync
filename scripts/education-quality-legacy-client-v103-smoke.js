@@ -59,6 +59,7 @@ function runDecision(action, input = {}, recordPatch = {}) {
     sanitizeDailyCriterionComments: value => value || {},
     dailyProgressTemplateItemIds: () => [],
     resolveEducationQualityApprovalContract: resolve,
+    wasPreceptorAutoForwarded: () => false,
     HttpsError,
     db: { runTransaction: fn => fn(tx) },
     applyDailyProgressTimeout: () => 0,
@@ -98,14 +99,14 @@ function runDecision(action, input = {}, recordPatch = {}) {
     for (const action of [V1,V2]) assert.equal(resolve(action,{},false).review,null);
   });
   await check('Unknown approval contracts fail closed', () => reject(() => resolve('other_decide',{})));
-  await check('New client invokes v2 unconditionally, never auto-falls back to legacy', () => {
-    assert.match(service,/callEducatorHub<\{ ok: true; record: DailyClinicalProgressRecord \}>\('daily_progress_educator_decide_v2', input as any\)/);
+  await check('New client invokes v3 unconditionally, never auto-falls back to legacy', () => {
+    assert.match(service,/callEducatorHub<\{ ok: true; record: DailyClinicalProgressRecord \}>\('daily_progress_educator_decide_v3', input as any\)/);
     assert.doesNotMatch(service,/callEducatorHub<\{ ok: true; record: DailyClinicalProgressRecord \}>\('daily_progress_educator_decide', input as any\)/);
     assert.doesNotMatch(service,/catch\s*\([^)]*\)\s*\{[^}]*daily_progress_educator_decide/);
   });
-  await check('Server dispatch accepts both authenticated actions through same authorization gate', () => {
+  await check('Server dispatch accepts all versioned authenticated actions through same authorization gate', () => {
     assert.match(backend,/const actor = await assertAccess\(context \|\| \{\}, payload, action\)/);
-    assert.match(backend,/if \(action === DAILY_PROGRESS_EDUCATOR_LEGACY_ACTION \|\| action === DAILY_PROGRESS_EDUCATOR_QUALITY_ACTION\)/);
+    assert.match(backend,/DAILY_PROGRESS_EDUCATOR_LEGACY_ACTION, DAILY_PROGRESS_EDUCATOR_QUALITY_ACTION, DAILY_PROGRESS_EDUCATOR_MONITOR_ACTION/);
     assert.doesNotMatch(backend.split('const VIEW_AS_READ_ACTIONS')[1].split(';')[0],/daily_progress_educator_decide/);
   });
   await check('Actual transaction: legacy approval finalizes without creating fabricated quality', async () => {

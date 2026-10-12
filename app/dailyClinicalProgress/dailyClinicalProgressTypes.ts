@@ -135,6 +135,7 @@ export type DailyClinicalProgressRecord = {
   lastActionAtMs: number;
   lastActionByName: string;
   lastActionType: string;
+  preceptorAutoProcessed?: boolean;
   revision: number;
   createdAtMs: number;
   updatedAtMs: number;

@@ -339,11 +339,12 @@ export async function decideDailyClinicalEducatorReview(input: {
   verifiedStatistics?: Record<string, number>;
   ratings?: Record<string, string>;
   criterionComments?: Record<string, string>;
-  preceptorQuality?: { assignmentQuality: 1 | 2 | 'not_assessed'; statisticsAccuracy: 1 | 2 | 'not_assessed'; preceptorComments: 1 | 2 | 'not_assessed'; feedback: string };
+  preceptorQuality?: { assignmentQuality: 1 | 2; statisticsAccuracy: 1 | 2; preceptorComments: 1 | 2; feedback: string };
+  latePreceptorProcessing?: { decision: 'justified' | 'unjustified'; comment: string };
 }) {
-  // This app always uses the strict v2 approval contract. The legacy action stays
+  // This app always uses the strict v3 monitoring contract. The legacy and v2 actions stay
   // server-side only so already-released app versions can finish pending reviews.
-  const result = await callEducatorHub<{ ok: true; record: DailyClinicalProgressRecord }>('daily_progress_educator_decide_v2', input as any);
+  const result = await callEducatorHub<{ ok: true; record: DailyClinicalProgressRecord }>('daily_progress_educator_decide_v3', input as any);
   educatorHubReadInFlight.clear();
   return result;
 }

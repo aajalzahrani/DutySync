@@ -119,7 +119,7 @@ check("all non-runtime topology fields are unchanged", () => {
 check("Function implementation matches reviewed Orientee Cutover v1.1.2 staged server source", () => {
   const source = functionJavaScriptDigest();
   assert.equal(source.files.length, 55);
-  assert.equal(source.sha256, "298E3AC40A900131E0B5E7CB6B4B3D8F4CCCE808E5F30326CF2796EB54FFC2C4");
+  assert.equal(source.sha256, "6D4EA9EECB3BA7938DC80AD2A136BCBF2F0182B1659D23B11CEBEED5767D128D");
 });
 
 check("Functions dependency declarations match the reviewed server document runtime", () => {

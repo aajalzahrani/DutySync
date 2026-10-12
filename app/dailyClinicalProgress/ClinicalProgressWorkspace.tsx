@@ -395,10 +395,14 @@ function EducatorReview({ record, readOnly, canDelete, onBack, onDone }: { recor
   const [deleteReason, setDeleteReason] = useState('');
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [qualityRatings, setQualityRatings] = useState<Record<'assignmentQuality' | 'statisticsAccuracy' | 'preceptorComments', 0 | 1 | 2 | 'not_assessed'>>({ assignmentQuality: 0, statisticsAccuracy: 0, preceptorComments: 0 });
+  const [qualityRatings, setQualityRatings] = useState<Record<'assignmentQuality' | 'statisticsAccuracy' | 'preceptorComments', 0 | 1 | 2>>({ assignmentQuality: 0, statisticsAccuracy: 0, preceptorComments: 0 });
   const [qualityFeedback, setQualityFeedback] = useState('');
+  const [lateDecision, setLateDecision] = useState<'' | 'justified' | 'unjustified'>('');
+  const [lateComment, setLateComment] = useState('');
+  const requiresLateReview = !readOnly && record.requiresTrainer && record.preceptorAutoProcessed === true;
+  const lateComplete = !requiresLateReview || (!!lateDecision && lateComment.trim().length > 0 && lateComment.trim().length <= 500);
   const qualityNeedsFeedback = Object.values(qualityRatings).includes(1);
-  const qualityComplete = Object.values(qualityRatings).every((value) => value !== 0) && (!qualityNeedsFeedback || qualityFeedback.trim().length > 0) && qualityFeedback.trim().length <= 500;
+  const qualityComplete = Object.values(qualityRatings).every((value) => value === 1 || value === 2) && (!qualityNeedsFeedback || qualityFeedback.trim().length > 0) && qualityFeedback.trim().length <= 500;
   const template = useMemo(() => DOMAIN.getDailyClinicalTemplate(record.area, record.trackId), [record.area, record.trackId]);
   const direct = !record.requiresTrainer;
   const [directStatistics, setDirectStatistics] = useState<Record<string, number>>(() => ({ ...(record.statistics || {}), ...(record.educatorVerifiedStatistics || {}) }));
@@ -419,11 +423,12 @@ function EducatorReview({ record, readOnly, canDelete, onBack, onDone }: { recor
     if (readOnly || submitting) return;
     if (commentInvalid) { Alert.alert('Educator comment', direct ? `Keep the optional Educator comment within ${MAX_NOTE_CHARACTERS} characters.` : `Enter ${MIN_NOTE_CHARACTERS}–${MAX_NOTE_CHARACTERS} characters.`); return; }
     if (direct && !directLowCommentsComplete) { Alert.alert('Coaching comment', `Below Average and Unacceptable ratings require at least ${MIN_NOTE_CHARACTERS} characters.`); return; }
-    if (decision === 'approve' && !direct && !qualityComplete) { Alert.alert('Preceptor Quality Review', 'Rate each item or choose Not Assessed. Add feedback for any one-star rating.'); return; }
+    if (decision === 'approve' && !direct && !qualityComplete) { Alert.alert('Preceptor Quality Review', 'Rate each item with one or two stars. Add feedback for any one-star rating.'); return; }
+    if (decision === 'approve' && requiresLateReview && !lateComplete) { Alert.alert('Late Preceptor Processing', 'Choose Justified or Unjustified and add a comment.'); return; }
     if (decision === 'return' && (reason.trim().length < MIN_NOTE_CHARACTERS || reason.trim().length > MAX_NOTE_CHARACTERS)) { Alert.alert('Return reason', `Enter ${MIN_NOTE_CHARACTERS}–${MAX_NOTE_CHARACTERS} characters.`); return; }
     setSubmitting(true);
     try {
-      await decideDailyClinicalEducatorReview({ directoryId: record.directoryId, recordId: record.id, decision, educatorComment: comment, reason, expectedRevision: record.revision, ...(direct ? { verifiedStatistics: directStatistics, ratings: directRatings, criterionComments: directCriterionComments } : {}), ...(decision === 'approve' && !direct ? { preceptorQuality: { assignmentQuality: qualityRatings.assignmentQuality, statisticsAccuracy: qualityRatings.statisticsAccuracy, preceptorComments: qualityRatings.preceptorComments, feedback: qualityFeedback.trim() } } : {}) } as any);
+      await decideDailyClinicalEducatorReview({ directoryId: record.directoryId, recordId: record.id, decision, educatorComment: comment, reason, expectedRevision: record.revision, ...(direct ? { verifiedStatistics: directStatistics, ratings: directRatings, criterionComments: directCriterionComments } : {}), ...(decision === 'approve' && !direct ? { preceptorQuality: { assignmentQuality: qualityRatings.assignmentQuality, statisticsAccuracy: qualityRatings.statisticsAccuracy, preceptorComments: qualityRatings.preceptorComments, feedback: qualityFeedback.trim() }, ...(requiresLateReview ? { latePreceptorProcessing: { decision: lateDecision, comment: lateComment.trim() } } : {}) } : {}) } as any);
       const returnedCopy = direct ? 'Returned to Orientee.' : 'Returned to Preceptor.';
       Alert.alert(decision === 'approve' ? 'Finalized' : 'Returned', decision === 'approve' ? 'Daily Statistics and Evaluation is finalized.' : returnedCopy, [{ text: 'OK', onPress: onDone }]);
     } catch (nextError: any) { console.log('Educator Daily Progress action error:', nextError); Alert.alert('Could not complete review', 'Please try again.'); }
@@ -459,29 +464,47 @@ function EducatorReview({ record, readOnly, canDelete, onBack, onDone }: { recor
       <Text style={s.cardKicker}>FINAL APPROVAL</Text>
       <Text style={s.cardTitle}>Preceptor Quality Review</Text>
       {([
-        ['assignmentQuality', 'Assignment Quality'],
+        ['assignmentQuality', 'Assignment Justification'],
         ['statisticsAccuracy', 'Statistics Accuracy'],
         ['preceptorComments', 'Preceptor Comments'],
       ] as const).map(([field, label]) => <View key={field} style={s.qualityCriterion}>
         <Text style={s.qualityLabel}>{label}</Text>
         <View style={s.qualityOptions}>
-          {([1,2] as const).map((score) => <TouchableOpacity key={score} style={[s.qualityStarButton, qualityRatings[field] === score && s.qualityStarSelected]} onPress={() => setQualityRatings((current) => ({ ...current, [field]: score }))} accessibilityRole="button" accessibilityState={{ selected: qualityRatings[field] === score }} accessibilityLabel={`${label}: ${score} ${score === 1 ? 'star, needs improvement' : 'stars, meets standard'}`}>
+          {([1,2] as const).map((score) => <TouchableOpacity key={score} style={[s.qualityStarButton, qualityRatings[field] === score && s.qualityStarSelected]} onPress={() => setQualityRatings((current) => ({ ...current, [field]: score }))} accessibilityRole="button" accessibilityState={{ selected: qualityRatings[field] === score }} accessibilityLabel={`${label}: ${score === 1 ? 'one star' : 'two stars'}, ${field === 'statisticsAccuracy' ? (score === 1 ? 'Invalid' : 'Valid') : (score === 1 ? 'Unjustified' : 'Justified')}`}>
             <Ionicons name="star" size={16} color={qualityRatings[field] === score ? '#FFFFFF' : '#9A742E'} />
             {score === 2 ? <Ionicons name="star" size={16} color={qualityRatings[field] === score ? '#FFFFFF' : '#9A742E'} /> : null}
             <Text style={[s.qualityStarText, qualityRatings[field] === score && s.qualityStarTextSelected]}>{score}/2</Text>
           </TouchableOpacity>)}
-          <TouchableOpacity style={[s.qualityNaButton, qualityRatings[field] === 'not_assessed' && s.qualityNaSelected]} onPress={() => setQualityRatings((current) => ({ ...current, [field]: 'not_assessed' }))} accessibilityRole="button" accessibilityState={{ selected: qualityRatings[field] === 'not_assessed' }} accessibilityLabel={`${label}: Not Assessed`}>
-            <Text style={s.qualityNaText}>Not Assessed</Text>
-          </TouchableOpacity>
         </View>
-        {qualityRatings[field] === 1 ? <Text style={s.qualityHint}>Needs Improvement</Text> : qualityRatings[field] === 2 ? <Text style={s.qualityHint}>Meets Standard</Text> : null}
+        {qualityRatings[field] === 1 ? <Text style={s.qualityHint}>{field === 'statisticsAccuracy' ? 'Invalid' : 'Unjustified'}</Text> : qualityRatings[field] === 2 ? <Text style={s.qualityHint}>{field === 'statisticsAccuracy' ? 'Valid' : 'Justified'}</Text> : null}
       </View>)}
       {qualityNeedsFeedback ? <View style={s.qualityFeedback}><Text style={s.qualityLabel}>Improvement Feedback · Required</Text><TextInput multiline textAlignVertical="top" style={[s.textArea,s.textAreaCompact]} value={qualityFeedback} onChangeText={setQualityFeedback} maxLength={500} placeholder="What can the Preceptor improve?" placeholderTextColor={colors.mutedText}/><Text style={s.charCount}>{qualityFeedback.trim().length}/500</Text></View> : null}
     </PremiumCard> : null}
 
+
+    {requiresLateReview ? <PremiumCard>
+      <Text style={s.cardKicker}>FINAL APPROVAL</Text>
+      <Text style={s.cardTitle}>Late Preceptor Processing</Text>
+      <Text style={s.sectionMeta}>Preceptor review passed the 48-hour deadline.</Text>
+      <View style={s.qualityOptions}>
+        {(['justified', 'unjustified'] as const).map((choice) => <TouchableOpacity key={choice}
+          style={[s.qualityNaButton, lateDecision === choice && s.qualityNaSelected]}
+          onPress={() => setLateDecision(choice)} accessibilityRole="button"
+          accessibilityState={{ selected: lateDecision === choice }}
+          accessibilityLabel={choice === 'justified' ? 'Justified' : 'Unjustified'}>
+          <Text style={s.qualityNaText}>{choice === 'justified' ? 'Justified' : 'Unjustified'}</Text>
+        </TouchableOpacity>)}
+      </View>
+      <Text style={s.qualityLabel}>Comments · Required</Text>
+      <TextInput multiline textAlignVertical="top" style={[s.textArea,s.textAreaCompact]}
+        value={lateComment} onChangeText={setLateComment} maxLength={500}
+        placeholder="Explain the decision..." placeholderTextColor={colors.mutedText} />
+      <Text style={s.charCount}>{lateComment.trim().length}/500</Text>
+    </PremiumCard> : null}
+
     <PremiumCard><Text style={s.cardKicker}>{direct ? 'EDUCATOR COMMENT · OPTIONAL' : 'EDUCATOR COMMENT · REQUIRED'}</Text><Text style={s.cardTitle}>{direct ? 'Optional coaching note' : 'Final coaching note'}</Text><CountedTextArea value={comment} onChangeText={setComment} editable={!readOnly} placeholder={direct?'Add a coaching note if it adds value...':'Add your final coaching note...'} requiredMin={direct?0:MIN_NOTE_CHARACTERS}/></PremiumCard>
     <View style={s.returnPanel}><Text style={s.cardKicker}>{direct?'RETURN TO ORIENTEE':'RETURN TO PRECEPTOR'}</Text><Text style={s.cardTitle}>Needs correction?</Text><CountedTextArea value={reason} onChangeText={setReason} editable={!readOnly} placeholder={direct?'Reason for returning to Orientee...':'Reason for returning to Preceptor...'} compact requiredMin={MIN_NOTE_CHARACTERS}/></View>
-    <View style={[s.decisionRow,compact&&s.decisionRowCompact,readOnly&&{opacity:.55}]}><TouchableOpacity style={[s.returnButton,(commentInvalid||!directLowCommentsComplete||reason.trim().length<MIN_NOTE_CHARACTERS||reason.trim().length>MAX_NOTE_CHARACTERS)&&{opacity:.55}]} disabled={submitting||readOnly||commentInvalid||!directLowCommentsComplete||reason.trim().length<MIN_NOTE_CHARACTERS||reason.trim().length>MAX_NOTE_CHARACTERS} onPress={()=>void decide('return')}><Ionicons name="return-down-back-outline" size={17} color="#B65B47"/><Text style={s.returnButtonText}>{direct?'Return to Orientee':'Return to Preceptor'}</Text></TouchableOpacity><TouchableOpacity style={[s.finalButton,(commentInvalid||!directLowCommentsComplete||(!direct&&!qualityComplete))&&{opacity:.55}]} disabled={submitting||readOnly||commentInvalid||!directLowCommentsComplete||(!direct&&!qualityComplete)} onPress={()=>void decide('approve')}>{submitting?<ActivityIndicator color="#FFFFFF" size="small"/>:<Ionicons name="checkmark-circle-outline" size={18} color="#FFFFFF"/>}<Text style={s.finalButtonText}>{submitting?'Saving...':'Approve'}</Text></TouchableOpacity></View>
+    <View style={[s.decisionRow,compact&&s.decisionRowCompact,readOnly&&{opacity:.55}]}><TouchableOpacity style={[s.returnButton,(commentInvalid||!directLowCommentsComplete||reason.trim().length<MIN_NOTE_CHARACTERS||reason.trim().length>MAX_NOTE_CHARACTERS)&&{opacity:.55}]} disabled={submitting||readOnly||commentInvalid||!directLowCommentsComplete||reason.trim().length<MIN_NOTE_CHARACTERS||reason.trim().length>MAX_NOTE_CHARACTERS} onPress={()=>void decide('return')}><Ionicons name="return-down-back-outline" size={17} color="#B65B47"/><Text style={s.returnButtonText}>{direct?'Return to Orientee':'Return to Preceptor'}</Text></TouchableOpacity><TouchableOpacity style={[s.finalButton,(commentInvalid||!directLowCommentsComplete||(!direct&&(!qualityComplete||!lateComplete)))&&{opacity:.55}]} disabled={submitting||readOnly||commentInvalid||!directLowCommentsComplete||(!direct&&(!qualityComplete||!lateComplete))} onPress={()=>void decide('approve')}>{submitting?<ActivityIndicator color="#FFFFFF" size="small"/>:<Ionicons name="checkmark-circle-outline" size={18} color="#FFFFFF"/>}<Text style={s.finalButtonText}>{submitting?'Saving...':'Approve'}</Text></TouchableOpacity></View>
 
     <DailyClinicalProgressTimeline timeline={record.timeline} title="Daily Progress history" />
 

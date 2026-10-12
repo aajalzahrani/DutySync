@@ -16,7 +16,7 @@ import { educationQualityEvidenceStatusLabel } from './educationQualityTypes';
 import type { EducationQualityReport, EducationQualityRow, EducationQualityField, EducationQualityEvidence } from './educationQualityTypes';
 
 const CRITERIA: readonly { key: EducationQualityField; label: string }[] = [
-  { key: 'assignmentQuality', label: 'Assignment Quality' },
+  { key: 'assignmentQuality', label: 'Assignment Justification' },
   { key: 'statisticsAccuracy', label: 'Statistics Accuracy' },
   { key: 'preceptorComments', label: 'Preceptor Comments' },
 ];
@@ -126,13 +126,19 @@ export default function EducationQualityReportsWorkspace({ navigation, route }: 
                 </TouchableOpacity>
                 {selected === item.id ? <View style={s.personDetail}>
                   <Text style={s.meta}>{item.orienteeCount} orientees · {item.educatorCount} educators · {item.preceptorCount} preceptors</Text>
+                  {item.historicalQualityReviews > 0 ? <Text style={s.meta}>{item.historicalQualityReviews} earlier quality reviews (previous criteria)</Text> : null}
+                  {item.lateProcessing.autoProcessed > 0 ? <View style={s.qualityRow}>
+                    <Text style={s.metricLabel}>Late Preceptor Processing</Text>
+                    <Text style={s.qualityValue}>{item.lateProcessing.autoProcessed} auto-processed</Text>
+                    <Text style={s.meta}>{item.lateProcessing.justified} justified · {item.lateProcessing.unjustified} unjustified · {item.lateProcessing.notRecorded} without review</Text>
+                  </View> : null}
                   {CRITERIA.map((criterion) => {
                     const metric=item.quality[criterion.key];
-                    return <View key={criterion.key} style={s.qualityRow}><Text style={s.metricLabel}>{criterion.label}</Text><Text style={s.qualityValue}>{metric.rate===null?'Not Rated':`${metric.rate}% met`}</Text><Text style={s.meta}>{metric.rated} rated · {metric.notAssessed} not assessed</Text></View>;
+                    return <View key={criterion.key} style={s.qualityRow}><Text style={s.metricLabel}>{criterion.label}</Text><Text style={s.qualityValue}>{metric.rate===null?'No current ratings':`${metric.rate}% ${criterion.key === 'statisticsAccuracy' ? 'valid' : 'justified'}`}</Text><Text style={s.meta}>{metric.rated} current reviews{metric.notAssessed > 0 ? ` · ${metric.notAssessed} earlier ratings excluded` : ''}</Text></View>;
                   })}
                   <Text style={[s.title,{marginTop:10}]}>Review History</Text>
                   <View style={s.options}>{([['all','All'],['spot_check','Spot Check'],['daily_statistics','Daily Statistics']] as const).map(([key,label]) => <TouchableOpacity key={key} style={[s.option,source===key&&s.selectedOption]} onPress={()=>setSource(key)}><Text style={[s.optionText,source===key&&s.selectedText]}>{label}</Text></TouchableOpacity>)}</View>
-                  {evidence.slice(0, 40).map((entry) => <TouchableOpacity key={`${entry.type}:${entry.directoryId}:${entry.recordId}`} style={s.sourceRow} onPress={()=>openSource(entry)} accessibilityRole="button"><View style={{flex:1,minWidth:0}}><Text style={s.personName}>{entry.type === 'spot_check' ? 'Spot Check' : 'Daily Statistics'} · {entry.dateKey}</Text><Text style={s.meta}>{entry.orienteeName} · {educationQualityEvidenceStatusLabel(entry.type, entry.status)}</Text>{entry.quality ? <Text style={s.meta}>Quality review recorded</Text> : null}</View><Ionicons name="chevron-forward" color={colors.mutedText} size={17}/></TouchableOpacity>)}
+                  {evidence.slice(0, 40).map((entry) => <TouchableOpacity key={`${entry.type}:${entry.directoryId}:${entry.recordId}`} style={s.sourceRow} onPress={()=>openSource(entry)} accessibilityRole="button"><View style={{flex:1,minWidth:0}}><Text style={s.personName}>{entry.type === 'spot_check' ? 'Spot Check' : 'Daily Statistics'} · {entry.dateKey}</Text><Text style={s.meta}>{entry.orienteeName} · {educationQualityEvidenceStatusLabel(entry.type, entry.status)}</Text>{entry.quality ? <Text style={s.meta}>Quality review recorded</Text> : null}{entry.preceptorAutoProcessed ? <Text style={s.meta}>Late Preceptor Processing · {entry.latePreceptorProcessing?.decision === 'justified' ? 'Justified' : entry.latePreceptorProcessing?.decision === 'unjustified' ? 'Unjustified' : 'Without review'}</Text> : null}{entry.preceptorAutoProcessed && entry.latePreceptorProcessing?.comment ? <Text style={s.meta}>{entry.latePreceptorProcessing.comment}</Text> : null}</View><Ionicons name="chevron-forward" color={colors.mutedText} size={17}/></TouchableOpacity>)}
                   {evidence.length > 40 ? <Text style={s.meta}>Showing 40 of {evidence.length} records. Narrow the date range for a shorter list.</Text> : null}
                 </View> : null}
               </View>)}

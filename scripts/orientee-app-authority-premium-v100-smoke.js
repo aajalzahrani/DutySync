@@ -216,10 +216,22 @@ check('Unrated direct criteria stay N/A and existing trend math excludes them', 
   assert(hub.includes(".filter((value) => value > 0)"));
 });
 
-check('Preceptor-required GC/CC/PFT routes keep mandatory Preceptor ratings and comment', () => {
-  assert(hub.includes("if (decision === 'approve' && current.requiresTrainer === true)"));
+check('Preceptor-required GC/CC/PFT routes enforce reviews except verified server 48-hour forwarding', () => {
+  // A verified automatic Preceptor timeout is the ONLY exception. Normal approvals
+  // still require the assigned Preceptor, their submitted approval and ratings.
+  assert(hub.includes('const autoProcessedPreceptor = wasPreceptorAutoForwarded(current);'));
+  assert(hub.includes("if (decision === 'approve' && current.requiresTrainer === true && (!current.trainerEmployeeId || (!autoProcessedPreceptor && !current.trainerApprovedAtMs)))"));
+  assert(hub.includes("if (decision === 'approve' && current.requiresTrainer === true && !autoProcessedPreceptor)"));
   assert(hub.includes('Preceptor ${domain.label} rating is missing'));
   assert(hub.includes("dailyProgressRequiredNote(payload?.preceptorComment, 'Preceptor comment')"));
+  // Never infer auto-processing from mere age of a record; require actual server
+  // timeout transition to the Educator queue with its recorded timestamp.
+  assert(hub.includes('record?.requiresTrainer === true'));
+  assert(hub.includes('record?.status === DAILY_PROGRESS_STATUS.PENDING_EDUCATOR'));
+  assert(hub.includes("record?.lastActionType === 'system_timeout_transition'"));
+  assert(hub.includes('Number(record?.lastActionAtMs || 0) > 0'));
+  assert(hub.includes('if (autoProcessed && !lateProvided)'));
+  assert(hub.includes('validateLatePreceptorProcessing(payload.latePreceptorProcessing, HttpsError)'));
 });
 
 check('Client decision contract carries optional direct verification fields without any assignment mutation', () => {
