@@ -99,7 +99,24 @@ function transaction(input,recordChanges={},action=V3,decision='approve'){
  await check('Unreviewed auto transitions count separately without false unjustified label',()=>{const item={type:'daily_statistics',status:'finalized',directoryId:'D',preceptorEmployeeId:'P',preceptorName:'P',preceptorAutoProcessed:true,quality:null};const g=core.aggregateEducationQualityEvidence([item],[]).preceptor[0];assert.equal(g.lateProcessing.notRecorded,1);assert.equal(g.lateProcessing.unjustified,0);});
  await check('Normal reviews never enter Late Preceptor Processing totals',()=>{const item={type:'daily_statistics',status:'finalized',directoryId:'D',preceptorEmployeeId:'P',preceptorName:'P',preceptorAutoProcessed:false,quality:{assignmentQuality:2,statisticsAccuracy:2,preceptorComments:2},qualitySchemaVersion:2};const g=core.aggregateEducationQualityEvidence([item],[]).preceptor[0];assert.equal(g.lateProcessing.autoProcessed,0);assert.equal(g.quality.assignmentQuality.rate,100);});
  await check('Client always invokes strict V3 without fallback',()=>{assert.match(service,/'daily_progress_educator_decide_v3', input as any/);assert.doesNotMatch(service,/'daily_progress_educator_decide_v2', input as any/);});
- await check('Client displays timeout review only behind server-derived flag',()=>{assert.match(ui,/record\.preceptorAutoProcessed === true/);assert.match(ui,/requiresLateReview \? <PremiumCard>/);});
+ await check('Client only displays auto-processing review inside its quality card',()=>{
+  assert.match(ui,/record\.preceptorAutoProcessed === true/);
+  assert.match(ui,/requiresLateReview \? <View style=\{s\.qualityLateSection\}>/);
+  const qualityStart = ui.indexOf('<Text style={s.cardTitle}>Preceptor Quality Review</Text>');
+  const lateSection = ui.indexOf('requiresLateReview ? <View style={s.qualityLateSection}>');
+  assert(qualityStart >= 0 && lateSection > qualityStart, 'Quality heading must precede conditional Late review');
+  assert(!ui.slice(qualityStart,lateSection).includes('</PremiumCard>'), 'Late review must be inside the Quality PremiumCard');
+  assert(!ui.includes('requiresLateReview ? <PremiumCard>'), 'No duplicate Late PremiumCard');
+  assert.equal((ui.match(/<Text style=\{s\.cardKicker\}>FINAL APPROVAL<\/Text>/g)||[]).length,1,'Final Approval heading must not repeat');
+});
+ await check('Premium quality choices use branded gradient, verdict labels and 44pt late touch targets',()=>{
+  for(const token of ['qualityStarSurface','qualityVerdict','qualityStatusPill','qualityHeaderMark','qualityLateChoice','qualityLateHeader'])assert(ui.includes('s.'+token));
+  assert.match(ui,/colors=\{selected \? \['#7860D5', '#5845AB'\]/);
+  assert.match(ui,/qualityLateChoice: \{[^\n]*minHeight: 48/);
+  assert.match(ui,/qualityStarSurface: \{[^\n]*minHeight: 70/);
+  assert.match(ui,/lateDecision === choice/);
+  assert.match(ui,/onChangeText=\{setLateComment\}/);
+});
  await check('New UI removes Not Assessed selection and gives criterion-specific words',()=>{assert.doesNotMatch(ui,/Not Assessed|not_assessed/);for(const word of ['Assignment Justification','Unjustified','Justified','Invalid','Valid'])assert(ui.includes(word));});
  await check('New UI requires late decision and nonempty comment before approval',()=>{assert.match(ui,/lateComplete/);assert.match(ui,/!qualityComplete\|\|!lateComplete/);assert.match(ui,/latePreceptorProcessing: \{ decision: lateDecision, comment: lateComment\.trim\(\) \}/);});
  await check('Quality detail cannot be added to generic Orientee/Preceptor record DTO',()=>{const block=backend.slice(backend.indexOf('  function dailyProgressRecordDto('),backend.indexOf('  function dailyProgressQueueDto('));assert(!block.includes('latePreceptorProcessing:'));assert(!block.includes('preceptorQualityReviewState:'));});

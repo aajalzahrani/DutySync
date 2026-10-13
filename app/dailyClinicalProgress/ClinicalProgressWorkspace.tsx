@@ -461,45 +461,95 @@ function EducatorReview({ record, readOnly, canDelete, onBack, onDone }: { recor
     <PremiumCard><Text style={s.cardKicker}>{direct ? 'EDUCATOR CLINICAL EVALUATION · OPTIONAL' : 'PRECEPTOR REVIEW'}</Text><Text style={s.cardTitle}>{direct ? 'Add clinical insight when it helps' : (record.trainerName || 'Preceptor')}</Text>{direct?<><View style={s.optionalEvaluationCallout}><View style={s.optionalEvaluationIcon}><Ionicons name="sparkles-outline" size={17} color="#17677A"/></View><View style={{flex:1,minWidth:0}}><Text style={s.optionalEvaluationTitle}>Optional clinical evaluation</Text><Text style={s.optionalEvaluationText}>Rate only the criteria you observed. Unrated criteria stay N/A and are excluded from trends. A coaching comment is required only when a selected rating is Below Average or Unacceptable.</Text></View></View>{DOMAIN.EVALUATION_DOMAINS.map((domain:any)=>{const rating=directRatings[domain.id]||''; const low=['below_average','unacceptable'].includes(rating); const clearRating=()=>{setDirectRatings((current)=>{const next={...current}; delete next[domain.id]; return next;}); setDirectCriterionComments((current)=>{const next={...current}; delete next[domain.id]; return next;});}; return <View key={domain.id} style={s.ratingBlock}><View style={s.optionalRatingHeader}><View style={{flex:1,minWidth:0}}><Text style={s.numberLabel}>{domain.label}</Text><Text style={s.sectionMeta}>{domain.description}</Text></View><TouchableOpacity disabled={readOnly||!rating} style={[s.naPill,!rating&&s.naPillActive]} onPress={clearRating} activeOpacity={0.82}><Text style={[s.naPillText,!rating&&s.naPillTextActive]}>N/A</Text></TouchableOpacity></View><View style={s.ratingChoices}>{DOMAIN.PERFORMANCE_RATINGS.map((option:string)=><TouchableOpacity key={option} disabled={readOnly} style={[s.ratingChoice,rating===option&&s.ratingChoiceOn]} onPress={()=>{if(rating===option){clearRating();return;} setDirectRatings((v)=>({...v,[domain.id]:option}));}}><Text style={[s.ratingChoiceText,rating===option&&s.ratingChoiceTextOn]}>{DOMAIN.RATING_LABELS[option]}</Text></TouchableOpacity>)}</View>{low?<CountedTextArea value={directCriterionComments[domain.id]||''} onChangeText={(value)=>setDirectCriterionComments((v)=>({...v,[domain.id]:value}))} editable={!readOnly} placeholder={`Required coaching comment for ${domain.label}...`} compact requiredMin={MIN_NOTE_CHARACTERS}/>:null}</View>;})}</>:<>{DOMAIN.EVALUATION_DOMAINS.map((domain:any)=>{const rating=record.trainerRatings?.[domain.id]; const criterionComment=record.trainerCriterionComments?.[domain.id]; return <View key={domain.id} style={s.educatorReadRating}><View style={{flex:1,minWidth:0}}><Text style={s.numberLabel}>{domain.label}</Text><Text style={s.sectionMeta}>{domain.description}</Text>{criterionComment?<View style={s.criterionReadComment}><Text style={s.criterionReadLabel}>ITEM COMMENT</Text><Text style={s.criterionReadText}>{criterionComment}</Text></View>:null}</View><View style={s.trainerRatingPill}><Text style={s.trainerRatingText}>{rating ? DOMAIN.RATING_LABELS[rating] : 'NOT RATED'}</Text></View></View>;})}{record.preceptorComment?<Callout label="Preceptor Comment" value={record.preceptorComment}/>:null}{record.assignment?<Callout label="Assignment" value={record.assignment}/>:null}</>}</PremiumCard>
 
     {!direct && !readOnly ? <PremiumCard>
-      <Text style={s.cardKicker}>FINAL APPROVAL</Text>
-      <Text style={s.cardTitle}>Preceptor Quality Review</Text>
+      <View style={s.qualityHeader}>
+        <View style={s.qualityHeaderCopy}>
+          <Text style={s.cardKicker}>FINAL APPROVAL</Text>
+          <Text style={s.cardTitle}>Preceptor Quality Review</Text>
+        </View>
+        <LinearGradient colors={['#E8E3FF', '#F7F4FF']} style={s.qualityHeaderMark}>
+          <Ionicons name="sparkles-outline" size={21} color="#6651C7" />
+        </LinearGradient>
+      </View>
       {([
         ['assignmentQuality', 'Assignment Justification'],
         ['statisticsAccuracy', 'Statistics Accuracy'],
         ['preceptorComments', 'Preceptor Comments'],
-      ] as const).map(([field, label]) => <View key={field} style={s.qualityCriterion}>
-        <Text style={s.qualityLabel}>{label}</Text>
-        <View style={s.qualityOptions}>
-          {([1,2] as const).map((score) => <TouchableOpacity key={score} style={[s.qualityStarButton, qualityRatings[field] === score && s.qualityStarSelected]} onPress={() => setQualityRatings((current) => ({ ...current, [field]: score }))} accessibilityRole="button" accessibilityState={{ selected: qualityRatings[field] === score }} accessibilityLabel={`${label}: ${score === 1 ? 'one star' : 'two stars'}, ${field === 'statisticsAccuracy' ? (score === 1 ? 'Invalid' : 'Valid') : (score === 1 ? 'Unjustified' : 'Justified')}`}>
-            <Ionicons name="star" size={16} color={qualityRatings[field] === score ? '#FFFFFF' : '#9A742E'} />
-            {score === 2 ? <Ionicons name="star" size={16} color={qualityRatings[field] === score ? '#FFFFFF' : '#9A742E'} /> : null}
-            <Text style={[s.qualityStarText, qualityRatings[field] === score && s.qualityStarTextSelected]}>{score}/2</Text>
-          </TouchableOpacity>)}
+      ] as const).map(([field, label]) => {
+        const negative = field === 'statisticsAccuracy' ? 'Invalid' : 'Unjustified';
+        const positive = field === 'statisticsAccuracy' ? 'Valid' : 'Justified';
+        const currentRating = qualityRatings[field];
+        return <View key={field} style={s.qualityCriterion}>
+          <View style={s.qualityCriterionHeading}>
+            <Text style={s.qualityLabel}>{label}</Text>
+            {currentRating ? <View style={[s.qualityStatusPill, currentRating === 1 ? s.qualityStatusWarning : s.qualityStatusSuccess]}>
+              <Ionicons name={currentRating === 1 ? 'alert-circle-outline' : 'checkmark-circle-outline'} size={12} color={currentRating === 1 ? '#9A633D' : '#276D62'} />
+              <Text style={[s.qualityStatusText, currentRating === 1 ? s.qualityStatusWarningText : s.qualityStatusSuccessText]}>
+                {currentRating === 1 ? negative : positive}
+              </Text>
+            </View> : null}
+          </View>
+          <View style={s.qualityOptions}>
+            {([1, 2] as const).map((score) => {
+              const selected = currentRating === score;
+              const outcome = score === 1 ? negative : positive;
+              return <TouchableOpacity key={score} style={[s.qualityStarButton, selected && s.qualityStarSelected]}
+                onPress={() => setQualityRatings((current) => ({ ...current, [field]: score }))}
+                activeOpacity={0.86} accessibilityRole="button"
+                accessibilityState={{ selected }}
+                accessibilityLabel={`${label}: ${score === 1 ? 'one star' : 'two stars'}, ${outcome}`}>
+                <LinearGradient colors={selected ? ['#7860D5', '#5845AB'] : ['#FCFBFF', '#F3F0FF']} style={s.qualityStarSurface}>
+                  <View style={s.qualityStarRow}>
+                    <View style={s.qualityStarIcons}>
+                      <Ionicons name="star" size={18} color={selected ? '#F6D996' : '#AB853A'} />
+                      {score === 2 ? <Ionicons name="star" size={18} color={selected ? '#F6D996' : '#AB853A'} /> : null}
+                    </View>
+                    <Text style={[s.qualityStarText, selected && s.qualityStarTextSelected]}>{score}/2</Text>
+                  </View>
+                  <Text style={[s.qualityVerdict, selected && s.qualityVerdictSelected]}>{outcome}</Text>
+                </LinearGradient>
+              </TouchableOpacity>;
+            })}
+          </View>
+        </View>;
+      })}
+      {qualityNeedsFeedback ? <View style={s.qualityFeedback}>
+        <Text style={s.qualityLabel}>Improvement Feedback · Required</Text>
+        <TextInput multiline textAlignVertical="top" style={[s.textArea, s.textAreaCompact]}
+          value={qualityFeedback} onChangeText={setQualityFeedback} maxLength={500}
+          placeholder="What can the Preceptor improve?" placeholderTextColor={colors.mutedText} />
+        <Text style={s.charCount}>{qualityFeedback.trim().length}/500</Text>
+      </View> : null}
+      {requiresLateReview ? <View style={s.qualityLateSection}>
+        <View style={s.qualityLateHeader}>
+          <LinearGradient colors={['#EBE7FF', '#F8F6FF']} style={s.qualityLateIcon}>
+            <Ionicons name="time-outline" size={19} color="#6651C7" />
+          </LinearGradient>
+          <View style={s.qualityLateTitleBlock}>
+            <Text style={s.qualityLateTitle}>Late Preceptor Processing</Text>
+            <Text style={s.qualityLateSubtitle}>Preceptor review passed the 48-hour deadline.</Text>
+          </View>
         </View>
-        {qualityRatings[field] === 1 ? <Text style={s.qualityHint}>{field === 'statisticsAccuracy' ? 'Invalid' : 'Unjustified'}</Text> : qualityRatings[field] === 2 ? <Text style={s.qualityHint}>{field === 'statisticsAccuracy' ? 'Valid' : 'Justified'}</Text> : null}
-      </View>)}
-      {qualityNeedsFeedback ? <View style={s.qualityFeedback}><Text style={s.qualityLabel}>Improvement Feedback · Required</Text><TextInput multiline textAlignVertical="top" style={[s.textArea,s.textAreaCompact]} value={qualityFeedback} onChangeText={setQualityFeedback} maxLength={500} placeholder="What can the Preceptor improve?" placeholderTextColor={colors.mutedText}/><Text style={s.charCount}>{qualityFeedback.trim().length}/500</Text></View> : null}
-    </PremiumCard> : null}
-
-
-    {requiresLateReview ? <PremiumCard>
-      <Text style={s.cardKicker}>FINAL APPROVAL</Text>
-      <Text style={s.cardTitle}>Late Preceptor Processing</Text>
-      <Text style={s.sectionMeta}>Preceptor review passed the 48-hour deadline.</Text>
-      <View style={s.qualityOptions}>
-        {(['justified', 'unjustified'] as const).map((choice) => <TouchableOpacity key={choice}
-          style={[s.qualityNaButton, lateDecision === choice && s.qualityNaSelected]}
-          onPress={() => setLateDecision(choice)} accessibilityRole="button"
-          accessibilityState={{ selected: lateDecision === choice }}
-          accessibilityLabel={choice === 'justified' ? 'Justified' : 'Unjustified'}>
-          <Text style={s.qualityNaText}>{choice === 'justified' ? 'Justified' : 'Unjustified'}</Text>
-        </TouchableOpacity>)}
-      </View>
-      <Text style={s.qualityLabel}>Comments · Required</Text>
-      <TextInput multiline textAlignVertical="top" style={[s.textArea,s.textAreaCompact]}
-        value={lateComment} onChangeText={setLateComment} maxLength={500}
-        placeholder="Explain the decision..." placeholderTextColor={colors.mutedText} />
-      <Text style={s.charCount}>{lateComment.trim().length}/500</Text>
+        <View style={s.qualityLateChoices}>
+          {(['justified', 'unjustified'] as const).map((choice) => {
+            const selected = lateDecision === choice;
+            return <TouchableOpacity key={choice}
+              style={[s.qualityLateChoice, selected && s.qualityLateChoiceSelected]}
+              onPress={() => setLateDecision(choice)} activeOpacity={0.86} accessibilityRole="button"
+              accessibilityState={{ selected }} accessibilityLabel={choice === 'justified' ? 'Justified' : 'Unjustified'}>
+              <Ionicons name={choice === 'justified' ? 'checkmark-circle-outline' : 'alert-circle-outline'} size={18}
+                color={selected ? '#6651C7' : '#8D849B'} />
+              <Text style={[s.qualityLateChoiceText, selected && s.qualityLateChoiceTextSelected]}>
+                {choice === 'justified' ? 'Justified' : 'Unjustified'}
+              </Text>
+            </TouchableOpacity>;
+          })}
+        </View>
+        <Text style={s.qualityLabel}>Comments · Required</Text>
+        <TextInput multiline textAlignVertical="top" style={[s.textArea, s.textAreaCompact, s.qualityLateInput]}
+          value={lateComment} onChangeText={setLateComment} maxLength={500}
+          placeholder="Explain the decision..." placeholderTextColor={colors.mutedText} />
+        <Text style={s.charCount}>{lateComment.trim().length}/500</Text>
+      </View> : null}
     </PremiumCard> : null}
 
     <PremiumCard><Text style={s.cardKicker}>{direct ? 'EDUCATOR COMMENT · OPTIONAL' : 'EDUCATOR COMMENT · REQUIRED'}</Text><Text style={s.cardTitle}>{direct ? 'Optional coaching note' : 'Final coaching note'}</Text><CountedTextArea value={comment} onChangeText={setComment} editable={!readOnly} placeholder={direct?'Add a coaching note if it adds value...':'Add your final coaching note...'} requiredMin={direct?0:MIN_NOTE_CHARACTERS}/></PremiumCard>
@@ -705,18 +755,41 @@ const s = StyleSheet.create({
   ratingChoiceOn: { backgroundColor: '#6651C7' },
   ratingChoiceText: { color: colors.mutedText, fontSize: 9.5, fontWeight: '900' },
   ratingChoiceTextOn: { color: '#FFFFFF' },
-  qualityCriterion:{borderTopWidth:1,borderTopColor:'#ECEEF1',paddingVertical:12,gap:7},
-  qualityLabel:{color:colors.text,fontSize:11.5,fontWeight:'800'},
-  qualityOptions:{flexDirection:'row',flexWrap:'wrap',gap:9},
-  qualityStarButton:{minHeight:44,minWidth:66,borderRadius:13,backgroundColor:'#FFF8E9',borderWidth:1,borderColor:'#E7D5B7',flexDirection:'row',alignItems:'center',justifyContent:'center',gap:6,paddingHorizontal:10},
-  qualityStarSelected:{backgroundColor:'#6651C7',borderColor:'#6651C7'},
-  qualityStarText:{fontSize:11.5,fontWeight:'900',color:'#865D28'},
-  qualityStarTextSelected:{color:'#FFFFFF'},
-  qualityNaButton:{minHeight:44,justifyContent:'center',paddingHorizontal:9,borderRadius:12,borderWidth:1,borderColor:'#D8DEE8'},
-  qualityNaSelected:{backgroundColor:'#F0EDFF',borderColor:'#6651C7'},
-  qualityNaText:{color:colors.text,fontSize:10.5,fontWeight:'700'},
-  qualityHint:{color:colors.mutedText,fontSize:10},
-  qualityFeedback:{marginTop:10},
+  qualityHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 7 },
+  qualityHeaderCopy: { flex: 1, minWidth: 0 },
+  qualityHeaderMark: { width: 44, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  qualityCriterion: { borderTopWidth: 1, borderTopColor: '#ECEEF4', paddingVertical: 14, gap: 10 },
+  qualityCriterionHeading: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 },
+  qualityLabel: { color: colors.text, fontSize: 11.5, fontWeight: '900' },
+  qualityOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
+  qualityStarButton: { flex: 1, flexBasis: '46%', minWidth: 114, borderRadius: 17, overflow: 'hidden', borderWidth: 1, borderColor: '#E2DDED' },
+  qualityStarSelected: { borderColor: '#6651C7' },
+  qualityStarSurface: { minHeight: 70, paddingVertical: 11, paddingHorizontal: 12, justifyContent: 'center', gap: 6 },
+  qualityStarRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 7 },
+  qualityStarIcons: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  qualityStarText: { fontSize: 11.5, fontWeight: '900', color: '#75618C' },
+  qualityStarTextSelected: { color: '#FFFFFF' },
+  qualityVerdict: { fontSize: 10.5, fontWeight: '800', color: '#635A75' },
+  qualityVerdictSelected: { color: '#FFFFFF' },
+  qualityStatusPill: { minHeight: 24, borderRadius: 999, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, gap: 4 },
+  qualityStatusWarning: { backgroundColor: '#FFF2E8' },
+  qualityStatusSuccess: { backgroundColor: '#EDF8F4' },
+  qualityStatusText: { fontSize: 9, fontWeight: '900' },
+  qualityStatusWarningText: { color: '#9A633D' },
+  qualityStatusSuccessText: { color: '#276D62' },
+  qualityFeedback: { marginTop: 10 },
+  qualityLateSection: { marginTop: 16, paddingTop: 16, borderTopWidth: 1, borderTopColor: '#E7E3F3', gap: 10 },
+  qualityLateHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  qualityLateIcon: { width: 40, height: 40, borderRadius: 14, justifyContent: 'center', alignItems: 'center' },
+  qualityLateTitleBlock: { flex: 1, minWidth: 0 },
+  qualityLateTitle: { color: colors.text, fontSize: 13, fontWeight: '900' },
+  qualityLateSubtitle: { color: colors.mutedText, fontSize: 10, lineHeight: 14, fontWeight: '700', marginTop: 3 },
+  qualityLateChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
+  qualityLateChoice: { flex: 1, flexBasis: '46%', minWidth: 114, minHeight: 48, borderRadius: 15, borderWidth: 1, borderColor: '#E2DEEC', backgroundColor: '#F8F7FB', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 10 },
+  qualityLateChoiceSelected: { backgroundColor: '#F0EDFF', borderColor: '#6651C7' },
+  qualityLateChoiceText: { color: '#6B627A', fontSize: 11, fontWeight: '800' },
+  qualityLateChoiceTextSelected: { color: '#5546A4' },
+  qualityLateInput: { marginTop: 0, borderWidth: 1, borderColor: '#E8E3F0', backgroundColor: '#FCFBFF' },
   textArea: { minHeight: 112, borderRadius: 16, backgroundColor: '#F7F8FA', padding: 12, color: colors.text, fontSize: 11.5, lineHeight: 17, textAlignVertical: 'top', marginTop: 8 },
   textAreaCompact: { minHeight: 88, backgroundColor: '#FFFFFF' },
   charCount: { color: colors.mutedText, fontSize: 10, fontWeight: '800', textAlign: 'right', marginTop: 5 },
